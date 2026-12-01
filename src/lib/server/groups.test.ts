@@ -7,7 +7,7 @@ import { FACILITY_ID } from '$lib/config';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { IDENTITY_ENV, fakeIdentity, type Reply } from '$lib/testing/identity';
-import { readGroups } from './groups';
+import { getGroupsPanel, readGroups } from './groups';
 
 // Made-up people; nothing here is a real controller.
 const JOINED = new Date('2026-01-01T00:00:00Z');
@@ -152,6 +152,14 @@ describe('readGroups', () => {
 	const teacherGroup = async (cid: string) =>
 		(await readGroups(db, env)).groups.find((group) => group.key === `teacher:${cid}`);
 
+	/** Why each teacher's group is held, as `/admin` is told: null for one that isn't. */
+	const heldWhy = async () =>
+		Object.fromEntries(
+			(await getGroupsPanel(db, env))
+				.filter((group) => group.key.startsWith('teacher:'))
+				.map((group) => [group.key.slice('teacher:'.length), group.held])
+		);
+
 	it("names each room's group from identity's initials, not anything kept here", async () => {
 		identity({
 			...TEACHERS,
@@ -174,12 +182,20 @@ describe('readGroups', () => {
 
 		expect(await teacherGroup('1000100')).toMatchObject({ name: '1000100', hold: true });
 		expect(await teacherGroup('1000101')).not.toHaveProperty('hold');
+		// They have a name for a room (the roster's), so it is the initials that hold them.
+		expect(await heldWhy()).toEqual({ '1000100': 'no-initials', '1000101': null });
 	});
 
-	it('holds the newer holder of a shared pair, and leaves the older one their students', async () => {
+	/** A second teacher on the roster since June, with a name for a room. */
+	const addNewerTeacher = async () => {
+		await db.insert(rosterMembersTable).values(person('1000103', 'Kit', 'Newer'));
 		await db
 			.insert(teachersTable)
 			.values({ cid: '1000103', roles: ['MTR'], joinedAt: new Date('2026-06-01T00:00:00Z') });
+	};
+
+	it('holds the newer holder of a shared pair, and leaves the older one their students', async () => {
+		await addNewerTeacher();
 		identity({ ...TEACHERS, '1000103': { sub: '1000103', operating_initials: 'JR' } });
 
 		expect(await teacherGroup('1000100')).toEqual({
@@ -188,11 +204,30 @@ describe('readGroups', () => {
 			members: ['1000100', '1000201'],
 			room: { name: 'Jo Rivera', fallbackName: 'Jo 1000100' }
 		});
+		// Their room is known, and kept as it is: nothing but the shared pair holds them.
 		expect(await teacherGroup('1000103')).toEqual({
 			key: 'teacher:1000103',
 			name: '1000103',
 			members: ['1000103'],
+			room: { name: 'Kit Newer', fallbackName: 'Kit 1000103' },
 			hold: true
+		});
+		expect(await heldWhy()).toEqual({
+			'1000100': null,
+			'1000101': null,
+			'1000103': 'shared-initials'
+		});
+	});
+
+	it('holds neither once the newer holder has a pair of their own', async () => {
+		await addNewerTeacher();
+		identity({ ...TEACHERS, '1000103': { sub: '1000103', operating_initials: 'KN' } });
+
+		expect(await teacherGroup('1000103')).toEqual({
+			key: 'teacher:1000103',
+			name: 'KN',
+			members: ['1000103'],
+			room: { name: 'Kit Newer', fallbackName: 'Kit 1000103' }
 		});
 	});
 
@@ -215,17 +250,27 @@ describe('readGroups', () => {
 
 	it("holds the newer holder's group while the older holder's lookup is failing", async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {});
-		await db
-			.insert(teachersTable)
-			.values({ cid: '1000103', roles: ['MTR'], joinedAt: new Date('2026-06-01T00:00:00Z') });
+		await addNewerTeacher();
 		identity({
 			...TEACHERS,
 			'1000100': 'down',
 			'1000103': { sub: '1000103', operating_initials: 'JR' }
 		});
 
-		// Without the hold, JR would pass to 1000103 for the length of the outage.
-		expect(await teacherGroup('1000103')).toMatchObject({ hold: true });
+		// Without the hold, JR would pass to 1000103 for the length of the outage:
+		// they have a room's name and, as far as this read can tell, a pair of their own.
+		expect(await teacherGroup('1000103')).toEqual({
+			key: 'teacher:1000103',
+			name: 'JR',
+			members: ['1000103', '1000201'],
+			room: { name: 'Kit Newer', fallbackName: 'Kit 1000103' },
+			hold: true
+		});
 		expect(await teacherGroup('1000100')).toMatchObject({ hold: true });
+		expect(await heldWhy()).toEqual({
+			'1000100': 'name-uncertain',
+			'1000101': 'name-uncertain',
+			'1000103': 'name-uncertain'
+		});
 	});
 });

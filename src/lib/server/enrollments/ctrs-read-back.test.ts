@@ -9,6 +9,7 @@ import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { IDENTITY_ENV, identityBeside, usersWithInitials, type Reply } from '$lib/testing/identity';
+import { InitialsUnavailable } from '$lib/server/teachers';
 import { checkCtrsRecords } from './ctrs-read-back';
 
 const NOW = new Date('2026-10-28T12:00:00Z');
@@ -160,7 +161,7 @@ function fakeServices(
 	const puts = (key: string) =>
 		calls.filter((c) => c.method === 'PUT' && c.path === `/issue/${key}`).map((c) => c.body.fields);
 
-	return { comments, puts };
+	return { calls, comments, puts };
 }
 
 function fakeEnv({ refuse = false } = {}) {
@@ -399,6 +400,26 @@ describe('the ctrs records job, Rating Exam half', () => {
 			}
 		);
 	});
+
+	it.each([
+		['is down', 'down'],
+		['answers 500', 500]
+	] as const)(
+		'stops before reading or writing anything while identity %s for one teacher',
+		async (_, reply) => {
+			await addCard({ id: '1', cid: '1000001' });
+			users = { ...usersWithInitials({ '1000900': 'CD' }), '1000800': reply };
+			const jira = fakeServices({ '1000001': [pass()] });
+			const { env, sent } = fakeEnv();
+
+			await expect(checkCtrsRecords(db, env, NOW)).rejects.toBeInstanceOf(InitialsUnavailable);
+
+			// Nothing went to Jira: the examiner would have been written by CID.
+			expect(jira.calls).toEqual([]);
+			expect(sent).toEqual([]);
+			expect((await row('1')).status).toBe('rating-exam');
+		}
+	);
 
 	it('does nothing without a VATUSA key', async () => {
 		await addCard({ id: '1', cid: '1000001' });
