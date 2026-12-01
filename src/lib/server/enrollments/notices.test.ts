@@ -381,6 +381,9 @@ describe('vatusaUndeliveredNotice', () => {
 		});
 		expect(notice.audience).toBe('training-admins');
 		expect(notice.title).toContain('Jo Rivera');
+		expect(notice.summary).toBe(
+			'Jo Rivera has no Discord account linked, so this was not sent. Please pass it on another way.'
+		);
 		expect(field(notice, 'Message')).toContain('22 days left');
 	});
 });
@@ -411,10 +414,10 @@ describe('roster removal notices', () => {
 	it('says who could not be told', () => {
 		const notice = rosterRemovalNotice({
 			...removal,
-			untold: ['the student (no Discord ID)', 'teacher SW (no Discord ID)']
+			untold: ['the student (no Discord account linked)', 'teacher SW (not on the teacher roster)']
 		});
 		expect(field(notice, 'Not told')).toBe(
-			'the student (no Discord ID), teacher SW (no Discord ID)'
+			'the student (no Discord account linked), teacher SW (not on the teacher roster)'
 		);
 	});
 

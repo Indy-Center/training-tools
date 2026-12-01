@@ -10,7 +10,7 @@ import { getHeldCredentials } from '$lib/server/certifications';
 import { getConsolidation } from '$lib/server/consolidation';
 import { requireSession } from '$lib/server/guards';
 import { resolveTrainingFlow, type TrainingFlow } from '$lib/training-flow';
-import { isVatusaMember } from '$lib/user';
+import { atcRating, atcRatingId, isVatusaMember } from '$lib/user';
 
 export type TrainingContext = {
 	flow: TrainingFlow;
@@ -65,12 +65,11 @@ export async function loadTrainingContext(locals: App.Locals): Promise<TrainingC
 
 	// Prefer VATUSA's rating for rostered members (it is the facility's own
 	// record); fall back to what identity captured from VATSIM Connect.
-	const ratingShort =
-		rosterMember?.ratingShort ?? session.user.vatsimData.vatsim?.rating?.short ?? null;
+	const ratingShort = rosterMember?.ratingShort ?? atcRating(session.user) ?? null;
 
 	const input = {
 		membership,
-		ratingId: rosterMember?.rating ?? session.user.vatsimData.vatsim?.rating?.id ?? null,
+		ratingId: rosterMember?.rating ?? atcRatingId(session.user),
 		ratingShort,
 		inVatusa: isVatusaMember(session.user),
 		openStatus: openEnrollment?.status ?? null,

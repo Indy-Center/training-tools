@@ -1,10 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildDirectMessage, buildMessage } from './message';
-import { notify, notifyDelete, notifyEdit, notifyTracked, type Notice } from './index';
+import {
+	notify,
+	notifyDelete,
+	notifyDirect,
+	notifyEdit,
+	notifyTracked,
+	type Notice
+} from './index';
 
 const NOW = new Date('2026-09-30T12:00:00Z');
-const STUDENT = '123456789012345678';
-const EXAMINER = '234567890123456789';
+const STUDENT = '1000001';
+const EXAMINER = '1000002';
 
 const notice: Notice = {
 	audience: 'training-admins',
@@ -29,19 +36,16 @@ describe('buildMessage', () => {
 			NOW
 		);
 		expect(message.content).toBeUndefined();
-		expect(message.allowedMentions).toEqual({ parse: [], users: [] });
+		// Sent, not left out: without it larry would go by the message's own text.
+		expect(message.mentionCids).toEqual([]);
 	});
 
-	// A mention only pings from the message text, so the named people go there.
-	it('pings exactly the people the notice names, once each', () => {
-		const message = buildMessage({ ...notice, mention: [STUDENT, EXAMINER, STUDENT] }, NOW);
-		expect(message.content).toBe(`<@${STUDENT}> <@${EXAMINER}>`);
-		expect(message.allowedMentions).toEqual({ parse: [], users: [STUDENT, EXAMINER] });
-	});
-
-	it('drops anything that is not a Discord ID rather than send it', () => {
-		const message = buildMessage({ ...notice, mention: ['@everyone', '', 'JR', EXAMINER] }, NOW);
-		expect(message.allowedMentions?.users).toEqual([EXAMINER]);
+	// larry takes one or the other, and turns the CIDs into the mentions.
+	it('names the people to ping by CID, with no mention text of its own', () => {
+		const message = buildMessage({ ...notice, mention: [STUDENT, EXAMINER] }, NOW);
+		expect(message.mentionCids).toEqual(['1000001', '1000002']);
+		expect(message).not.toHaveProperty('content');
+		expect(message).not.toHaveProperty('allowedMentions');
 	});
 
 	it('makes the title a link when the notice has one', () => {
@@ -104,13 +108,46 @@ describe('buildDirectMessage', () => {
 			NOW
 		);
 
-		expect(message.userId).toBe(STUDENT);
+		expect(message.cid).toBe(STUDENT);
+		expect(message).not.toHaveProperty('userId');
 		expect(message.content).toBeUndefined();
 		expect(message.allowedMentions).toEqual({ parse: [] });
 		expect(message.embeds?.[0]).toMatchObject({
 			title: 'Your course has been assigned',
 			description: '@everyone you have 30 days.'
 		});
+	});
+});
+
+describe('notifyDirect', () => {
+	const env = (larry: object) => ({ LARRY: larry }) as unknown as Partial<Env>;
+	const message = { title: 'Your course has been assigned', summary: 'You have 30 days.' };
+
+	it('queues the message for the CID', async () => {
+		const enqueueDirect = vi.fn().mockResolvedValue('queued');
+
+		expect(await notifyDirect(env({ enqueueDirect }), STUDENT, message)).toBe('sent');
+		expect(enqueueDirect).toHaveBeenCalledOnce();
+		expect(enqueueDirect.mock.calls[0][0]).toMatchObject({ cid: '1000001' });
+	});
+
+	it('says when the CID has no Discord account, so nothing was queued', async () => {
+		const enqueueDirect = vi.fn().mockResolvedValue('no-account');
+
+		expect(await notifyDirect(env({ enqueueDirect }), STUDENT, message)).toBe('no-account');
+	});
+
+	// larry throws when identity or VATUSA cannot be asked about the CID.
+	it('reports a failure rather than throwing', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const enqueueDirect = vi.fn().mockRejectedValue(new Error('identity is down'));
+
+		expect(await notifyDirect(env({ enqueueDirect }), STUDENT, message)).toBe('failed');
+	});
+
+	it('skips quietly when there is no Larry binding', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		expect(await notifyDirect({}, STUDENT, message)).toBe('skipped');
 	});
 });
 
@@ -170,6 +207,7 @@ describe('notifyEdit and notifyDelete', () => {
 		expect(outcome).toBe('sent');
 		const request = enqueueEdit.mock.calls[0][0];
 		expect(request).toMatchObject({ channel: 'instructor-actions', messageId: '555' });
+		expect(request).not.toHaveProperty('mentionCids');
 		expect(request.content).toBeUndefined();
 		expect(request.embeds[0].title).toBe(notice.title);
 	});

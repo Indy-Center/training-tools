@@ -28,8 +28,9 @@ export type Notice = {
 	/** Where to act on it. Makes the title a link. */
 	link?: string;
 	/**
-	 * Discord user IDs to ping. Only these are ever pinged; anything else in the
-	 * notice, typed text included, cannot mention anyone.
+	 * CIDs of the people to ping. Larry finds their accounts, and leaves out
+	 * anyone with none. Only these are ever pinged; anything else in the notice,
+	 * typed text included, cannot mention anyone.
 	 */
 	mention?: string[];
 	/** `warning` for something that needs acting on. */
@@ -43,6 +44,9 @@ export type DirectNotice = Omit<Notice, 'audience' | 'mention'>;
 
 /** `sent` means Larry has accepted it into its queue. */
 export type NotifyOutcome = 'sent' | 'skipped' | 'failed';
+
+/** `no-account`: the person has no Discord account linked, so nothing was queued. */
+export type DirectOutcome = NotifyOutcome | 'no-account';
 
 /**
  * The binding, typed. `wrangler types` only knows it as a bare Fetcher, and the
@@ -90,7 +94,7 @@ export function notifyInBackground(platform: App.Platform | undefined, notice: N
 }
 
 /**
- * Message one person privately, by Discord ID. Never throws.
+ * Message one person privately, by CID. Never throws.
  *
  * Queued like a channel notice. Larry drops a message Discord refuses — someone
  * who has left the server, or does not take DMs from it — so `sent` means
@@ -98,9 +102,9 @@ export function notifyInBackground(platform: App.Platform | undefined, notice: N
  */
 export async function notifyDirect(
 	env: Partial<Env> | undefined,
-	userId: string,
+	cid: string,
 	notice: DirectNotice
-): Promise<NotifyOutcome> {
+): Promise<DirectOutcome> {
 	const binding = larry(env);
 	if (!binding) {
 		console.warn(`[training-tools] notify: no LARRY binding; skipped "${notice.title}"`);
@@ -108,8 +112,8 @@ export async function notifyDirect(
 	}
 
 	try {
-		await binding.enqueueDirect(buildDirectMessage(userId, notice, new Date()));
-		return 'sent';
+		const result = await binding.enqueueDirect(buildDirectMessage(cid, notice, new Date()));
+		return result === 'no-account' ? 'no-account' : 'sent';
 	} catch (err) {
 		console.error(`[training-tools] notify: "${notice.title}" was refused`, err);
 		return 'failed';
@@ -160,7 +164,7 @@ export async function notifyEdit(
 
 	try {
 		// Without the mentions: the text of the first post, pings and all, stays.
-		const message = buildMessage({ ...notice, mention: [] }, new Date());
+		const { mentionCids, ...message } = buildMessage(notice, new Date());
 		await binding.enqueueEdit({ ...message, messageId });
 		return 'sent';
 	} catch (err) {

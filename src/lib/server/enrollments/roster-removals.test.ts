@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
+import { InitialsUnavailable } from '$lib/server/teachers';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { rosterMembersTable, type InsertRosterMember } from '$lib/db/schema/roster';
 import { teachersTable } from '$lib/db/schema/teachers';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
+import { IDENTITY_ENV, identityBeside, usersWithInitials } from '$lib/testing/identity';
 import {
 	getOpenEnrollment,
 	getUnfiledEnrollments,
@@ -23,11 +25,19 @@ const LEFT = new Date('2026-10-20T15:00:00Z');
 
 let db: Database;
 
+/** Identity's answers: the two teachers the notice tests add, with initials no seeded teacher holds. */
+const users = usersWithInitials({ '2000001': 'QX', '2000002': 'QZ' });
+
 beforeEach(() => {
 	db = testDb();
 	vi.spyOn(console, 'log').mockImplementation(() => {});
 	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	vi.spyOn(console, 'error').mockImplementation(() => {});
+	// Until `fakeJira()` puts TRK beside identity.
+	vi.stubGlobal(
+		'fetch',
+		identityBeside(() => new Response(null, { status: 500 }), { users }).fetch
+	);
 });
 
 afterEach(() => {
@@ -43,7 +53,6 @@ async function addMember(overrides: Partial<InsertRosterMember> & { cid: string 
 		ratingShort: 'S2',
 		membership: 'home',
 		facility: 'ZID',
-		discordId: `9000000000000${overrides.cid}`,
 		data: {} as VatusaRosterMember,
 		...overrides
 	});
@@ -74,40 +83,44 @@ function fakeJira(cards: Record<string, Card>, { refuse = false, refuseReason = 
 
 	vi.stubGlobal(
 		'fetch',
-		vi.fn(async (url: string, init: { method: string; body?: string }) => {
-			const path = new URL(url).pathname.replace('/rest/api/3', '');
-			const body = init.body ? JSON.parse(init.body) : undefined;
-			calls.push({ method: init.method, path, body });
+		identityBeside(
+			async (input, request) => {
+				const init = request as { method: string; body?: string };
+				const path = new URL(String(input)).pathname.replace('/rest/api/3', '');
+				const body = init.body ? JSON.parse(init.body) : undefined;
+				calls.push({ method: init.method, path, body });
 
-			const [, key, rest = ''] = path.match(/^\/issue\/([^/]+)(\/.*)?$/) ?? [];
-			const card = cards[decodeURIComponent(key ?? '')];
-			if (!card) return new Response('not found', { status: 404 });
+				const [, key, rest = ''] = path.match(/^\/issue\/([^/]+)(\/.*)?$/) ?? [];
+				const card = cards[decodeURIComponent(key ?? '')];
+				if (!card) return new Response('not found', { status: 404 });
 
-			if (rest === '/comment') return Response.json({}, { status: 201 });
-			if (rest === '/transitions' && init.method === 'GET') {
+				if (rest === '/comment') return Response.json({}, { status: 201 });
+				if (rest === '/transitions' && init.method === 'GET') {
+					return Response.json({
+						transitions: refuse
+							? []
+							: [{ id: '91', name: 'Remove', to: { id: '6', name: 'Removed' } }]
+					});
+				}
+				if (rest === '/transitions') {
+					card.status = 'Removed';
+					card.updated = new Date(new Date(card.updated).getTime() + 60_000).toISOString();
+					return new Response(null, { status: 204 });
+				}
+				if (init.method === 'PUT' && refuseReason && 'customfield_10323' in body.fields) {
+					return Response.json(
+						{ errors: { customfield_10323: 'Option not valid' } },
+						{ status: 400 }
+					);
+				}
+				if (init.method === 'PUT') return new Response(null, { status: 204 });
 				return Response.json({
-					transitions: refuse
-						? []
-						: [{ id: '91', name: 'Remove', to: { id: '6', name: 'Removed' } }]
+					key,
+					fields: { status: { name: card.status }, updated: card.updated }
 				});
-			}
-			if (rest === '/transitions') {
-				card.status = 'Removed';
-				card.updated = new Date(new Date(card.updated).getTime() + 60_000).toISOString();
-				return new Response(null, { status: 204 });
-			}
-			if (init.method === 'PUT' && refuseReason && 'customfield_10323' in body.fields) {
-				return Response.json(
-					{ errors: { customfield_10323: 'Option not valid' } },
-					{ status: 400 }
-				);
-			}
-			if (init.method === 'PUT') return new Response(null, { status: 204 });
-			return Response.json({
-				key,
-				fields: { status: { name: card.status }, updated: card.updated }
-			});
-		})
+			},
+			{ users }
+		).fetch
 	);
 
 	const comments = () =>
@@ -123,25 +136,35 @@ function fakeJira(cards: Record<string, Card>, { refuse = false, refuseReason = 
 	return { calls, comments, moves };
 }
 
-/** Larry, collecting what would have been sent. */
-function fakeLarry() {
+/**
+ * Larry, collecting what would have been sent. CIDs in `noAccount` have no
+ * Discord account, and a message to one in `refuse` throws.
+ */
+function fakeLarry({
+	noAccount = [],
+	refuse = []
+}: { noAccount?: string[]; refuse?: string[] } = {}) {
 	const channel: {
 		title: string;
 		description: string;
 		fields: { name: string; value: string }[];
 	}[] = [];
-	const direct: { userId: string; title: string; description: string }[] = [];
+	const direct: { cid: string; title: string; description: string }[] = [];
 	const env = {
 		JIRA_BASE_URL: 'https://jira.test',
 		JIRA_PROJECT_KEY: 'TRK',
 		JIRA_USER_EMAIL: 'bot@example.com',
 		JIRA_API_TOKEN: 'token',
+		...IDENTITY_ENV,
 		LARRY: {
 			enqueue: async (message: any) => {
 				channel.push(message.embeds[0]);
 			},
 			enqueueDirect: async (message: any) => {
-				direct.push({ userId: message.userId, ...message.embeds[0] });
+				if (refuse.includes(message.cid)) throw new Error('identity is down');
+				if (noAccount.includes(message.cid)) return 'no-account';
+				direct.push({ cid: message.cid, ...message.embeds[0] });
+				return 'queued';
 			}
 		}
 	} as unknown as Partial<Env>;
@@ -336,9 +359,9 @@ describe('while the window is open', () => {
 describe('processRosterRemovals: notices', () => {
 	beforeEach(async () => {
 		await db.insert(teachersTable).values([
-			// Initials no seeded teacher holds.
-			{ cid: '2000001', roles: ['MTR'], initials: 'QX' },
-			{ cid: '2000002', roles: ['INS'], initials: 'QZ' }
+			// Their initials are identity's: see `users`.
+			{ cid: '2000001', roles: ['MTR'] },
+			{ cid: '2000002', roles: ['INS'] }
 		]);
 		await addMember({ cid: '2000001', firstName: 'Sam', lastName: 'Wells' });
 		await addMember({ cid: '2000002', firstName: 'Hal', lastName: 'Ito' });
@@ -354,8 +377,8 @@ describe('processRosterRemovals: notices', () => {
 
 		expect(channel.map((m) => m.title)).toEqual(['Left the home roster: Jo Rivera']);
 		expect(channel[0].fields.find((f) => f.name === 'Not told')).toBeUndefined();
-		expect(direct.map((m) => [m.userId, m.title])).toEqual([
-			['90000000000001000001', 'Your training request is paused']
+		expect(direct.map((m) => [m.cid, m.title])).toEqual([
+			['1000001', 'Your training request is paused']
 		]);
 		expect(direct[0].description).toContain('by November 19, 2026');
 	});
@@ -368,9 +391,9 @@ describe('processRosterRemovals: notices', () => {
 		await processRosterRemovals(db, env, NOW);
 
 		expect(channel).toHaveLength(1);
-		expect(direct.map((m) => [m.userId, m.title])).toEqual([
-			['90000000000001000001', 'Your training request is paused'],
-			['90000000000002000001', 'Jo Rivera has left the home roster']
+		expect(direct.map((m) => [m.cid, m.title])).toEqual([
+			['1000001', 'Your training request is paused'],
+			['2000001', 'Jo Rivera has left the home roster']
 		]);
 	});
 
@@ -387,31 +410,129 @@ describe('processRosterRemovals: notices', () => {
 
 		await processRosterRemovals(db, env, NOW);
 
-		expect(direct.map((m) => [m.userId, m.title])).toEqual([
-			['90000000000001000001', 'Your training request is paused'],
-			['90000000000002000002', "Jo Rivera's rating exam is paused"]
+		expect(direct.map((m) => [m.cid, m.title])).toEqual([
+			['1000001', 'Your training request is paused'],
+			['2000002', "Jo Rivera's rating exam is paused"]
 		]);
 	});
 
-	it('skips anyone with no Discord ID, or who chose email, and tells the admins who', async () => {
-		await addMember({ cid: '1000001', leftHomeAt: LEFT, removedAt: LEFT, discordId: null });
+	const notTold = (channel: { fields: { name: string; value: string }[] }[]) =>
+		channel.map((m) => m.fields.find((f) => f.name === 'Not told')?.value);
+
+	it('tells the admins who has no Discord account, and who chose email', async () => {
+		await addMember({ cid: '1000001', leftHomeAt: LEFT, removedAt: LEFT });
 		await addMember({ cid: '1000003', leftHomeAt: LEFT, removedAt: LEFT });
-		await db
-			.update(rosterMembersTable)
-			.set({ discordId: null })
-			.where(eq(rosterMembersTable.cid, '2000001'));
 		await addRequest({ id: 'a', cid: '1000001', status: 'in-training', teacher: 'QX' });
 		await addRequest({ id: 'b', cid: '1000003', notificationPreference: 'email' });
-		const { env, channel, direct } = fakeLarry();
+		const { env, channel, direct } = fakeLarry({ noAccount: ['1000001', '2000001'] });
 
 		await processRosterRemovals(db, env, NOW);
 
 		expect(direct).toEqual([]);
-		const notTold = channel.map((m) => m.fields.find((f) => f.name === 'Not told')?.value);
-		expect(notTold).toEqual([
-			'the student (no Discord ID), teacher QX (no Discord ID)',
+		expect(notTold(channel)).toEqual([
+			'the student (no Discord account linked), teacher QX (no Discord account linked)',
 			'the student (chose email)'
 		]);
+	});
+
+	it('tells the admins which initials are nobody on the teacher roster', async () => {
+		await addMember({ cid: '1000001', leftHomeAt: LEFT, removedAt: LEFT });
+		await addMember({ cid: '1000003', leftHomeAt: LEFT, removedAt: LEFT });
+		await addRequest({ id: 'a', cid: '1000001', status: 'in-training', teacher: 'VATUSA' });
+		await addRequest({ id: 'b', cid: '1000003', status: 'rating-exam', reInstructor: 'QQ' });
+		const { env, channel, direct } = fakeLarry();
+
+		await processRosterRemovals(db, env, NOW);
+
+		expect(direct.map((m) => m.cid)).toEqual(['1000001', '1000003']);
+		expect(notTold(channel)).toEqual([
+			'teacher VATUSA (not on the teacher roster)',
+			'examiner QQ (not on the teacher roster)'
+		]);
+	});
+
+	it('tells the admins whose message was refused', async () => {
+		await addMember({ cid: '1000001', leftHomeAt: LEFT, removedAt: LEFT });
+		await addRequest({ id: 'a', cid: '1000001', status: 'in-training', teacher: 'QX' });
+		const { env, channel, direct } = fakeLarry({ refuse: ['1000001', '2000001'] });
+
+		await processRosterRemovals(db, env, NOW);
+
+		expect(direct).toEqual([]);
+		expect(notTold(channel)).toEqual([
+			'the student (message refused), teacher QX (message refused)'
+		]);
+	});
+
+	describe('a pair two teachers share', () => {
+		beforeEach(async () => {
+			await db.insert(teachersTable).values({
+				cid: '2000003',
+				roles: ['MTR'],
+				joinedAt: new Date('2026-01-01T00:00:00Z')
+			});
+			await db
+				.update(teachersTable)
+				.set({ joinedAt: new Date('2026-05-01T00:00:00Z') })
+				.where(eq(teachersTable.cid, '2000001'));
+			await addMember({ cid: '2000003', firstName: 'Ana', lastName: 'Lind' });
+			await addMember({ cid: '1000001', leftHomeAt: LEFT, removedAt: LEFT });
+			vi.stubGlobal(
+				'fetch',
+				identityBeside(() => new Response(null, { status: 500 }), {
+					users: usersWithInitials({ '2000001': 'QX', '2000002': 'QZ', '2000003': 'QX' })
+				}).fetch
+			);
+		});
+
+		it('only the older is messaged as the teacher', async () => {
+			await addRequest({ id: 'a', cid: '1000001', status: 'in-training', teacher: 'QX' });
+			const { env, channel, direct } = fakeLarry();
+
+			await processRosterRemovals(db, env, NOW);
+
+			expect(direct.map((m) => m.cid)).toEqual(['1000001', '2000003']);
+			expect(notTold(channel)).toEqual([undefined]);
+		});
+
+		it('only the older is messaged as the examiner', async () => {
+			await addRequest({ id: 'a', cid: '1000001', status: 'rating-exam', reInstructor: 'QX' });
+			const { env, direct } = fakeLarry();
+
+			await processRosterRemovals(db, env, NOW);
+
+			expect(direct.map((m) => m.cid)).toEqual(['1000001', '2000003']);
+		});
+
+		// Not passed to the newer holder, who never had the card.
+		it('nobody is messaged as the teacher when the older has no account', async () => {
+			await addRequest({ id: 'a', cid: '1000001', status: 'in-training', teacher: 'QX' });
+			const { env, channel, direct } = fakeLarry({ noAccount: ['2000003'] });
+
+			await processRosterRemovals(db, env, NOW);
+
+			expect(direct.map((m) => m.cid)).toEqual(['1000001']);
+			expect(notTold(channel)).toEqual(['teacher QX (no Discord account linked)']);
+		});
+	});
+
+	it('messages nobody, and removes nothing, while a teacher could not be looked up', async () => {
+		await addMember({ cid: '1000001', leftHomeAt: LEFT, removedAt: LEFT });
+		await addRequest({ id: 'a', cid: '1000001', status: 'in-training', teacher: 'QX' });
+		vi.stubGlobal(
+			'fetch',
+			identityBeside(() => new Response(null, { status: 500 }), {
+				// Not the teacher on the card: any failure leaves who a card names unknown.
+				users: { ...users, '2000002': 500 }
+			}).fetch
+		);
+		const { env, channel, direct } = fakeLarry();
+
+		await expect(processRosterRemovals(db, env, NOW)).rejects.toBeInstanceOf(InitialsUnavailable);
+
+		expect(direct).toEqual([]);
+		expect(channel).toEqual([]);
+		expect((await row('a')).status).toBe('in-training');
 	});
 });
 
@@ -443,7 +564,7 @@ describe('processRosterRemovals: a departure already past its 30 days', () => {
 		expect((await row('c')).restoreClosedAt).toBeNull();
 
 		// The recent one is told as usual; the old ones only in the summary.
-		expect(direct.map((m) => m.userId)).toEqual(['90000000000001000003']);
+		expect(direct.map((m) => m.cid)).toEqual(['1000003']);
 		expect(channel.map((m) => m.title)).toEqual([
 			'Left the home roster: Jo Rivera',
 			'Closed 2 requests from students who left the home roster'

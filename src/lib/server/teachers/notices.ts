@@ -16,7 +16,6 @@ export type ProfileChange =
 	| { field: 'availability'; from: string | null; to: string | null }
 	| { field: 'message'; from: string | null; to: string | null }
 	| { field: 'slots'; from: number | null; to: number | null }
-	| { field: 'initials'; from: string | null; to: string | null }
 	| { field: 'status'; from: TeacherStatus; to: TeacherStatus };
 
 export type AssignedStudent = { name: string; course: string; status: string };
@@ -36,7 +35,7 @@ function describeSlots(value: number | null): string {
 
 /**
  * Availability and slot changes, for the training admins' information. Null
- * when neither changed — initials and status are not this notice's business.
+ * when neither changed — status is not this notice's business.
  *
  * Shows what each is **now**, not what it was: the old value is on the
  * teacher's timeline for anyone who wants it.

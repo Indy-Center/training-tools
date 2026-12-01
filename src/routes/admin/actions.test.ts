@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { testSession } from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { Role } from '$lib/utils/permissions';
 import { testDb } from '$lib/server/test-db';
@@ -42,14 +43,7 @@ describe('/admin roster hold', () => {
 	const at = (hours: number) => new Date(START.getTime() + hours * HOUR);
 
 	const admin = {
-		session: {
-			user: {
-				cid: '9990001',
-				attributes: { preferredName: 'Pat Admin' },
-				vatsimData: { personal: {} }
-			},
-			roles: [Role.ADMIN]
-		}
+		session: testSession({ cid: '9990001', name: 'Pat Admin' }, [Role.ADMIN])
 	};
 	// Manages students and nothing more: not a training admin.
 	const studentsOnly = {

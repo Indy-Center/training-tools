@@ -41,7 +41,7 @@ repository, or reach the Indy Center staff through
 | Piece                | Here                                                           | At another facility                                                                                                                                                                                       |
 | -------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Hosting              | Cloudflare Workers and a D1 database                           | The same, on your own account                                                                                                                                                                             |
-| Sign-in              | Indy Center's `identity` Worker, over a service binding        | Your own VATSIM Connect sign-in. The seam is `getSessionContext()` in `src/lib/server/identity.ts`: anything that returns a CID, a rating and a list of roles                                             |
+| Sign-in              | Indy Center's identity service, through its OAuth flow         | Your own VATSIM Connect sign-in. The seam is `getSession()` in `src/lib/server/identity.ts`: anything that returns a CID, a rating and a list of roles                                                    |
 | Roster               | VATUSA's public roster for `FACILITY_ID`                       | Change `FACILITY_ID` in `src/lib/config.ts`                                                                                                                                                               |
 | The queue staff work | A Jira project (`TRK`) the app files cards into and reads back | Your own Jira project. Field ids are in `src/lib/server/jira/fields.ts`, course options in `src/lib/courses.ts`, statuses are matched by name. A different tracker means replacing `src/lib/server/jira/` |
 | Discord              | "Larry", our bot's Worker, over a service binding              | Optional. Without the binding every notice is logged and skipped. Roles and rooms are larry's, made from `getGroups()`. The seams are `src/lib/server/notify/` and `src/lib/server/discord/larry.ts`      |
@@ -75,6 +75,9 @@ part works, written for whoever maintains it.
 | ---------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------ |
 | `GET /`                      | public     | Sign-in CTA signed out; signed in, the view for their situation                                                    |
 | `POST /`                     | required   | `?/enroll` submits an enrollment; `?/withdraw` withdraws an open one                                               |
+| `GET /login`                 | public     | Starts signing in; `?return_url=` is the page to come back to                                                      |
+| `GET /login/callback`        | public     | Where identity sends the browser back to, with a code for a token                                                  |
+| `GET /logout`                | public     | Signs out here, then of every app through identity                                                                 |
 | `POST /api/jira/webhook`     | HMAC       | TRK "issue updated" deliveries; re-reads the issue's status                                                        |
 | `GET /enroll/tier-2`         | required   | The self-led Tier 2 course, for anyone with E-RC but not T2                                                        |
 | `GET /waitlist`              | required   | Per-course counts and your own place; for staff, everyone waiting too                                              |
@@ -114,15 +117,17 @@ Roles are assigned in identity, not here.
 and `ZID:MTR` roles, not from an identity role. `/teachers` needs
 `training:teachers:manage` (implied by `training:admin`). On `/teachers/{cid}`
 a teacher may view their own page and edit only their availability and slots;
-status, initials and qualifications are for training admins. Granting the role
+status and qualifications are for training admins, and initials are set by the
+teacher on their Indy Center profile, not here. Granting the role
 needs no identity code change — it is one row in identity's `user_roles`. Its
 `user_id` is identity's own `users.id`, not the CID, and `granted_at` is in
 milliseconds.
 
 `/` is public only so it can render the sign-in CTA. `/waitlist` needs a session:
-any signed-in VATSIM member may see the counts, plus their own position. The one
-other public path is `POST /api/jira/webhook`, which authenticates Jira by HMAC
-signature instead of a session.
+any signed-in VATSIM member may see the counts, plus their own position. The
+other public paths are the three sign-in routes (see [Sign-in](#sign-in)) and
+`POST /api/jira/webhook`, which authenticates Jira by HMAC signature instead of a
+session.
 
 Signed in, `/` **is** the student's view — there is no separate enroll page or
 dashboard. The nav links to it as **My Training** with a request open and
@@ -194,12 +199,26 @@ Every 10 minutes (`*/10 * * * *`), in this order:
 
 The list lives in `src/lib/server/scheduled.ts`; `src/worker.ts` only runs it.
 Each job records how its run went in `job_health` (one row per job, latest state
-only), and so does the Jira webhook for each verified delivery. `/admin` reads
-that back — see [Admin](#admin).
+only), and so does the Jira webhook, at most once for each verified delivery: as
+failed when it answers 502, or when the passes that follow a card's change could
+not read teachers' initials from identity, and as working otherwise. A delivery
+that changes no card runs no such passes, so while the row's last failure is
+one of those failed reads it is not recorded, and the failure stands until a
+card's change reads initials again. `/admin` reads that back — see
+[Admin](#admin).
 Each job is guarded separately: VATUSA being down must not stop enrollments
 reaching the staff board, Jira being down must not stop the roster refreshing,
 and VATSIM being down must not stop either. A job logs a one-line summary only
 when it did something, and the first failure is rethrown after every job has run.
+
+The jobs that match or write teachers by their initials (the teacher roster
+sync when it has a leaver or a lowered qualification to report, the dropdown
+check, the roster removals, the CTRS records, the pairings and the
+announcements) read them from identity, and share one set of reads in a run:
+each teacher is asked about once, one the run has just added included. If
+identity can't be asked about any teacher, each of those jobs stops before it
+writes anything, shows as failed on `/admin`, and is retried on the next run;
+the other jobs run as usual. See [Teachers](#teachers).
 
 Order matters twelve times, and each is commented in `scheduled.ts`: certification
 and the teacher roster read the roster the sync just wrote; the dropdown check
@@ -215,19 +234,45 @@ so a card a record filed on VATUSA has just moved to Audit is certified in the
 same run; and the announcements run last, so a card certified a
 moment ago is announced in the same run.
 
-There are deliberately **no `/login`, `/logout` or `/callback` routes**. Identity
-owns the session cookie and its whole lifecycle; this app links out to
-`auth.flyindycenter.com` for both.
+## Sign-in
 
-Everything not on the public allowlist redirects to identity's `/login`. The
-gate lives in `src/hooks.server.ts`, not in a layout load: layout loads do not
-re-run on nested navigation, form actions run before any load, and `+server.ts`
-endpoints never run one.
+Members sign in through identity's OAuth flow, at `id.flyindycenter.com`
+(decision 0046). `src/lib/server/identity.ts` is all of it:
+
+- **`/login`** keeps the return URL in a cookie named for this sign-in's `state`,
+  good for ten minutes, and sends the browser to identity's `/oauth/authorize`.
+  One cookie per sign-in, so two tabs signing in at once both finish. A return
+  URL that isn't this site's own becomes `/`.
+- **`/login/callback`** takes the code identity sends back, exchanges it at
+  `/oauth/token`, and keeps the access token in `training_token`, an HttpOnly
+  cookie on this host only. A `state` this browser began no sign-in with is a
+  400, and touches no cookie.
+- **Every request** asks identity's `/oauth/userinfo` who the token belongs to;
+  nothing is kept past the request, so a sign-out, a ban or a role change counts
+  at once. Identity refusing the token (401) clears the cookie. Identity being
+  down signs out that request only, and keeps the cookie for when it is back.
+- **`/logout`** clears the cookie and goes on to identity's `/logout`, which ends
+  the member's sessions in every app. It reads no session, so it works while
+  identity is down.
+
+The app signs in as `training-tools`, a client that is **not registered** with
+identity and has no secret: identity allows that on `*.flyindycenter.com` and
+localhost. Reading other members is a second client, `training-api`, which is
+registered with `users:read` and has a secret (see
+[Groups](#groups-and-discord-through-larry)).
+
+Everything not on the public allowlist redirects to `/login`, with an absolute
+return URL. The gate lives in `src/hooks.server.ts`, not in a layout load: layout
+loads do not re-run on nested navigation, form actions run before any load, and
+`+server.ts` endpoints never run one.
+
+The session type is `Session` in `src/lib/user.ts`; `toSession()` in
+`src/lib/server/identity.ts` is the one place identity's claims become one.
 
 Every signed-in request also records the member's VATSIM email from identity
 onto their roster row. VATUSA's public roster never includes emails, so
 `/certifications/{cid}` shows one only for people who have signed in here at
-least once. Discord ids come from the VATUSA roster on each sync.
+least once.
 
 ## RPC for other Workers
 
@@ -268,7 +313,8 @@ names collide in the chat system) and `hold`. There are two kinds:
   an S-GC holder with S-LC is in S-GC and S-LC only. A group nobody holds is
   still served.
 - **`teacher:<cid>`**, one per teacher on the teacher roster (LOA included),
-  named by their initials. Its members are the teacher, then by CID their students at
+  named by their initials as identity holds them (their CID when they count as
+  having none). Its members are the teacher, then by CID their students at
   In Training, Rating Exam or Needs CATP. The room is named for the teacher
   (`src/lib/teacher-groups.ts`): their preferred name, else the roster's first
   and last name; with VATUSA name privacy, the first name and CID, and a
@@ -278,9 +324,11 @@ names collide in the chat system) and `hold`. There are two kinds:
 
 `hold: true` means keep the group exactly as it is: don't manage its members,
 rename or delete it. It is set on a teacher with no initials or no usable name,
-so a room they already have is kept and none is made, and on a teacher whose
-identity lookup failed, so an outage doesn't rename their room to the roster
-name and back; its other fields are for reading only. No chat-system IDs are served. The plan is one pure function,
+and on the newer holder of a pair two teachers share, so a room they already
+have is kept and none is made. It is set on every teacher's group while identity
+can't be asked about any teacher, so an outage doesn't rename a room to the
+roster name and back, or pass a shared pair to its newer holder. A held group's
+other fields are for reading only. No chat-system IDs are served. The plan is one pure function,
 `src/lib/groups.ts`; `src/lib/server/groups.ts` reads its inputs.
 
 The contract is `rpc/src/index.ts`. Adding a field or a method is made there in
@@ -294,7 +342,7 @@ like `@indy-center/indy-larry-worker`. Install it as a dependency
 caller's `Env` as `TRAINING: TrainingBinding`; `Roster`, `RosterMember`,
 `AvailableCredential`, `GroupsAnswer` and `Group` are exported too. `Group`,
 `GroupsAnswer` and `GroupSource` (which `TrainingRpc` extends) are larry's, from
-`@indy-center/indy-larry-worker` 1.3.0, a dependency of the package. It is types only, built from `rpc/src/`;
+`@indy-center/indy-larry-worker` 2.1.0 or later, a dependency of the package. It is types only, built from `rpc/src/`;
 callers also need `@cloudflare/workers-types` (or `wrangler types`) for
 `Service` and `Rpc`. It is public, so it installs with no npm login, and it holds
 nothing that isn't already in this repository.
@@ -317,33 +365,34 @@ set to ignore scripts, and would then publish nothing but `package.json`.
 
 ## Bindings
 
-| Binding    | Type                     | What it's for                                                      |
-| ---------- | ------------------------ | ------------------------------------------------------------------ |
-| `IDENTITY` | Service (→ `identity`)   | Validates the `fic_session` cookie via `getSessionContext()`       |
-| `LARRY`    | Service (→ `indy-larry`) | Discord notices, and the group calls; see Notifications and Groups |
-| `DB`       | D1 (`training-db`)       | Roster mirror, and the training data this app owns                 |
-| `ASSETS`   | Static assets            | SvelteKit client build                                             |
+| Binding  | Type                     | What it's for                                                      |
+| -------- | ------------------------ | ------------------------------------------------------------------ |
+| `LARRY`  | Service (→ `indy-larry`) | Discord notices, and the group calls; see Notifications and Groups |
+| `DB`     | D1 (`training-db`)       | Roster mirror, and the training data this app owns                 |
+| `ASSETS` | Static assets            | SvelteKit client build                                             |
 
-| Var                   | Value                                                              |
-| --------------------- | ------------------------------------------------------------------ |
-| `PUBLIC_IDENTITY_URL` | `https://auth.flyindycenter.com` (override locally in `.dev.vars`) |
-| `JIRA_BASE_URL`       | `https://zidartcc.atlassian.net`                                   |
-| `JIRA_PROJECT_KEY`    | `TRK` — the Student Tracking waitlist                              |
-| `CTRS_SUBMIT`         | `live` files training reports; anything else only checks them      |
-| `CMS_URL`             | `https://cms.flyindycenter.com` — payload; see Teacher resources   |
+| Var                      | Value                                                              |
+| ------------------------ | ------------------------------------------------------------------ |
+| `PUBLIC_IDENTITY_URL`    | `https://id.flyindycenter.com` (override locally in `.dev.vars`)   |
+| `IDENTITY_CLIENT_ID`     | `training-tools` — the unregistered client members sign in through |
+| `IDENTITY_API_CLIENT_ID` | `training-api` — the registered client that reads teachers         |
+| `JIRA_BASE_URL`          | `https://zidartcc.atlassian.net`                                   |
+| `JIRA_PROJECT_KEY`       | `TRK` — the Student Tracking waitlist                              |
+| `CTRS_SUBMIT`            | `live` files training reports; anything else only checks them      |
+| `CMS_URL`                | `https://cms.flyindycenter.com` — payload; see Teacher resources   |
 
-| Secret                | What it is                                                       |
-| --------------------- | ---------------------------------------------------------------- |
-| `JIRA_USER_EMAIL`     | Atlassian account the API token belongs to                       |
-| `JIRA_API_TOKEN`      | Classic API token, from id.atlassian.com → Security              |
-| `JIRA_WEBHOOK_SECRET` | Secret on the TRK webhook in Jira; verifies each delivery        |
-| `VATUSA_API_KEY`      | ZID's VATUSA facility key; set by the deploy from the org secret |
-| `TRAINING_API_TOKEN`  | Reads training content from payload; see Teacher resources       |
+| Secret                       | What it is                                                       |
+| ---------------------------- | ---------------------------------------------------------------- |
+| `JIRA_USER_EMAIL`            | Atlassian account the API token belongs to                       |
+| `JIRA_API_TOKEN`             | Classic API token, from id.atlassian.com → Security              |
+| `JIRA_WEBHOOK_SECRET`        | Secret on the TRK webhook in Jira; verifies each delivery        |
+| `VATUSA_API_KEY`             | ZID's VATUSA facility key; set by the deploy from the org secret |
+| `TRAINING_API_TOKEN`         | Reads training content from payload; see Teacher resources       |
+| `IDENTITY_API_CLIENT_SECRET` | The `training-api` client's secret, from identity's operator     |
 
-**Auth needs no secrets** — service bindings aren't internet-reachable, so there
-is no client id, client secret or signing key. The Jira secrets are unrelated to
-auth: Atlassian isn't on our Cloudflare account, so it's reached over plain
-HTTPS with basic auth.
+**Signing in needs no secret**; see [Sign-in](#sign-in). Without
+`IDENTITY_API_CLIENT_SECRET` every teacher lookup fails. Atlassian isn't on our
+Cloudflare account, so Jira is reached over plain HTTPS with basic auth.
 
 Set them with `npx wrangler secret put JIRA_API_TOKEN`. Leave them unset and the
 app still works: enrollments save to D1 and the cron files them once credentials
@@ -355,7 +404,7 @@ exist.
 src/
 ├── worker.ts                  worker entry: SvelteKit fetch, the cron, and the TrainingRpc entrypoint
 ├── hooks.server.ts            db client + session load + the route gate
-├── app.d.ts                   App.Locals / App.Platform (IDENTITY is optional here on purpose)
+├── app.d.ts                   App.Locals / App.Platform, and the secrets
 ├── lib/
 │   ├── config.ts              facility id, rating thresholds, consolidation hours
 │   ├── certifications.ts      credential catalogue + the GCAP rating table (client-safe)
@@ -375,7 +424,7 @@ src/
 │   ├── request-timeline.ts    pure open request → timeline steps, with the dates we hold
 │   ├── enrollment-status.ts   status and contact-method labels, shared by every page
 │   ├── consolidation.ts       pure hours-on-position check that gates enrollment
-│   ├── user.ts                display name + rating helpers over identity's very optional types
+│   ├── user.ts                the session's shape, with display name + rating helpers
 │   ├── components/            shared components, by what they are for:
 │   │   ├── ui/                Panel, Button, Alert, Badge, ChoiceCard, FilterChip, PageHero — no knowledge of training
 │   │   ├── forms/             ActionForm (a button that posts to a named action), ActionResult
@@ -391,7 +440,7 @@ src/
 │   ├── types/vatusa.ts        VATUSA API shapes
 │   ├── types/vatsim.ts        VATSIM v2 API shapes
 │   ├── server/
-│   │   ├── identity.ts        reads fic_session, calls the IDENTITY binding
+│   │   ├── identity.ts        signing in through identity, and who is signed in
 │   │   ├── guards.ts          requireSession / requireRole, for every load and action
 │   │   ├── vatusa.ts          VATUSA roster fetch (no API key needed)
 │   │   ├── vatsim.ts          VATSIM v2 controlling history (no API key needed)
@@ -498,8 +547,8 @@ page all call them, so there is one place to hook notifications onto later.
 
 The **teacher roster** is everyone holding `ZID:INS` or `ZID:MTR` on the VATUSA
 roster, kept in `teachers` by the cron — never entered by hand. Leaving
-soft-removes the row. The profile this app owns (status, initials,
-availability, slots) is edited on `/teachers/{cid}`.
+soft-removes the row. The profile this app owns (status, availability, slots)
+is edited on `/teachers/{cid}`.
 
 Each teacher holds a **qualification per course and endorsement**: No Qual,
 Training, Teacher, or Teacher and Evaluator. Only the four rating-exam courses
@@ -517,8 +566,8 @@ count as open anywhere. On `/teachers` and in the assignment dropdown a teacher'
 count is yellow with room to spare, green when exactly full, red when over their
 slots, and grey on LOA or with no slots set (`slotsTone()` in `$lib/teachers.ts`).
 Students are matched to a teacher by TRK's `Teacher`
-value — their initials, or their CID until they have some. A teacher can also be
-a student; they are never listed as their own.
+value — their initials, or their CID while they count as having none. A teacher
+can also be a student; they are never listed as their own.
 
 **This app is the source of truth for TRK's `Teacher` and `RE Instructor`
 dropdowns**, but cannot edit them: TRK is a team-managed Jira project, and Jira
@@ -527,8 +576,45 @@ with the roster and tells training admins what to change by hand, once per new
 difference; `/teachers` shows the same list. `Teacher` should offer every active
 teacher, `RE Instructor` every active teacher who evaluates anything.
 
-Initials are entered by training admins for now. Once community-website is on
-identity (DEV-5), take them from identity's `operatingInitials` instead.
+**Initials come from identity.** A teacher's operating initials are identity's
+`operating_initials`, which they set on their Indy Center profile
+(`https://flyindycenter.com/profile?edit#controlling`). This app keeps no copy
+and sets none: `/teachers/{cid}` shows them, with that link. Everything that
+needs a teacher's initials reads them through `readTeachers()` in
+`$lib/server/teachers/initials.ts`, for every teacher, former ones included (a
+card or a notice can still name them), with one lookup each
+(`lookUpTeachers()`, below) kept for one request or one cron run at most.
+
+- **No initials.** A teacher with none in identity, or one identity doesn't
+  know (they have never signed in to an identity app), has none here: their
+  group is held, TRK should offer their CID, and cards are matched to them by
+  CID. `/teachers/{cid}` says so, with the link.
+- **A pair two teachers share.** Identity lets two members hold the same pair,
+  and here a pair has to mean one teacher. Among the teachers on the roster who
+  hold it, the oldest keeps it: the earliest `teachers.joined_at`, then the
+  earlier roster `facility_joined_at` (none counts as latest), then the lower
+  CID. Every other holder counts as having no initials, their group held as
+  `shared-initials`, and their page names who keeps the pair. It is worked out
+  on every read, so when the older teacher leaves or changes pair the next one
+  keeps it. A former teacher is never compared: they keep their own pair for
+  labels that name them (`labelInitials`), and hold nobody. A card naming a
+  pair that a teacher on the roster holds is that teacher's, never a former
+  teacher's; a former teacher is matched by their pair only while nobody on
+  the roster holds it (`readTeachers()` in
+  `src/lib/server/teachers/initials.ts`).
+- **A pair that changes.** The next read uses the new one. Cards and TRK
+  options still carrying the old pair match nobody, and show as any value
+  nobody holds does; nothing rewrites them.
+- **Identity can't be asked** (it is unreachable, answers anything but 200 or
+  404, or `IDENTITY_API_CLIENT_SECRET` is unset). That is not the same as a
+  teacher having none. A page shows the teacher without initials. A form action
+  that matches or writes a teacher by initials (assigning or changing a teacher
+  and Restore now on `/waitlist`, every `/teach` action and the training
+  report, Edit card) refuses first, with a 503 and "Couldn't read initials from
+  Indy Center sign-in. Try again in a few minutes.", before anything goes to
+  Jira, VATUSA or D1, so an outage never writes a CID where initials belong. A
+  cron job that needs them stops (see [Scheduled work](#scheduled-work)), and
+  every teacher's group is served on hold.
 
 ### Groups, and Discord through larry
 
@@ -557,16 +643,15 @@ Two calls go the other way, through `$lib/server/discord/larry.ts`:
   fails the write.
 - **`postToGroup()`**, for the pairing message: see Notifications.
 
-**Initials are written to identity** (`operatingInitials`) by the teacher
-roster sync, for any teacher identity knows, which means anyone who has signed
-in to an identity app.
-
-`teachers.discord_role_id` and `discord_channel_id` are left from when this app
-made the rooms. Nothing reads them; they stay only so larry can be backed out,
-and go once it has run live for a week.
-
-One thing here is a stand-in: `$lib/server/discord/identity.ts` calls two
-identity methods that exist but are not in its published interface.
+**Teachers are read from identity** by `lookUpTeachers()` in
+`$lib/server/discord/identity.ts`: `GET /api/users/{cid}` for each, as the
+registered client `training-api`, with one token for them all. It gives their
+preferred name and initials, and tells a teacher identity doesn't know (a 404:
+they have never signed in to an identity app) from one it couldn't be asked
+about. With no `IDENTITY_API_CLIENT_SECRET`, or the token refused, that is all of
+them. Nothing is written to identity. In the app only `readTeachers()` calls it
+(see [Teachers](#teachers)); the one other caller is `npm run initials:compare`,
+run by hand. Nothing else asks identity about another member.
 
 ### Timelines and the activity log
 
@@ -608,8 +693,13 @@ a rename shows up within ten minutes rather than when a student asks.
 A card at Needs CATP is described as a failed exam only when it arrived from
 Rating Exam; staff can also move one there from In Training.
 
-Only the people a notice names are pinged; nothing typed into a field can mention
-anyone. **Students and teachers are messaged by the app in three cases**: a
+**People are named by CID**, in a mention or a private message. Larry finds each
+one's Discord account: the one they linked, else the one VATUSA holds. A mention
+of someone with no account is left out, and a private message to them is
+reported as not sent (`no-account`). Larry refuses a notice while it can't look
+someone up, and that counts as a failure. This needs Larry 2.1.0 or later. Only
+the people a notice names are pinged; nothing typed into a field can mention
+anyone, and a change to a post pings nobody. **Students and teachers are messaged by the app in three cases**: a
 pairing, posted in the teacher's room by larry (see [The waitlist, for
 staff](#the-waitlist-for-staff)), reminders about an assigned VATUSA course,
 sent privately, and a roster removal or restore, sent privately to the student,
@@ -703,8 +793,9 @@ its restore window**: it still counts as the student's open request (so they
 cannot file another, and `/` says it is paused), but not as waiting, so the
 people behind it on `/waitlist` move up. The training admins are told, and the
 student, the teacher (if at In Training) and the examiner (if one had claimed it)
-are messaged privately; anyone with no Discord ID, or a student who chose email,
-is named in the admins' notice instead. **A request whose student left more
+are messaged privately; anyone with no Discord account linked or whose message
+was refused, initials that match nobody on the teacher roster, and a student who
+chose email are named in the admins' notice instead. **A request whose student left more
 than 30 days ago** when it comes due (on the first run, after Stop keeping in
 line, or after Jira refused its removal for a month) has no window left: it is
 removed and closed at once, as `expired`, with one summary per pass for the
@@ -794,7 +885,7 @@ What staff do from a row:
   Discord when it is assigned, with 22 and 16 days left, and when the time is up
   (`$lib/vatusa-reminders.ts`, `sendVatusaReminders`). The training admins are
   told when the time is up, and get any reminder for a student with no Discord
-  ID to pass on.
+  account linked to pass on.
 - **Assign a teacher**, for someone on the waitlist. The dropdown lists active
   teachers qualified to teach that course, most open slots first. Choosing one
   sets `Teacher` and `Teacher Assigned` on the card and moves it to In
@@ -1081,8 +1172,8 @@ behind the scenes is seen before a student has to report it.
   Larry binding are set — never their values.
 - **Groups.** At the bottom, read-only: each group this app serves larry, by
   name, with its members named and counted, its room's name if it has one, and
-  each held group with why (no initials, no usable name, or identity couldn't be
-  asked for the teacher's name). Only this app's side: what larry made of them
+  each held group with why (no initials, initials shared with an older teacher,
+  no usable name, or identity couldn't be asked). Only this app's side: what larry made of them
   in Discord is in larry's role-sync logs and its `getGroupStatus('training')`.
 
 Recording a job's outcome is bookkeeping: if the write fails it is logged, and
@@ -1208,9 +1299,8 @@ npm run dev
 curl http://localhost:8787/healthz   # => {"ok":true}
 ```
 
-`.dev.vars` must have `COOKIE_DOMAIN=localhost`. That single setting is what
-makes cookies work on localhost _and_ makes identity accept loopback
-`return_url`s — without it, sign-in fails with a 400.
+Identity accepts a `localhost` redirect URI from an unregistered client, so
+signing in needs nothing registered.
 
 **2. Start this app:**
 
@@ -1220,26 +1310,27 @@ cp .dev.vars.example .dev.vars   # points PUBLIC_IDENTITY_URL at localhost:8787
 npm run dev                      # http://localhost:5173
 ```
 
-`vite dev` joins Wrangler's dev registry, so the `IDENTITY` service binding
-resolves against your local identity — no `wrangler dev` needed for auth to work.
+Open it at `localhost`, not `127.0.0.1`: only there are the cookies left without
+`Secure`. Reading teachers also needs a `training-api` client registered in your
+local identity (`npm run client -- create training-api --scope users:read`
+there) and its secret in this app's `.dev.vars`; without one every lookup fails
+and the rest works.
 
 Two things to know when it misbehaves:
 
 - **`.dev.vars` is read at startup only.** Create it _before_ `npm run dev`, and
-  restart after editing. If sign-in sends you to `auth.flyindycenter.com`
-  instead of `localhost:8787`, the file wasn't loaded — and production identity
-  will reject a `localhost` return URL with a 400.
-- **If identity isn't running**, the binding resolves but the call fails with
-  `Worker "identity" not found` in the server console, and the request is
-  treated as logged out. Auth degrades silently by design, so check the console
-  before assuming login is broken.
+  restart after editing. If sign-in sends you to `id.flyindycenter.com` instead
+  of `localhost:8787`, the file wasn't loaded.
+- **If identity isn't running**, the request is treated as signed out, with
+  `identity could not say who is signed in` in the server console. Auth degrades
+  silently by design, so check the console before assuming login is broken.
 
 Also watch the port: if 5173 is taken, Vite silently moves to 5174 and you may
 be testing a stale server.
 
 The signed-out landing page (`/`) renders without identity running at all.
 
-**Larry** works the same way: run its send Worker alongside (`cd ../indy-larry/worker && npx wrangler dev`, with a test token and test channels in its `.dev.vars`) and the `LARRY` binding resolves. Without it, notices are logged and skipped.
+**Larry** is a service binding, which `vite dev` resolves through Wrangler's dev registry: run its send Worker alongside (`cd ../indy-larry/worker && npx wrangler dev`, with a test token and test channels in its `.dev.vars`) and the `LARRY` binding resolves. Without it, notices are logged and skipped.
 
 ## Database
 
@@ -1316,6 +1407,40 @@ this app holds, and the difference; site rows it cannot map (a code this app
 does not have, such as `APP-SOLO`, or a user with no CID) are listed at the end.
 The comparison itself is `src/lib/credential-comparison.ts`, tested on made-up
 rows.
+
+### Comparing initials with identity, before deploying
+
+The migration that drops `teachers.initials` (`0030`) throws this app's copy of
+every teacher's initials away: from then on they are identity's (see
+[Teachers](#teachers)). **Before that migration reaches production**, which is
+before the change is merged to `main`, run:
+
+```bash
+npx wrangler login                                       # once
+IDENTITY_API_CLIENT_SECRET=... npm run initials:compare
+```
+
+It lists every teacher, former ones included, whose pair here is not what
+identity holds: a different pair there, a member identity doesn't know (they
+have never signed in to an identity app), or none there. Fix each one in
+identity, or have the teacher set the pair on their profile, and run it again
+until it says there is nothing to fix; it exits 1 while there is. Three more
+lists are for information only, since nobody on them loses a pair: a teacher
+with a pair in identity and none here, one identity doesn't know who has none
+here, and one with none in either. A teacher it could not ask identity about
+is listed apart: run it again.
+
+It needs a Cloudflare login on this app's account with read access to
+`training-db` (`wrangler login`, or `CLOUDFLARE_API_TOKEN` with D1 read) and the
+secret of identity's `training-api` client. It is read-only: one SELECT through
+`wrangler d1 execute --remote`, and the same `lookUpTeachers()` the app uses
+(one token, then a `GET /api/users/{cid}` each). It prints CIDs and initials,
+never names. `--local` reads local D1 state instead, on a database that still
+has the column. The script is `scripts/compare-initials.ts`, run through
+`vite-node` so it can import the app's lookup; what it does is
+`src/lib/server/teachers/compare-initials.ts` and
+`src/lib/initials-comparison.ts`, tested on made-up rows. All three, and the
+npm script, go once the column has gone from production.
 
 ## Tests
 

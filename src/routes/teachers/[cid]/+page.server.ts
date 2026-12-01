@@ -11,8 +11,8 @@ import {
 	checkTeacherDropdowns,
 	getAssignedEnrollments,
 	getCurrentQualifications,
-	getTeacher,
-	listTeachers,
+	readTeachers,
+	requestReads,
 	setTeacherQualifications,
 	statusNotice,
 	studentRows,
@@ -27,7 +27,7 @@ import {
 	TEACHER_STATUSES,
 	allowedLevels,
 	automaticLevel,
-	normalizeInitials,
+	initialsNotice,
 	validateTeacherProfile,
 	type QualificationLevel,
 	type TeacherStatus
@@ -41,7 +41,8 @@ import type { Actions, PageServerLoad, RequestEvent } from './$types';
  *
  * - Training admins (`training:teachers:manage`): everything.
  * - The teacher themselves: see their own page, and edit their availability
- *   and slots. Not their status, initials or qualifications.
+ *   and slots. Not their status or qualifications. Their initials are set on
+ *   their Indy Center profile, by them, and only read here.
  * - Anyone else: bounced home. The roster is for training admins.
  */
 function access(event: Pick<RequestEvent, 'locals' | 'params'>) {
@@ -59,29 +60,40 @@ function managerAccess(event: Pick<RequestEvent, 'locals'>) {
 	return { session: requireRole(event.locals, canManageTeachers), manager: true };
 }
 
-async function loadTeacher(event: Pick<RequestEvent, 'locals' | 'params'>, manager: boolean) {
-	const teacher = await getTeacher(event.locals.db, event.params.cid);
+/**
+ * The teacher, with the initials identity holds for them. `teachers` is
+ * everyone, for naming who keeps a pair this teacher shares; `unread` is true
+ * while identity couldn't be asked about this teacher or another.
+ */
+async function loadTeacher(
+	event: Pick<RequestEvent, 'locals' | 'params' | 'platform'>,
+	manager: boolean
+) {
+	const { teachers, failed } = await readTeachers(event.locals.db, requestReads(event));
+	const teacher = teachers.find((row) => row.cid === event.params.cid);
 	if (!teacher) {
 		// A manager mistyping a CID should see it; someone visiting their own
 		// URL without being a teacher just goes home.
 		if (manager) error(404, 'Nobody with that CID has been on the teacher roster');
 		redirect(303, '/');
 	}
-	return teacher;
+	return { teacher, unread: failed.length > 0 };
 }
 
 /** Run the Jira dropdown check after the response; a change here may affect it. */
 function recheckDropdowns(event: Pick<RequestEvent, 'locals' | 'platform'>) {
-	const checking = checkTeacherDropdowns(event.locals.db, event.platform?.env).catch((err) =>
-		console.error('[training-tools] dropdown check after edit failed', err)
-	);
+	const checking = checkTeacherDropdowns(
+		event.locals.db,
+		event.platform?.env,
+		requestReads(event)
+	).catch((err) => console.error('[training-tools] dropdown check after edit failed', err));
 	event.platform?.ctx?.waitUntil(checking);
 }
 
 export const load: PageServerLoad = async (event) => {
 	const { manager, self } = access(event);
-	const teacher = await loadTeacher(event, manager);
-	const { locals, platform } = event;
+	const { teacher, unread } = await loadTeacher(event, manager);
+	const { locals } = event;
 
 	const [people, current, enrollments, timeline] = await Promise.all([
 		getPeople(locals.db),
@@ -104,7 +116,14 @@ export const load: PageServerLoad = async (event) => {
 			ratingShort: person?.ratingShort ?? '—',
 			roles: teacher.roles,
 			status: teacher.status,
-			initials: teacher.initials,
+			// The pair identity holds, shown even when an older teacher keeps it, or
+			// for a former teacher when one on the roster now holds it.
+			initials: teacher.labelInitials ?? teacher.sharedInitials?.initials ?? null,
+			// Why they count as having none, with where to set a pair. Not while
+			// identity can't be asked: nobody's initials can be called missing then.
+			initialsNotice: unread
+				? null
+				: initialsNotice(teacher, (cid) => people.get(cid)?.name ?? cid),
 			availability: teacher.availability,
 			studentMessage: teacher.studentMessage,
 			studentSlots: teacher.studentSlots,
@@ -140,7 +159,7 @@ export const actions: Actions = {
 	/** Availability and slots: the teacher or a training admin. */
 	updateProfile: async (event) => {
 		const { session } = access(event);
-		const teacher = await loadTeacher(event, canManageTeachers(session.roles));
+		const { teacher } = await loadTeacher(event, canManageTeachers(session.roles));
 
 		if (teacher.removedAt !== null) {
 			return fail(400, { profileError: 'No longer on the teacher roster.' });
@@ -178,10 +197,14 @@ export const actions: Actions = {
 		return { profileSaved: true };
 	},
 
-	/** Status and initials: training admins only. */
+	/**
+	 * Status: training admins only. Initials are not set here: a teacher sets
+	 * theirs on their Indy Center profile, and an `initials` field a form still
+	 * posts is not read.
+	 */
 	updateAdmin: async (event) => {
 		const { session, manager } = managerAccess(event);
-		const teacher = await loadTeacher(event, manager);
+		const { teacher } = await loadTeacher(event, manager);
 
 		if (teacher.removedAt !== null) {
 			return fail(400, { adminError: 'No longer on the teacher roster.' });
@@ -193,32 +216,11 @@ export const actions: Actions = {
 			return fail(400, { adminError: 'Choose Active or LOA.' });
 		}
 
-		const rawInitials = String(data.get('initials') ?? '').trim();
-		const initials = rawInitials === '' ? null : normalizeInitials(rawInitials);
-		if (rawInitials !== '' && initials === null) {
-			return fail(400, { adminError: 'Initials are two letters, like SC.' });
-		}
-
-		if (initials && initials !== teacher.initials) {
-			// The unique index would refuse it anyway; this says who has them.
-			const holder = (await listTeachers(event.locals.db)).find(
-				(other) => other.initials === initials && other.cid !== teacher.cid
-			);
-			if (holder) {
-				return fail(400, { adminError: `${initials} already belongs to CID ${holder.cid}.` });
-			}
-		}
-
 		let changes;
 		try {
-			changes = await updateTeacherProfile(
-				event.locals.db,
-				teacher,
-				{ status, initials },
-				session.user.cid
-			);
+			changes = await updateTeacherProfile(event.locals.db, teacher, { status }, session.user.cid);
 		} catch (err) {
-			console.error('[training-tools] update teacher status/initials failed', err);
+			console.error('[training-tools] update teacher status failed', err);
 			return fail(500, { adminError: 'Could not save. Try again.' });
 		}
 
@@ -229,17 +231,15 @@ export const actions: Actions = {
 				getAssignedEnrollments(event.locals.db)
 			]);
 			const notice = statusNotice({
-				teacher: teacherLabel({ cid: teacher.cid, initials }, people.get(teacher.cid)),
+				teacher: teacherLabel(teacher, people.get(teacher.cid)),
 				from: teacher.status,
 				to: status,
 				automatic: false,
-				assigned: assignmentsFor({ cid: teacher.cid, initials }, enrollments).students.map(
-					(student) => ({
-						name: people.get(student.cid)?.name ?? student.submittedName,
-						course: student.course,
-						status: student.status
-					})
-				)
+				assigned: assignmentsFor(teacher, enrollments).students.map((student) => ({
+					name: people.get(student.cid)?.name ?? student.submittedName,
+					course: student.course,
+					status: student.status
+				}))
 			});
 			if (notice) notifyInBackground(event.platform, notice);
 		}
@@ -251,7 +251,7 @@ export const actions: Actions = {
 	/** Per-course levels: training admins only, and only within the rules. */
 	setQualifications: async (event) => {
 		const { session, manager } = managerAccess(event);
-		const teacher = await loadTeacher(event, manager);
+		const { teacher } = await loadTeacher(event, manager);
 
 		if (teacher.removedAt !== null) {
 			return fail(400, {

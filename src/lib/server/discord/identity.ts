@@ -1,85 +1,92 @@
 /**
- * The two identity calls the Discord sync needs, by CID: a teacher's preferred
- * name, and writing their operating initials.
- *
- * **Not part of identity's published interface.** `IdentityRpc` 1.0.0 exposes
- * only `getSessionContext()`; `getUserByCid()` and `setAttributes()` exist on
- * the Worker and its own docs say unexposed methods are "callable at runtime
- * but not visible to typed consumers, by design". So this is the one place
- * that reaches past the contract, kept small so it is one file to change when
- * identity publishes them.
+ * Reading teachers from identity, by CID: `GET /api/users/{cid}`, as the
+ * registered client `training-api` with `users:read`. Nothing is written there.
+ * See decisions/0046-sign-in-through-identitys-oauth-flow.md
  *
  * Identity only has a user for someone who has signed in to an identity app.
- * Everyone else comes back null and is left alone.
  */
-
-type IdentityUser = {
-	id: string;
-	cid: string;
-	attributes: { preferredName?: string; operatingInitials?: string };
-};
-
-type IdentityUsers = {
-	getUserByCid(cid: string): Promise<IdentityUser | null>;
-	setAttributes(userId: string, patch: { operatingInitials?: string | null }): Promise<unknown>;
-};
-
-function identity(env: Partial<Env> | undefined): IdentityUsers | undefined {
-	return (env as { IDENTITY?: IdentityUsers } | undefined)?.IDENTITY;
-}
+import { IDENTITY_TIMEOUT_MS, identityUrl, readToken, text } from '$lib/server/identity';
 
 export type IdentityTeacher = { preferredName: string | null; initials: string | null };
 
+/** Each CID looked up is in exactly one of these. */
 export type IdentityLookup = {
 	/** By CID, for everyone identity knows. */
-	known: Map<string, IdentityTeacher & { userId: string }>;
+	known: Map<string, IdentityTeacher>;
 	/** CIDs with no identity user: they have never signed in. */
 	unknown: string[];
-	/**
-	 * CIDs whose lookup threw this time, so identity may know them after all.
-	 * Each is in `unknown` too, for a caller to whom the two are the same.
-	 */
+	/** CIDs identity couldn't be asked about this time, so it may know them after all. */
 	failed: string[];
 };
 
-/** Look each CID up. A failed lookup counts as unknown: a name is not worth failing the sync for. */
+/**
+ * Look each CID up, with one token for them all. Never throws: what couldn't be
+ * read is in `failed`, which is every CID when there is no secret or no token.
+ */
 export async function lookUpTeachers(
 	env: Partial<Env> | undefined,
 	cids: readonly string[]
 ): Promise<IdentityLookup> {
-	const binding = identity(env);
 	const lookup: IdentityLookup = { known: new Map(), unknown: [], failed: [] };
-	if (!binding) return { ...lookup, unknown: [...cids] };
+	if (cids.length === 0) return lookup;
 
-	for (const cid of cids) {
-		try {
-			const user = await binding.getUserByCid(cid);
-			if (!user) {
-				lookup.unknown.push(cid);
-				continue;
-			}
-			lookup.known.set(cid, {
-				userId: user.id,
-				preferredName: user.attributes.preferredName?.trim() || null,
-				initials: user.attributes.operatingInitials?.trim() || null
-			});
-		} catch (err) {
-			console.error('[training-tools] identity lookup failed for', cid, err);
-			lookup.unknown.push(cid);
-			lookup.failed.push(cid);
-		}
+	let token: string;
+	try {
+		token = await apiToken(env);
+	} catch (err) {
+		console.error('[training-tools] no token to look teachers up in identity with', err);
+		return { ...lookup, failed: [...cids] };
 	}
 
+	const answers = await Promise.all(
+		cids.map((cid) =>
+			readTeacher(env, token, cid).catch((err) => {
+				console.error('[training-tools] identity lookup failed for', cid, err);
+				return 'failed' as const;
+			})
+		)
+	);
+	cids.forEach((cid, i) => {
+		const answer = answers[i];
+		if (answer === 'failed') lookup.failed.push(cid);
+		else if (answer === 'unknown') lookup.unknown.push(cid);
+		else lookup.known.set(cid, answer);
+	});
 	return lookup;
 }
 
-/** Write a teacher's initials to identity. Throws if identity refuses. */
-export async function writeInitials(
+/** `training-api`'s token, or a throw when it can't have one. */
+async function apiToken(env: Partial<Env> | undefined): Promise<string> {
+	const id = env?.IDENTITY_API_CLIENT_ID;
+	const secret = env?.IDENTITY_API_CLIENT_SECRET;
+	if (!id || !secret) throw new Error('IDENTITY_API_CLIENT_SECRET is not set');
+
+	const response = await fetch(identityUrl(env, '/oauth/token'), {
+		method: 'POST',
+		body: new URLSearchParams({
+			grant_type: 'client_credentials',
+			client_id: id,
+			client_secret: secret,
+			scope: 'users:read'
+		}),
+		signal: AbortSignal.timeout(IDENTITY_TIMEOUT_MS)
+	});
+	return (await readToken(response)).token;
+}
+
+async function readTeacher(
 	env: Partial<Env> | undefined,
-	userId: string,
-	initials: string
-): Promise<void> {
-	const binding = identity(env);
-	if (!binding) throw new Error('IDENTITY binding unavailable');
-	await binding.setAttributes(userId, { operatingInitials: initials });
+	token: string,
+	cid: string
+): Promise<IdentityTeacher | 'unknown'> {
+	const response = await fetch(identityUrl(env, `/api/users/${encodeURIComponent(cid)}`), {
+		headers: { Authorization: `Bearer ${token}` },
+		signal: AbortSignal.timeout(IDENTITY_TIMEOUT_MS)
+	});
+	if (response.status === 404) return 'unknown';
+	if (!response.ok) throw new Error(`/api/users answered ${response.status}`);
+
+	const user = (await response.json()) as Record<string, unknown>;
+	if (typeof user.sub !== 'string') throw new Error('/api/users answered without a user');
+	return { preferredName: text(user.preferred_name), initials: text(user.operating_initials) };
 }

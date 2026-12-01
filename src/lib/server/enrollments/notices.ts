@@ -434,7 +434,7 @@ export function vatusaOverdueNotice(request: NoticeRequest & { assignedOn: strin
 	};
 }
 
-/** A reminder that could not go to the student, because we hold no Discord ID for them. */
+/** A reminder that could not go to the student, because they have no Discord account linked. */
 export function vatusaUndeliveredNotice(
 	reminder: AcademyReminder,
 	request: NoticeRequest & { assignedOn: string }
@@ -443,7 +443,7 @@ export function vatusaUndeliveredNotice(
 	return {
 		audience: 'training-admins',
 		title: `Could not message ${request.name} about their VATUSA course`,
-		summary: `We hold no Discord ID for ${request.name}, so this was not sent. Please pass it on another way.`,
+		summary: `${request.name} has no Discord account linked, so this was not sent. Please pass it on another way.`,
 		link: request.issueUrl ?? undefined,
 		fields: [
 			{ label: 'Student', value: student(request) },

@@ -19,7 +19,7 @@ import {
 } from '$lib/server/enrollments';
 import { requireSession } from '$lib/server/guards';
 import { getPeople } from '$lib/server/roster';
-import { getActiveTeacher } from '$lib/server/teachers';
+import { INITIALS_UNAVAILABLE, readActiveTeacher, requestReads } from '$lib/server/teachers';
 import { submitTrainingRecord, VatusaError } from '$lib/server/vatusa';
 import { displayName } from '$lib/user';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
@@ -51,11 +51,20 @@ function settings(env: Partial<Env> | undefined) {
 /**
  * Who is reporting, and on whom. Run by the load and again by the action,
  * which runs before any load.
+ *
+ * Whose student it is goes by the teacher's initials. While identity can't be
+ * asked for any teacher's, nobody is told the student isn't theirs: the answer
+ * is `null`, for the load and the action to refuse in their own way.
  */
-async function reporting(event: Pick<RequestEvent, 'locals' | 'params'>) {
+async function reporting(event: Pick<RequestEvent, 'locals' | 'params' | 'platform'>) {
 	const session = requireSession(event.locals);
-	const teacher = await getActiveTeacher(event.locals.db, session.user.cid);
+	const { teacher, unavailable } = await readActiveTeacher(
+		event.locals.db,
+		requestReads(event),
+		session.user.cid
+	);
 	if (!teacher) error(403, 'Only teachers can file a training report.');
+	if (unavailable) return null;
 
 	const enrollment = await getEnrollment(event.locals.db, event.params.id);
 	if (!enrollment || !canReport(enrollment, teacher)) {
@@ -74,7 +83,9 @@ async function reporting(event: Pick<RequestEvent, 'locals' | 'params'>) {
 }
 
 export const load: PageServerLoad = async (event) => {
-	const { session, teacher, enrollment, allowed } = await reporting(event);
+	const who = await reporting(event);
+	if (!who) error(503, INITIALS_UNAVAILABLE);
+	const { session, teacher, enrollment, allowed } = who;
 	const people = await getPeople(event.locals.db);
 	const { apiKey, mode } = settings(event.platform?.env);
 
@@ -98,8 +109,11 @@ export const load: PageServerLoad = async (event) => {
 export const actions: Actions = {
 	/** Named, like every action in this app: see `$lib/testing/named-actions`. */
 	submit: async (event) => {
-		const { session, teacher, enrollment, allowed } = await reporting(event);
+		const who = await reporting(event);
 		const values = readReport(await event.request.formData());
+		// Before anything goes to VATUSA or the card.
+		if (!who) return fail(503, { values, errors: [INITIALS_UNAVAILABLE] });
+		const { session, teacher, enrollment, allowed } = who;
 
 		const checked = checkReport(values, allowed);
 		if (!checked.ok) return fail(400, { values, errors: checked.errors });

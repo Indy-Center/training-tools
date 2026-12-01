@@ -1,9 +1,8 @@
 /**
  * Minimal Jira Cloud REST client.
  *
- * Jira is reached over plain HTTPS with an Atlassian API token, unlike identity
- * which uses a service binding — Atlassian is not on our Cloudflare account, so
- * there is no binding to use.
+ * Jira is reached over plain HTTPS with an Atlassian API token: Atlassian is not
+ * on our Cloudflare account, so there is no service binding to use.
  *
  * Config comes from `platform.env`: `JIRA_BASE_URL` and `JIRA_PROJECT_KEY` are
  * vars in wrangler.jsonc, `JIRA_USER_EMAIL` and `JIRA_API_TOKEN` are secrets.

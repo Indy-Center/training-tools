@@ -5,6 +5,7 @@ import { CARD_DATE_FIELDS, type CardDateKey } from '$lib/card-page';
 import { getEnrollmentByIssueKey, loadCardPage } from '$lib/server/enrollments/card-page';
 import { editCard, stageChoices, type CardEditInput } from '$lib/server/enrollments/edit-card';
 import { ADMIN_REMOVAL_REASON_CHOICES } from '$lib/server/jira/fields';
+import { INITIALS_UNAVAILABLE, readTeachers, requestReads } from '$lib/server/teachers';
 import { displayName } from '$lib/user';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -57,6 +58,11 @@ export const actions: Actions = {
 	 */
 	edit: async ({ locals, params, request, platform }) => {
 		const session = requireRole(locals, isTrainingAdmin);
+
+		// The card's examiner is a teacher's initials, and the passes that follow a
+		// save match teachers by theirs: while identity can't be asked, nothing is saved.
+		const { failed } = await readTeachers(locals.db, requestReads({ locals, platform }));
+		if (failed.length > 0) return fail(503, { editError: INITIALS_UNAVAILABLE });
 
 		const enrollment = await getEnrollmentByIssueKey(locals.db, params.issueKey);
 		if (!enrollment) {

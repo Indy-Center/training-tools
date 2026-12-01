@@ -7,7 +7,6 @@ import {
 	type OtsStatus
 } from '$lib/ctrs';
 import type { Enrollment } from '$lib/db/schema/enrollments';
-import type { Teacher } from '$lib/db/schema/teachers';
 import {
 	latestMatchingRecord,
 	positionTypeFor,
@@ -22,7 +21,7 @@ import { isAssignedTo } from '$lib/teachers';
  */
 
 /** The teacher roster, current and former, as the rule reads it. */
-export type RosterTeacher = Pick<Teacher, 'cid' | 'initials'>;
+export type RosterTeacher = { cid: string; initials: string | null };
 
 /** The `RE Instructor` option a card is given when it has none: the last is the division's. */
 export const VATUSA_EXAMINER = 'VATUSA';

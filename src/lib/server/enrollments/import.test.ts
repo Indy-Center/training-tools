@@ -88,7 +88,7 @@ function fakeBoard(issues: ReturnType<typeof card>[]) {
 			enqueue: async (message: any) => {
 				sent.push({ channel: message.channel, ...message.embeds[0] });
 			},
-			enqueueDirect: async () => {}
+			enqueueDirect: async () => 'queued'
 		}
 	} as unknown as Partial<Env>;
 	return { env, sent };

@@ -18,18 +18,22 @@ import {
 	QUALIFICATION_RETENTION_MONTHS,
 	downgradeFor,
 	automaticLevel,
-	normalizeInitials,
 	qualificationsExpired,
 	teacherRolesFrom,
 	type QualificationLevel,
 	type TeacherRole
 } from '$lib/teachers';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
-import { lookUpTeachers, writeInitials } from '$lib/server/discord/identity';
 import { notify } from '$lib/server/notify';
 import { overLimitError } from '$lib/server/change-limit';
 import { getPeople } from '$lib/server/roster';
 import { assignmentsFor, getAssignedEnrollments, teacherLabel } from './index';
+import {
+	identityReads,
+	requireTeachers,
+	type IdentityReads,
+	type TeacherWithInitials
+} from './initials';
 import { leftRosterNotice, qualificationChangesNotice } from './notices';
 import { endQualification, startQualification } from './qualifications';
 
@@ -326,8 +330,19 @@ export function planTeacherRoster(input: {
  * the same call the roster sync makes. For the same reason the plan refuses a
  * run that removes, or takes a role from, more than `TEACHER_CHANGE_LIMIT`
  * teachers at once.
+ *
+ * A run with something to tell training admins names teachers by their
+ * initials, which identity holds. They are read before anything is written,
+ * while a leaver is still on the roster, and if identity can't be asked the
+ * run throws with nothing written, for the next one to retry. A run with
+ * nothing to tell doesn't ask.
  */
-export async function syncTeacherRoster(db: Database, env?: Partial<Env>, now = new Date()) {
+export async function syncTeacherRoster(
+	db: Database,
+	env?: Partial<Env>,
+	now = new Date(),
+	reads: IdentityReads = identityReads(env)
+) {
 	const [rosterRows, teachers, current] = await Promise.all([
 		db
 			.select({
@@ -359,6 +374,7 @@ export async function syncTeacherRoster(db: Database, env?: Partial<Env>, now = 
 	}
 
 	const plan = planTeacherRoster({ roster, teachers, current, now });
+	const named = hasNews(plan) ? await requireTeachers(db, reads) : [];
 
 	const groups: BatchStatement[][] = [];
 
@@ -405,68 +421,49 @@ export async function syncTeacherRoster(db: Database, env?: Partial<Env>, now = 
 
 	// After the writes, and never part of them: a notice that cannot be sent
 	// must not undo or fail the sync.
-	await announceRosterChanges(db, env, plan, teachers).catch((err) =>
+	await announceRosterChanges(db, env, plan, named).catch((err) =>
 		console.error('[training-tools] teacher roster notices failed', err)
 	);
 
-	const initialsWritten = await writeInitialsToIdentity(env, teachers);
-
-	return { ...plan.summary, initialsWritten };
+	return plan.summary;
 }
 
-/**
- * This app is where initials are entered, so identity is told: a teacher on
- * the roster whose initials identity lacks or has differently. Only for
- * someone identity already knows. A write that fails is logged and tried
- * again next run. Returns how many were written.
- */
-async function writeInitialsToIdentity(
-	env: Partial<Env> | undefined,
-	teachers: readonly Teacher[]
-): Promise<number> {
-	const onRoster = teachers.filter((teacher) => teacher.removedAt === null);
-	const identity = await lookUpTeachers(
-		env,
-		onRoster.map((teacher) => teacher.cid)
-	);
+/** What a run tells training admins about: see `announceRosterChanges()`. */
+function news(plan: TeacherRosterPlan) {
+	return {
+		leavers: plan.teachers.filter((write) => write.removedAt !== null),
+		lowered: plan.qualifications.filter(
+			(change) => change.kind !== 'automatic' && change.fromLevel !== null
+		)
+	};
+}
 
-	let written = 0;
-	for (const teacher of onRoster) {
-		const known = identity.known.get(teacher.cid);
-		const initials = normalizeInitials(teacher.initials);
-		if (!known || !initials || known.initials === initials) continue;
-
-		try {
-			await writeInitials(env, known.userId, initials);
-			written += 1;
-		} catch (err) {
-			console.error('[training-tools] could not write initials to identity', teacher.cid, err);
-		}
-	}
-	return written;
+function hasNews(plan: TeacherRosterPlan): boolean {
+	const { leavers, lowered } = news(plan);
+	return leavers.length > 0 || lowered.length > 0;
 }
 
 /**
  * Tell training admins what this run changed that they need to act on: a
  * teacher who left with students still assigned, and qualifications lowered or
  * ended by the rules. Joins, returns and role changes are timeline-only.
+ *
+ * `teachers` is as they were before the run, so a leaver's students are the
+ * ones their initials meant while they were on the roster.
  */
 async function announceRosterChanges(
 	db: Database,
 	env: Partial<Env> | undefined,
 	plan: TeacherRosterPlan,
-	teachers: readonly Teacher[]
+	teachers: readonly TeacherWithInitials[]
 ): Promise<void> {
-	const leavers = plan.teachers.filter((write) => write.removedAt !== null);
-	const lowered = plan.qualifications.filter(
-		(change) => change.kind !== 'automatic' && change.fromLevel !== null
-	);
+	const { leavers, lowered } = news(plan);
 	if (leavers.length === 0 && lowered.length === 0) return;
 
 	const byCid = new Map(teachers.map((teacher) => [teacher.cid, teacher]));
 	const people = await getPeople(db);
 	const label = (cid: string) =>
-		teacherLabel({ cid, initials: byCid.get(cid)?.initials ?? null }, people.get(cid));
+		teacherLabel({ cid, initials: byCid.get(cid)?.labelInitials ?? null }, people.get(cid));
 
 	if (leavers.length > 0) {
 		const enrollments = await getAssignedEnrollments(db);

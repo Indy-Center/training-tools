@@ -40,9 +40,6 @@ export const rosterMembersTable = sqliteTable(
 		isMentor: integer('is_mentor', { mode: 'boolean' }).notNull().default(false),
 		isSupIns: integer('is_sup_ins', { mode: 'boolean' }).notNull().default(false),
 
-		/** DEV-110 wants a Discord id on enrollment; VATUSA has one too. */
-		discordId: text('discord_id'),
-
 		/**
 		 * The member's VATSIM email, recorded from identity each time they sign in.
 		 *

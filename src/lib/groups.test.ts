@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CREDENTIALS } from './certifications';
 import { planGroups, type GroupMember, type GroupsInput } from './groups';
-import type { GroupTeacher } from './teacher-groups';
+import { teacherHold, type GroupTeacher } from './teacher-groups';
 
 // Made-up people; nothing here is a real controller.
 const member = (cid: string, certification: string | null, endorsements: string[] = []) =>
@@ -91,6 +91,7 @@ describe('planGroups: teacher groups', () => {
 	const teacher = (overrides: Partial<GroupTeacher> = {}): GroupTeacher => ({
 		cid: '1000100',
 		initials: 'JR',
+		sharesInitials: false,
 		leftAt: null,
 		preferredName: null,
 		rosterName: { first: 'Joanna', last: 'Rivera' },
@@ -146,6 +147,30 @@ describe('planGroups: teacher groups', () => {
 				hold: true
 			}
 		]);
+	});
+
+	// The older teacher keeps the pair; this one counts as having none.
+	it('holds the group of the newer holder of a shared pair, under its own reason', () => {
+		const newer = teacher({ initials: null, sharesInitials: true, students: [] });
+		expect(teacherGroups([newer])).toEqual([
+			{
+				key: 'teacher:1000100',
+				name: '1000100',
+				members: ['1000100'],
+				room: { name: 'Joanna Rivera', fallbackName: 'Joanna 1000100' },
+				hold: true
+			}
+		]);
+		expect(teacherHold(newer)).toBe('shared-initials');
+		expect(teacherHold(teacher({ initials: null }))).toBe('no-initials');
+	});
+
+	// While identity can't be asked, nobody's initials can be called missing or shared.
+	it('gives an outage as the reason before any other', () => {
+		expect(teacherHold(teacher({ initials: null, nameUncertain: true }))).toBe('name-uncertain');
+		expect(
+			teacherHold(teacher({ initials: null, sharesInitials: true, nameUncertain: true }))
+		).toBe('name-uncertain');
 	});
 
 	it('holds the group of a teacher with no usable name', () => {

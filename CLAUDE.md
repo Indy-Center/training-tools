@@ -15,23 +15,27 @@ is relative to that folder.
 ## Four constraints that are not negotiable
 
 1. **This must stay a Cloudflare Worker on account
-   `afd63515948c9b2188ce14ef1504b2c1`, served from `*.flyindycenter.com`.** Auth
-   works via a Cloudflare RPC service binding plus a cookie scoped to that
-   domain. Off that account or that domain, authentication cannot work at all —
-   there is no HTTP fallback. (`decisions/0001`)
-2. **Identity is not an OAuth/OIDC provider.** Do not reach for an OIDC client.
-   Read `fic_session`, call `IDENTITY.getSessionContext(token)`. The reference
-   implementation is `Indy-Center/charts`, **not** `community-website` — the
-   latter still runs its own VATSIM OAuth and its README is stale on this point.
-   (`research/identity-integration.md`)
+   `afd63515948c9b2188ce14ef1504b2c1`, served from `*.flyindycenter.com`.** Other
+   Workers reach it, and it reaches larry, over service bindings, which don't
+   cross accounts; and identity signs in an unregistered client only on that
+   domain (or localhost). (`decisions/0046`)
+2. **Sign-in is identity's OAuth flow, over HTTPS, in
+   `src/lib/server/identity.ts`.** No OAuth or OIDC library, no service binding,
+   no `fic_session`. Two clients: `training-tools`, unregistered and with no
+   secret, signs members in, and must not be registered; `training-api`,
+   registered with `users:read`, reads teachers
+   (`src/lib/server/discord/identity.ts`). This app never writes to identity.
+   Every request asks identity who is signed in; keep no claims past it.
+   (`decisions/0046`)
 3. **Route gating goes in `handle` (`src/hooks.server.ts`), never in a
    `+layout.server.ts`.** Layout loads don't re-run on nested navigation, form
    actions run before any load, and `+server.ts` endpoints never run one — a
    layout gate silently stops protecting things.
    (`decisions/0004`)
-4. **`return_url` passed to identity must be absolute** (`event.url.href` /
-   `page.url.href`). Bare paths get a 400. Never derive it from
-   `window.location`, which is undefined during SSR.
+4. **A return URL is absolute, and the app's own.** `/login` takes `event.url.href`
+   / `page.url.href`, never anything derived from `window.location`, which is
+   undefined during SSR; anything not on this origin becomes `/` (`ownUrl()`).
+   Identity's `/logout` refuses a bare path with a 400.
 
 ## Roster ownership
 
@@ -68,8 +72,8 @@ the cron in `src/worker.ts`.
   `npm run db:migrate:local` (wrangler applies). Never `drizzle-kit migrate` or
   `push`. Never `wrangler d1 delete`/`create` to fix local state — they hit
   production.
-- Identity's user fields are almost all optional. Go through `$lib/user.ts`
-  rather than reaching into `vatsimData` directly.
+- A session's user fields are all nullable but the CID. Go through `$lib/user.ts`
+  rather than reading them directly.
 
 ## Before opening a PR
 

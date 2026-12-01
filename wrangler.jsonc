@@ -2,13 +2,12 @@
  * Cloudflare Worker config for training.flyindycenter.com.
  *
  * Two things here are load-bearing for auth and must not be changed casually:
- *   - `routes` keeps us on a *.flyindycenter.com subdomain, which is the only
- *     place the browser will send identity's `fic_session` cookie.
- *   - `services.IDENTITY` is the RPC binding to the identity Worker. It is not
- *     internet-reachable and needs no secret, but it only resolves on the
- *     IndyCenter Cloudflare account.
+ *   - `routes` keeps us on a *.flyindycenter.com subdomain: identity signs in an
+ *     unregistered client only there (or on localhost).
+ *   - `IDENTITY_CLIENT_ID` is that unregistered client's label. Registering it
+ *     would make identity ask for a secret and an exact redirect URI at sign-in.
  *
- * See decisions/0001-identity-via-service-binding.md
+ * See decisions/0046-sign-in-through-identitys-oauth-flow.md
  *
  * `services.LARRY` is the RPC binding to Larry's send Worker (`indy-larry`), which
  * posts notices to Discord. Same account, no secret. Without it notices are
@@ -32,7 +31,12 @@
 		"enabled": true
 	},
 	"vars": {
-		"PUBLIC_IDENTITY_URL": "https://auth.flyindycenter.com",
+		"PUBLIC_IDENTITY_URL": "https://id.flyindycenter.com",
+		// Signing in: an unregistered client, with no secret.
+		"IDENTITY_CLIENT_ID": "training-tools",
+		// Reading other members: a registered client with `users:read`. Its secret:
+		//   wrangler secret put IDENTITY_API_CLIENT_SECRET
+		"IDENTITY_API_CLIENT_ID": "training-api",
 		// The training waitlist the staff actually work. Enrollments are recorded
 		// in D1 first and filed here second — see
 		// decisions/0008-enrollment-record-in-d1-jira-owns-the-queue.md
@@ -55,10 +59,7 @@
 	// roster from here every 5, within about 15. CRON_INTERVAL_MINUTES in
 	// src/lib/job-health.ts mirrors this.
 	"triggers": { "crons": ["*/10 * * * *"] },
-	"services": [
-		{ "binding": "IDENTITY", "service": "identity" },
-		{ "binding": "LARRY", "service": "indy-larry" }
-	],
+	"services": [{ "binding": "LARRY", "service": "indy-larry" }],
 	"d1_databases": [
 		{
 			"binding": "DB",

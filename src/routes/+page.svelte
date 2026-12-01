@@ -63,7 +63,7 @@
 			{@html SHARED_COPY.signedOut.body}
 		</div>
 		<div class="mt-8 flex justify-center">
-			<Button href={loginUrl(data.identityUrl, returnUrl)} size="lg" data-sveltekit-reload>
+			<Button href={loginUrl(returnUrl)} size="lg" data-sveltekit-reload>
 				<IconAccount class="h-5 w-5" />
 				{TRAINING_TEXT.signInButton}
 			</Button>

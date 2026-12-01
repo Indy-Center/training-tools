@@ -12,10 +12,12 @@ import {
 	type FlowResult
 } from '$lib/server/enrollments';
 import {
+	INITIALS_UNAVAILABLE,
 	assignmentsFor,
-	getActiveTeacher,
 	getAssignedEnrollments,
 	getCurrentQualifications,
+	readActiveTeacher,
+	requestReads,
 	studentRows
 } from '$lib/server/teachers';
 import {
@@ -42,10 +44,17 @@ import type { Actions, PageServerLoad, RequestEvent } from './$types';
  *
  * A teacher can also be a student. Their own enrollment is never listed here
  * (see `assignmentsFor`), and nothing on this page touches their student view.
+ *
+ * Which cards are theirs goes by their initials, read from identity. While it
+ * can't be asked they are shown without initials, and every action refuses.
  */
 export const load: PageServerLoad = async ({ locals, platform }) => {
 	const session = requireSession(locals);
-	const teacher = await getActiveTeacher(locals.db, session.user.cid);
+	const { teacher } = await readActiveTeacher(
+		locals.db,
+		requestReads({ locals, platform }),
+		session.user.cid
+	);
 
 	if (!teacher) {
 		// Managers who are not teachers have the roster instead.
@@ -144,20 +153,30 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
  * being a teacher is checked again here; whether **this** teacher may take
  * **this** step is each action's own check, against `$lib/course-completion`.
  */
-async function acting(event: Pick<RequestEvent, 'locals' | 'request'>) {
+async function acting(event: Pick<RequestEvent, 'locals' | 'request' | 'platform'>) {
 	const session = requireSession(event.locals);
-	const teacher = await getActiveTeacher(event.locals.db, session.user.cid);
+	const { teacher, unavailable } = await readActiveTeacher(
+		event.locals.db,
+		requestReads(event),
+		session.user.cid
+	);
 	if (!teacher) error(403, 'Only teachers can do this.');
 
 	const form = await event.request.formData();
 	const id = form.get('id');
 	const enrollment = typeof id === 'string' && id ? await getEnrollment(event.locals.db, id) : null;
 
-	return { session, teacher, enrollment, form };
+	return { session, teacher, unavailable, enrollment, form };
 }
 
 const GONE = 'That request is no longer open. Reload the page.';
 const NOT_YOURS = 'That is not yours to do, or it has already been done. Reload the page.';
+
+/**
+ * Every action's first answer while any teacher's initials can't be read:
+ * whose card it is goes by them, so nothing is checked or written until they can.
+ */
+const unreadable = () => fail(503, { flowError: INITIALS_UNAVAILABLE });
 
 function finish(result: FlowResult, done: string, enrollment: Enrollment) {
 	if (!result.ok) return fail(502, { flowError: result.message });
@@ -172,7 +191,8 @@ export const actions: Actions = {
 
 	/** The assigned teacher: the card is dated, and moves on. */
 	completeTraining: async (event) => {
-		const { session, teacher, enrollment, form } = await acting(event);
+		const { session, teacher, unavailable, enrollment, form } = await acting(event);
+		if (unavailable) return unreadable();
 		if (!enrollment) return fail(404, { flowError: GONE });
 		if (!canCompleteTraining(enrollment, teacher)) return fail(403, { flowError: NOT_YOURS });
 
@@ -201,7 +221,8 @@ export const actions: Actions = {
 
 	/** An evaluator on the course claims the exam: they go on the card. */
 	claimExam: async (event) => {
-		const { session, teacher, enrollment } = await acting(event);
+		const { session, teacher, unavailable, enrollment } = await acting(event);
+		if (unavailable) return unreadable();
 		if (!enrollment) return fail(404, { flowError: GONE });
 
 		const qualifications = await getCurrentQualifications(event.locals.db, teacher.cid);
@@ -220,7 +241,8 @@ export const actions: Actions = {
 
 	/** The examiner on the card, after a pass: the exam is dated, and the card moves on. */
 	completeExam: async (event) => {
-		const { session, teacher, enrollment } = await acting(event);
+		const { session, teacher, unavailable, enrollment } = await acting(event);
+		if (unavailable) return unreadable();
 		if (!enrollment) return fail(404, { flowError: GONE });
 		if (!canCompleteExam(enrollment, teacher)) return fail(403, { flowError: NOT_YOURS });
 
@@ -233,7 +255,8 @@ export const actions: Actions = {
 
 	/** The examiner on the card, after a fail: the card goes to the TA as Needs CATP. */
 	failExam: async (event) => {
-		const { session, teacher, enrollment } = await acting(event);
+		const { session, teacher, unavailable, enrollment } = await acting(event);
+		if (unavailable) return unreadable();
 		if (!enrollment) return fail(404, { flowError: GONE });
 		if (!canCompleteExam(enrollment, teacher)) return fail(403, { flowError: NOT_YOURS });
 

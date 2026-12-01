@@ -20,8 +20,11 @@ import {
 	assignmentsFor,
 	getAllCurrentQualifications,
 	getAssignedEnrollments,
-	listTeachers,
-	teacherLabel
+	identityReads,
+	readTeachers,
+	requireTeachers,
+	teacherLabel,
+	type IdentityReads
 } from '$lib/server/teachers';
 import {
 	enrollInAcademyCourse,
@@ -29,7 +32,7 @@ import {
 	fetchAcademyTranscript,
 	VatusaError
 } from '$lib/server/vatusa';
-import { isAssignedTo, slotSummary } from '$lib/teachers';
+import { findTeacher, isAssignedTo, slotSummary } from '$lib/teachers';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { academyExamFor, firstPass, pickAcademyAssigner, teacherGate } from '$lib/vatusa-academy';
 import {
@@ -39,7 +42,7 @@ import {
 	type TeacherChoice,
 	type WaitlistRow
 } from '$lib/waitlist';
-import { note, onCard, type FlowResult } from './completion';
+import { note, onCard, type CardWrite, type FlowResult } from './completion';
 import { inRestoreWindow } from './restore-window';
 import { syncEnrollmentIssue } from './status-sync';
 
@@ -60,9 +63,16 @@ const IN_TRAINING_STATUS = 'In Training';
 /**
  * Every request staff are still working, by course, then by how far along it
  * is, then by how long they have waited.
+ *
+ * While identity can't be asked for a teacher's initials they are listed
+ * without them, and a card naming them shows its value as it is.
  */
-export async function getWaitlistSheet(db: Database, jiraBaseUrl?: string): Promise<WaitlistRow[]> {
-	const [waiting, people, teachers, levels, assigned, emails, away] = await Promise.all([
+export async function getWaitlistSheet(
+	db: Database,
+	reads: IdentityReads,
+	jiraBaseUrl?: string
+): Promise<WaitlistRow[]> {
+	const [waiting, people, { teachers }, levels, assigned, emails, away] = await Promise.all([
 		db
 			.select()
 			.from(enrollmentsTable)
@@ -74,7 +84,7 @@ export async function getWaitlistSheet(db: Database, jiraBaseUrl?: string): Prom
 			)
 			.orderBy(asc(enrollmentsTable.createdAt)),
 		getPeople(db),
-		listTeachers(db),
+		readTeachers(db, reads),
 		getAllCurrentQualifications(db),
 		getAssignedEnrollments(db),
 		getRosterEmails(db),
@@ -111,7 +121,7 @@ export async function getWaitlistSheet(db: Database, jiraBaseUrl?: string): Prom
 	/** A board value (initials, or a CID) as the person it stands for. */
 	const assigneeName = (value: string | null): string | null => {
 		if (!value) return null;
-		const match = teachers.find((teacher) => isAssignedTo(value, teacher));
+		const match = findTeacher(value, teachers);
 		return match ? teacherLabel(match, people.get(match.cid)) : value;
 	};
 
@@ -138,8 +148,7 @@ export async function getWaitlistSheet(db: Database, jiraBaseUrl?: string): Prom
 				id: enrollment.id,
 				status: enrollment.status as SheetStatus,
 				teacher: assigneeName(enrollment.teacher),
-				teacherCid:
-					teachers.find((teacher) => isAssignedTo(enrollment.teacher, teacher))?.cid ?? null,
+				teacherCid: findTeacher(enrollment.teacher, teachers)?.cid ?? null,
 				examiner: assigneeName(enrollment.reInstructor),
 				cid: enrollment.cid,
 				name: person?.name ?? enrollment.submittedName,
@@ -193,22 +202,23 @@ function keptInLineLabel(
  */
 export async function getLeftTheRoster(
 	db: Database,
+	reads: IdentityReads,
 	jiraBaseUrl?: string
 ): Promise<LeftRosterRow[]> {
-	const [requests, people, teachers] = await Promise.all([
+	const [requests, people, { teachers }] = await Promise.all([
 		db
 			.select()
 			.from(enrollmentsTable)
 			.where(inRestoreWindow())
 			.orderBy(asc(enrollmentsTable.restoreBy), asc(enrollmentsTable.createdAt)),
 		getPeople(db),
-		listTeachers(db)
+		readTeachers(db, reads)
 	]);
 	if (requests.length === 0) return [];
 
 	const teacherName = (value: string | null): string | null => {
 		if (!value) return null;
-		const match = teachers.find((teacher) => isAssignedTo(value, teacher));
+		const match = findTeacher(value, teachers);
 		return match ? teacherLabel(match, people.get(match.cid)) : value;
 	};
 
@@ -397,7 +407,8 @@ export async function completeVatusaCourse(
 	env: Partial<Env> | undefined,
 	enrollment: Enrollment,
 	by: string | null,
-	on = new Date()
+	on = new Date(),
+	reads: IdentityReads = identityReads(env)
 ): Promise<FlowResult> {
 	const exam = academyExamFor(enrollment.course);
 	if (!exam) return { ok: false, message: 'This course has no VATUSA written course.' };
@@ -405,7 +416,7 @@ export async function completeVatusaCourse(
 		return { ok: false, message: 'The VATUSA course is already marked as completed.' };
 	}
 
-	return onCard(db, env, enrollment, 'complete VATUSA course', async (config, issueKey) => {
+	const write: CardWrite = async (config, issueKey) => {
 		await updateIssueFields(config, issueKey, {
 			[JIRA_FIELDS.vatusaCompleted]: toFacilityDate(on)
 		});
@@ -416,7 +427,8 @@ export async function completeVatusaCourse(
 				? `VATUSA ${exam} course marked as completed by ${by}.`
 				: `VATUSA ${exam} exam passed, read from the VATUSA transcript.`
 		);
-	});
+	};
+	return onCard(db, env, enrollment, 'complete VATUSA course', write, reads);
 }
 
 /**
@@ -427,13 +439,18 @@ export async function completeVatusaCourse(
  * one, and for a teacher who is on LOA, off the roster, or not qualified to
  * teach the course. `Teacher` is set before the move, which is the order TRK's
  * own rule on that transition needs.
+ *
+ * Throws `InitialsUnavailable`, before anything is written, while identity
+ * can't be asked for initials: the card must never be given a CID in place of
+ * a pair the teacher holds. The action checks first and refuses with a 503.
  */
 export async function assignTeacher(
 	db: Database,
 	env: Partial<Env> | undefined,
 	enrollment: Enrollment,
 	teacherCid: string,
-	by: string
+	by: string,
+	reads: IdentityReads = identityReads(env)
 ): Promise<FlowResult> {
 	if (enrollment.status !== 'waitlist') {
 		return { ok: false, message: 'That request is no longer on the waitlist.' };
@@ -451,7 +468,7 @@ export async function assignTeacher(
 	}
 
 	const [teachers, levels, people] = await Promise.all([
-		listTeachers(db),
+		requireTeachers(db, reads),
 		getAllCurrentQualifications(db),
 		getPeople(db)
 	]);
@@ -469,7 +486,7 @@ export async function assignTeacher(
 
 	const label = teacherLabel(teacher, people.get(teacher.cid));
 
-	return onCard(db, env, enrollment, 'assign teacher', async (config, issueKey) => {
+	const write: CardWrite = async (config, issueKey) => {
 		// By option id, because the board's spelling is not ours.
 		const option = await findSelectOption(config, issueKey, TEACHER_FIELD, [
 			teacher.initials,
@@ -487,7 +504,8 @@ export async function assignTeacher(
 		await updateIssueFields(config, issueKey, { [TEACHER_FIELD]: { id: option.id } });
 		await transitionIssueToStatus(config, issueKey, IN_TRAINING_STATUS);
 		await note(config, issueKey, `${label} assigned as teacher by ${by}.`);
-	});
+	};
+	return onCard(db, env, enrollment, 'assign teacher', write, reads);
 }
 
 /**
@@ -496,21 +514,23 @@ export async function assignTeacher(
  * the day their training began.
  *
  * The same rules as a first assignment: the new teacher must be active and
- * qualified for the course, and nobody is their own teacher.
+ * qualified for the course, and nobody is their own teacher. Throws while
+ * identity can't be asked for initials, as `assignTeacher()` does.
  */
 export async function changeTeacher(
 	db: Database,
 	env: Partial<Env> | undefined,
 	enrollment: Enrollment,
 	teacherCid: string,
-	by: string
+	by: string,
+	reads: IdentityReads = identityReads(env)
 ): Promise<FlowResult> {
 	if (enrollment.status === 'waitlist') {
 		return { ok: false, message: 'They have no teacher yet. Assign one instead.' };
 	}
 
 	const [teachers, levels, people] = await Promise.all([
-		listTeachers(db),
+		requireTeachers(db, reads),
 		getAllCurrentQualifications(db),
 		getPeople(db)
 	]);
@@ -532,7 +552,7 @@ export async function changeTeacher(
 	const label = teacherLabel(teacher, people.get(teacher.cid));
 	const was = enrollment.teacher ?? 'nobody';
 
-	return onCard(db, env, enrollment, 'change teacher', async (config, issueKey) => {
+	const write: CardWrite = async (config, issueKey) => {
 		const option = await findSelectOption(config, issueKey, TEACHER_FIELD, [
 			teacher.initials,
 			teacher.cid
@@ -546,7 +566,8 @@ export async function changeTeacher(
 
 		await updateIssueFields(config, issueKey, { [TEACHER_FIELD]: { id: option.id } });
 		await note(config, issueKey, `Teacher changed from ${was} to ${label} by ${by}.`);
-	});
+	};
+	return onCard(db, env, enrollment, 'change teacher', write, reads);
 }
 
 /**
@@ -611,7 +632,8 @@ const TRANSCRIPT_BATCH = 20;
  */
 export async function completePassedVatusaCourses(
 	db: Database,
-	env: Partial<Env> | undefined
+	env: Partial<Env> | undefined,
+	reads: IdentityReads = identityReads(env)
 ): Promise<AcademyPassResult> {
 	const key = vatusaKey(env);
 	if (!key) return { pending: 0, completed: 0, skipped: 'no-api-key' };
@@ -651,7 +673,7 @@ export async function completePassedVatusaCourses(
 				continue;
 			}
 
-			const result = await completeVatusaCourse(db, env, enrollment, null, passed);
+			const result = await completeVatusaCourse(db, env, enrollment, null, passed, reads);
 			if (result.ok) completed += 1;
 		} catch (err) {
 			console.error(
