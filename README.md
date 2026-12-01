@@ -342,7 +342,7 @@ like `@indy-center/indy-larry-worker`. Install it as a dependency
 caller's `Env` as `TRAINING: TrainingBinding`; `Roster`, `RosterMember`,
 `AvailableCredential`, `GroupsAnswer` and `Group` are exported too. `Group`,
 `GroupsAnswer` and `GroupSource` (which `TrainingRpc` extends) are larry's, from
-`@indy-center/indy-larry-worker` 1.3.0, a dependency of the package. It is types only, built from `rpc/src/`;
+`@indy-center/indy-larry-worker` 2.1.0 or later, a dependency of the package. It is types only, built from `rpc/src/`;
 callers also need `@cloudflare/workers-types` (or `wrangler types`) for
 `Service` and `Rpc`. It is public, so it installs with no npm login, and it holds
 nothing that isn't already in this repository.
