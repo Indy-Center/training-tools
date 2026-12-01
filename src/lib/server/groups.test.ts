@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { certificationsTable } from '$lib/db/schema/certifications';
 import { teachersTable } from '$lib/db/schema/teachers';
@@ -6,6 +6,7 @@ import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { FACILITY_ID } from '$lib/config';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
+import { IDENTITY_ENV, fakeIdentity, type Reply } from '$lib/testing/identity';
 import { readGroups } from './groups';
 
 // Made-up people; nothing here is a real controller.
@@ -45,14 +46,23 @@ const enrollment = (
 	teacher
 });
 
-/** A stand-in for identity's two by-CID calls; only Joanna has signed in. */
-const env = {
-	IDENTITY: {
-		getUserByCid: async (cid: string) =>
-			cid === '1000100' ? { id: 'u1', cid, attributes: { preferredName: 'Jo Rivera' } } : null,
-		setAttributes: async () => ({})
-	}
-} as unknown as Partial<Env>;
+const env: Partial<Env> = IDENTITY_ENV;
+
+/** Identity's answers by CID; anyone not given has never signed in. */
+function identity(users: Record<string, Reply>) {
+	vi.stubGlobal('fetch', fakeIdentity({ users }).fetch);
+}
+
+beforeEach(() => {
+	identity({
+		'1000100': { sub: '1000100', preferred_name: 'Jo Rivera', operating_initials: null }
+	});
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
 
 describe('readGroups', () => {
 	let db: Database;
@@ -137,16 +147,9 @@ describe('readGroups', () => {
 	});
 
 	it('holds the group of a teacher whose identity lookup failed, and only theirs', async () => {
-		const down = {
-			IDENTITY: {
-				getUserByCid: async (cid: string) => {
-					if (cid === '1000100') throw new Error('identity unavailable');
-					return null;
-				},
-				setAttributes: async () => ({})
-			}
-		} as unknown as Partial<Env>;
-		const { groups } = await readGroups(db, down);
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		identity({ '1000100': 500 });
+		const { groups } = await readGroups(db, env);
 		const teacher = (cid: string) => groups.find((group) => group.key === `teacher:${cid}`);
 
 		expect(teacher('1000100')).toMatchObject({ members: ['1000100', '1000201'], hold: true });

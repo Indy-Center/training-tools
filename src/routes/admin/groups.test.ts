@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Role } from '$lib/utils/permissions';
 import { testDb } from '$lib/server/test-db';
-import { testSession } from '$lib/testing/identity';
+import { IDENTITY_ENV, fakeIdentity, testSession } from '$lib/testing/identity';
 import type { Database } from '$lib/server/db';
 import { certificationsTable } from '$lib/db/schema/certifications';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
@@ -30,7 +30,13 @@ const admin = {
 describe('/admin groups', () => {
 	let db: Database;
 
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
 	beforeEach(async () => {
+		// None of them has signed in to an identity app.
+		vi.stubGlobal('fetch', fakeIdentity().fetch);
 		db = testDb();
 		// Migration 0010 seeds the real teacher roster; start from ours instead.
 		await db.delete(teachersTable);
@@ -67,7 +73,7 @@ describe('/admin groups', () => {
 	async function groups() {
 		const event = {
 			locals: { ...admin, db },
-			platform: { env: {} }
+			platform: { env: IDENTITY_ENV }
 		} as unknown as Parameters<typeof load>[0];
 		const data = (await load(event)) as { groups: PanelGroup[] };
 		return data.groups;

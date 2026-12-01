@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { teachersTable, type Teacher, type TeacherQualification } from '$lib/db/schema/teachers';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { activityLogTable } from '$lib/db/schema/activity-log';
 import type { QualificationLevel, TeacherRole } from '$lib/teachers';
 import { FACILITY_ID } from '$lib/config';
 import { testDb } from '$lib/server/test-db';
+import { IDENTITY_ENV, fakeIdentity } from '$lib/testing/identity';
 import { planTeacherRoster, syncTeacherRoster, type RosterFacts } from './sync';
 
 const NOW = new Date('2026-09-30T12:00:00Z');
@@ -362,8 +363,12 @@ describe('planTeacherRoster — six months away', () => {
 	});
 });
 
-describe('syncTeacherRoster — initials to identity', () => {
-	it("writes a teacher's changed initials to identity, and only those", async () => {
+describe('syncTeacherRoster — initials are not written to identity', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it('makes no write, whatever identity has for a teacher', async () => {
 		const db = testDb();
 		// Migration 0010 seeds the real teacher roster; start from ours instead.
 		await db.delete(teachersTable);
@@ -380,34 +385,35 @@ describe('syncTeacherRoster — initials to identity', () => {
 			}))
 		);
 		await db.insert(teachersTable).values([
-			{ cid: '1', roles: ['MTR'], initials: 'ab' }, // identity has none
-			{ cid: '2', roles: ['MTR'], initials: 'CD' }, // identity already has CD
+			{ cid: '1', roles: ['MTR'], initials: 'AB' }, // identity has none
+			{ cid: '2', roles: ['MTR'], initials: 'CD' }, // identity has another pair
 			{ cid: '3', roles: ['MTR'], initials: 'EF' }, // never signed in
 			{ cid: '4', roles: ['MTR'], initials: null } // none entered yet
 		]);
-
-		const users: Record<string, { id: string; initials?: string }> = {
-			'1': { id: 'u1' },
-			'2': { id: 'u2', initials: 'CD' },
-			'4': { id: 'u4', initials: 'GH' }
-		};
-		const writes: [string, unknown][] = [];
-		const env = {
-			IDENTITY: {
-				getUserByCid: async (cid: string) =>
-					users[cid]
-						? { id: users[cid].id, cid, attributes: { operatingInitials: users[cid].initials } }
-						: null,
-				setAttributes: async (userId: string, patch: unknown) => {
-					writes.push([userId, patch]);
-					return {};
-				}
+		const identity = fakeIdentity({
+			users: {
+				'1': { sub: '1', preferred_name: null, operating_initials: null },
+				'2': { sub: '2', preferred_name: null, operating_initials: 'ZZ' },
+				'4': { sub: '4', preferred_name: null, operating_initials: 'GH' }
 			}
-		} as unknown as Partial<Env>;
+		});
+		vi.stubGlobal('fetch', identity.fetch);
 
-		const result = await syncTeacherRoster(db, env, NOW);
+		const result = await syncTeacherRoster(db, IDENTITY_ENV, NOW);
 
-		expect(writes).toEqual([['u1', { operatingInitials: 'AB' }]]);
-		expect(result.initialsWritten).toBe(1);
+		const writes = identity.requests.filter(
+			(request) => request.method !== 'GET' && !request.url.endsWith('/oauth/token')
+		);
+		expect(writes).toEqual([]);
+		expect(result).toEqual({
+			teachers: 4,
+			joined: 0,
+			returned: 0,
+			left: 0,
+			roleChanges: 0,
+			automatic: 0,
+			downgraded: 0,
+			expired: 0
+		});
 	});
 });

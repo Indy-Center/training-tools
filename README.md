@@ -588,16 +588,17 @@ Two calls go the other way, through `$lib/server/discord/larry.ts`:
   fails the write.
 - **`postToGroup()`**, for the pairing message: see Notifications.
 
-**Initials are written to identity** (`operatingInitials`) by the teacher
-roster sync, for any teacher identity knows, which means anyone who has signed
-in to an identity app.
+**Teachers are read from identity** by `lookUpTeachers()` in
+`$lib/server/discord/identity.ts`: `GET /api/users/{cid}` for each, as the
+registered client `training-api`, with one token for them all. It gives their
+preferred name and initials, and tells a teacher identity doesn't know (a 404:
+they have never signed in to an identity app) from one it couldn't be asked
+about. With no `IDENTITY_API_CLIENT_SECRET`, or the token refused, that is all of
+them. Nothing is written to identity.
 
 `teachers.discord_role_id` and `discord_channel_id` are left from when this app
 made the rooms. Nothing reads them; they stay only so larry can be backed out,
 and go once it has run live for a week.
-
-One thing here is a stand-in: `$lib/server/discord/identity.ts` calls two
-identity methods that exist but are not in its published interface.
 
 ### Timelines and the activity log
 
