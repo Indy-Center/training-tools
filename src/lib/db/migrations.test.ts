@@ -83,3 +83,48 @@ describe('0030: teachers.initials goes', () => {
 		expect(indexes()).toEqual(kept);
 	});
 });
+
+describe('0031: the teachers Discord columns go', () => {
+	const GONE = ['discord_role_id', 'discord_channel_id'];
+
+	it('drops both columns and keeps every teacher', () => {
+		const { sqlite, migration } = before('0031_');
+		sqlite.exec(
+			`INSERT INTO teachers (cid, roles, status, discord_role_id, discord_channel_id, student_slots)
+			 VALUES ('1000001', '["MTR"]', 'active', '111', '222', 3), ('1000002', '["INS"]', 'loa', NULL, NULL, NULL)`
+		);
+		const count = () => sqlite.prepare('SELECT count(*) AS n FROM teachers').get()!.n;
+		const rows = count();
+		expect(columns(sqlite, 'teachers')).toEqual(expect.arrayContaining(GONE));
+
+		apply(sqlite, [migration]);
+
+		for (const name of GONE) expect(columns(sqlite, 'teachers')).not.toContain(name);
+		expect(count()).toBe(rows);
+		expect(
+			sqlite
+				.prepare(`SELECT cid, status, student_slots FROM teachers WHERE cid LIKE '10000%'`)
+				.all()
+				.map((row) => ({ ...row }))
+		).toEqual([
+			{ cid: '1000001', status: 'active', student_slots: 3 },
+			{ cid: '1000002', status: 'loa', student_slots: null }
+		]);
+	});
+
+	it('drops nothing else', () => {
+		const { sqlite, migration } = before('0031_');
+		const others = columns(sqlite, 'teachers').filter((name) => !GONE.includes(String(name)));
+		const indexes = () =>
+			sqlite
+				.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name`)
+				.all()
+				.map((row) => row.name);
+		const kept = indexes();
+
+		apply(sqlite, [migration]);
+
+		expect(columns(sqlite, 'teachers')).toEqual(others);
+		expect(indexes()).toEqual(kept);
+	});
+});

@@ -653,10 +653,6 @@ them. Nothing is written to identity. In the app only `readTeachers()` calls it
 (see [Teachers](#teachers)); the one other caller is `npm run initials:compare`,
 run by hand. Nothing else asks identity about another member.
 
-`teachers.discord_role_id` and `discord_channel_id` are left from when this app
-made the rooms. Nothing reads them; they stay only so larry can be backed out,
-and go once it has run live for a week.
-
 ### Timelines and the activity log
 
 `/teachers/{cid}` and `/certifications/{cid}` show one timeline per controller:
