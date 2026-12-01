@@ -11,7 +11,7 @@ import { notifyInBackground } from '$lib/server/notify';
 import { issueUrl } from '$lib/server/jira/client';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import { requireSession } from '$lib/server/guards';
-import { findAssignee, getActiveTeacher } from '$lib/server/teachers';
+import { findAssignee, getActiveTeacher, requestReads } from '$lib/server/teachers';
 import { loadTrainingContext } from '$lib/server/training-flow';
 import { MOODLE_COURSE_URLS } from '$lib/config';
 import { validateEnrollment, type EnrollmentErrors } from '$lib/enrollment';
@@ -35,7 +35,8 @@ import type { Actions, PageServerLoad } from './$types';
  *
  * See decisions/0019-default-view-by-enrollment-state.md
  */
-export const load: PageServerLoad = async ({ locals, url }) => {
+export const load: PageServerLoad = async ({ locals, url, platform }) => {
+	const reads = requestReads({ locals, platform });
 	const session = locals.session;
 	if (!session) {
 		return {
@@ -106,10 +107,10 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 					// the server and the browser show the same date.
 					restoreBy: openEnrollment.restoreBy ? toFacilityDate(openEnrollment.restoreBy) : null,
 					// Jira holds initials; the student is shown who that is.
-					teacher: await findAssignee(locals.db, openEnrollment.teacher),
+					teacher: await findAssignee(locals.db, reads, openEnrollment.teacher),
 					instructor:
 						openEnrollment.status === 'rating-exam'
-							? await findAssignee(locals.db, openEnrollment.reInstructor)
+							? await findAssignee(locals.db, reads, openEnrollment.reInstructor)
 							: null,
 					waitlist:
 						openEnrollment.status === 'waitlist'

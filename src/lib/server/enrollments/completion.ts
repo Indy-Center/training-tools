@@ -33,6 +33,7 @@ import { syncEnrollmentIssue } from './status-sync';
 import { announceArrivals } from './announce';
 import { announcePairings } from './pairings';
 import { notify } from '$lib/server/notify';
+import { identityReads, type IdentityReads } from '$lib/server/teachers';
 import { certificationHeldNotice } from './notices';
 
 /**
@@ -76,16 +77,23 @@ export async function getEnrollment(db: Database, id: string): Promise<Enrollmen
 	return enrollment ?? null;
 }
 
+/** One step's write to the card: see `onCard()`. */
+export type CardWrite = (config: JiraConfig, issueKey: string) => Promise<FlowResult | void>;
+
 /**
  * Run one step against the card. Everything Jira can throw becomes a message
  * for the person who pressed the button; the detail goes to the log.
+ *
+ * `reads` is the request's reads of identity, so the passes that follow the
+ * write ask it about each teacher once between them.
  */
 export async function onCard(
 	db: Database,
 	env: Partial<Env> | undefined,
 	enrollment: Enrollment,
 	step: string,
-	write: (config: JiraConfig, issueKey: string) => Promise<FlowResult | void>
+	write: CardWrite,
+	reads: IdentityReads = identityReads(env)
 ): Promise<FlowResult> {
 	const config = resolveJiraConfig(env);
 	if (!config) return { ok: false, message: NOT_CONFIGURED };
@@ -111,8 +119,8 @@ export async function onCard(
 	try {
 		await syncEnrollmentIssue(db, env, issueKey);
 		await applyPendingCertificationUpdates(db, env);
-		await announceArrivals(db, env);
-		await announcePairings(db, env);
+		await announceArrivals(db, env, reads);
+		await announcePairings(db, env, undefined, reads);
 	} catch (err) {
 		console.error(`[training-tools] ${step}: could not read ${issueKey} back`, err);
 	}
@@ -134,6 +142,8 @@ export type StepOptions = {
 	/** `YYYY-MM-DD`: replaces today as the date the step stamps on the card. */
 	completedOn?: string;
 	now?: Date;
+	/** The cron run's reads of identity, for the passes that follow the step: see `onCard()`. */
+	reads?: IdentityReads;
 };
 
 /**
@@ -154,7 +164,7 @@ export async function completeTraining(
 	enrollment: Enrollment,
 	by: string,
 	to?: AfterTraining,
-	{ comment, completedOn, now = new Date() }: StepOptions = {}
+	{ comment, completedOn, now = new Date(), reads }: StepOptions = {}
 ): Promise<FlowResult> {
 	const options = afterTrainingOptions(enrollment.course);
 	const chosen = to ?? (options.length === 1 ? options[0] : undefined);
@@ -164,13 +174,14 @@ export async function completeTraining(
 
 	const next = chosen === 'rating-exam' ? RATING_EXAM_STATUS : CERTIFICATION_UPDATE_STATUS;
 
-	return onCard(db, env, enrollment, 'complete training', async (config, issueKey) => {
+	const write: CardWrite = async (config, issueKey) => {
 		await updateIssueFields(config, issueKey, {
 			[JIRA_FIELDS.trainingCompleted]: completedOn ?? toFacilityDate(now)
 		});
 		await transitionIssueToStatus(config, issueKey, next);
 		await note(config, issueKey, comment ?? `Training marked complete by ${by}.`);
-	});
+	};
+	return onCard(db, env, enrollment, 'complete training', write, reads);
 }
 
 /**
@@ -225,15 +236,16 @@ export async function completeExam(
 	env: Partial<Env> | undefined,
 	enrollment: Enrollment,
 	by: string,
-	{ comment, completedOn, now = new Date() }: StepOptions = {}
+	{ comment, completedOn, now = new Date(), reads }: StepOptions = {}
 ): Promise<FlowResult> {
-	return onCard(db, env, enrollment, 'complete exam', async (config, issueKey) => {
+	const write: CardWrite = async (config, issueKey) => {
 		await updateIssueFields(config, issueKey, {
 			[JIRA_FIELDS.reCompleted]: completedOn ?? toFacilityDate(now)
 		});
 		await transitionIssueToStatus(config, issueKey, CERTIFICATION_UPDATE_STATUS);
 		await note(config, issueKey, comment ?? `Rating exam marked complete by ${by}.`);
-	});
+	};
+	return onCard(db, env, enrollment, 'complete exam', write, reads);
 }
 
 /**
@@ -259,15 +271,16 @@ export async function failExam(
 	env: Partial<Env> | undefined,
 	enrollment: Enrollment,
 	by: string,
-	{ comment, completedOn }: Pick<StepOptions, 'comment' | 'completedOn'> = {}
+	{ comment, completedOn, reads }: Pick<StepOptions, 'comment' | 'completedOn' | 'reads'> = {}
 ): Promise<FlowResult> {
-	return onCard(db, env, enrollment, 'fail exam', async (config, issueKey) => {
+	const write: CardWrite = async (config, issueKey) => {
 		if (completedOn) {
 			await updateIssueFields(config, issueKey, { [JIRA_FIELDS.reFailed]: completedOn });
 		}
 		await transitionIssueToStatus(config, issueKey, NEEDS_CATP_STATUS);
 		await note(config, issueKey, comment ?? `Rating exam marked not passed by ${by}.`);
-	});
+	};
+	return onCard(db, env, enrollment, 'fail exam', write, reads);
 }
 
 /** The TA has reviewed it: the card moves to Completed, and the request closes. */

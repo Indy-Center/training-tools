@@ -38,8 +38,8 @@
 				Search
 			</Button>
 		</form>
-		<!-- DEV-115 asks for search by operating initials too. Identity has no way to
-		     look up another controller, so this is the honest limit for now. -->
+		<!-- DEV-115 asks for search by operating initials too. Identity can't be
+		     searched by initials, so this is the honest limit for now. -->
 		<p class="mt-3 text-xs text-gray-500">
 			Matches CID, first name or last name. Operating initials are not searchable yet.
 		</p>

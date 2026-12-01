@@ -4,11 +4,8 @@ import type { InferInsertModel, InferSelectModel } from 'drizzle-orm';
 import { CREDENTIAL_CODES } from '$lib/certifications';
 import { QUALIFICATION_LEVELS, TEACHER_STATUSES, type TeacherRole } from '$lib/teachers';
 
-/** Unread columns, on their way out: see `discordRoleId` below. */
-type RetiredColumns = 'discordRoleId' | 'discordChannelId';
-
-export type Teacher = Omit<InferSelectModel<typeof teachersTable>, RetiredColumns>;
-export type InsertTeacher = Omit<InferInsertModel<typeof teachersTable>, RetiredColumns>;
+export type Teacher = InferSelectModel<typeof teachersTable>;
+export type InsertTeacher = InferInsertModel<typeof teachersTable>;
 export type TeacherQualification = InferSelectModel<typeof teacherQualificationsTable>;
 
 /**
@@ -17,9 +14,11 @@ export type TeacherQualification = InferSelectModel<typeof teacherQualifications
  *
  * Membership is derived, never entered by hand — the teacher roster sync adds,
  * restores and soft-removes rows from the roster mirror. Everything else here
- * (status, initials, availability, slots) is ours, and **this app is the
- * source of truth for it**, including the initials TRK's `Teacher` dropdown
- * should offer.
+ * (status, availability, slots) is ours, and **this app is the source of truth
+ * for it**.
+ *
+ * Their operating initials are not here: identity holds them, and
+ * `$lib/server/teachers/initials.ts` reads them.
  *
  * Keys on `cid` with **no foreign key onto `roster_members`**, for the reason
  * 0006 gives: someone leaving VATUSA must not take their teaching history with
@@ -38,28 +37,6 @@ export const teachersTable = sqliteTable(
 
 		/** Set by training admins. LOA keeps the profile but takes no new students. */
 		status: text('status', { enum: TEACHER_STATUSES }).notNull().default('active'),
-
-		/**
-		 * Operating initials: what TRK's `Teacher` select holds, and so how an
-		 * enrollment is matched to a teacher. Entered by training admins for now.
-		 *
-		 * TODO(identity): take these from identity's `attributes.operatingInitials`
-		 * once community-website is on identity (DEV-5) and initials are
-		 * maintained there, rather than keeping a second copy by hand.
-		 *
-		 * Unique, because two teachers sharing initials would share students.
-		 * SQLite allows any number of NULLs.
-		 */
-		initials: text('initials'),
-
-		/**
-		 * Their Discord role and channel, from when this app made teacher rooms.
-		 * Nothing reads them: larry keeps its own IDs now (decisions/0044). Kept
-		 * only so larry can be backed out, and dropped once it has run live for a
-		 * week. Left out of `Teacher`.
-		 */
-		discordRoleId: text('discord_role_id'),
-		discordChannelId: text('discord_channel_id'),
 
 		/** Free text, like a student's: when in the week they can teach. */
 		availability: text('availability'),
@@ -85,10 +62,7 @@ export const teachersTable = sqliteTable(
 		/** CID of whoever last edited the profile; null when automatic. */
 		updatedBy: text('updated_by')
 	},
-	(table) => [
-		uniqueIndex('teachers_initials_unique').on(table.initials),
-		index('teachers_removed_at_idx').on(table.removedAt)
-	]
+	(table) => [index('teachers_removed_at_idx').on(table.removedAt)]
 );
 
 /** How a qualification level came to be held. */

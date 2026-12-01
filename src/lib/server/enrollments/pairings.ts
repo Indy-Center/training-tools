@@ -4,7 +4,7 @@ import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { isAssignedTo } from '$lib/teachers';
 import { GROUP_SOURCE, larryGroups, type GroupPostResult } from '$lib/server/discord/larry';
-import { listTeachers } from '$lib/server/teachers';
+import { identityReads, requireTeachers, type IdentityReads } from '$lib/server/teachers';
 import { buildPairingMessage } from './pairing-message';
 
 /**
@@ -55,7 +55,8 @@ async function mark(db: Database, enrollment: Enrollment, from: string | null, t
 export async function announcePairings(
 	db: Database,
 	env: Partial<Env> | undefined,
-	now = new Date()
+	now = new Date(),
+	reads: IdentityReads = identityReads(env)
 ): Promise<PairingPassResult> {
 	const larry = larryGroups(env);
 	if (!larry) return { pending: 0, announced: 0 };
@@ -80,7 +81,8 @@ export async function announcePairings(
 
 	// Whole tables, not `IN (...)` over the requests: D1's 100-parameter limit.
 	const [teachers, roster] = await Promise.all([
-		listTeachers(db),
+		// Throws while identity can't be asked: nothing has been claimed yet.
+		requireTeachers(db, reads),
 		db
 			.select({
 				cid: rosterMembersTable.cid,

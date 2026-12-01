@@ -26,6 +26,7 @@ import {
 	type AdminActionResult
 } from '$lib/server/enrollments/roster-admin';
 import { ADMIN_REMOVAL_REASON_CHOICES, adminRemovalReason } from '$lib/server/jira/fields';
+import { INITIALS_UNAVAILABLE, readTeachers, requestReads } from '$lib/server/teachers';
 import { SHEET_STATUSES } from '$lib/waitlist';
 import { displayName } from '$lib/user';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
@@ -50,6 +51,7 @@ import type { Actions, PageServerLoad, RequestEvent } from './$types';
 export const load: PageServerLoad = async ({ locals, platform }) => {
 	const session = requireSession(locals);
 	const env: Partial<Env> | undefined = platform?.env;
+	const reads = requestReads({ locals, platform });
 
 	const [courses, enrollment] = await Promise.all([
 		getWaitlistStats(locals.db),
@@ -68,8 +70,8 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 				: null,
 		sheet: canManageStudents(session.roles)
 			? {
-					rows: await getWaitlistSheet(locals.db, platform?.env.JIRA_BASE_URL),
-					leftTheRoster: await getLeftTheRoster(locals.db, platform?.env.JIRA_BASE_URL),
+					rows: await getWaitlistSheet(locals.db, reads, platform?.env.JIRA_BASE_URL),
+					leftTheRoster: await getLeftTheRoster(locals.db, reads, platform?.env.JIRA_BASE_URL),
 					// Whether VATUSA can be asked to assign a course, or only the card dated.
 					vatusaKeySet: Boolean(env?.VATUSA_API_KEY?.trim()),
 					// Remove's reasons: the four an admin may choose.
@@ -118,6 +120,17 @@ function answer(result: AdminActionResult) {
 
 const GONE = 'That request is no longer open. Reload the page.';
 
+/**
+ * True while identity can't be asked for some teacher's initials. Giving a
+ * student a teacher then waits: the card takes the teacher's initials, and a
+ * CID must not be written where a pair belongs.
+ */
+async function initialsUnread(event: Pick<RequestEvent, 'locals' | 'platform'>) {
+	return (await readTeachers(event.locals.db, requestReads(event))).failed.length > 0;
+}
+
+const unreadable = () => fail(503, { sheetError: INITIALS_UNAVAILABLE });
+
 export const actions: Actions = {
 	/**
 	 * Named, like every action in this app — a `default` beside a named action
@@ -159,6 +172,7 @@ export const actions: Actions = {
 	/** Give them a teacher: the card moves to In Training. */
 	assignTeacher: async (event) => {
 		const { by, form, enrollment } = await actingOnSheet(event);
+		if (await initialsUnread(event)) return unreadable();
 		if (!enrollment) return fail(404, { sheetError: GONE });
 
 		const teacher = form.get('teacher');
@@ -171,7 +185,8 @@ export const actions: Actions = {
 			event.platform?.env,
 			enrollment,
 			teacher,
-			by
+			by,
+			requestReads(event)
 		);
 		if (!result.ok) return fail(502, { sheetError: result.message });
 
@@ -181,6 +196,7 @@ export const actions: Actions = {
 	/** Move someone who is already in training to a different teacher. */
 	changeTeacher: async (event) => {
 		const { by, form, enrollment } = await actingOnSheet(event);
+		if (await initialsUnread(event)) return unreadable();
 		if (!enrollment) return fail(404, { sheetError: GONE });
 
 		const teacher = form.get('teacher');
@@ -193,7 +209,8 @@ export const actions: Actions = {
 			event.platform?.env,
 			enrollment,
 			teacher,
-			by
+			by,
+			requestReads(event)
 		);
 		if (!result.ok) return fail(502, { sheetError: result.message });
 

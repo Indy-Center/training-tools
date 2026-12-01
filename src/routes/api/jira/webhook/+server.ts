@@ -12,6 +12,11 @@ import {
 import { syncMembers } from '$lib/server/discord/larry';
 import { readDelivery, verifyJiraSignature } from '$lib/server/jira/webhook';
 import { JIRA_WEBHOOK_JOB, recordAndAlert, type JobRun } from '$lib/server/job-health';
+import {
+	InitialsUnavailable,
+	identityReads,
+	isInitialsUnavailableError
+} from '$lib/server/teachers';
 import type { RequestHandler } from './$types';
 
 /**
@@ -74,12 +79,16 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 	const delivery = readDelivery(payload, env?.JIRA_PROJECT_KEY ?? 'TRK');
 	if (!delivery) return new Response(null, { status: 204 });
 
-	const record = (result: { ok: true; summary: object } | { ok: false; error: unknown }) => {
+	const record = (
+		result: { ok: true; summary: object } | { ok: false; error: unknown },
+		options?: Parameters<typeof recordAndAlert>[3]
+	) => {
 		const run: JobRun = { name: JIRA_WEBHOOK_JOB, at: new Date(), ...result };
-		const write = recordAndAlert(locals.db, env, run).catch((err) =>
+		const write = recordAndAlert(locals.db, env, run, options).catch((err) =>
 			console.error('[training-tools] could not record the Jira webhook', err)
 		);
 		platform?.ctx?.waitUntil(write);
+		return write;
 	};
 
 	try {
@@ -113,7 +122,14 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 				outcome
 			})
 		);
-		record({ ok: true, summary: { issue: delivery.key, outcome } });
+		// Each delivery is recorded once, so a row never reads "ok" and then
+		// "failed" for the same delivery, and the tech team is told when the
+		// webhook starts failing, not at every card moved while it does.
+		const delivered = { ok: true, summary: { issue: delivery.key, outcome } } as const;
+		// A delivery that changed no card asks identity nothing, so it can't say
+		// initials are readable again: a failure recorded for that stands, and
+		// this delivery goes unrecorded, until a card's change reads them.
+		if (outcome !== 'updated') record(delivered, { keepsFailure: isInitialsUnavailableError });
 
 		// A card that has just reached Certification Update — by any hand — gets
 		// its certification now, and one just sent back into training loses its
@@ -121,37 +137,45 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 		// Jira is waiting on this request, and the cron is the guarantee.
 		if (outcome === 'updated') {
 			const started = Date.now();
-			platform?.ctx?.waitUntil(
-				Promise.all([
-					applyPendingCertificationUpdates(locals.db, env),
-					clearReturnedExaminers(locals.db, env)
-				])
-					// After both: the roster removals, which judge the card where it now
-					// is (a card taken off Removed by hand is a restore); then announce
-					// what the card's new place calls for, and a student and teacher
-					// who have just been paired. Removals first, as in the cron, so a
-					// restore is not announced as an arrival.
-					.then(async () => {
-						const removals = await processRosterRemovals(locals.db, env);
-						const arrivals = await announceArrivals(locals.db, env);
-						const pairings = await announcePairings(locals.db, env);
-						// What the cron logs for each job, for a delivery: without it a
-						// pass that never finished looks the same as one with nothing to do.
-						console.log(
-							'[training-tools] jira webhook follow-up',
-							JSON.stringify({
-								issue: delivery.key,
-								removals,
-								arrivals,
-								pairings,
-								ms: Date.now() - started
-							})
-						);
-					})
-					.catch((err) =>
-						console.error('[training-tools] end-of-course pass after webhook failed', err)
-					)
-			);
+			const followUp = Promise.all([
+				applyPendingCertificationUpdates(locals.db, env),
+				clearReturnedExaminers(locals.db, env)
+			])
+				// After both: the roster removals, which judge the card where it now
+				// is (a card taken off Removed by hand is a restore); then announce
+				// what the card's new place calls for, and a student and teacher
+				// who have just been paired. Removals first, as in the cron, so a
+				// restore is not announced as an arrival.
+				.then(async () => {
+					// One set of reads of identity for the three: each matches teachers
+					// by their initials, and throws before writing while it can't be asked.
+					const reads = identityReads(env);
+					const now = new Date();
+					const removals = await processRosterRemovals(locals.db, env, now, reads);
+					const arrivals = await announceArrivals(locals.db, env, reads);
+					const pairings = await announcePairings(locals.db, env, now, reads);
+					// What the cron logs for each job, for a delivery: without it a
+					// pass that never finished looks the same as one with nothing to do.
+					console.log(
+						'[training-tools] jira webhook follow-up',
+						JSON.stringify({
+							issue: delivery.key,
+							removals,
+							arrivals,
+							pairings,
+							ms: Date.now() - started
+						})
+					);
+					await record(delivered);
+				})
+				.catch((err) => {
+					console.error('[training-tools] end-of-course pass after webhook failed', err);
+					// Identity being unreadable is reported as it is for a cron job; the
+					// cron retries what this left undone. Anything else is logged only:
+					// the delivery itself was applied.
+					return record(err instanceof InitialsUnavailable ? { ok: false, error: err } : delivered);
+				});
+			platform?.ctx?.waitUntil(followUp);
 		}
 		return new Response(null, { status: 204 });
 	} catch (err) {

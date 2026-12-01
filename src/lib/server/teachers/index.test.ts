@@ -1,9 +1,13 @@
-import { describe, expect, it } from 'vitest';
-import type { Teacher } from '$lib/db/schema/teachers';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { teachersTable, type Teacher } from '$lib/db/schema/teachers';
+import { rosterMembersTable } from '$lib/db/schema/roster';
 import type { Enrollment } from '$lib/db/schema/enrollments';
-import { assignmentsFor, diffProfile } from './index';
+import type { Database } from '$lib/server/db';
+import { testDb } from '$lib/server/test-db';
+import { IDENTITY_ENV, fakeIdentity, usersWithInitials, type Reply } from '$lib/testing/identity';
+import { assignmentsFor, diffProfile, findAssignee, identityReads } from './index';
 
-const teacher: Teacher = {
+const teacher: Teacher & { initials: string | null } = {
 	cid: '100',
 	roles: ['MTR'],
 	status: 'active',
@@ -41,11 +45,86 @@ describe('diffProfile', () => {
 		]);
 	});
 
-	it('covers status and initials', () => {
-		expect(diffProfile(teacher, { status: 'loa', initials: 'JB' })).toEqual([
-			{ field: 'status', from: 'active', to: 'loa' },
-			{ field: 'initials', from: 'JR', to: 'JB' }
+	it('covers status', () => {
+		expect(diffProfile(teacher, { status: 'loa' })).toEqual([
+			{ field: 'status', from: 'active', to: 'loa' }
 		]);
+	});
+});
+
+describe('findAssignee', () => {
+	const env: Partial<Env> = IDENTITY_ENV;
+	let db: Database;
+
+	beforeEach(async () => {
+		db = testDb();
+		await db.delete(teachersTable);
+		await db.insert(teachersTable).values([
+			{ cid: '1000100', roles: ['MTR'], joinedAt: new Date('2026-01-01T00:00:00Z') },
+			{
+				cid: '1000101',
+				roles: [],
+				joinedAt: new Date('2025-01-01T00:00:00Z'),
+				removedAt: new Date('2026-06-01T00:00:00Z')
+			}
+		]);
+		await db.insert(rosterMembersTable).values(
+			[
+				['1000100', 'Jo', 'Rivera'],
+				['1000101', 'Lee', 'Former']
+			].map(([cid, firstName, lastName]) => ({
+				cid,
+				firstName,
+				lastName,
+				rating: 4,
+				ratingShort: 'S3',
+				membership: 'home' as const,
+				facility: 'ZID',
+				data: {} as never
+			}))
+		);
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	const identity = (users: Record<string, Reply>) =>
+		vi.stubGlobal('fetch', fakeIdentity({ users }).fetch);
+	const find = (value: string | null) => findAssignee(db, identityReads(env), value);
+
+	it("names the teacher whose initials identity holds, however the board's value is cased", async () => {
+		identity(usersWithInitials({ '1000100': 'JR', '1000101': 'LF' }));
+
+		expect(await find(' jr ')).toEqual({ value: 'JR', name: 'Jo Rivera' });
+		expect(await find('1000100')).toEqual({ value: 'JR', name: 'Jo Rivera' });
+	});
+
+	it('names a former teacher by the initials identity still holds for them', async () => {
+		identity(usersWithInitials({ '1000100': 'JR', '1000101': 'LF' }));
+
+		expect(await find('LF')).toEqual({ value: 'LF', name: 'Lee Former' });
+	});
+
+	it('takes a pair a current and a former teacher both hold as the current teacher’s', async () => {
+		identity(usersWithInitials({ '1000100': 'JR', '1000101': 'JR' }));
+
+		expect(await find('JR')).toEqual({ value: 'JR', name: 'Jo Rivera' });
+	});
+
+	it('gives a value nobody holds back with no name, and asks nothing for no value', async () => {
+		identity(usersWithInitials({ '1000100': 'JR' }));
+
+		expect(await find('VATUSA')).toEqual({ value: 'VATUSA', name: null });
+		expect(await find(null)).toBeNull();
+	});
+
+	it('shows the value as it is while identity cannot be asked', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		identity({ '1000100': 'down', '1000101': 'down' });
+
+		expect(await find('JR')).toEqual({ value: 'JR', name: null });
 	});
 });
 

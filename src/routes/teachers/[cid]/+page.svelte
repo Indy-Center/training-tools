@@ -10,6 +10,7 @@
 	import Timeline from '$lib/components/controller/Timeline.svelte';
 	import {
 		CREDENTIAL_KIND_HEADINGS,
+		INITIALS_SET_ON_PROFILE,
 		MAX_STUDENT_SLOTS,
 		STUDENT_MESSAGE_MAX_LENGTH,
 		QUALIFICATION_LEVEL_LABELS,
@@ -80,8 +81,22 @@
 	<p class="mt-2 font-mono text-sm text-gray-400">
 		{data.teacher.cid} · {data.teacher.ratingShort} · {data.teacher.roles.length > 0
 			? `ZID ${data.teacher.roles.join(' + ')}`
-			: 'no ZID teaching role'} · initials {data.teacher.initials ?? 'not set'}
+			: 'no ZID teaching role'} · {data.teacher.initials
+			? `initials ${data.teacher.initials}`
+			: 'no initials'}
 	</p>
+	<!-- Why they count as having no initials here, for the teacher and for staff. -->
+	{#if data.teacher.initialsNotice}
+		{@const notice = data.teacher.initialsNotice}
+		<Alert tone="warning" class="mt-4">
+			{notice.lead}<a
+				href={notice.href}
+				target="_blank"
+				rel="noopener noreferrer"
+				class="font-medium underline hover:text-orange-200">{notice.linkText}</a
+			>
+		</Alert>
+	{/if}
 </div>
 
 <!-- Who they are teaching first, then what they offer beside what they may teach. -->
@@ -312,18 +327,19 @@
 							</div>
 						</div>
 
+						<!-- Read from identity, never set here: decisions/0046, and
+						     `$lib/server/teachers/initials.ts`. -->
 						<div>
-							<label for="initials" class="block text-sm text-gray-400">Operating initials</label>
-							<input
-								id="initials"
-								name="initials"
-								maxlength="2"
-								value={data.teacher.initials ?? ''}
-								placeholder="e.g. SC"
-								class="mt-2 w-24 font-mono uppercase {inputClasses}"
-							/>
-							<!-- TODO(identity): read these from identity's operatingInitials once
-							     community-website is on identity (DEV-5). -->
+							<span class="block text-sm text-gray-400">Operating initials</span>
+							<p class="mt-2 font-mono text-sm text-white">{data.teacher.initials ?? 'None'}</p>
+							<p class="mt-2 text-sm text-gray-400">
+								{INITIALS_SET_ON_PROFILE.lead}<a
+									href={INITIALS_SET_ON_PROFILE.href}
+									target="_blank"
+									rel="noopener noreferrer"
+									class="text-sky-400 hover:text-sky-300">{INITIALS_SET_ON_PROFILE.linkText}</a
+								>
+							</p>
 						</div>
 
 						<Button type="submit" disabled={saving !== null}>

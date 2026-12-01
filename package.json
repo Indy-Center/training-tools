@@ -17,11 +17,11 @@
 		"db:migrate:local": "wrangler d1 migrations apply training-db --local",
 		"db:migrate": "wrangler d1 migrations apply training-db --remote",
 		"cf-typegen": "wrangler types ./src/worker-configuration.d.ts",
+		"initials:compare": "vite-node scripts/compare-initials.ts",
 		"deploy": "npm run build && wrangler deploy"
 	},
 	"dependencies": {
-		"@indy-center/identity": "^1.0.0",
-		"@indy-center/indy-larry-worker": "^1.3.0"
+		"@indy-center/indy-larry-worker": "^2.1.0"
 	},
 	"devDependencies": {
 		"@iconify/json": "^2.2.379",

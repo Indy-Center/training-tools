@@ -19,7 +19,7 @@ import {
  *
  * The student is messaged privately on Discord. The training admins are told
  * when the time runs out, and whenever a reminder cannot go to the student
- * because we hold no Discord ID for them.
+ * because they have no Discord account linked.
  *
  * Each reminder goes once: `vatusa_reminder` is claimed before sending, so two
  * passes at once cannot both send, and put back if Larry refuses.
@@ -104,9 +104,10 @@ export async function sendVatusaReminders(
 			assignedOn
 		};
 
-		const outcome = member?.discordId
-			? await notifyDirect(env, member.discordId, vatusaReminderMessage(reminder, request))
-			: await notify(env, vatusaUndeliveredNotice(reminder, request));
+		let outcome = await notifyDirect(env, enrollment.cid, vatusaReminderMessage(reminder, request));
+		if (outcome === 'no-account') {
+			outcome = await notify(env, vatusaUndeliveredNotice(reminder, request));
+		}
 
 		if (outcome === 'failed') {
 			// Larry refused or could not be reached: put it back for the next pass.

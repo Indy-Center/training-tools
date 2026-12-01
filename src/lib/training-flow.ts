@@ -86,8 +86,8 @@ const UNRATED_CODES = ['OBS', 'SUS', 'INA'];
 export function isRatedController(ratingId?: number | null, ratingShort?: string | null): boolean {
 	if (typeof ratingId === 'number') return ratingId >= RATING_S1;
 
-	// Identity's VatsimProfile makes every rating field optional, so fall back
-	// to the short code when VATSIM didn't supply an id.
+	// Identity gives only the short code, and not every code has an id here
+	// (`atcRatingId()`), so fall back to the code itself.
 	if (ratingShort) {
 		const normalized = ratingShort.trim().toUpperCase();
 		return !!normalized && !UNRATED_CODES.includes(normalized);

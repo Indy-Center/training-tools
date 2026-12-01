@@ -6,16 +6,20 @@ import {
 	type Enrollment,
 	type RosterRemovableStatus
 } from '$lib/db/schema/enrollments';
-import type { Teacher } from '$lib/db/schema/teachers';
 import { isDueForRemoval, restoreByFor } from '$lib/roster-removal';
-import { isAssignedTo } from '$lib/teachers';
+import { findTeacher } from '$lib/teachers';
 import { issueUrl, JiraError, resolveJiraConfig, type JiraConfig } from '$lib/server/jira/client';
 import { commentOnIssue, transitionIssueToStatus } from '$lib/server/jira/enrollment';
 import { JIRA_FIELDS, REMOVAL_REASONS } from '$lib/server/jira/fields';
 import { REMOVED_STATUS, toFacilityDate, updateIssueFields } from '$lib/server/jira/progress';
 import { notify, notifyDirect, type DirectNotice } from '$lib/server/notify';
-import { loadMirror, memberName, type MirrorMember } from '$lib/server/roster';
-import { listTeachers } from '$lib/server/teachers';
+import { loadMirror, memberName } from '$lib/server/roster';
+import {
+	identityReads,
+	requireTeachers,
+	type IdentityReads,
+	type TeacherWithInitials
+} from '$lib/server/teachers';
 import {
 	rosterRemovalExaminerMessage,
 	rosterRemovalNotice,
@@ -93,16 +97,17 @@ type RemovalCounts = {
 export async function processRosterRemovals(
 	db: Database,
 	env: Partial<Env> | undefined,
-	now = new Date()
+	now = new Date(),
+	reads: IdentityReads = identityReads(env)
 ): Promise<RosterRemovalResult> {
-	const finished = await finishBoardRestores(db, env, now);
+	const finished = await finishBoardRestores(db, env, now, reads);
 	const closedOnBoard = await closeBoardEndedWindows(db, now);
-	const { restored, restoreRefused } = await restoreReturnedStudents(db, env, now);
+	const { restored, restoreRefused } = await restoreReturnedStudents(db, env, now, reads);
 
 	const expired = await expireLapsedWindows(db, env, now);
 	const keptInLineCleared = await clearKeptInLineForReturned(db, now);
 
-	const removal = await removeDepartedStudents(db, env, now);
+	const removal = await removeDepartedStudents(db, env, now, reads);
 
 	return {
 		finished,
@@ -147,7 +152,8 @@ function removalComment({ stage, leftHomeAt, restoreBy }: Removal): string {
 async function removeDepartedStudents(
 	db: Database,
 	env: Partial<Env> | undefined,
-	now: Date
+	now: Date,
+	reads: IdentityReads
 ): Promise<RemovalCounts> {
 	const candidates = await db
 		.select()
@@ -174,7 +180,9 @@ async function removeDepartedStudents(
 	if (due.length === 0) return nothing;
 
 	const config = resolveJiraConfig(env);
-	const teachers = await listTeachers(db);
+	// Before anything is removed: this throws while identity can't be asked for
+	// initials, and the pass is left for the next run.
+	const teachers = await requireTeachers(db, reads);
 	const summary: (NoticeRequest & { was: string; leftHomeOn: string })[] = [];
 	let removed = 0;
 	let refused = 0;
@@ -238,7 +246,7 @@ async function removeDepartedStudents(
 		if (closeNow) {
 			summary.push({ ...described, was: removal.stage, leftHomeOn: toFacilityDate(leftHomeAt) });
 		} else {
-			await announceRemoval(env, request, described, member, people, teachers, removal);
+			await announceRemoval(env, request, described, teachers, removal);
 		}
 	}
 
@@ -314,44 +322,38 @@ async function moveToRemoved(
 /**
  * Tell the training admins, and privately: the student (unless they chose
  * email), the teacher if the request was at In Training, and the examiner if
- * one had claimed it. Discord ids come from the roster mirror; anyone with
- * none is skipped, and the admins' notice says who.
+ * one had claimed it. Larry finds their accounts by CID; the admins' notice
+ * says who could not be told, and why.
  */
 async function announceRemoval(
 	env: Partial<Env> | undefined,
 	request: Enrollment,
 	described: NoticeRequest,
-	member: MirrorMember,
-	people: Map<string, MirrorMember>,
-	teachers: Teacher[],
+	teachers: TeacherWithInitials[],
 	removal: Removal
 ): Promise<void> {
 	const restoreBy = toFacilityDate(removal.restoreBy);
 	const untold: string[] = [];
 
-	const tell = async (who: string, discordId: string | null, message: DirectNotice) => {
-		if (!discordId) {
-			untold.push(`${who} (no Discord ID)`);
+	const tell = async (who: string, cid: string | null, message: DirectNotice) => {
+		if (!cid) {
+			untold.push(`${who} (not on the teacher roster)`);
 			return;
 		}
-		if ((await notifyDirect(env, discordId, message)) === 'failed') {
-			untold.push(`${who} (message refused)`);
-		}
+		const outcome = await notifyDirect(env, cid, message);
+		if (outcome === 'no-account') untold.push(`${who} (no Discord account linked)`);
+		if (outcome === 'failed') untold.push(`${who} (message refused)`);
 	};
 
 	// The teacher or examiner a card names, by initials: an active teacher first.
-	const discordIdOf = (initials: string) => {
-		const matches = teachers.filter((teacher) => isAssignedTo(initials, teacher));
-		const teacher = matches.find((t) => t.removedAt === null) ?? matches[0];
-		return teacher ? (people.get(teacher.cid)?.discordId ?? null) : null;
-	};
+	const cidOf = (initials: string) => findTeacher(initials, teachers)?.cid ?? null;
 
 	if (request.notificationPreference === 'email') {
 		untold.push('the student (chose email)');
 	} else {
 		await tell(
 			'the student',
-			member.discordId,
+			request.cid,
 			rosterRemovalStudentMessage({ course: request.course, restoreBy })
 		);
 	}
@@ -360,14 +362,14 @@ async function announceRemoval(
 	if (request.status === 'in-training' && request.teacher) {
 		await tell(
 			`teacher ${request.teacher}`,
-			discordIdOf(request.teacher),
+			cidOf(request.teacher),
 			rosterRemovalTeacherMessage(about)
 		);
 	}
 	if (request.reInstructor) {
 		await tell(
 			`examiner ${request.reInstructor}`,
-			discordIdOf(request.reInstructor),
+			cidOf(request.reInstructor),
 			rosterRemovalExaminerMessage(about)
 		);
 	}

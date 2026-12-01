@@ -15,6 +15,7 @@
 
 	const WHY: Record<HoldReason, string> = {
 		'no-initials': 'no initials entered',
+		'shared-initials': 'shares initials with another teacher',
 		'no-name': 'no usable name',
 		'name-uncertain': 'identity could not be asked for their name'
 	};

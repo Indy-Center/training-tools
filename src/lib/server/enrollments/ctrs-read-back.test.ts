@@ -8,6 +8,8 @@ import { teachersTable } from '$lib/db/schema/teachers';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
+import { IDENTITY_ENV, identityBeside, usersWithInitials, type Reply } from '$lib/testing/identity';
+import { InitialsUnavailable } from '$lib/server/teachers';
 import { checkCtrsRecords } from './ctrs-read-back';
 
 const NOW = new Date('2026-10-28T12:00:00Z');
@@ -15,15 +17,19 @@ const SINCE = new Date('2026-10-20T16:00:00Z');
 
 let db: Database;
 
+/** Identity's answers by CID: the two teachers' initials. */
+let users: { [cid: string]: Reply };
+
 beforeEach(async () => {
 	db = testDb();
 	vi.spyOn(console, 'log').mockImplementation(() => {});
 	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	vi.spyOn(console, 'error').mockImplementation(() => {});
 	await db.insert(teachersTable).values([
-		{ cid: '1000800', roles: ['MTR'], initials: 'AB' },
-		{ cid: '1000900', roles: ['INS'], initials: 'CD' }
+		{ cid: '1000800', roles: ['MTR'] },
+		{ cid: '1000900', roles: ['INS'] }
 	]);
+	users = usersWithInitials({ '1000800': 'AB', '1000900': 'CD' });
 	await db.insert(rosterMembersTable).values({
 		cid: '1000900',
 		firstName: 'Casey',
@@ -86,62 +92,66 @@ function fakeServices(
 
 	vi.stubGlobal(
 		'fetch',
-		vi.fn(async (input: string, init: { method?: string; body?: string } = {}) => {
-			const url = new URL(input);
-			if (url.hostname === 'api.vatusa.net') {
-				const cid = url.pathname.split('/')[3];
-				const found = records[cid] ?? [];
-				if (found === 'down') return new Response('down', { status: 500 });
-				return Response.json({
-					data: found.map((r) => ({ student_id: Number(cid), facility_id: 'ZID', ...r }))
-				});
-			}
+		identityBeside(
+			async (input, request) => {
+				const init = (request ?? {}) as { method?: string; body?: string };
+				const url = new URL(String(input));
+				if (url.hostname === 'api.vatusa.net') {
+					const cid = url.pathname.split('/')[3];
+					const found = records[cid] ?? [];
+					if (found === 'down') return new Response('down', { status: 500 });
+					return Response.json({
+						data: found.map((r) => ({ student_id: Number(cid), facility_id: 'ZID', ...r }))
+					});
+				}
 
-			const method = init.method ?? 'GET';
-			const path = url.pathname.replace('/rest/api/3', '');
-			const body = init.body ? JSON.parse(init.body) : undefined;
-			calls.push({ method, path, body });
+				const method = init.method ?? 'GET';
+				const path = url.pathname.replace('/rest/api/3', '');
+				const body = init.body ? JSON.parse(init.body) : undefined;
+				calls.push({ method, path, body });
 
-			const [, key, rest = ''] = path.match(/^\/issue\/([^/]+)(\/.*)?$/) ?? [];
-			if (!key) return Response.json({ issues: [] });
-			const card = cards.get(key) ?? { status: 'Rating Exam', updated: NOW.getTime() };
-			cards.set(key, card);
+				const [, key, rest = ''] = path.match(/^\/issue\/([^/]+)(\/.*)?$/) ?? [];
+				if (!key) return Response.json({ issues: [] });
+				const card = cards.get(key) ?? { status: 'Rating Exam', updated: NOW.getTime() };
+				cards.set(key, card);
 
-			if (rest === '/editmeta') {
-				return Response.json({
-					fields: {
-						[RE_INSTRUCTOR_FIELD]: {
-							allowedValues: options.map((value, i) => ({ id: String(100 + i), value }))
+				if (rest === '/editmeta') {
+					return Response.json({
+						fields: {
+							[RE_INSTRUCTOR_FIELD]: {
+								allowedValues: options.map((value, i) => ({ id: String(100 + i), value }))
+							}
 						}
-					}
-				});
-			}
-			if (rest === '/comment') return Response.json({}, { status: 201 });
-			if (rest === '/transitions' && method === 'GET') {
+					});
+				}
+				if (rest === '/comment') return Response.json({}, { status: 201 });
+				if (rest === '/transitions' && method === 'GET') {
+					return Response.json({
+						transitions: [
+							{ id: '41', name: 'Pass', to: { id: '4', name: 'Audit' } },
+							{ id: '42', name: 'Fail', to: { id: '5', name: 'Needs CATP' } },
+							{ id: '43', name: 'Training complete', to: { id: '3', name: 'Rating Exam' } }
+						]
+					});
+				}
+				if (rest === '/transitions') {
+					card.status =
+						body.transition.id === '41'
+							? 'Audit'
+							: body.transition.id === '43'
+								? 'Rating Exam'
+								: 'Needs CATP';
+					card.updated += 60_000;
+					return new Response(null, { status: 204 });
+				}
+				if (method === 'PUT') return new Response(null, { status: 204 });
 				return Response.json({
-					transitions: [
-						{ id: '41', name: 'Pass', to: { id: '4', name: 'Audit' } },
-						{ id: '42', name: 'Fail', to: { id: '5', name: 'Needs CATP' } },
-						{ id: '43', name: 'Training complete', to: { id: '3', name: 'Rating Exam' } }
-					]
+					key,
+					fields: { status: { name: card.status }, updated: new Date(card.updated).toISOString() }
 				});
-			}
-			if (rest === '/transitions') {
-				card.status =
-					body.transition.id === '41'
-						? 'Audit'
-						: body.transition.id === '43'
-							? 'Rating Exam'
-							: 'Needs CATP';
-				card.updated += 60_000;
-				return new Response(null, { status: 204 });
-			}
-			if (method === 'PUT') return new Response(null, { status: 204 });
-			return Response.json({
-				key,
-				fields: { status: { name: card.status }, updated: new Date(card.updated).toISOString() }
-			});
-		})
+			},
+			{ users }
+		).fetch
 	);
 
 	const comments = (key: string) =>
@@ -151,7 +161,7 @@ function fakeServices(
 	const puts = (key: string) =>
 		calls.filter((c) => c.method === 'PUT' && c.path === `/issue/${key}`).map((c) => c.body.fields);
 
-	return { comments, puts };
+	return { calls, comments, puts };
 }
 
 function fakeEnv({ refuse = false } = {}) {
@@ -162,12 +172,13 @@ function fakeEnv({ refuse = false } = {}) {
 		JIRA_PROJECT_KEY: 'TRK',
 		JIRA_USER_EMAIL: 'bot@example.com',
 		JIRA_API_TOKEN: 'token',
+		...IDENTITY_ENV,
 		LARRY: {
 			enqueue: async (message: any) => {
 				if (refuse) throw new Error('refused');
 				sent.push(message.embeds[0]);
 			},
-			enqueueDirect: async () => {}
+			enqueueDirect: async () => 'queued'
 		}
 	} as unknown as Partial<Env>;
 	return { env, sent };
@@ -390,6 +401,26 @@ describe('the ctrs records job, Rating Exam half', () => {
 		);
 	});
 
+	it.each([
+		['is down', 'down'],
+		['answers 500', 500]
+	] as const)(
+		'stops before reading or writing anything while identity %s for one teacher',
+		async (_, reply) => {
+			await addCard({ id: '1', cid: '1000001' });
+			users = { ...usersWithInitials({ '1000900': 'CD' }), '1000800': reply };
+			const jira = fakeServices({ '1000001': [pass()] });
+			const { env, sent } = fakeEnv();
+
+			await expect(checkCtrsRecords(db, env, NOW)).rejects.toBeInstanceOf(InitialsUnavailable);
+
+			// Nothing went to Jira: the examiner would have been written by CID.
+			expect(jira.calls).toEqual([]);
+			expect(sent).toEqual([]);
+			expect((await row('1')).status).toBe('rating-exam');
+		}
+	);
+
 	it('does nothing without a VATUSA key', async () => {
 		await addCard({ id: '1', cid: '1000001' });
 		const { env } = fakeEnv();
@@ -442,6 +473,43 @@ describe('the ctrs records job, In Training half', () => {
 		expect((await row('1')).ctrsNotice).toBe('501');
 		expect((await row('1')).status).toBe('in-training');
 		expect(jira.comments('TRK-1')).toEqual([]);
+	});
+
+	it("tells, and doesn't move, when a former teacher files it and the card's pair is a current teacher's now", async () => {
+		// Casey has left, and the pair they still hold in identity is now the
+		// other teacher's: the card naming CD is that teacher's, not Casey's.
+		await db
+			.update(teachersTable)
+			.set({ removedAt: new Date('2026-10-01T00:00:00Z') })
+			.where(eq(teachersTable.cid, '1000900'));
+		users = usersWithInitials({ '1000800': 'CD', '1000900': 'CD' });
+		await addTraining({ id: '1', cid: '1000001' });
+		const jira = fakeServices({ '1000001': [recommend()] });
+		const { env, sent } = fakeEnv();
+
+		const result = await checkCtrsRecords(db, env, NOW);
+
+		expect(result.inTraining).toEqual({ checked: 1, moved: 0, told: 1, errors: 0 });
+		expect(sent[0].description).toContain(
+			"filed by Casey Dunn, who isn't their teacher on the card (CD)"
+		);
+		expect((await row('1')).status).toBe('in-training');
+		expect(jira.comments('TRK-1')).toEqual([]);
+	});
+
+	it("still moves a former teacher's Recommend on a card naming a pair nobody on the roster has", async () => {
+		await db
+			.update(teachersTable)
+			.set({ removedAt: new Date('2026-10-01T00:00:00Z') })
+			.where(eq(teachersTable.cid, '1000900'));
+		await addTraining({ id: '1', cid: '1000001' });
+		fakeServices({ '1000001': [recommend()] });
+		const { env } = fakeEnv();
+
+		const result = await checkCtrsRecords(db, env, NOW);
+
+		expect(result.inTraining).toEqual({ checked: 1, moved: 1, told: 0, errors: 0 });
+		expect((await row('1')).status).toBe('rating-exam');
 	});
 
 	it('tells when the card has no teacher', async () => {

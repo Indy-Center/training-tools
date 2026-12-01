@@ -1,107 +1,86 @@
 import { describe, expect, it } from 'vitest';
-import type { User } from '@indy-center/identity';
-import { atcRating, displayName, isVatusaMember, operatingInitials } from './user';
+import type { User } from './user';
+import { testSession } from '$lib/testing/identity';
+import {
+	atcRating,
+	atcRatingId,
+	displayName,
+	email,
+	isVatusaMember,
+	operatingInitials
+} from './user';
 
-function makeUser(overrides: Partial<User> = {}): User {
-	return {
-		id: 'usr_1',
-		cid: '1234567',
-		email: 'controller@example.com',
-		isActive: true,
-		vatsimData: {
-			cid: '1234567',
-			personal: { name_first: 'Jo', name_last: 'Rivera', name_full: 'Jo Rivera', email: 'x@y.z' },
-			vatsim: { rating: { id: 3, short: 'S2', long: 'Student 2' } }
-		},
-		attributes: {},
-		createdAt: 0,
-		updatedAt: 0,
-		...overrides
-	};
-}
+const user = (overrides: Partial<User> = {}): User =>
+	testSession({ cid: '1234567', ...overrides }).user;
 
 describe('displayName', () => {
-	it('prefers the preferred name', () => {
-		const user = makeUser({ attributes: { preferredName: 'Joey' } });
-		expect(displayName(user)).toBe('Joey');
+	it("is identity's name for them", () => {
+		expect(displayName(user({ name: 'Jo Rivera' }))).toBe('Jo Rivera');
 	});
 
-	it('falls back to the full VATSIM name', () => {
-		expect(displayName(makeUser())).toBe('Jo Rivera');
-	});
-
-	it('falls back to first + last when no full name is supplied', () => {
-		const user = makeUser({
-			vatsimData: {
-				cid: '1234567',
-				personal: { name_first: 'Jo', name_last: 'Rivera', email: 'x@y.z' }
-			}
-		});
-		expect(displayName(user)).toBe('Jo Rivera');
-	});
-
-	it('falls back to the CID when VATSIM supplied no name at all', () => {
-		const user = makeUser({
-			vatsimData: { cid: '1234567', personal: { email: 'x@y.z' } }
-		});
-		expect(displayName(user)).toBe('1234567');
-	});
-
-	it('ignores a preferred name that is only whitespace', () => {
-		const user = makeUser({ attributes: { preferredName: '   ' } });
-		expect(displayName(user)).toBe('Jo Rivera');
+	it('falls back to the CID when identity has no name', () => {
+		expect(displayName(user())).toBe('1234567');
 	});
 });
 
 describe('ratings', () => {
 	it('reads the short ATC rating', () => {
-		expect(atcRating(makeUser())).toBe('S2');
+		expect(atcRating(user({ rating: 'S2' }))).toBe('S2');
 	});
 
-	// `vatsim`, `rating` and `short` are each optional in identity's types, so the
-	// whole chain has to survive a profile that has none of them.
-	it('returns undefined when VATSIM supplied no ratings', () => {
-		const user = makeUser({
-			vatsimData: { cid: '1234567', personal: { email: 'x@y.z' } }
-		});
-		expect(atcRating(user)).toBeUndefined();
+	it('returns undefined when VATSIM supplied no rating', () => {
+		expect(atcRating(user())).toBeUndefined();
+	});
+
+	it.each([
+		['OBS', 1],
+		['S1', 2],
+		['S2', 3],
+		['S3', 4],
+		['C1', 5],
+		['C3', 7],
+		['I1', 8],
+		['I3', 10],
+		['SUP', 11],
+		['ADM', 12]
+	])("gives %s VATSIM's id, %i", (rating, id) => {
+		expect(atcRatingId(user({ rating }))).toBe(id);
+	});
+
+	it.each(['XX', 'SUS', 'toString', null])('gives an unknown rating, %s, no id', (rating) => {
+		expect(atcRatingId(user({ rating }))).toBeNull();
 	});
 });
 
 describe('operatingInitials', () => {
 	it('returns initials when assigned', () => {
-		expect(operatingInitials(makeUser({ attributes: { operatingInitials: 'JR' } }))).toBe('JR');
+		expect(operatingInitials(user({ operatingInitials: 'JR' }))).toBe('JR');
 	});
 
-	it('returns undefined when unassigned or blank', () => {
-		expect(operatingInitials(makeUser())).toBeUndefined();
-		expect(operatingInitials(makeUser({ attributes: { operatingInitials: '' } }))).toBeUndefined();
+	it('returns undefined when unassigned', () => {
+		expect(operatingInitials(user())).toBeUndefined();
+	});
+});
+
+describe('email', () => {
+	it('returns the email when identity has one', () => {
+		expect(email(user({ email: 'jo@example.com' }))).toBe('jo@example.com');
+		expect(email(user())).toBeUndefined();
 	});
 });
 
 describe('isVatusaMember', () => {
-	function inDivision(id: string | null | undefined): User {
-		return makeUser({
-			vatsimData: {
-				cid: '1234567',
-				personal: { email: 'x@y.z' },
-				vatsim: { division: { id } }
-			}
-		});
-	}
-
 	it('is true for the VATUSA division', () => {
-		expect(isVatusaMember(inDivision('USA'))).toBe(true);
-		expect(isVatusaMember(inDivision(' usa '))).toBe(true);
+		expect(isVatusaMember(user({ division: 'USA' }))).toBe(true);
+		expect(isVatusaMember(user({ division: 'usa' }))).toBe(true);
 	});
 
 	it('is false for another division', () => {
-		expect(isVatusaMember(inDivision('GBR'))).toBe(false);
+		expect(isVatusaMember(user({ division: 'GBR' }))).toBe(false);
 	});
 
-	// Identity makes the whole VATSIM block optional; unknown must not read as VATUSA.
+	// Unknown must not read as VATUSA.
 	it('is false when VATSIM did not say', () => {
-		expect(isVatusaMember(inDivision(null))).toBe(false);
-		expect(isVatusaMember(makeUser())).toBe(false);
+		expect(isVatusaMember(user())).toBe(false);
 	});
 });

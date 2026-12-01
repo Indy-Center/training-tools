@@ -4,6 +4,13 @@ import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { teachersTable } from '$lib/db/schema/teachers';
+import {
+	IDENTITY_ENV,
+	identityBeside,
+	testSession,
+	usersWithInitials,
+	type Reply
+} from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { actions } from './+page.server';
 
@@ -18,10 +25,14 @@ const ENV = {
 	JIRA_BASE_URL: 'https://jira.test',
 	JIRA_PROJECT_KEY: 'TRK',
 	JIRA_USER_EMAIL: 'bot@example.com',
-	JIRA_API_TOKEN: 'token'
+	JIRA_API_TOKEN: 'token',
+	...IDENTITY_ENV
 } as unknown as Partial<Env>;
 
 let db: Database;
+
+/** Identity's answer for each teacher: their initials, until a test says otherwise. */
+let users: Record<string, Reply>;
 
 beforeEach(async () => {
 	db = testDb();
@@ -29,9 +40,15 @@ beforeEach(async () => {
 	vi.spyOn(console, 'log').mockImplementation(() => {});
 	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	await db.insert(teachersTable).values([
-		{ cid: '1000001', roles: ['INS'], initials: 'ST' },
-		{ cid: '1000002', roles: ['MTR'], initials: 'OT' }
+		{ cid: '1000001', roles: ['INS'] },
+		{ cid: '1000002', roles: ['MTR'] }
 	]);
+	users = usersWithInitials({ '1000001': 'ST', '1000002': 'OT', '1000003': 'XX' });
+	// Until `fakeJira()` puts TRK beside it.
+	vi.stubGlobal(
+		'fetch',
+		identityBeside(() => new Response(null, { status: 500 }), { users }).fetch
+	);
 });
 
 afterEach(() => {
@@ -57,22 +74,26 @@ function fakeJira() {
 	const calls: { method: string; path: string; body: any }[] = [];
 	vi.stubGlobal(
 		'fetch',
-		vi.fn(async (url: string, init: { method: string; body?: string }) => {
-			const path = new URL(url).pathname.replace('/rest/api/3', '');
-			calls.push({ method: init.method, path, body: init.body ? JSON.parse(init.body) : null });
-			if (path.endsWith('/comment')) return Response.json({}, { status: 201 });
-			if (path.endsWith('/transitions') && init.method === 'GET') {
-				return Response.json({
-					transitions: [
-						{ id: '1', name: 'To Rating Exam', to: { id: '1', name: 'Rating Exam' } },
-						{ id: '2', name: 'To Audit', to: { id: '2', name: 'Audit' } },
-						{ id: '3', name: 'To Needs CATP', to: { id: '3', name: 'Needs CATP' } }
-					]
-				});
-			}
-			if (init.method === 'GET') return new Response('not found', { status: 404 });
-			return new Response(null, { status: 204 });
-		})
+		identityBeside(
+			async (input, request) => {
+				const init = request as { method: string; body?: string };
+				const path = new URL(String(input)).pathname.replace('/rest/api/3', '');
+				calls.push({ method: init.method, path, body: init.body ? JSON.parse(init.body) : null });
+				if (path.endsWith('/comment')) return Response.json({}, { status: 201 });
+				if (path.endsWith('/transitions') && init.method === 'GET') {
+					return Response.json({
+						transitions: [
+							{ id: '1', name: 'To Rating Exam', to: { id: '1', name: 'Rating Exam' } },
+							{ id: '2', name: 'To Audit', to: { id: '2', name: 'Audit' } },
+							{ id: '3', name: 'To Needs CATP', to: { id: '3', name: 'Needs CATP' } }
+						]
+					});
+				}
+				if (init.method === 'GET') return new Response('not found', { status: 404 });
+				return new Response(null, { status: 204 });
+			},
+			{ users }
+		).fetch
 	);
 	const comments = () =>
 		calls
@@ -105,14 +126,7 @@ function post(cid: string, fields: Record<string, string>) {
 	return {
 		locals: {
 			db,
-			session: {
-				roles: [],
-				user: {
-					cid,
-					attributes: {},
-					vatsimData: { personal: { name_first: 'Sam', name_last: 'Teacher' } }
-				}
-			}
+			session: testSession({ cid, name: 'Sam Teacher' })
 		},
 		request: new Request('https://training.test/teach?/completeTraining', {
 			method: 'POST',
@@ -134,6 +148,50 @@ describe('/teach ?/completeTraining', () => {
 		expect(jira.comments()).toEqual([
 			'Training marked complete by Sam Teacher on /teach; no training report filed through the app. (through training.flyindycenter.com)'
 		]);
+	});
+
+	it("refuses with a 503 while another teacher's initials can't be read, before anything else", async () => {
+		await addRequest();
+		users['1000002'] = 500;
+		const jira = fakeJira();
+
+		const result = await actions.completeTraining(post('1000001', { id: 'req-1' }));
+
+		expect(result).toMatchObject({
+			status: 503,
+			data: {
+				flowError: "Couldn't read initials from Indy Center sign-in. Try again in a few minutes."
+			}
+		});
+		expect(jira.calls).toEqual([]);
+		const [row] = await db.select().from(enrollmentsTable);
+		expect(row.status).toBe('in-training');
+	});
+
+	it('gives the 503 before saying the request is gone', async () => {
+		users['1000001'] = 'down';
+		fakeJira();
+
+		const result = await actions.completeTraining(post('1000001', { id: 'nothing' }));
+
+		expect(result).toMatchObject({ status: 503 });
+	});
+
+	it('takes a card naming a shared pair as the older teacher’s, not the newer one’s', async () => {
+		// 1000003 joined later and holds ST too: the pair stays with 1000001.
+		await db
+			.insert(teachersTable)
+			.values({ cid: '1000003', roles: ['MTR'], joinedAt: new Date('2030-01-01T00:00:00Z') });
+		users['1000003'] = usersWithInitials({ '1000003': 'ST' })['1000003'];
+		await addRequest();
+		const jira = fakeJira();
+
+		const newer = await actions.completeTraining(post('1000003', { id: 'req-1' }));
+		expect(newer).toMatchObject({ status: 403 });
+		expect(jira.calls).toEqual([]);
+
+		const older = await actions.completeTraining(post('1000001', { id: 'req-1' }));
+		expect(older).toEqual({ flowDone: 'Training marked complete for Jo Rivera.' });
 	});
 
 	it('refuses another teacher, and leaves the card alone', async () => {
@@ -213,7 +271,7 @@ describe.each([
 	const run = (cid: string) => actions[action](post(cid, { id: 'req-1' }));
 
 	beforeEach(async () => {
-		await db.insert(teachersTable).values({ cid: '1000003', roles: ['INS'], initials: 'XX' });
+		await db.insert(teachersTable).values({ cid: '1000003', roles: ['INS'] });
 	});
 
 	it('lets the examiner on the card record it, saying no report was filed', async () => {

@@ -10,7 +10,7 @@ export const FACILITY_TIME_ZONE = 'America/Indiana/Indianapolis';
 /** The community website: where the header logo and the "how to join us" links go. */
 export const COMMUNITY_URL = 'https://flyindycenter.com';
 
-/** VATSIM's id for the VATUSA division, as identity's VATSIM profile carries it. */
+/** VATSIM's id for the VATUSA division, as identity's `division` claim carries it. */
 export const VATUSA_DIVISION_ID = 'USA';
 
 /**

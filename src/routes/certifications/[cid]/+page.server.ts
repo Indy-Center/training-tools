@@ -57,9 +57,8 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			ratingShort: member.ratingShort,
 			membership: member.membership,
 			facilityJoinedAt: member.facilityJoinedAt,
-			// Email arrives from identity at sign-in, Discord from VATUSA's roster.
-			email: member.email,
-			discordId: member.discordId
+			// Arrives from identity at sign-in.
+			email: member.email
 		},
 		certification: certification?.code ?? null,
 		// Anything needing a TA's eye — an arrival whose rating was inferred.

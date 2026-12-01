@@ -2,6 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
+import { teachersTable } from '$lib/db/schema/teachers';
+import { TEACHER_FIELD } from '$lib/server/jira/status';
+import {
+	IDENTITY_ENV,
+	identityBeside,
+	testSession,
+	usersWithInitials,
+	type Reply
+} from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { actions } from './+page.server';
 
@@ -89,14 +98,7 @@ describe('/waitlist ?/removeStudent', () => {
 		return actions.removeStudent!({
 			locals: {
 				db,
-				session: {
-					roles: ['training:students:manage'],
-					user: {
-						cid: '3000001',
-						attributes: { preferredName: 'Pat Admin' },
-						vatsimData: { personal: {} }
-					}
-				}
+				session: testSession({ cid: '3000001', name: 'Pat Admin' }, ['training:students:manage'])
 			},
 			platform: { env },
 			request: new Request('http://localhost/waitlist?/removeStudent', { method: 'POST', body })
@@ -142,6 +144,166 @@ describe('/waitlist ?/removeStudent', () => {
 
 		expect(result.status).toBe(400);
 		expect(result.data).toEqual({ sheetError: 'Pick a reason for removing Jo Rivera.' });
+		expect(calls).toEqual([]);
+	});
+});
+
+/**
+ * Assigning and changing a teacher write the teacher's initials to the card,
+ * and those are identity's. Identity and TRK are both faked at `fetch`.
+ */
+describe('/waitlist ?/assignTeacher and ?/changeTeacher', () => {
+	const env = {
+		JIRA_BASE_URL: 'https://jira.test',
+		JIRA_PROJECT_KEY: 'TRK',
+		JIRA_USER_EMAIL: 'bot@example.com',
+		JIRA_API_TOKEN: 'token',
+		...IDENTITY_ENV
+	} as unknown as Env;
+	const UNREADABLE = "Couldn't read initials from Indy Center sign-in. Try again in a few minutes.";
+
+	let db: Database;
+	let calls: { method: string; path: string; body: any }[];
+
+	beforeEach(async () => {
+		db = testDb();
+		calls = [];
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		await db.delete(teachersTable);
+		await db.insert(teachersTable).values([
+			{ cid: '2000001', roles: ['INS'], joinedAt: new Date('2026-01-01T00:00:00Z') },
+			{ cid: '2000002', roles: ['INS'], joinedAt: new Date('2026-02-01T00:00:00Z') }
+		]);
+		await db.insert(enrollmentsTable).values({
+			id: 'req-1',
+			cid: '1000001',
+			// Custom Training: any teacher may take it, and it has no VATUSA course.
+			course: 'CUSTOM',
+			status: 'waitlist',
+			submittedName: 'Jo Rivera',
+			notificationPreference: 'discord',
+			createdAt: new Date('2026-09-01T00:00:00Z'),
+			jiraIssueKey: 'TRK-9001',
+			announcedStatus: 'waitlist'
+		});
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	/** TRK's Teacher list offers both pairs and both CIDs; every write is accepted. */
+	function fake(users: Record<string, Reply>) {
+		vi.stubGlobal(
+			'fetch',
+			identityBeside(
+				async (input, request) => {
+					const init = request as { method: string; body?: string };
+					const path = new URL(String(input)).pathname.replace('/rest/api/3', '');
+					calls.push({
+						method: init.method,
+						path,
+						body: init.body ? JSON.parse(init.body) : undefined
+					});
+					if (path.endsWith('/editmeta')) {
+						return Response.json({
+							fields: {
+								[TEACHER_FIELD]: {
+									allowedValues: [
+										{ id: '301', value: 'QX' },
+										{ id: '302', value: 'QZ' },
+										{ id: '303', value: '2000001' },
+										{ id: '304', value: '2000002' }
+									]
+								}
+							}
+						});
+					}
+					if (path.endsWith('/comment')) return Response.json({}, { status: 201 });
+					if (path.endsWith('/transitions') && init.method === 'GET') {
+						return Response.json({
+							transitions: [{ id: '21', name: 'Assign', to: { id: '2', name: 'In Training' } }]
+						});
+					}
+					if (init.method === 'GET') return new Response('not found', { status: 404 });
+					return new Response(null, { status: 204 });
+				},
+				{ users }
+			).fetch
+		);
+	}
+
+	async function post(action: 'assignTeacher' | 'changeTeacher', teacher: string): Promise<any> {
+		const body = new FormData();
+		body.set('id', 'req-1');
+		body.set('teacher', teacher);
+		return actions[action]!({
+			locals: {
+				db,
+				session: testSession({ cid: '3000001', name: 'Pat Admin' }, ['training:students:manage'])
+			},
+			platform: { env },
+			request: new Request(`http://localhost/waitlist?/${action}`, { method: 'POST', body })
+		} as unknown as Parameters<NonNullable<typeof actions.assignTeacher>>[0]);
+	}
+
+	const teacherWrites = () =>
+		calls.filter((call) => call.method === 'PUT').map((call) => call.body.fields[TEACHER_FIELD]);
+
+	it("gives the card the teacher's initials as identity has them", async () => {
+		fake(usersWithInitials({ '2000001': 'QX', '2000002': 'QZ' }));
+
+		const result = await post('assignTeacher', '2000002');
+
+		expect(result).toEqual({ sheetDone: 'Teacher assigned for Jo Rivera.' });
+		expect(teacherWrites()).toEqual([{ id: '302' }]);
+	});
+
+	it('gives the card the CID of a teacher identity has no initials for', async () => {
+		// 2000002 has never signed in: a 404, which is not a failure.
+		fake(usersWithInitials({ '2000001': 'QX' }));
+
+		const result = await post('assignTeacher', '2000002');
+
+		expect(result).toEqual({ sheetDone: 'Teacher assigned for Jo Rivera.' });
+		expect(teacherWrites()).toEqual([{ id: '304' }]);
+	});
+
+	it('gives the card the CID of the newer holder of a shared pair, never the pair', async () => {
+		fake(usersWithInitials({ '2000001': 'QX', '2000002': 'QX' }));
+
+		expect(await post('assignTeacher', '2000002')).toEqual({
+			sheetDone: 'Teacher assigned for Jo Rivera.'
+		});
+		expect(teacherWrites()).toEqual([{ id: '304' }]);
+	});
+
+	it.each(['assignTeacher', 'changeTeacher'] as const)(
+		"%s refuses with a 503 while any teacher's lookup is failing: no Jira call, no write",
+		async (action) => {
+			// The teacher being assigned is readable; another one is not.
+			fake({ ...usersWithInitials({ '2000002': 'QZ' }), '2000001': 500 });
+			const before = await db.select().from(enrollmentsTable);
+
+			const result = await post(action, '2000002');
+
+			expect(result.status).toBe(503);
+			expect(result.data).toEqual({ sheetError: UNREADABLE });
+			expect(calls).toEqual([]);
+			expect(await db.select().from(enrollmentsTable)).toEqual(before);
+		}
+	);
+
+	it('refuses the same way when identity cannot be reached at all', async () => {
+		fake({ '2000001': 'down', '2000002': 'down' });
+
+		const result = await post('assignTeacher', '2000002');
+
+		expect(result.status).toBe(503);
+		expect(result.data).toEqual({ sheetError: UNREADABLE });
 		expect(calls).toEqual([]);
 	});
 });

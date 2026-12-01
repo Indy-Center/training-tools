@@ -1,6 +1,6 @@
 import { eq, isNull } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
-import { teacherQualificationsTable, teachersTable } from '$lib/db/schema/teachers';
+import { teacherQualificationsTable } from '$lib/db/schema/teachers';
 import { activityLogTable } from '$lib/db/schema/activity-log';
 import { syncStateTable } from '$lib/db/schema/sync-state';
 import { resolveJiraConfig } from '$lib/server/jira/client';
@@ -11,6 +11,7 @@ import {
 } from '$lib/server/jira/teacher-options';
 import { notify } from '$lib/server/notify';
 import { jiraOptionValue } from '$lib/teachers';
+import { identityReads, requireTeachers, type IdentityReads } from './initials';
 import { dropdownNotice, type TeacherDropdownDrift } from './notices';
 
 /** `sync_state` key: when the dropdowns were last checked, and what was found. */
@@ -42,9 +43,11 @@ export type DropdownCheckResult = {
  *
  * Teachers on LOA or off the roster are on neither.
  */
-async function wantedValues(db: Database) {
+async function wantedValues(db: Database, reads: IdentityReads) {
 	const [teachers, current, initialsHistory] = await Promise.all([
-		db.select().from(teachersTable),
+		// Throws while identity can't be asked: a teacher's CID is never offered
+		// in place of initials they do have.
+		requireTeachers(db, reads),
 		db
 			.select({ cid: teacherQualificationsTable.cid, level: teacherQualificationsTable.level })
 			.from(teacherQualificationsTable)
@@ -63,8 +66,9 @@ async function wantedValues(db: Database) {
 		(teacher) => teacher.removedAt === null && teacher.status === 'active'
 	);
 
-	// Every value that has ever stood for one of our teachers, so an old
-	// option of theirs is recognised as ours to remove.
+	// Every value known to have stood for one of our teachers, so an old
+	// option of theirs is recognised as ours to remove. The history is of pairs
+	// set here, before identity held them: a pair changed there since is not in it.
 	const known = new Set<string>();
 	for (const teacher of teachers) {
 		known.add(teacher.cid);
@@ -91,17 +95,19 @@ async function wantedValues(db: Database) {
  * retried next run; one that clears and later returns is reported again.
  *
  * Null when Jira is not configured. Runs from the cron after the teacher roster
- * sync, and in the background after an admin edits a teacher.
+ * sync, and in the background after an admin edits a teacher. Throws, with
+ * nothing stored, while any teacher's initials can't be read from identity.
  */
 export async function checkTeacherDropdowns(
 	db: Database,
-	env: Partial<Env> | undefined
+	env: Partial<Env> | undefined,
+	reads: IdentityReads = identityReads(env)
 ): Promise<DropdownCheckResult | null> {
 	const config = resolveJiraConfig(env);
 	if (!config) return null;
 
 	const [wanted, options, lastNotified] = await Promise.all([
-		wantedValues(db),
+		wantedValues(db, reads),
 		fetchTeacherDropdownOptions(config),
 		db.query.syncStateTable.findFirst({ where: eq(syncStateTable.key, DROPDOWN_NOTIFIED_KEY) })
 	]);

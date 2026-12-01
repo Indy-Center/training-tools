@@ -101,15 +101,21 @@ export function jobAlert(run: JobRun, failuresBefore: number): Notice | null {
 /**
  * Record a run, and tell the training admins if it started a failure or ended
  * one. Like recording itself, the alert never fails the job.
+ *
+ * `keepsFailure` is for a run that worked without trying what last failed: when
+ * the row's last run failed with an error it answers true for, the run is not
+ * recorded at all, so the failure stands and nobody is told it has recovered.
  */
 export async function recordAndAlert(
 	db: Database,
 	env: Partial<Env> | undefined,
-	run: JobRun
+	run: JobRun,
+	{ keepsFailure }: { keepsFailure?: (lastError: string) => boolean } = {}
 ): Promise<void> {
 	const before = await db.query.jobHealthTable.findFirst({
 		where: eq(jobHealthTable.name, run.name)
 	});
+	if (run.ok && before && !before.lastOk && keepsFailure?.(before.lastError ?? '')) return;
 	await recordJobRun(db, run);
 
 	const notice = jobAlert(run, before?.failuresInARow ?? 0);

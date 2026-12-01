@@ -2,7 +2,12 @@ import type { Database } from '$lib/server/db';
 import { syncRoster } from '$lib/server/roster';
 import { grantArrivalCertifications } from '$lib/server/certifications';
 import { completePassedVatusaCourses } from '$lib/server/enrollments/waitlist';
-import { checkTeacherDropdowns, syncTeacherRoster } from '$lib/server/teachers';
+import {
+	checkTeacherDropdowns,
+	identityReads,
+	syncTeacherRoster,
+	type IdentityReads
+} from '$lib/server/teachers';
 import {
 	announceArrivals,
 	announcePairings,
@@ -46,8 +51,18 @@ export type ScheduledJob = {
  * schedule, not a fate.
  *
  * Order matters in eleven places, each noted below.
+ *
+ * The jobs that match or write teachers by their initials share one set of
+ * reads of identity, `reads`, so each teacher is asked about once in a run. A
+ * teacher the run has just added is asked about when a job first needs them.
+ * While identity can't be asked, those jobs throw before they write and are
+ * retried next run; every other job runs as usual.
  */
-export function scheduledJobs(db: Database, env: Env): ScheduledJob[] {
+export function scheduledJobs(
+	db: Database,
+	env: Env,
+	reads: IdentityReads = identityReads(env)
+): ScheduledJob[] {
 	return [
 		{
 			name: 'roster sync',
@@ -82,7 +97,7 @@ export function scheduledJobs(db: Database, env: Env): ScheduledJob[] {
 			name: 'teacher roster sync',
 			description: 'Keeps the teacher roster and qualification rules in step with ZID INS and MTR.',
 			run: async () => {
-				const result = await syncTeacherRoster(db, env);
+				const result = await syncTeacherRoster(db, env, new Date(), reads);
 				const { teachers, ...changes } = result;
 				return Object.values(changes).some((count) => count > 0) ? result : null;
 			}
@@ -93,7 +108,7 @@ export function scheduledJobs(db: Database, env: Env): ScheduledJob[] {
 			name: 'jira teacher dropdowns',
 			description: "Compares TRK's Teacher and RE Instructor options with the teacher roster.",
 			run: async () => {
-				const result = await checkTeacherDropdowns(db, env);
+				const result = await checkTeacherDropdowns(db, env, reads);
 				if (!result) return null;
 				const drift = [result.teacher, result.reInstructor].some(
 					(d) => d.add.length + d.remove.length + d.rename.length > 0
@@ -145,7 +160,7 @@ export function scheduledJobs(db: Database, env: Env): ScheduledJob[] {
 			description:
 				'Removes requests whose student left the home roster, and restores them if they come back.',
 			run: async () => {
-				const result = await processRosterRemovals(db, env);
+				const result = await processRosterRemovals(db, env, new Date(), reads);
 				const acted =
 					result.due +
 					result.finished +
@@ -177,7 +192,7 @@ export function scheduledJobs(db: Database, env: Env): ScheduledJob[] {
 			description:
 				'Moves a Rating Exam card on a pass or fail, and an In Training card on a Recommend, filed on VATUSA.',
 			run: async () => {
-				const result = await checkCtrsRecords(db, env);
+				const result = await checkCtrsRecords(db, env, new Date(), reads);
 				const { passed, failed, told, errors } = result.ratingExam;
 				const recommended = result.inTraining;
 				return passed +
@@ -206,7 +221,7 @@ export function scheduledJobs(db: Database, env: Env): ScheduledJob[] {
 			name: 'vatusa course completions',
 			description: 'Dates the card for anyone who has passed their VATUSA written course.',
 			run: async () => {
-				const result = await completePassedVatusaCourses(db, env);
+				const result = await completePassedVatusaCourses(db, env, reads);
 				return result.completed > 0 ? result : null;
 			}
 		},
@@ -227,7 +242,7 @@ export function scheduledJobs(db: Database, env: Env): ScheduledJob[] {
 			description:
 				"Tells a student and their teacher they have been paired, in the teacher's channel.",
 			run: async () => {
-				const result = await announcePairings(db, env);
+				const result = await announcePairings(db, env, new Date(), reads);
 				return result.announced > 0 ? result : null;
 			}
 		},
@@ -238,7 +253,7 @@ export function scheduledJobs(db: Database, env: Env): ScheduledJob[] {
 			description:
 				'Tells evaluators about exams to claim, and the TA about audits and failed exams.',
 			run: async () => {
-				const result = await announceArrivals(db, env);
+				const result = await announceArrivals(db, env, reads);
 				const { updated, deleted } = result.examPosts;
 				return result.announced + updated + deleted > 0 ? result : null;
 			}
