@@ -3,6 +3,7 @@ import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
+import { teachersTable } from '$lib/db/schema/teachers';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { RE_INSTRUCTOR_FIELD, TEACHER_FIELD } from '$lib/server/jira/status';
@@ -500,8 +501,11 @@ describe('/admin/cards/{key} ?/edit saves', () => {
 
 	it("saves nothing while a teacher's initials can't be read from identity", async () => {
 		await addRow();
-		// One of the seeded teachers; any teacher's failed lookup refuses the save.
-		const jira = fakeJira({ users: { '1283146': 500 } });
+		// Any teacher's failed lookup refuses the save, whoever the card names.
+		await db
+			.insert(teachersTable)
+			.values({ cid: '2000009', roles: ['MTR'], joinedAt: new Date('2026-01-01T00:00:00Z') });
+		const jira = fakeJira({ users: { '2000009': 500 } });
 
 		const result = await actions.edit(post({ stage: 'In Training', examiner: 'SW' }));
 
