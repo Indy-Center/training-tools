@@ -454,6 +454,43 @@ describe('the ctrs records job, In Training half', () => {
 		expect(jira.comments('TRK-1')).toEqual([]);
 	});
 
+	it("tells, and doesn't move, when a former teacher files it and the card's pair is a current teacher's now", async () => {
+		// Casey has left, and the pair they still hold in identity is now the
+		// other teacher's: the card naming CD is that teacher's, not Casey's.
+		await db
+			.update(teachersTable)
+			.set({ removedAt: new Date('2026-10-01T00:00:00Z') })
+			.where(eq(teachersTable.cid, '1000900'));
+		users = usersWithInitials({ '1000800': 'CD', '1000900': 'CD' });
+		await addTraining({ id: '1', cid: '1000001' });
+		const jira = fakeServices({ '1000001': [recommend()] });
+		const { env, sent } = fakeEnv();
+
+		const result = await checkCtrsRecords(db, env, NOW);
+
+		expect(result.inTraining).toEqual({ checked: 1, moved: 0, told: 1, errors: 0 });
+		expect(sent[0].description).toContain(
+			"filed by Casey Dunn, who isn't their teacher on the card (CD)"
+		);
+		expect((await row('1')).status).toBe('in-training');
+		expect(jira.comments('TRK-1')).toEqual([]);
+	});
+
+	it("still moves a former teacher's Recommend on a card naming a pair nobody on the roster has", async () => {
+		await db
+			.update(teachersTable)
+			.set({ removedAt: new Date('2026-10-01T00:00:00Z') })
+			.where(eq(teachersTable.cid, '1000900'));
+		await addTraining({ id: '1', cid: '1000001' });
+		fakeServices({ '1000001': [recommend()] });
+		const { env } = fakeEnv();
+
+		const result = await checkCtrsRecords(db, env, NOW);
+
+		expect(result.inTraining).toEqual({ checked: 1, moved: 1, told: 0, errors: 0 });
+		expect((await row('1')).status).toBe('rating-exam');
+	});
+
 	it('tells when the card has no teacher', async () => {
 		await addTraining({ id: '1', cid: '1000001', teacher: null });
 		fakeServices({ '1000001': [recommend()] });

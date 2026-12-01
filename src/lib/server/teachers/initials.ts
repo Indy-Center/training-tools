@@ -80,9 +80,15 @@ export type TeacherWithInitials = Omit<Teacher, 'initials'> & {
 	 * The pair that means this teacher on cards, in TRK's lists and in their
 	 * room's name: identity's, upper case. Null when they have none, when
 	 * identity doesn't know them or couldn't be asked, and when an older teacher
-	 * keeps the pair (`sharedInitials`).
+	 * keeps the pair (`sharedInitials`). Null too for a former teacher whose pair
+	 * a teacher on the roster now holds: the pair's cards are that teacher's.
 	 */
 	initials: string | null;
+	/**
+	 * What a label shows for them: `initials`, and for a former teacher their
+	 * own pair in identity whoever holds it now. Never what a card is matched by.
+	 */
+	labelInitials: string | null;
 	/** Set for the newer holder of a pair: the pair, and the CID of who keeps it. */
 	sharedInitials: SharedInitials | null;
 	/** Identity's preferred name, for their room. */
@@ -133,12 +139,21 @@ export async function readTeachers(db: Database, reads: IdentityReads): Promise<
 		}))
 	);
 
+	// A former teacher keeps their own pair for labels, and is matched by it
+	// only while nobody on the roster holds it.
+	const onRoster = new Set(
+		rows.filter((row) => row.removedAt === null).map((row) => pairOf(row.cid))
+	);
+
 	return {
 		teachers: rows.map((row) => {
 			const held = shared.get(row.cid) ?? null;
+			const pair = pairOf(row.cid);
+			const initials = held || (row.removedAt !== null && onRoster.has(pair)) ? null : pair;
 			return {
 				...row,
-				initials: held ? null : pairOf(row.cid),
+				initials,
+				labelInitials: row.removedAt === null ? initials : pair,
 				sharedInitials: held,
 				preferredName: identity(row.cid)?.preferredName ?? null
 			};

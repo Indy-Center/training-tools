@@ -70,6 +70,12 @@ async function read() {
 	};
 }
 
+/** What a label shows for each teacher. */
+async function labels() {
+	const { teachers } = await readTeachers(db, identityReads(env));
+	return Object.fromEntries(teachers.map((row) => [row.cid, row.labelInitials]));
+}
+
 describe('readTeachers', () => {
 	it("gives each teacher identity's initials, a removed teacher included", async () => {
 		await teacher('1000001', JAN);
@@ -206,14 +212,42 @@ describe('a pair two teachers share', () => {
 		expect(Object.keys(shared).sort()).toEqual(['1000001', '1000003']);
 	});
 
-	it('is never held by a removed teacher, who keeps the pair for their own labels', async () => {
+	it.each([
+		['first', JAN, FEB],
+		['later', FEB, JAN]
+	])(
+		'is the active teacher’s when a removed teacher who joined %s has it too',
+		async (_, removedJoined, activeJoined) => {
+			await teacher('1000001', removedJoined, MAR);
+			await teacher('1000002', activeJoined);
+			identity(usersWithInitials({ '1000001': 'JR', '1000002': 'JR' }));
+
+			// The removed teacher holds nobody, and no card naming the pair is theirs.
+			const { initials, shared } = await read();
+			expect(initials).toEqual({ '1000001': null, '1000002': 'JR' });
+			expect(shared).toEqual({});
+			// Their own labels still carry it.
+			expect(await labels()).toEqual({ '1000001': 'JR', '1000002': 'JR' });
+		}
+	);
+
+	it('stays a removed teacher’s, cards and labels, while nobody on the roster has it', async () => {
 		await teacher('1000001', JAN, MAR);
+		await teacher('1000002', FEB);
+		await teacher('1000003', FEB, MAR);
+		identity(usersWithInitials({ '1000001': 'JR', '1000002': 'KP', '1000003': 'JR' }));
+
+		// Removed teachers are not compared with each other either.
+		expect((await read()).initials).toEqual({ '1000001': 'JR', '1000002': 'KP', '1000003': 'JR' });
+		expect(await labels()).toEqual({ '1000001': 'JR', '1000002': 'KP', '1000003': 'JR' });
+	});
+
+	it('shows no pair on the label of the newer holder on the roster', async () => {
+		await teacher('1000001', JAN);
 		await teacher('1000002', FEB);
 		identity(usersWithInitials({ '1000001': 'JR', '1000002': 'JR' }));
 
-		const { initials, shared } = await read();
-		expect(initials).toEqual({ '1000001': 'JR', '1000002': 'JR' });
-		expect(shared).toEqual({});
+		expect(await labels()).toEqual({ '1000001': 'JR', '1000002': null });
 	});
 
 	it('passes to the next in line at the read after the older holder is removed', async () => {
@@ -225,7 +259,7 @@ describe('a pair two teachers share', () => {
 		await db.update(teachersTable).set({ removedAt: MAR }).where(eq(teachersTable.cid, '1000001'));
 
 		const { initials, shared } = await read();
-		expect(initials).toEqual({ '1000001': 'JR', '1000002': 'JR' });
+		expect(initials).toEqual({ '1000001': null, '1000002': 'JR' });
 		expect(shared).toEqual({});
 	});
 

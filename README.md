@@ -594,8 +594,11 @@ card or a notice can still name them), with one lookup each
   `shared-initials`, and their page names who keeps the pair. It is worked out
   on every read, so when the older teacher leaves or changes pair the next one
   keeps it. A former teacher is never compared: they keep their own pair for
-  notices that name them, and a card's value means a current teacher before a
-  former one (`findTeacher()` in `$lib/teachers.ts`).
+  labels that name them (`labelInitials`), and hold nobody. A card naming a
+  pair that a teacher on the roster holds is that teacher's, never a former
+  teacher's; a former teacher is matched by their pair only while nobody on
+  the roster holds it (`readTeachers()` in
+  `src/lib/server/teachers/initials.ts`).
 - **A pair that changes.** The next read uses the new one. Cards and TRK
   options still carrying the old pair match nobody, and show as any value
   nobody holds does; nothing rewrites them.

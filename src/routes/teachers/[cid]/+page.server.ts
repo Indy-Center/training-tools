@@ -116,8 +116,9 @@ export const load: PageServerLoad = async (event) => {
 			ratingShort: person?.ratingShort ?? '—',
 			roles: teacher.roles,
 			status: teacher.status,
-			// The pair identity holds, shown even when an older teacher keeps it.
-			initials: teacher.initials ?? teacher.sharedInitials?.initials ?? null,
+			// The pair identity holds, shown even when an older teacher keeps it, or
+			// for a former teacher when one on the roster now holds it.
+			initials: teacher.labelInitials ?? teacher.sharedInitials?.initials ?? null,
 			// Why they count as having none, with where to set a pair. Not while
 			// identity can't be asked: nobody's initials can be called missing then.
 			initialsNotice: unread

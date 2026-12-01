@@ -43,7 +43,8 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 			ratingShort: person?.ratingShort ?? '—',
 			roles: teacher.roles,
 			status: teacher.status,
-			initials: teacher.initials,
+			// A former teacher's own pair, though its cards may be a current teacher's now.
+			initials: teacher.labelInitials,
 			availability: teacher.availability,
 			onRoster: teacher.removedAt === null,
 			removedAt: teacher.removedAt,

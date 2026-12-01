@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { activityLogTable } from '$lib/db/schema/activity-log';
+import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { teachersTable } from '$lib/db/schema/teachers';
 import { FACILITY_ID } from '$lib/config';
@@ -147,6 +148,43 @@ describe('/teachers/{cid}: the initials shown', () => {
 		expect(await teacherOn(OLDER)).toMatchObject({ initials: null, initialsNotice: null });
 		// Another teacher's page says nothing either: their pair may be the failed one's.
 		expect(await teacherOn(NEWER)).toMatchObject({ initials: 'KN', initialsNotice: null });
+	});
+});
+
+describe('/teachers/{cid}: a former teacher whose pair a current teacher holds', () => {
+	const students = async (cid: string) => {
+		const data = (await load({
+			locals: { db, session: admin },
+			params: { cid },
+			platform: { env: IDENTITY_ENV }
+		} as unknown as LoadEvent)) as Exclude<Awaited<ReturnType<typeof load>>, void>;
+		return data.students.map((student: { cid: string }) => student.cid);
+	};
+
+	beforeEach(async () => {
+		await db.insert(enrollmentsTable).values({
+			id: 'e1',
+			cid: '1000001',
+			course: 'S-GC',
+			status: 'in-training',
+			submittedName: 'Sam Student',
+			teacher: 'JR'
+		});
+	});
+
+	it("lists the pair's students on the current teacher's page only, and still shows the pair", async () => {
+		identity(usersWithInitials({ [OLDER]: 'JR', [FORMER]: 'JR' }));
+
+		expect(await students(OLDER)).toEqual(['1000001']);
+		expect(await students(FORMER)).toEqual([]);
+		expect(await teacherOn(FORMER)).toMatchObject({ initials: 'JR', initialsNotice: null });
+	});
+
+	it('lists them on the former teacher’s page while nobody on the roster holds the pair', async () => {
+		identity(usersWithInitials({ [OLDER]: 'KP', [FORMER]: 'JR' }));
+
+		expect(await students(FORMER)).toEqual(['1000001']);
+		expect(await students(OLDER)).toEqual([]);
 	});
 });
 

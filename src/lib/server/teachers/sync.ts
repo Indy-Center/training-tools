@@ -463,7 +463,7 @@ async function announceRosterChanges(
 	const byCid = new Map(teachers.map((teacher) => [teacher.cid, teacher]));
 	const people = await getPeople(db);
 	const label = (cid: string) =>
-		teacherLabel({ cid, initials: byCid.get(cid)?.initials ?? null }, people.get(cid));
+		teacherLabel({ cid, initials: byCid.get(cid)?.labelInitials ?? null }, people.get(cid));
 
 	if (leavers.length > 0) {
 		const enrollments = await getAssignedEnrollments(db);

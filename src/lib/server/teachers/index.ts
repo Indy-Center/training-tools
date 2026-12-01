@@ -294,13 +294,18 @@ export {
 	type StoredDropdownDrift
 } from './dropdowns';
 
-/** "Jo Rivera (JR)", or the CID when the roster has no name for them. */
+/**
+ * "Jo Rivera (JR)", or the CID when the roster has no name for them. A former
+ * teacher is labelled with their own pair (`labelInitials`), which a card may
+ * no longer be matched by.
+ */
 export function teacherLabel(
-	teacher: { cid: string; initials: string | null },
+	teacher: { cid: string; initials: string | null; labelInitials?: string | null },
 	person: PersonSummary | undefined
 ): string {
 	const name = person?.name ?? teacher.cid;
-	return teacher.initials ? `${name} (${teacher.initials})` : name;
+	const initials = teacher.labelInitials ?? teacher.initials;
+	return initials ? `${name} (${initials})` : name;
 }
 
 export type StudentRow = {
