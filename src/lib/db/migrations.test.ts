@@ -1,0 +1,85 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { describe, expect, it } from 'vitest';
+
+/**
+ * A migration that drops something is applied here to the schema before it,
+ * with rows in the table, because that is what production has.
+ */
+
+const MIGRATIONS = join(process.cwd(), 'drizzle', 'migrations');
+const files = readdirSync(MIGRATIONS)
+	.filter((name) => name.endsWith('.sql'))
+	.sort();
+
+function apply(sqlite: DatabaseSync, names: readonly string[]) {
+	for (const name of names) {
+		sqlite.exec(
+			readFileSync(join(MIGRATIONS, name), 'utf8').replaceAll('--> statement-breakpoint', '')
+		);
+	}
+}
+
+/** A database with every migration before `prefix` applied, and the file that is `prefix`. */
+function before(prefix: string) {
+	const index = files.findIndex((name) => name.startsWith(prefix));
+	if (index === -1) throw new Error(`no migration ${prefix}`);
+	const sqlite = new DatabaseSync(':memory:');
+	apply(sqlite, files.slice(0, index));
+	return { sqlite, migration: files[index] };
+}
+
+const columns = (sqlite: DatabaseSync, table: string) =>
+	sqlite
+		.prepare(`SELECT name FROM pragma_table_info('${table}')`)
+		.all()
+		.map((row) => row.name);
+
+describe('0030: teachers.initials goes', () => {
+	it('drops the column and its unique index, and keeps every teacher', () => {
+		const { sqlite, migration } = before('0030_');
+		// Made up, beside the teachers an earlier migration seeds: one with a
+		// pair, one with none.
+		sqlite.exec(
+			`INSERT INTO teachers (cid, roles, status, initials, student_slots)
+			 VALUES ('1000001', '["MTR"]', 'active', 'ZZ', 3), ('1000002', '["INS"]', 'loa', NULL, NULL)`
+		);
+		const count = () => sqlite.prepare('SELECT count(*) AS n FROM teachers').get()!.n;
+		const rows = count();
+		expect(columns(sqlite, 'teachers')).toContain('initials');
+
+		apply(sqlite, [migration]);
+
+		expect(columns(sqlite, 'teachers')).not.toContain('initials');
+		expect(
+			sqlite.prepare(`SELECT name FROM sqlite_master WHERE name = 'teachers_initials_unique'`).all()
+		).toEqual([]);
+		expect(count()).toBe(rows);
+		expect(
+			sqlite
+				.prepare(`SELECT cid, status, student_slots FROM teachers WHERE cid LIKE '10000%'`)
+				.all()
+				.map((row) => ({ ...row }))
+		).toEqual([
+			{ cid: '1000001', status: 'active', student_slots: 3 },
+			{ cid: '1000002', status: 'loa', student_slots: null }
+		]);
+	});
+
+	it('drops nothing else', () => {
+		const { sqlite, migration } = before('0030_');
+		const others = columns(sqlite, 'teachers').filter((name) => name !== 'initials');
+		const indexes = () =>
+			sqlite
+				.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name`)
+				.all()
+				.map((row) => row.name);
+		const kept = indexes().filter((name) => name !== 'teachers_initials_unique');
+
+		apply(sqlite, [migration]);
+
+		expect(columns(sqlite, 'teachers')).toEqual(others);
+		expect(indexes()).toEqual(kept);
+	});
+});

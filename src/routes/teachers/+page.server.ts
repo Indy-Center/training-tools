@@ -6,7 +6,8 @@ import {
 	getAllCurrentQualifications,
 	getAssignedEnrollments,
 	getStoredDropdownDrift,
-	listTeachers
+	readTeachers,
+	requestReads
 } from '$lib/server/teachers';
 import { describeDrift } from '$lib/server/teachers/notices';
 import { CREDENTIAL_KINDS } from '$lib/certifications';
@@ -19,11 +20,12 @@ import type { PageServerLoad } from './$types';
  * `hooks.server.ts` proves a session; the role is checked here. There are no
  * actions on this route — `/teachers/{cid}` gates its own.
  */
-export const load: PageServerLoad = async ({ locals }) => {
+export const load: PageServerLoad = async ({ locals, platform }) => {
 	requireRole(locals, canManageTeachers);
 
-	const [teachers, people, qualifications, enrollments, dropdowns] = await Promise.all([
-		listTeachers(locals.db),
+	const [{ teachers }, people, qualifications, enrollments, dropdowns] = await Promise.all([
+		// Their initials are identity's; while it can't be asked they show none.
+		readTeachers(locals.db, requestReads({ locals, platform })),
 		getPeople(locals.db),
 		getAllCurrentQualifications(locals.db),
 		getAssignedEnrollments(locals.db),

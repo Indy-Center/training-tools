@@ -5,9 +5,8 @@ import {
 	type Enrollment,
 	type RosterRemovableStatus
 } from '$lib/db/schema/enrollments';
-import type { Teacher } from '$lib/db/schema/teachers';
 import { boardMoveOutcome, isBackOnHomeRoster } from '$lib/roster-removal';
-import { isAssignedTo } from '$lib/teachers';
+import { findTeacher, isAssignedTo } from '$lib/teachers';
 import { issueUrl, resolveJiraConfig, type JiraConfig } from '$lib/server/jira/client';
 import { commentOnIssue, transitionIssueByName } from '$lib/server/jira/enrollment';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
@@ -21,7 +20,12 @@ import {
 import { TEACHER_FIELD } from '$lib/server/jira/status';
 import { notify, notifyDirect, type DirectNotice } from '$lib/server/notify';
 import { loadMirror, memberName, type MirrorMember } from '$lib/server/roster';
-import { listTeachers } from '$lib/server/teachers';
+import {
+	identityReads,
+	requireTeachers,
+	type IdentityReads,
+	type TeacherWithInitials
+} from '$lib/server/teachers';
 import {
 	rosterRestoreExaminerMessage,
 	rosterRestoreNotice,
@@ -96,12 +100,21 @@ export type RosterRestoreResult = {
 /** The whole mirror, removed members included, and the teacher roster. */
 type Context = {
 	people: Map<string, MirrorMember>;
-	teachers: Teacher[];
+	teachers: TeacherWithInitials[];
 	baseUrl: string | undefined;
 };
 
-async function loadContext(db: Database, env: Partial<Env> | undefined): Promise<Context> {
-	const [people, teachers] = await Promise.all([loadMirror(db), listTeachers(db)]);
+/**
+ * Throws `InitialsUnavailable` while identity can't be asked for any teacher's
+ * initials: a restore decides by them whether the card's teacher still
+ * teaches, and who is told.
+ */
+async function loadContext(
+	db: Database,
+	env: Partial<Env> | undefined,
+	reads: IdentityReads
+): Promise<Context> {
+	const [people, teachers] = await Promise.all([loadMirror(db), requireTeachers(db, reads)]);
 	return { people, teachers, baseUrl: env?.JIRA_BASE_URL };
 }
 
@@ -128,14 +141,15 @@ async function windowRequests(db: Database, removed: boolean): Promise<Enrollmen
 export async function finishBoardRestores(
 	db: Database,
 	env: Partial<Env> | undefined,
-	now: Date
+	now: Date,
+	reads: IdentityReads = identityReads(env)
 ): Promise<number> {
 	const restored = (await windowRequests(db, false)).filter(
 		(request) => boardMoveOutcome(request) === 'restored'
 	);
 	if (restored.length === 0) return 0;
 
-	const context = await loadContext(db, env);
+	const context = await loadContext(db, env, reads);
 	let finished = 0;
 	for (const request of restored) {
 		if (await finishRestore(db, env, context, request, now, null)) finished += 1;
@@ -177,12 +191,13 @@ export async function closeBoardEndedWindows(db: Database, now: Date): Promise<n
 export async function restoreReturnedStudents(
 	db: Database,
 	env: Partial<Env> | undefined,
-	now: Date
+	now: Date,
+	reads: IdentityReads = identityReads(env)
 ): Promise<Pick<RosterRestoreResult, 'restored' | 'restoreRefused'>> {
 	const waiting = await windowRequests(db, true);
 	if (waiting.length === 0) return { restored: 0, restoreRefused: 0 };
 
-	const context = await loadContext(db, env);
+	const context = await loadContext(db, env, reads);
 	const due = waiting
 		.filter((request) => isBackOnHomeRoster(context.people.get(request.cid) ?? null))
 		.slice(0, BATCH_SIZE);
@@ -210,7 +225,7 @@ export async function restoreReturnedStudents(
 }
 
 /** Whether a card's `Teacher` names a teacher who is on the roster and not on LOA. */
-function hasActiveTeacher(initials: string | null, teachers: Teacher[]): boolean {
+function hasActiveTeacher(initials: string | null, teachers: TeacherWithInitials[]): boolean {
 	return teachers.some(
 		(teacher) =>
 			teacher.removedAt === null && teacher.status === 'active' && isAssignedTo(initials, teacher)
@@ -237,16 +252,18 @@ export type RestoringAdmin = { cid: string; name: string };
  * not remove it again; the card's comment says who restored it.
  *
  * Refused by Jira: nothing here changes, and the admin is shown why rather
- * than the training admins being told.
+ * than the training admins being told. Throws `InitialsUnavailable`, before
+ * anything is written, while identity can't be asked.
  */
 export async function restoreNow(
 	db: Database,
 	env: Partial<Env> | undefined,
 	request: Enrollment,
 	admin: RestoringAdmin,
-	now: Date
+	now: Date,
+	reads: IdentityReads = identityReads(env)
 ): Promise<RestoreOutcome> {
-	const context = await loadContext(db, env);
+	const context = await loadContext(db, env, reads);
 	return restoreRequest(db, env, resolveJiraConfig(env), context, request, now, admin);
 }
 
@@ -475,8 +492,7 @@ async function announceRestore(
 
 	// The teacher or examiner a card names, by initials: an active teacher first.
 	const discordIdOf = (initials: string) => {
-		const matches = context.teachers.filter((teacher) => isAssignedTo(initials, teacher));
-		const teacher = matches.find((t) => t.removedAt === null) ?? matches[0];
+		const teacher = findTeacher(initials, context.teachers);
 		return teacher ? (context.people.get(teacher.cid)?.discordId ?? null) : null;
 	};
 

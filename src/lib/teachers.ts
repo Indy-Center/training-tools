@@ -327,6 +327,46 @@ export function sharedInitials(teachers: readonly PairHolder[]): Map<string, Sha
 	return held;
 }
 
+/** A sentence that ends in a link to where initials are set. */
+export type InitialsNotice = { lead: string; linkText: string; href: string };
+
+/** The line the teacher page shows where staff once set initials. */
+export const INITIALS_SET_ON_PROFILE: InitialsNotice = {
+	lead: 'Teachers set their initials on their ',
+	linkText: 'Indy Center profile',
+	href: INITIALS_PROFILE_URL
+};
+
+/**
+ * Why a teacher on the roster counts as having no initials, and where they fix
+ * it: they have none in identity, or an older teacher keeps their pair. Null
+ * for a teacher with a pair of their own, and for one who has left.
+ */
+export function initialsNotice(
+	teacher: {
+		initials: string | null;
+		sharedInitials: SharedInitials | null;
+		removedAt: Date | null;
+	},
+	nameOf: (cid: string) => string
+): InitialsNotice | null {
+	if (teacher.removedAt !== null) return null;
+	const { linkText, href } = INITIALS_SET_ON_PROFILE;
+
+	const shared = teacher.sharedInitials;
+	if (shared) {
+		return {
+			lead: `Shares initials ${shared.initials} with ${nameOf(shared.withCid)}. Choose another pair on your `,
+			linkText,
+			href
+		};
+	}
+	if (!teacher.initials) {
+		return { lead: 'Has no initials yet. Choose a pair on your ', linkText, href };
+	}
+	return null;
+}
+
 function olderFirst(a: PairHolder, b: PairHolder): number {
 	return (
 		a.joinedAt.getTime() - b.joinedAt.getTime() ||
@@ -364,6 +404,23 @@ export function isAssignedTo(
 	if (!enrollmentTeacher) return false;
 	const value = enrollmentTeacher.trim().toUpperCase();
 	return value === teacher.cid || (teacher.initials !== null && value === teacher.initials);
+}
+
+/**
+ * The teacher a board value (`Teacher`, `RE Instructor`) means, matched as
+ * `isAssignedTo` matches. A teacher on the roster comes first: a former one
+ * keeps their pair, and a current teacher can hold the same one. Among former
+ * teachers, whoever left last. Null for a value that is nobody's.
+ */
+export function findTeacher<
+	T extends { cid: string; initials: string | null; removedAt: Date | null }
+>(value: string | null, teachers: readonly T[]): T | null {
+	const matches = teachers.filter((teacher) => isAssignedTo(value, teacher));
+	return (
+		matches.find((teacher) => teacher.removedAt === null) ??
+		matches.sort((a, b) => b.removedAt!.getTime() - a.removedAt!.getTime())[0] ??
+		null
+	);
 }
 
 /** Guards against a typo like 30 for 3; no real teacher is near it. */

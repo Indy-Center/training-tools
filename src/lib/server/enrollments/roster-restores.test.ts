@@ -12,6 +12,7 @@ import { teachersTable } from '$lib/db/schema/teachers';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { RE_INSTRUCTOR_FIELD, TEACHER_FIELD } from '$lib/server/jira/status';
+import { IDENTITY_ENV, identityBeside, usersWithInitials } from '$lib/testing/identity';
 import { announceArrivals } from './announce';
 import { getOpenEnrollment, getWaitlistPosition } from './index';
 import { processRosterRemovals } from './roster-removals';
@@ -25,6 +26,9 @@ const CREATED = new Date('2026-09-01T00:00:00Z');
 
 let db: Database;
 
+/** Identity's answers: the two teachers these tests add, with initials no seeded teacher holds. */
+const users = usersWithInitials({ '2000001': 'QX', '2000002': 'QZ' });
+
 beforeEach(async () => {
 	db = testDb();
 	vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -32,9 +36,14 @@ beforeEach(async () => {
 	vi.spyOn(console, 'error').mockImplementation(() => {});
 	// Initials no seeded teacher holds.
 	await db.insert(teachersTable).values([
-		{ cid: '2000001', roles: ['MTR'], initials: 'QX' },
-		{ cid: '2000002', roles: ['INS'], initials: 'QZ' }
+		{ cid: '2000001', roles: ['MTR'] },
+		{ cid: '2000002', roles: ['INS'] }
 	]);
+	// Until `fakeJira()` puts TRK beside identity.
+	vi.stubGlobal(
+		'fetch',
+		identityBeside(() => new Response(null, { status: 500 }), { users }).fetch
+	);
 	await addMember({ cid: '2000001', firstName: 'Sam', lastName: 'Wells' });
 	await addMember({ cid: '2000002', firstName: 'Hal', lastName: 'Ito' });
 });
@@ -100,63 +109,67 @@ function fakeJira(
 
 	vi.stubGlobal(
 		'fetch',
-		vi.fn(async (url: string, init: { method: string; body?: string }) => {
-			const path = new URL(url).pathname.replace('/rest/api/3', '');
-			const body = init.body ? JSON.parse(init.body) : undefined;
-			calls.push({ method: init.method, path, body });
+		identityBeside(
+			async (input, request) => {
+				const init = request as { method: string; body?: string };
+				const path = new URL(String(input)).pathname.replace('/rest/api/3', '');
+				const body = init.body ? JSON.parse(init.body) : undefined;
+				calls.push({ method: init.method, path, body });
 
-			const [, key, rest = ''] = path.match(/^\/issue\/([^/]+)(\/.*)?$/) ?? [];
-			const card = cards[decodeURIComponent(key ?? '')];
-			if (!card) return new Response('not found', { status: 404 });
+				const [, key, rest = ''] = path.match(/^\/issue\/([^/]+)(\/.*)?$/) ?? [];
+				const card = cards[decodeURIComponent(key ?? '')];
+				if (!card) return new Response('not found', { status: 404 });
 
-			if (rest === '/comment') return Response.json({}, { status: 201 });
-			if (rest === '/transitions' && init.method === 'GET' && options.offered) {
-				return Response.json({
-					transitions: options.offered.map(({ name, to }) => ({
-						id: String(100 + TARGETS.indexOf(to)),
-						name,
-						to: { id: String(TARGETS.indexOf(to)), name: to }
-					}))
-				});
-			}
-			if (rest === '/transitions' && init.method === 'GET') {
-				// From Removed, the way back (ticket 02); from anywhere else, Removed.
-				const offered =
-					card.status === 'Removed'
-						? options.refuse
-							? []
-							: TARGETS.filter((name) => name !== 'Removed')
-						: ['Removed'];
-				return Response.json({
-					transitions: offered.map((name) => ({
-						id: String(100 + TARGETS.indexOf(name)),
-						name: ['Waitlist', 'In Training', 'Rating Exam'].includes(name)
-							? `Restore to ${name}`
-							: name,
-						to: { id: String(TARGETS.indexOf(name)), name }
-					}))
-				});
-			}
-			if (rest === '/transitions') {
-				card.status = TARGETS[Number(body.transition.id) - 100];
-				clock += 60_000;
-				return new Response(null, { status: 204 });
-			}
-			if (init.method === 'PUT') {
-				if (TEACHER_FIELD in body.fields) card.teacher = body.fields[TEACHER_FIELD];
-				clock += 60_000;
-				return new Response(null, { status: 204 });
-			}
-			return Response.json({
-				key,
-				fields: {
-					status: { name: card.status },
-					[TEACHER_FIELD]: card.teacher ? { value: card.teacher } : null,
-					[RE_INSTRUCTOR_FIELD]: card.reInstructor ? { value: card.reInstructor } : null,
-					updated: new Date(clock).toISOString()
+				if (rest === '/comment') return Response.json({}, { status: 201 });
+				if (rest === '/transitions' && init.method === 'GET' && options.offered) {
+					return Response.json({
+						transitions: options.offered.map(({ name, to }) => ({
+							id: String(100 + TARGETS.indexOf(to)),
+							name,
+							to: { id: String(TARGETS.indexOf(to)), name: to }
+						}))
+					});
 				}
-			});
-		})
+				if (rest === '/transitions' && init.method === 'GET') {
+					// From Removed, the way back (ticket 02); from anywhere else, Removed.
+					const offered =
+						card.status === 'Removed'
+							? options.refuse
+								? []
+								: TARGETS.filter((name) => name !== 'Removed')
+							: ['Removed'];
+					return Response.json({
+						transitions: offered.map((name) => ({
+							id: String(100 + TARGETS.indexOf(name)),
+							name: ['Waitlist', 'In Training', 'Rating Exam'].includes(name)
+								? `Restore to ${name}`
+								: name,
+							to: { id: String(TARGETS.indexOf(name)), name }
+						}))
+					});
+				}
+				if (rest === '/transitions') {
+					card.status = TARGETS[Number(body.transition.id) - 100];
+					clock += 60_000;
+					return new Response(null, { status: 204 });
+				}
+				if (init.method === 'PUT') {
+					if (TEACHER_FIELD in body.fields) card.teacher = body.fields[TEACHER_FIELD];
+					clock += 60_000;
+					return new Response(null, { status: 204 });
+				}
+				return Response.json({
+					key,
+					fields: {
+						status: { name: card.status },
+						[TEACHER_FIELD]: card.teacher ? { value: card.teacher } : null,
+						[RE_INSTRUCTOR_FIELD]: card.reInstructor ? { value: card.reInstructor } : null,
+						updated: new Date(clock).toISOString()
+					}
+				});
+			},
+			{ users }
+		).fetch
 	);
 
 	const comments = () =>
@@ -190,6 +203,7 @@ function fakeLarry() {
 		JIRA_PROJECT_KEY: 'TRK',
 		JIRA_USER_EMAIL: 'bot@example.com',
 		JIRA_API_TOKEN: 'token',
+		...IDENTITY_ENV,
 		LARRY: {
 			enqueue: async (message: any) => {
 				channel.push(message.embeds[0]);
@@ -855,7 +869,8 @@ describe('processRosterRemovals: clear kept in line for a student back home', ()
 			.set({ membership: 'visit', leftHomeAt: leftAgain })
 			.where(eq(rosterMembersTable.cid, '1000001'));
 		const later = new Date(leftAgain.getTime() + DAY + 60_000);
-		expect(await processRosterRemovals(db, undefined, later)).toMatchObject({
+		// A removal reads teachers' initials, so this pass needs identity.
+		expect(await processRosterRemovals(db, IDENTITY_ENV, later)).toMatchObject({
 			keptInLineCleared: 0,
 			due: 1,
 			removed: 1

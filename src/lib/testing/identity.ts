@@ -115,6 +115,23 @@ export function fakeIdentity(
 	return { fetch, requests };
 }
 
+/**
+ * A `fetch` for a test that fakes another service over `fetch` too (Jira,
+ * VATUSA, the CMS): identity's URLs go to a `fakeIdentity()`, by host, and
+ * every other request to `other`. `requests` holds identity's only.
+ */
+export function identityBeside(
+	other: (input: RequestInfo | URL, init?: RequestInit) => unknown,
+	opts: Parameters<typeof fakeIdentity>[0] = {}
+) {
+	const identity = fakeIdentity(opts);
+	const fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+		String(input).startsWith(`${IDENTITY_URL}/`)
+			? identity.fetch(input, init)
+			: other(input, init)) as typeof globalThis.fetch;
+	return { fetch, requests: identity.requests };
+}
+
 /** The cookies a browser sent, recording what the response sets and deletes. */
 export function cookieJar(sent: Record<string, string> = {}) {
 	const jar = new Map(Object.entries(sent));

@@ -3,14 +3,18 @@ import { rosterMembersTable } from '$lib/db/schema/roster';
 import { CREDENTIALS } from '$lib/certifications';
 import { groupsPanel, planGroups, type GroupsInput, type PanelGroup } from '$lib/groups';
 import { getPeople, readRoster } from '$lib/server/roster';
-import { assignmentsFor, getAssignedEnrollments, listTeachers } from '$lib/server/teachers';
-import { lookUpTeachers } from '$lib/server/discord/identity';
+import {
+	assignmentsFor,
+	getAssignedEnrollments,
+	identityReads,
+	readTeachers
+} from '$lib/server/teachers';
 import type { GroupsAnswer } from '$rpc';
 
 /**
  * What `TrainingRpc.getGroups()` answers: the credential and teacher groups
  * (`$lib/groups.ts`), from the roster `getRoster()` serves, the teacher roster
- * and their assignments, and identity's preferred names.
+ * and their assignments, and identity's preferred names and initials.
  */
 export async function readGroups(
 	db: Database,
@@ -38,9 +42,9 @@ export async function getGroupsPanel(
  * included, so a teacher's room keeps the name it was given.
  */
 async function readGroupsInput(db: Database, env: Partial<Env> | undefined): Promise<GroupsInput> {
-	const [roster, teachers, enrollments, names] = await Promise.all([
+	const [roster, { teachers, failed }, enrollments, names] = await Promise.all([
 		readRoster(db),
-		listTeachers(db),
+		readTeachers(db, identityReads(env)),
 		getAssignedEnrollments(db),
 		db
 			.select({
@@ -52,13 +56,11 @@ async function readGroupsInput(db: Database, env: Partial<Env> | undefined): Pro
 			.from(rosterMembersTable)
 	]);
 
-	const onRoster = teachers.filter((teacher) => teacher.removedAt === null);
-	const identity = await lookUpTeachers(
-		env,
-		onRoster.map((teacher) => teacher.cid)
-	);
 	const people = new Map(names.map((row) => [row.cid, row]));
-	const failed = new Set(identity.failed);
+	// One failed lookup holds every teacher's group: the teacher it failed for
+	// may be the older holder of a pair, and their room must not pass to the
+	// newer one for the length of an outage.
+	const uncertain = failed.length > 0;
 
 	return {
 		catalogue: CREDENTIALS,
@@ -68,12 +70,13 @@ async function readGroupsInput(db: Database, env: Partial<Env> | undefined): Pro
 			return {
 				cid: teacher.cid,
 				initials: teacher.initials,
+				sharesInitials: teacher.sharedInitials !== null,
 				leftAt: teacher.removedAt,
-				preferredName: identity.known.get(teacher.cid)?.preferredName ?? null,
+				preferredName: teacher.preferredName,
 				rosterName: person ? { first: person.firstName, last: person.lastName } : null,
 				namePrivacy: person?.data.flag_nameprivacy === true,
 				students: assignmentsFor(teacher, enrollments).students.map((student) => student.cid),
-				nameUncertain: failed.has(teacher.cid)
+				nameUncertain: uncertain
 			};
 		})
 	};

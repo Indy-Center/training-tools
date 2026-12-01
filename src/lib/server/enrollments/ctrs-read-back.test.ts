@@ -8,6 +8,7 @@ import { teachersTable } from '$lib/db/schema/teachers';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
+import { IDENTITY_ENV, identityBeside, usersWithInitials, type Reply } from '$lib/testing/identity';
 import { checkCtrsRecords } from './ctrs-read-back';
 
 const NOW = new Date('2026-10-28T12:00:00Z');
@@ -15,15 +16,19 @@ const SINCE = new Date('2026-10-20T16:00:00Z');
 
 let db: Database;
 
+/** Identity's answers by CID: the two teachers' initials. */
+let users: { [cid: string]: Reply };
+
 beforeEach(async () => {
 	db = testDb();
 	vi.spyOn(console, 'log').mockImplementation(() => {});
 	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	vi.spyOn(console, 'error').mockImplementation(() => {});
 	await db.insert(teachersTable).values([
-		{ cid: '1000800', roles: ['MTR'], initials: 'AB' },
-		{ cid: '1000900', roles: ['INS'], initials: 'CD' }
+		{ cid: '1000800', roles: ['MTR'] },
+		{ cid: '1000900', roles: ['INS'] }
 	]);
+	users = usersWithInitials({ '1000800': 'AB', '1000900': 'CD' });
 	await db.insert(rosterMembersTable).values({
 		cid: '1000900',
 		firstName: 'Casey',
@@ -86,62 +91,66 @@ function fakeServices(
 
 	vi.stubGlobal(
 		'fetch',
-		vi.fn(async (input: string, init: { method?: string; body?: string } = {}) => {
-			const url = new URL(input);
-			if (url.hostname === 'api.vatusa.net') {
-				const cid = url.pathname.split('/')[3];
-				const found = records[cid] ?? [];
-				if (found === 'down') return new Response('down', { status: 500 });
-				return Response.json({
-					data: found.map((r) => ({ student_id: Number(cid), facility_id: 'ZID', ...r }))
-				});
-			}
+		identityBeside(
+			async (input, request) => {
+				const init = (request ?? {}) as { method?: string; body?: string };
+				const url = new URL(String(input));
+				if (url.hostname === 'api.vatusa.net') {
+					const cid = url.pathname.split('/')[3];
+					const found = records[cid] ?? [];
+					if (found === 'down') return new Response('down', { status: 500 });
+					return Response.json({
+						data: found.map((r) => ({ student_id: Number(cid), facility_id: 'ZID', ...r }))
+					});
+				}
 
-			const method = init.method ?? 'GET';
-			const path = url.pathname.replace('/rest/api/3', '');
-			const body = init.body ? JSON.parse(init.body) : undefined;
-			calls.push({ method, path, body });
+				const method = init.method ?? 'GET';
+				const path = url.pathname.replace('/rest/api/3', '');
+				const body = init.body ? JSON.parse(init.body) : undefined;
+				calls.push({ method, path, body });
 
-			const [, key, rest = ''] = path.match(/^\/issue\/([^/]+)(\/.*)?$/) ?? [];
-			if (!key) return Response.json({ issues: [] });
-			const card = cards.get(key) ?? { status: 'Rating Exam', updated: NOW.getTime() };
-			cards.set(key, card);
+				const [, key, rest = ''] = path.match(/^\/issue\/([^/]+)(\/.*)?$/) ?? [];
+				if (!key) return Response.json({ issues: [] });
+				const card = cards.get(key) ?? { status: 'Rating Exam', updated: NOW.getTime() };
+				cards.set(key, card);
 
-			if (rest === '/editmeta') {
-				return Response.json({
-					fields: {
-						[RE_INSTRUCTOR_FIELD]: {
-							allowedValues: options.map((value, i) => ({ id: String(100 + i), value }))
+				if (rest === '/editmeta') {
+					return Response.json({
+						fields: {
+							[RE_INSTRUCTOR_FIELD]: {
+								allowedValues: options.map((value, i) => ({ id: String(100 + i), value }))
+							}
 						}
-					}
-				});
-			}
-			if (rest === '/comment') return Response.json({}, { status: 201 });
-			if (rest === '/transitions' && method === 'GET') {
+					});
+				}
+				if (rest === '/comment') return Response.json({}, { status: 201 });
+				if (rest === '/transitions' && method === 'GET') {
+					return Response.json({
+						transitions: [
+							{ id: '41', name: 'Pass', to: { id: '4', name: 'Audit' } },
+							{ id: '42', name: 'Fail', to: { id: '5', name: 'Needs CATP' } },
+							{ id: '43', name: 'Training complete', to: { id: '3', name: 'Rating Exam' } }
+						]
+					});
+				}
+				if (rest === '/transitions') {
+					card.status =
+						body.transition.id === '41'
+							? 'Audit'
+							: body.transition.id === '43'
+								? 'Rating Exam'
+								: 'Needs CATP';
+					card.updated += 60_000;
+					return new Response(null, { status: 204 });
+				}
+				if (method === 'PUT') return new Response(null, { status: 204 });
 				return Response.json({
-					transitions: [
-						{ id: '41', name: 'Pass', to: { id: '4', name: 'Audit' } },
-						{ id: '42', name: 'Fail', to: { id: '5', name: 'Needs CATP' } },
-						{ id: '43', name: 'Training complete', to: { id: '3', name: 'Rating Exam' } }
-					]
+					key,
+					fields: { status: { name: card.status }, updated: new Date(card.updated).toISOString() }
 				});
-			}
-			if (rest === '/transitions') {
-				card.status =
-					body.transition.id === '41'
-						? 'Audit'
-						: body.transition.id === '43'
-							? 'Rating Exam'
-							: 'Needs CATP';
-				card.updated += 60_000;
-				return new Response(null, { status: 204 });
-			}
-			if (method === 'PUT') return new Response(null, { status: 204 });
-			return Response.json({
-				key,
-				fields: { status: { name: card.status }, updated: new Date(card.updated).toISOString() }
-			});
-		})
+			},
+			{ users }
+		).fetch
 	);
 
 	const comments = (key: string) =>
@@ -162,6 +171,7 @@ function fakeEnv({ refuse = false } = {}) {
 		JIRA_PROJECT_KEY: 'TRK',
 		JIRA_USER_EMAIL: 'bot@example.com',
 		JIRA_API_TOKEN: 'token',
+		...IDENTITY_ENV,
 		LARRY: {
 			enqueue: async (message: any) => {
 				if (refuse) throw new Error('refused');

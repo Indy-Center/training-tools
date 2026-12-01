@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Role } from '$lib/utils/permissions';
 import { testDb } from '$lib/server/test-db';
-import { IDENTITY_ENV, fakeIdentity, testSession } from '$lib/testing/identity';
+import { IDENTITY_ENV, fakeIdentity, testSession, usersWithInitials } from '$lib/testing/identity';
 import type { Database } from '$lib/server/db';
 import { certificationsTable } from '$lib/db/schema/certifications';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
@@ -35,8 +35,13 @@ describe('/admin groups', () => {
 	});
 
 	beforeEach(async () => {
-		// None of them has signed in to an identity app.
-		vi.stubGlobal('fetch', fakeIdentity().fetch);
+		// 1000101 has never signed in to an identity app; 1000103 holds JR too.
+		vi.stubGlobal(
+			'fetch',
+			fakeIdentity({
+				users: usersWithInitials({ '1000100': 'JR', '1000102': 'NN', '1000103': 'JR' })
+			}).fetch
+		);
 		db = testDb();
 		// Migration 0010 seeds the real teacher roster; start from ours instead.
 		await db.delete(teachersTable);
@@ -56,9 +61,10 @@ describe('/admin groups', () => {
 			grantBasis: 'manual'
 		});
 		await db.insert(teachersTable).values([
-			{ cid: '1000100', roles: ['MTR'], initials: 'JR' },
-			{ cid: '1000101', roles: ['MTR'], initials: null },
-			{ cid: '1000102', roles: ['MTR'], initials: 'NN' }
+			{ cid: '1000100', roles: ['MTR'], joinedAt: new Date('2026-01-01T00:00:00Z') },
+			{ cid: '1000101', roles: ['MTR'] },
+			{ cid: '1000102', roles: ['MTR'] },
+			{ cid: '1000103', roles: ['MTR'], joinedAt: new Date('2026-06-01T00:00:00Z') }
 		]);
 		await db.insert(enrollmentsTable).values({
 			id: 'e1',
@@ -105,5 +111,8 @@ describe('/admin groups', () => {
 
 		expect(panel.find((group) => group.key === 'teacher:1000101')?.held).toBe('no-initials');
 		expect(panel.find((group) => group.key === 'teacher:1000102')?.held).toBe('no-name');
+		// The newer holder of JR: the older teacher keeps the pair and isn't held.
+		expect(panel.find((group) => group.key === 'teacher:1000103')?.held).toBe('shared-initials');
+		expect(panel.find((group) => group.key === 'teacher:1000100')?.held).toBeNull();
 	});
 });

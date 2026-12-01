@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { teachersTable, type Teacher } from '$lib/db/schema/teachers';
@@ -9,6 +9,7 @@ import {
 	ASSIGNED_STATUSES,
 	QUALIFICATION_CREDENTIALS,
 	SLOT_STATUSES,
+	findTeacher,
 	isAssignedTo,
 	levelProblem,
 	type QualificationLevel,
@@ -17,8 +18,20 @@ import {
 } from '$lib/teachers';
 import { endQualification, getCurrentQualifications, startQualification } from './qualifications';
 import type { ProfileChange } from './notices';
+import { readTeachers, type IdentityReads } from './initials';
 
 export { syncTeacherRoster, planTeacherRoster } from './sync';
+export {
+	INITIALS_UNAVAILABLE,
+	InitialsUnavailable,
+	identityReads,
+	readActiveTeacher,
+	readTeachers,
+	requestReads,
+	requireTeachers,
+	type IdentityReads,
+	type TeacherWithInitials
+} from './initials';
 export {
 	getAllCurrentQualifications,
 	getCurrentQualifications,
@@ -26,13 +39,10 @@ export {
 } from './qualifications';
 export { capacityNotice, statusNotice, type AssignedStudent, type ProfileChange } from './notices';
 
-/** A teacher's row, whether or not they are currently on the teacher roster. */
-export async function getTeacher(db: Database, cid: string): Promise<Teacher | null> {
-	const teacher = await db.query.teachersTable.findFirst({ where: eq(teachersTable.cid, cid) });
-	return teacher ?? null;
-}
-
-/** Someone currently on the teacher roster — the test for `/teach`. */
+/**
+ * Someone currently on the teacher roster: their row, without initials. For
+ * asking only whether they are a teacher; `/teach` reads `readActiveTeacher()`.
+ */
 export async function getActiveTeacher(db: Database, cid: string): Promise<Teacher | null> {
 	const teacher = await db.query.teachersTable.findFirst({
 		where: and(eq(teachersTable.cid, cid), isNull(teachersTable.removedAt))
@@ -56,14 +66,17 @@ export type Assignee = {
  * place on the roster. A value nobody here holds comes back with no name
  * rather than null: `VATUSA` on RE Instructor is a real answer.
  */
-export async function findAssignee(db: Database, value: string | null): Promise<Assignee | null> {
+export async function findAssignee(
+	db: Database,
+	reads: IdentityReads,
+	value: string | null
+): Promise<Assignee | null> {
 	const trimmed = value?.trim();
 	if (!trimmed) return null;
 
-	const folded = trimmed.toUpperCase();
-	const teacher = await db.query.teachersTable.findFirst({
-		where: or(eq(teachersTable.initials, folded), eq(teachersTable.cid, folded))
-	});
+	// For showing only: while identity can't be asked, the value stands as it is.
+	const { teachers } = await readTeachers(db, reads);
+	const teacher = findTeacher(trimmed, teachers);
 	if (!teacher) return { value: trimmed, name: null };
 
 	// Removed rows included: a former member still has a name.
@@ -73,11 +86,6 @@ export async function findAssignee(db: Database, value: string | null): Promise<
 	const name = person ? `${person.firstName} ${person.lastName}`.trim() : '';
 
 	return { value: teacher.initials ?? trimmed, name: name || null };
-}
-
-/** Every teacher, current and former. The table is small. */
-export async function listTeachers(db: Database): Promise<Teacher[]> {
-	return db.select().from(teachersTable);
 }
 
 /** The facts the qualification rules need, from a teacher row and the roster. */
@@ -136,7 +144,6 @@ export type ProfileInput = {
 	studentMessage?: string | null;
 	studentSlots?: number | null;
 	status?: TeacherStatus;
-	initials?: string | null;
 };
 
 /** What an edit would change, field by field. Pure. */
@@ -155,9 +162,6 @@ export function diffProfile(teacher: Teacher, input: ProfileInput): ProfileChang
 	if (input.status !== undefined && input.status !== teacher.status) {
 		changes.push({ field: 'status', from: teacher.status, to: input.status });
 	}
-	if (input.initials !== undefined && input.initials !== teacher.initials) {
-		changes.push({ field: 'initials', from: teacher.initials, to: input.initials });
-	}
 
 	return changes;
 }
@@ -166,8 +170,7 @@ const CHANGE_EVENTS = {
 	availability: 'teacher.availability',
 	message: 'teacher.message',
 	slots: 'teacher.slots',
-	status: 'teacher.status',
-	initials: 'teacher.initials'
+	status: 'teacher.status'
 } as const;
 
 /**
@@ -176,8 +179,7 @@ const CHANGE_EVENTS = {
  * `actor` null means the change was automatic (reserved for the LOA hook
  * below); otherwise it is the CID of whoever made it.
  *
- * Returns the changes, so the caller can decide who to tell. Throws on a
- * duplicate initials value (the unique index); the caller reports it.
+ * Returns the changes, so the caller can decide who to tell.
  */
 export async function updateTeacherProfile(
 	db: Database,
@@ -195,7 +197,6 @@ export async function updateTeacherProfile(
 		if (change.field === 'message') set.studentMessage = change.to;
 		if (change.field === 'slots') set.studentSlots = change.to;
 		if (change.field === 'status') set.status = change.to;
-		if (change.field === 'initials') set.initials = change.to;
 	}
 
 	await runGroups(db, [

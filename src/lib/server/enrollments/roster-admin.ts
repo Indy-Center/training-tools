@@ -6,6 +6,12 @@ import { isInRestoreWindow } from '$lib/roster-removal';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import { notify } from '$lib/server/notify';
 import { memberName } from '$lib/server/roster';
+import {
+	INITIALS_UNAVAILABLE,
+	identityReads,
+	readTeachers,
+	type IdentityReads
+} from '$lib/server/teachers';
 import { SHEET_STATUSES } from '$lib/waitlist';
 import { NOT_CONFIGURED } from './completion';
 import { rosterExpiryNotice } from './notices';
@@ -62,14 +68,21 @@ export async function restoreRequestNow(
 	env: Partial<Env> | undefined,
 	id: string,
 	admin: RestoringAdmin,
-	now: Date
+	now: Date,
+	reads: IdentityReads = identityReads(env)
 ): Promise<AdminActionResult> {
+	// A restore decides by initials whether the card keeps its teacher, so it
+	// waits while identity can't be asked for them: nothing is read or written.
+	if ((await readTeachers(db, reads)).failed.length > 0) {
+		return { ok: false, status: 503, message: INITIALS_UNAVAILABLE };
+	}
+
 	const request = await read(db, id);
 	if (!request || !isInRestoreWindow(request) || request.status !== 'removed') {
 		return { ok: false, status: 409, message: NOT_IN_WINDOW };
 	}
 
-	const outcome = await restoreNow(db, env, request, admin, now);
+	const outcome = await restoreNow(db, env, request, admin, now, reads);
 	if (!outcome.ok) {
 		// Another admin's Restore now, or the job, restored or closed it meanwhile:
 		// the card has left Removed, or the row has. Then it is not Jira's refusal.

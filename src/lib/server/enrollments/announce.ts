@@ -4,12 +4,17 @@ import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { highestCertification } from '$lib/certifications';
 import { evaluatesCourse } from '$lib/course-completion';
-import { isAssignedTo } from '$lib/teachers';
+import { findTeacher, isAssignedTo } from '$lib/teachers';
 import { getLiveCredentialsByCid } from '$lib/server/certifications';
 import { issueUrl } from '$lib/server/jira/client';
 import { notify, notifyDelete, notifyEdit, notifyTracked, type Notice } from '$lib/server/notify';
 import { getPeople } from '$lib/server/roster';
-import { getAllCurrentQualifications, listTeachers } from '$lib/server/teachers';
+import {
+	getAllCurrentQualifications,
+	identityReads,
+	requireTeachers,
+	type IdentityReads
+} from '$lib/server/teachers';
 import {
 	announcementFor,
 	awaitingAuditNotice,
@@ -57,14 +62,15 @@ type People = {
 	examinerName: (value: string | null) => string | null;
 };
 
-async function loadPeople(db: Database): Promise<People> {
+/** Throws while any teacher's initials can't be read: who a card names would be a guess. */
+async function loadPeople(db: Database, reads: IdentityReads): Promise<People> {
 	// Whole tables, not `IN (...)` over the requests: D1's 100-parameter limit.
 	const [people, rosterIds, teachers, levels, credentials] = await Promise.all([
 		getPeople(db),
 		db
 			.select({ cid: rosterMembersTable.cid, discordId: rosterMembersTable.discordId })
 			.from(rosterMembersTable),
-		listTeachers(db),
+		requireTeachers(db, reads),
 		getAllCurrentQualifications(db),
 		getLiveCredentialsByCid(db)
 	]);
@@ -96,7 +102,7 @@ async function loadPeople(db: Database): Promise<People> {
 		holds: (cid) => highestCertification(credentials.get(cid) ?? [])?.code ?? null,
 		examinerName: (value) => {
 			if (!value?.trim()) return null;
-			const teacher = teachers.find((candidate) => isAssignedTo(value, candidate));
+			const teacher = findTeacher(value, teachers);
 			return (teacher && people.get(teacher.cid)?.name) || value.trim();
 		}
 	};
@@ -162,7 +168,8 @@ async function mark(db: Database, enrollment: Enrollment, from: string | null, t
 
 export async function announceArrivals(
 	db: Database,
-	env: Partial<Env> | undefined
+	env: Partial<Env> | undefined,
+	reads: IdentityReads = identityReads(env)
 ): Promise<AnnounceResult> {
 	const pending = await db
 		.select()
@@ -193,13 +200,17 @@ export async function announceArrivals(
 		}
 
 		const previous = enrollment.announcedStatus;
+		const announces = announcementFor(enrollment.status) !== null;
+
+		// Before the claim: this throws while identity can't be asked for
+		// teachers' initials, and an arrival claimed by then would never be told.
+		if (announces) people ??= await loadPeople(db, reads);
 
 		// Claim the arrival first, so a concurrent pass does not announce it too.
 		if (!(await mark(db, enrollment, previous, enrollment.status))) continue;
 
-		if (!announcementFor(enrollment.status)) continue;
+		if (!announces || !people) continue;
 
-		people ??= await loadPeople(db);
 		const notice = noticeFor(enrollment, people, env?.JIRA_BASE_URL, previous);
 		if (!notice) continue;
 
@@ -229,7 +240,7 @@ export async function announceArrivals(
 		announced += 1;
 	}
 
-	const examPosts = await updateExamPosts(db, env, people);
+	const examPosts = await updateExamPosts(db, env, reads, people);
 
 	return { pending: pending.length, announced, examPosts };
 }
@@ -246,6 +257,7 @@ export async function announceArrivals(
 async function updateExamPosts(
 	db: Database,
 	env: Partial<Env> | undefined,
+	reads: IdentityReads,
 	people: People | null
 ): Promise<AnnounceResult['examPosts']> {
 	const changed = { updated: 0, deleted: 0 };
@@ -259,7 +271,7 @@ async function updateExamPosts(
 		const messageId = enrollment.examMessageId!;
 		const shown = enrollment.examMessageStatus;
 
-		people ??= await loadPeople(db);
+		people ??= await loadPeople(db, reads);
 		const status = examStatus({
 			status: enrollment.status,
 			withdrawn: enrollment.withdrawnAt !== null,

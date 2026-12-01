@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
-import { testSession } from '$lib/testing/identity';
+import {
+	IDENTITY_ENV,
+	identityBeside,
+	testSession,
+	usersWithInitials
+} from '$lib/testing/identity';
 import {
 	enrollmentsTable,
 	type InsertEnrollment,
@@ -32,6 +37,9 @@ const CREATED = new Date('2026-09-01T00:00:00Z');
 
 const ADMIN_CID = '3000001';
 
+/** Identity's answers: the one teacher these tests add, with their initials. */
+const users = usersWithInitials({ '2000001': 'QX' });
+
 let db: Database;
 
 beforeEach(async () => {
@@ -42,7 +50,12 @@ beforeEach(async () => {
 	vi.useFakeTimers({ toFake: ['Date'] });
 	vi.setSystemTime(NOW);
 	// Initials no seeded teacher holds.
-	await db.insert(teachersTable).values([{ cid: '2000001', roles: ['MTR'], initials: 'QX' }]);
+	await db.insert(teachersTable).values([{ cid: '2000001', roles: ['MTR'] }]);
+	// Until `fakeJira()` puts TRK beside identity.
+	vi.stubGlobal(
+		'fetch',
+		identityBeside(() => new Response(null, { status: 500 }), { users }).fetch
+	);
 	await addMember({ cid: '2000001', firstName: 'Sam', lastName: 'Wells' });
 	await addMember({ cid: ADMIN_CID, firstName: 'Pat', lastName: 'Admin' });
 });
@@ -124,54 +137,58 @@ function fakeJira(
 
 	vi.stubGlobal(
 		'fetch',
-		vi.fn(async (url: string, init: { method: string; body?: string }) => {
-			const path = new URL(url).pathname.replace('/rest/api/3', '');
-			const body = init.body ? JSON.parse(init.body) : undefined;
-			calls.push({ method: init.method, path, body });
+		identityBeside(
+			async (input, request) => {
+				const init = request as { method: string; body?: string };
+				const path = new URL(String(input)).pathname.replace('/rest/api/3', '');
+				const body = init.body ? JSON.parse(init.body) : undefined;
+				calls.push({ method: init.method, path, body });
 
-			const [, key, rest = ''] = path.match(/^\/issue\/([^/]+)(\/.*)?$/) ?? [];
-			const card = cards[decodeURIComponent(key ?? '')];
-			if (!card) return new Response('not found', { status: 404 });
+				const [, key, rest = ''] = path.match(/^\/issue\/([^/]+)(\/.*)?$/) ?? [];
+				const card = cards[decodeURIComponent(key ?? '')];
+				if (!card) return new Response('not found', { status: 404 });
 
-			if (rest === '/comment') return Response.json({}, { status: 201 });
-			if (rest === '/transitions' && init.method === 'GET') {
-				await options.beforeTransitions?.();
-				const offered =
-					card.status === 'Removed'
-						? options.refuse
-							? []
-							: TARGETS.filter((name) => name !== 'Removed')
-						: ['Removed'];
-				return Response.json({
-					transitions: offered.map((name) => ({
-						id: String(100 + TARGETS.indexOf(name)),
-						name: ['Waitlist', 'In Training', 'Rating Exam'].includes(name)
-							? `Restore to ${name}`
-							: name,
-						to: { id: String(TARGETS.indexOf(name)), name }
-					}))
-				});
-			}
-			if (rest === '/transitions') {
-				card.status = TARGETS[Number(body.transition.id) - 100];
-				clock += 60_000;
-				return new Response(null, { status: 204 });
-			}
-			if (init.method === 'PUT') {
-				if (TEACHER_FIELD in body.fields) card.teacher = body.fields[TEACHER_FIELD];
-				clock += 60_000;
-				return new Response(null, { status: 204 });
-			}
-			return Response.json({
-				key,
-				fields: {
-					status: { name: card.status },
-					[TEACHER_FIELD]: card.teacher ? { value: card.teacher } : null,
-					[RE_INSTRUCTOR_FIELD]: card.reInstructor ? { value: card.reInstructor } : null,
-					updated: new Date(clock).toISOString()
+				if (rest === '/comment') return Response.json({}, { status: 201 });
+				if (rest === '/transitions' && init.method === 'GET') {
+					await options.beforeTransitions?.();
+					const offered =
+						card.status === 'Removed'
+							? options.refuse
+								? []
+								: TARGETS.filter((name) => name !== 'Removed')
+							: ['Removed'];
+					return Response.json({
+						transitions: offered.map((name) => ({
+							id: String(100 + TARGETS.indexOf(name)),
+							name: ['Waitlist', 'In Training', 'Rating Exam'].includes(name)
+								? `Restore to ${name}`
+								: name,
+							to: { id: String(TARGETS.indexOf(name)), name }
+						}))
+					});
 				}
-			});
-		})
+				if (rest === '/transitions') {
+					card.status = TARGETS[Number(body.transition.id) - 100];
+					clock += 60_000;
+					return new Response(null, { status: 204 });
+				}
+				if (init.method === 'PUT') {
+					if (TEACHER_FIELD in body.fields) card.teacher = body.fields[TEACHER_FIELD];
+					clock += 60_000;
+					return new Response(null, { status: 204 });
+				}
+				return Response.json({
+					key,
+					fields: {
+						status: { name: card.status },
+						[TEACHER_FIELD]: card.teacher ? { value: card.teacher } : null,
+						[RE_INSTRUCTOR_FIELD]: card.reInstructor ? { value: card.reInstructor } : null,
+						updated: new Date(clock).toISOString()
+					}
+				});
+			},
+			{ users }
+		).fetch
 	);
 
 	const comments = () =>
@@ -193,6 +210,7 @@ function fakeLarry() {
 		JIRA_PROJECT_KEY: 'TRK',
 		JIRA_USER_EMAIL: 'bot@example.com',
 		JIRA_API_TOKEN: 'token',
+		...IDENTITY_ENV,
 		LARRY: {
 			enqueue: async (message: any) => {
 				channel.push(message.embeds[0]);
@@ -223,9 +241,10 @@ function locals(roles: string[]) {
 }
 
 const loadAs = async (roles: string[], env: Record<string, string> = {}) =>
-	(await load({ locals: locals(roles), platform: { env } } as unknown as Parameters<
-		typeof load
-	>[0])) as any;
+	(await load({
+		locals: locals(roles),
+		platform: { env: { ...IDENTITY_ENV, ...env } }
+	} as unknown as Parameters<typeof load>[0])) as any;
 
 /** POST to one of the sheet's actions, as the form would. */
 async function post(
@@ -238,7 +257,7 @@ async function post(
 	body.set('id', id);
 	return actions[action]!({
 		locals: locals(roles),
-		platform: { env },
+		platform: { env: { ...IDENTITY_ENV, ...env } },
 		request: new Request(`http://localhost/waitlist?/${action}`, { method: 'POST', body })
 	} as unknown as Parameters<NonNullable<(typeof actions)[typeof action]>>[0]);
 }

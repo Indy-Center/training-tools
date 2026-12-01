@@ -5,7 +5,7 @@ import { examResultOf } from '$lib/ctrs';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
-import { teachersTable } from '$lib/db/schema/teachers';
+import { identityReads, requireTeachers, type IdentityReads } from '$lib/server/teachers';
 import { issueUrl, resolveJiraConfig, type JiraConfig } from '$lib/server/jira/client';
 import { findSelectOption, updateIssueFields } from '$lib/server/jira/progress';
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
@@ -97,6 +97,8 @@ type Run = {
 	config: JiraConfig;
 	/** Former teachers too: a record they filed still names them. */
 	teachers: readonly RosterTeacher[];
+	/** The reads `teachers` came from, for the passes that follow a card's move. */
+	reads: IdentityReads;
 	/**
 	 * The cards open for the Custom Training rule, read once before either half
 	 * acts: a card moved earlier in this run still counts as open.
@@ -109,7 +111,8 @@ type Run = {
 export async function checkCtrsRecords(
 	db: Database,
 	env: Partial<Env> | undefined,
-	now = new Date()
+	now = new Date(),
+	reads: IdentityReads = identityReads(env)
 ): Promise<CtrsRecordsResult> {
 	const idle = { ratingExam: emptyHalf(), inTraining: emptyInTraining() };
 	if (!env?.VATUSA_API_KEY?.trim()) return { ...idle, skipped: 'no-api-key' };
@@ -120,9 +123,10 @@ export async function checkCtrsRecords(
 		db,
 		env,
 		config,
-		teachers: await db
-			.select({ cid: teachersTable.cid, initials: teachersTable.initials })
-			.from(teachersTable),
+		// Throws while identity can't be asked: an examiner is written to the
+		// card by initials, and a CID must not stand in for a pair they do have.
+		teachers: await requireTeachers(db, reads),
+		reads,
 		open: await db
 			.select({ id: enrollmentsTable.id, cid: enrollmentsTable.cid })
 			.from(enrollmentsTable)
@@ -223,13 +227,15 @@ async function actOnExam(
 		const step = await completeExam(db, env, card, BY, {
 			comment: comment(`Rating exam passed: ${found}`),
 			completedOn: examinedOn,
-			now
+			now,
+			reads: run.reads
 		});
 		return step.ok ? 'passed' : 'errors';
 	}
 	const step = await failExam(db, env, card, BY, {
 		comment: comment(`Rating exam not passed: ${found}`),
-		completedOn: examinedOn
+		completedOn: examinedOn,
+		reads: run.reads
 	});
 	return step.ok ? 'failed' : 'errors';
 }
@@ -276,7 +282,8 @@ async function readBackRecommends(run: Run): Promise<CtrsInTrainingResult> {
 				const step = await completeTraining(run.db, run.env, card, BY, 'rating-exam', {
 					comment: `Recommended for a rating exam: ${found}`,
 					completedOn,
-					now: run.now
+					now: run.now,
+					reads: run.reads
 				});
 				if (step.ok) result.moved += 1;
 				else {

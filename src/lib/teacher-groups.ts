@@ -26,13 +26,22 @@ export type NamedTeacher = {
 
 /** Someone on the teacher roster, or who was. */
 export type GroupTeacher = NamedTeacher & {
-	/** Null until a training admin has entered them. Unique across teachers. */
+	/**
+	 * From identity. Null when they have none there, and for the newer holder
+	 * of a pair an older teacher keeps (`sharedInitials()` in `$lib/teachers.ts`).
+	 */
 	initials: string | null;
+	/** True for that newer holder: they have a pair, and it is another teacher's here. */
+	sharesInitials: boolean;
 	/** When they stopped holding INS or MTR here. Null while on the teacher roster, LOA included. */
 	leftAt: Date | null;
 	/** CIDs of their students at In Training, Rating Exam or Needs CATP: never their own request. */
 	students: readonly string[];
-	/** Identity couldn't be asked for their preferred name this time, so it may be missing. */
+	/**
+	 * Identity couldn't be asked about some teacher this time, so this one's
+	 * name or initials may be missing, or their pair may be an older teacher's
+	 * whose lookup failed. True for every teacher when any lookup failed.
+	 */
 	nameUncertain: boolean;
 };
 
@@ -42,9 +51,11 @@ export type GroupTeacher = NamedTeacher & {
  *
  * With no initials or no usable name the group is served on `hold`, so a room
  * they already have is kept exactly as it is and none is made: clearing
- * someone's initials doesn't delete their room. So is one whose name is
- * uncertain, so an identity outage doesn't rename their room to the roster
- * name and back. Its other fields are what is known, for reading only.
+ * someone's initials doesn't delete their room. The newer holder of a shared
+ * pair is held the same way. So is every group while identity can't be asked
+ * about some teacher, so an outage doesn't rename a room to the roster name
+ * and back, or hand a pair to its newer holder. Its other fields are what is
+ * known, for reading only.
  */
 export function teacherGroups(teachers: readonly GroupTeacher[]): Group[] {
 	return teachers
@@ -64,13 +75,17 @@ export function teacherGroups(teachers: readonly GroupTeacher[]): Group[] {
 }
 
 /** Why a teacher's group is served on `hold`: see `teacherGroups()`. */
-export type HoldReason = 'no-initials' | 'no-name' | 'name-uncertain';
+export type HoldReason = 'no-initials' | 'shared-initials' | 'no-name' | 'name-uncertain';
 
-/** Why this teacher's group is held, or null when it isn't. */
+/**
+ * Why this teacher's group is held, or null when it isn't. An outage comes
+ * first: while it lasts, nobody's initials can be called missing or shared.
+ */
 export function teacherHold(teacher: GroupTeacher): HoldReason | null {
+	if (teacher.nameUncertain) return 'name-uncertain';
+	if (teacher.sharesInitials) return 'shared-initials';
 	if (!teacher.initials?.trim()) return 'no-initials';
 	if (!teacherRoomName(teacher)) return 'no-name';
-	if (teacher.nameUncertain) return 'name-uncertain';
 	return null;
 }
 

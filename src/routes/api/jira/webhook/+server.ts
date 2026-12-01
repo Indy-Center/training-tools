@@ -12,6 +12,7 @@ import {
 import { syncMembers } from '$lib/server/discord/larry';
 import { readDelivery, verifyJiraSignature } from '$lib/server/jira/webhook';
 import { JIRA_WEBHOOK_JOB, recordAndAlert, type JobRun } from '$lib/server/job-health';
+import { InitialsUnavailable, identityReads } from '$lib/server/teachers';
 import type { RequestHandler } from './$types';
 
 /**
@@ -132,9 +133,13 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 					// who have just been paired. Removals first, as in the cron, so a
 					// restore is not announced as an arrival.
 					.then(async () => {
-						const removals = await processRosterRemovals(locals.db, env);
-						const arrivals = await announceArrivals(locals.db, env);
-						const pairings = await announcePairings(locals.db, env);
+						// One set of reads of identity for the three: each matches teachers
+						// by their initials, and throws before writing while it can't be asked.
+						const reads = identityReads(env);
+						const now = new Date();
+						const removals = await processRosterRemovals(locals.db, env, now, reads);
+						const arrivals = await announceArrivals(locals.db, env, reads);
+						const pairings = await announcePairings(locals.db, env, now, reads);
 						// What the cron logs for each job, for a delivery: without it a
 						// pass that never finished looks the same as one with nothing to do.
 						console.log(
@@ -148,9 +153,12 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 							})
 						);
 					})
-					.catch((err) =>
-						console.error('[training-tools] end-of-course pass after webhook failed', err)
-					)
+					.catch((err) => {
+						console.error('[training-tools] end-of-course pass after webhook failed', err);
+						// Identity being unreadable is reported as it is for a cron job; the
+						// cron retries what this left undone.
+						if (err instanceof InitialsUnavailable) record({ ok: false, error: err });
+					})
 			);
 		}
 		return new Response(null, { status: 204 });

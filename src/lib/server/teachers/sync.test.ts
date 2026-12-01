@@ -5,7 +5,9 @@ import { activityLogTable } from '$lib/db/schema/activity-log';
 import type { QualificationLevel, TeacherRole } from '$lib/teachers';
 import { FACILITY_ID } from '$lib/config';
 import { testDb } from '$lib/server/test-db';
-import { IDENTITY_ENV, fakeIdentity } from '$lib/testing/identity';
+import { enrollmentsTable } from '$lib/db/schema/enrollments';
+import { IDENTITY_ENV, fakeIdentity, usersWithInitials } from '$lib/testing/identity';
+import { InitialsUnavailable } from './initials';
 import { planTeacherRoster, syncTeacherRoster, type RosterFacts } from './sync';
 
 const NOW = new Date('2026-09-30T12:00:00Z');
@@ -18,7 +20,6 @@ function teacher(cid: string, roles: TeacherRole[], overrides: Partial<Teacher> 
 		cid,
 		roles,
 		status: 'active',
-		initials: null,
 		availability: null,
 		studentMessage: null,
 		studentSlots: null,
@@ -363,17 +364,22 @@ describe('planTeacherRoster — six months away', () => {
 	});
 });
 
-describe('syncTeacherRoster — initials are not written to identity', () => {
+describe('syncTeacherRoster — initials are identity’s, and only read', () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
 	});
 
-	it('makes no write, whatever identity has for a teacher', async () => {
+	/**
+	 * Four mentors on file, the first three still mentors on the roster and the
+	 * fourth no longer one. Student 9 is on a card naming `EF`.
+	 */
+	async function mentors({ leaver = true } = {}) {
 		const db = testDb();
 		// Migration 0010 seeds the real teacher roster; start from ours instead.
 		await db.delete(teachersTable);
 		await db.insert(rosterMembersTable).values(
-			['1', '2', '3', '4'].map((cid) => ({
+			['1', '2', '3', '4', '9'].map((cid) => ({
 				cid,
 				firstName: 'Jo',
 				lastName: cid,
@@ -381,39 +387,93 @@ describe('syncTeacherRoster — initials are not written to identity', () => {
 				ratingShort: 'S3',
 				membership: 'home' as const,
 				facility: FACILITY_ID,
-				data: { roles: [{ facility: FACILITY_ID, role: 'MTR' }] } as never
+				data: {
+					roles:
+						cid === '9' || (leaver && cid === '4') ? [] : [{ facility: FACILITY_ID, role: 'MTR' }]
+				} as never
 			}))
 		);
-		await db.insert(teachersTable).values([
-			{ cid: '1', roles: ['MTR'], initials: 'AB' }, // identity has none
-			{ cid: '2', roles: ['MTR'], initials: 'CD' }, // identity has another pair
-			{ cid: '3', roles: ['MTR'], initials: 'EF' }, // never signed in
-			{ cid: '4', roles: ['MTR'], initials: null } // none entered yet
-		]);
-		const identity = fakeIdentity({
-			users: {
-				'1': { sub: '1', preferred_name: null, operating_initials: null },
-				'2': { sub: '2', preferred_name: null, operating_initials: 'ZZ' },
-				'4': { sub: '4', preferred_name: null, operating_initials: 'GH' }
-			}
+		await db
+			.insert(teachersTable)
+			.values(['1', '2', '3', '4'].map((cid) => ({ cid, roles: ['MTR' as const] })));
+		await db.insert(enrollmentsTable).values({
+			id: 'e1',
+			cid: '9',
+			course: 'S-GC',
+			status: 'in-training',
+			submittedName: 'Jo 9',
+			teacher: 'EF'
 		});
+		return db;
+	}
+
+	function larry() {
+		const sent: { title: string }[] = [];
+		const env = {
+			...IDENTITY_ENV,
+			LARRY: { enqueue: async (message: any) => void sent.push(message.embeds[0]) }
+		} as unknown as Partial<Env>;
+		return { env, sent };
+	}
+
+	it('makes no write to identity, and asks it nothing on a run with nothing to tell', async () => {
+		const db = await mentors({ leaver: false });
+		const identity = fakeIdentity({ users: usersWithInitials({ '1': 'AB', '4': 'EF' }) });
 		vi.stubGlobal('fetch', identity.fetch);
 
 		const result = await syncTeacherRoster(db, IDENTITY_ENV, NOW);
 
-		const writes = identity.requests.filter(
-			(request) => request.method !== 'GET' && !request.url.endsWith('/oauth/token')
-		);
-		expect(writes).toEqual([]);
-		expect(result).toEqual({
-			teachers: 4,
-			joined: 0,
-			returned: 0,
-			left: 0,
-			roleChanges: 0,
-			automatic: 0,
-			downgraded: 0,
-			expired: 0
-		});
+		expect(identity.requests).toEqual([]);
+		expect(result).toMatchObject({ teachers: 4, left: 0 });
 	});
+
+	it("names a leaver by identity's initials, with the students those initials meant", async () => {
+		const db = await mentors();
+		const identity = fakeIdentity({ users: usersWithInitials({ '1': 'AB', '4': 'EF' }) });
+		vi.stubGlobal('fetch', identity.fetch);
+		const { env, sent } = larry();
+
+		expect(await syncTeacherRoster(db, env, NOW)).toMatchObject({ left: 1 });
+
+		expect(sent.map((notice) => notice.title)).toEqual([
+			'Jo 4 (EF) has left the teacher roster with students assigned'
+		]);
+		expect(
+			identity.requests.filter(
+				(request) => request.method !== 'GET' && !request.url.endsWith('/oauth/token')
+			)
+		).toEqual([]);
+	});
+
+	it.each([
+		['answers 500', 500],
+		['cannot be reached', 'down']
+	] as const)(
+		'stops with nothing written when identity %s, and the next run does it',
+		async (_, reply) => {
+			vi.spyOn(console, 'error').mockImplementation(() => {});
+			const db = await mentors();
+			// Not the leaver's own lookup: any teacher's failure stops the run.
+			vi.stubGlobal(
+				'fetch',
+				fakeIdentity({ users: { ...usersWithInitials({ '4': 'EF' }), '2': reply } }).fetch
+			);
+			const { env, sent } = larry();
+			const before = {
+				teachers: await db.select().from(teachersTable),
+				activity: await db.select().from(activityLogTable)
+			};
+
+			await expect(syncTeacherRoster(db, env, NOW)).rejects.toBeInstanceOf(InitialsUnavailable);
+
+			expect(await db.select().from(teachersTable)).toEqual(before.teachers);
+			expect(await db.select().from(activityLogTable)).toEqual(before.activity);
+			expect(sent).toEqual([]);
+
+			// Identity is back: the same run now goes through.
+			vi.stubGlobal('fetch', fakeIdentity({ users: usersWithInitials({ '4': 'EF' }) }).fetch);
+			expect(await syncTeacherRoster(db, env, NOW)).toMatchObject({ left: 1 });
+			expect(sent).toHaveLength(1);
+		}
+	);
 });

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { GroupPost, GroupPostResult } from '@indy-center/indy-larry-worker';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
@@ -7,6 +7,8 @@ import { teachersTable } from '$lib/db/schema/teachers';
 import { FACILITY_ID } from '$lib/config';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
+import { InitialsUnavailable } from '$lib/server/teachers';
+import { IDENTITY_ENV, fakeIdentity, usersWithInitials, type Reply } from '$lib/testing/identity';
 import { announcePairings } from './pairings';
 
 // Made-up people; nothing here is a real controller.
@@ -30,6 +32,7 @@ const person = (cid: string, first: string, last: string) => ({
 function fakeLarry(...answers: GroupPostResult[]) {
 	const posts: GroupPost[] = [];
 	const env = {
+		...IDENTITY_ENV,
 		LARRY: {
 			postToGroup: async (post: GroupPost) => {
 				posts.push(post);
@@ -51,6 +54,14 @@ async function announced(db: Database) {
 describe('announcePairings', () => {
 	let db: Database;
 
+	const identity = (users: Record<string, Reply>) =>
+		vi.stubGlobal('fetch', fakeIdentity({ users }).fetch);
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
 	beforeEach(async () => {
 		db = testDb();
 		// Migration 0010 seeds the real teacher roster; start from ours instead.
@@ -60,7 +71,8 @@ describe('announcePairings', () => {
 			.values([person(TEACHER, 'Joanna', 'Rivera'), person(STUDENT, 'Ann', 'Lee')]);
 		await db
 			.insert(teachersTable)
-			.values({ cid: TEACHER, roles: ['MTR'], initials: 'JR', studentMessage: 'Book with me' });
+			.values({ cid: TEACHER, roles: ['MTR'], studentMessage: 'Book with me' });
+		identity(usersWithInitials({ [TEACHER]: 'JR' }));
 		await db.insert(enrollmentsTable).values({
 			id: 'e1',
 			cid: STUDENT,
@@ -124,6 +136,7 @@ describe('announcePairings', () => {
 
 	it('leaves it unannounced when larry cannot be reached', async () => {
 		const env = {
+			...IDENTITY_ENV,
 			LARRY: {
 				postToGroup: async () => {
 					throw new Error('unreachable');
@@ -141,5 +154,30 @@ describe('announcePairings', () => {
 
 		expect(await announcePairings(db, larry.env, AFTERNOON)).toEqual({ pending: 1, announced: 0 });
 		expect(larry.posts).toHaveLength(0);
+	});
+
+	it("posts in the older teacher's group when a newer teacher holds the card's pair too", async () => {
+		const NEWER = '1000101';
+		await db
+			.insert(teachersTable)
+			.values({ cid: NEWER, roles: ['MTR'], joinedAt: new Date('2030-01-01T00:00:00Z') });
+		identity(usersWithInitials({ [TEACHER]: 'JR', [NEWER]: 'JR' }));
+		const larry = fakeLarry('posted');
+
+		await announcePairings(db, larry.env, AFTERNOON);
+
+		expect(larry.posts.map((post) => post.key)).toEqual([`teacher:${TEACHER}`]);
+	});
+
+	it("stops, claiming nothing, while a teacher's initials can't be read", async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		identity({ [TEACHER]: 500 });
+		const larry = fakeLarry('posted');
+
+		await expect(announcePairings(db, larry.env, AFTERNOON)).rejects.toBeInstanceOf(
+			InitialsUnavailable
+		);
+		expect(larry.posts).toHaveLength(0);
+		expect(await announced(db)).toBeNull();
 	});
 });

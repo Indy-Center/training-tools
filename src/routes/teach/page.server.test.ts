@@ -7,13 +7,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/server/teachers', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$lib/server/teachers')>()),
-	getActiveTeacher: vi.fn(async () => ({
-		cid: '1000001',
-		initials: 'TT',
-		status: 'active',
-		availability: 'Evenings',
-		roles: [],
-		studentSlots: 2
+	readActiveTeacher: vi.fn(async () => ({
+		teacher: {
+			cid: '1000001',
+			initials: 'TT',
+			status: 'active',
+			availability: 'Evenings',
+			roles: [],
+			studentSlots: 2
+		},
+		unavailable: false
 	})),
 	getAssignedEnrollments: vi.fn(async () => []),
 	getCurrentQualifications: vi.fn(async () => [{ code: 'S1', level: 'instructor' }])

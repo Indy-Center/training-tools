@@ -160,3 +160,21 @@ export async function requireTeachers(
 	if (read.failed.length > 0) throw new InitialsUnavailable(read.failed);
 	return read.teachers;
 }
+
+/**
+ * Someone currently on the teacher roster, with their initials: who is acting
+ * on `/teach`. `unavailable` is true when any teacher's lookup failed, theirs
+ * or another's: an action then refuses (`INITIALS_UNAVAILABLE`), because who a
+ * card names can't be told.
+ */
+export async function readActiveTeacher(
+	db: Database,
+	reads: IdentityReads,
+	cid: string
+): Promise<{ teacher: TeacherWithInitials | null; unavailable: boolean }> {
+	const { teachers, failed } = await readTeachers(db, reads);
+	return {
+		teacher: teachers.find((row) => row.cid === cid && row.removedAt === null) ?? null,
+		unavailable: failed.length > 0
+	};
+}

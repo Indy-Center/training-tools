@@ -117,7 +117,8 @@ Roles are assigned in identity, not here.
 and `ZID:MTR` roles, not from an identity role. `/teachers` needs
 `training:teachers:manage` (implied by `training:admin`). On `/teachers/{cid}`
 a teacher may view their own page and edit only their availability and slots;
-status, initials and qualifications are for training admins. Granting the role
+status and qualifications are for training admins, and initials are set by the
+teacher on their Indy Center profile, not here. Granting the role
 needs no identity code change — it is one row in identity's `user_roles`. Its
 `user_id` is identity's own `users.id`, not the CID, and `granted_at` is in
 milliseconds.
@@ -204,6 +205,15 @@ Each job is guarded separately: VATUSA being down must not stop enrollments
 reaching the staff board, Jira being down must not stop the roster refreshing,
 and VATSIM being down must not stop either. A job logs a one-line summary only
 when it did something, and the first failure is rethrown after every job has run.
+
+The jobs that match or write teachers by their initials (the teacher roster
+sync when it has a leaver or a lowered qualification to report, the dropdown
+check, the roster removals, the CTRS records, the pairings and the
+announcements) read them from identity, and share one set of reads in a run:
+each teacher is asked about once, one the run has just added included. If
+identity can't be asked about any teacher, each of those jobs stops before it
+writes anything, shows as failed on `/admin`, and is retried on the next run;
+the other jobs run as usual. See [Teachers](#teachers).
 
 Order matters twelve times, and each is commented in `scheduled.ts`: certification
 and the teacher roster read the roster the sync just wrote; the dropdown check
@@ -298,7 +308,8 @@ names collide in the chat system) and `hold`. There are two kinds:
   an S-GC holder with S-LC is in S-GC and S-LC only. A group nobody holds is
   still served.
 - **`teacher:<cid>`**, one per teacher on the teacher roster (LOA included),
-  named by their initials. Its members are the teacher, then by CID their students at
+  named by their initials as identity holds them (their CID when they count as
+  having none). Its members are the teacher, then by CID their students at
   In Training, Rating Exam or Needs CATP. The room is named for the teacher
   (`src/lib/teacher-groups.ts`): their preferred name, else the roster's first
   and last name; with VATUSA name privacy, the first name and CID, and a
@@ -308,9 +319,11 @@ names collide in the chat system) and `hold`. There are two kinds:
 
 `hold: true` means keep the group exactly as it is: don't manage its members,
 rename or delete it. It is set on a teacher with no initials or no usable name,
-so a room they already have is kept and none is made, and on a teacher whose
-identity lookup failed, so an outage doesn't rename their room to the roster
-name and back; its other fields are for reading only. No chat-system IDs are served. The plan is one pure function,
+and on the newer holder of a pair two teachers share, so a room they already
+have is kept and none is made. It is set on every teacher's group while identity
+can't be asked about any teacher, so an outage doesn't rename a room to the
+roster name and back, or pass a shared pair to its newer holder. A held group's
+other fields are for reading only. No chat-system IDs are served. The plan is one pure function,
 `src/lib/groups.ts`; `src/lib/server/groups.ts` reads its inputs.
 
 The contract is `rpc/src/index.ts`. Adding a field or a method is made there in
@@ -529,8 +542,8 @@ page all call them, so there is one place to hook notifications onto later.
 
 The **teacher roster** is everyone holding `ZID:INS` or `ZID:MTR` on the VATUSA
 roster, kept in `teachers` by the cron — never entered by hand. Leaving
-soft-removes the row. The profile this app owns (status, initials,
-availability, slots) is edited on `/teachers/{cid}`.
+soft-removes the row. The profile this app owns (status, availability, slots)
+is edited on `/teachers/{cid}`.
 
 Each teacher holds a **qualification per course and endorsement**: No Qual,
 Training, Teacher, or Teacher and Evaluator. Only the four rating-exam courses
@@ -548,8 +561,8 @@ count as open anywhere. On `/teachers` and in the assignment dropdown a teacher'
 count is yellow with room to spare, green when exactly full, red when over their
 slots, and grey on LOA or with no slots set (`slotsTone()` in `$lib/teachers.ts`).
 Students are matched to a teacher by TRK's `Teacher`
-value — their initials, or their CID until they have some. A teacher can also be
-a student; they are never listed as their own.
+value — their initials, or their CID while they count as having none. A teacher
+can also be a student; they are never listed as their own.
 
 **This app is the source of truth for TRK's `Teacher` and `RE Instructor`
 dropdowns**, but cannot edit them: TRK is a team-managed Jira project, and Jira
@@ -558,8 +571,42 @@ with the roster and tells training admins what to change by hand, once per new
 difference; `/teachers` shows the same list. `Teacher` should offer every active
 teacher, `RE Instructor` every active teacher who evaluates anything.
 
-Initials are entered by training admins for now. Once community-website is on
-identity (DEV-5), take them from identity's `operatingInitials` instead.
+**Initials come from identity.** A teacher's operating initials are identity's
+`operating_initials`, which they set on their Indy Center profile
+(`https://flyindycenter.com/profile?edit#controlling`). This app keeps no copy
+and sets none: `/teachers/{cid}` shows them, with that link. Everything that
+needs a teacher's initials reads them through `readTeachers()` in
+`$lib/server/teachers/initials.ts`, for every teacher, former ones included (a
+card or a notice can still name them), with one lookup each
+(`lookUpTeachers()`, below) kept for one request or one cron run at most.
+
+- **No initials.** A teacher with none in identity, or one identity doesn't
+  know (they have never signed in to an identity app), has none here: their
+  group is held, TRK should offer their CID, and cards are matched to them by
+  CID. `/teachers/{cid}` says so, with the link.
+- **A pair two teachers share.** Identity lets two members hold the same pair,
+  and here a pair has to mean one teacher. Among the teachers on the roster who
+  hold it, the oldest keeps it: the earliest `teachers.joined_at`, then the
+  earlier roster `facility_joined_at` (none counts as latest), then the lower
+  CID. Every other holder counts as having no initials, their group held as
+  `shared-initials`, and their page names who keeps the pair. It is worked out
+  on every read, so when the older teacher leaves or changes pair the next one
+  keeps it. A former teacher is never compared: they keep their own pair for
+  notices that name them, and a card's value means a current teacher before a
+  former one (`findTeacher()` in `$lib/teachers.ts`).
+- **A pair that changes.** The next read uses the new one. Cards and TRK
+  options still carrying the old pair match nobody, and show as any value
+  nobody holds does; nothing rewrites them.
+- **Identity can't be asked** (it is unreachable, answers anything but 200 or
+  404, or `IDENTITY_API_CLIENT_SECRET` is unset). That is not the same as a
+  teacher having none. A page shows the teacher without initials. A form action
+  that matches or writes a teacher by initials (assigning or changing a teacher
+  and Restore now on `/waitlist`, every `/teach` action and the training
+  report, Edit card) refuses first, with a 503 and "Couldn't read initials from
+  Indy Center sign-in. Try again in a few minutes.", before anything goes to
+  Jira, VATUSA or D1, so an outage never writes a CID where initials belong. A
+  cron job that needs them stops (see [Scheduled work](#scheduled-work)), and
+  every teacher's group is served on hold.
 
 ### Groups, and Discord through larry
 
@@ -594,7 +641,8 @@ registered client `training-api`, with one token for them all. It gives their
 preferred name and initials, and tells a teacher identity doesn't know (a 404:
 they have never signed in to an identity app) from one it couldn't be asked
 about. With no `IDENTITY_API_CLIENT_SECRET`, or the token refused, that is all of
-them. Nothing is written to identity.
+them. Nothing is written to identity. Only `readTeachers()` calls it (see
+[Teachers](#teachers)), and nothing else asks identity about another member.
 
 `teachers.discord_role_id` and `discord_channel_id` are left from when this app
 made the rooms. Nothing reads them; they stay only so larry can be backed out,
@@ -1113,8 +1161,8 @@ behind the scenes is seen before a student has to report it.
   Larry binding are set — never their values.
 - **Groups.** At the bottom, read-only: each group this app serves larry, by
   name, with its members named and counted, its room's name if it has one, and
-  each held group with why (no initials, no usable name, or identity couldn't be
-  asked for the teacher's name). Only this app's side: what larry made of them
+  each held group with why (no initials, initials shared with an older teacher,
+  no usable name, or identity couldn't be asked). Only this app's side: what larry made of them
   in Discord is in larry's role-sync logs and its `getGroupStatus('training')`.
 
 Recording a job's outcome is bookkeeping: if the write fails it is logged, and

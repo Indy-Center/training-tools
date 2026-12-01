@@ -6,6 +6,7 @@ import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollme
 import { rosterMembersTable, type InsertRosterMember } from '$lib/db/schema/roster';
 import { teachersTable } from '$lib/db/schema/teachers';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
+import { IDENTITY_ENV, identityBeside, usersWithInitials } from '$lib/testing/identity';
 import {
 	getOpenEnrollment,
 	getUnfiledEnrollments,
@@ -23,11 +24,19 @@ const LEFT = new Date('2026-10-20T15:00:00Z');
 
 let db: Database;
 
+/** Identity's answers: the two teachers the notice tests add, with initials no seeded teacher holds. */
+const users = usersWithInitials({ '2000001': 'QX', '2000002': 'QZ' });
+
 beforeEach(() => {
 	db = testDb();
 	vi.spyOn(console, 'log').mockImplementation(() => {});
 	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	vi.spyOn(console, 'error').mockImplementation(() => {});
+	// Until `fakeJira()` puts TRK beside identity.
+	vi.stubGlobal(
+		'fetch',
+		identityBeside(() => new Response(null, { status: 500 }), { users }).fetch
+	);
 });
 
 afterEach(() => {
@@ -74,40 +83,44 @@ function fakeJira(cards: Record<string, Card>, { refuse = false, refuseReason = 
 
 	vi.stubGlobal(
 		'fetch',
-		vi.fn(async (url: string, init: { method: string; body?: string }) => {
-			const path = new URL(url).pathname.replace('/rest/api/3', '');
-			const body = init.body ? JSON.parse(init.body) : undefined;
-			calls.push({ method: init.method, path, body });
+		identityBeside(
+			async (input, request) => {
+				const init = request as { method: string; body?: string };
+				const path = new URL(String(input)).pathname.replace('/rest/api/3', '');
+				const body = init.body ? JSON.parse(init.body) : undefined;
+				calls.push({ method: init.method, path, body });
 
-			const [, key, rest = ''] = path.match(/^\/issue\/([^/]+)(\/.*)?$/) ?? [];
-			const card = cards[decodeURIComponent(key ?? '')];
-			if (!card) return new Response('not found', { status: 404 });
+				const [, key, rest = ''] = path.match(/^\/issue\/([^/]+)(\/.*)?$/) ?? [];
+				const card = cards[decodeURIComponent(key ?? '')];
+				if (!card) return new Response('not found', { status: 404 });
 
-			if (rest === '/comment') return Response.json({}, { status: 201 });
-			if (rest === '/transitions' && init.method === 'GET') {
+				if (rest === '/comment') return Response.json({}, { status: 201 });
+				if (rest === '/transitions' && init.method === 'GET') {
+					return Response.json({
+						transitions: refuse
+							? []
+							: [{ id: '91', name: 'Remove', to: { id: '6', name: 'Removed' } }]
+					});
+				}
+				if (rest === '/transitions') {
+					card.status = 'Removed';
+					card.updated = new Date(new Date(card.updated).getTime() + 60_000).toISOString();
+					return new Response(null, { status: 204 });
+				}
+				if (init.method === 'PUT' && refuseReason && 'customfield_10323' in body.fields) {
+					return Response.json(
+						{ errors: { customfield_10323: 'Option not valid' } },
+						{ status: 400 }
+					);
+				}
+				if (init.method === 'PUT') return new Response(null, { status: 204 });
 				return Response.json({
-					transitions: refuse
-						? []
-						: [{ id: '91', name: 'Remove', to: { id: '6', name: 'Removed' } }]
+					key,
+					fields: { status: { name: card.status }, updated: card.updated }
 				});
-			}
-			if (rest === '/transitions') {
-				card.status = 'Removed';
-				card.updated = new Date(new Date(card.updated).getTime() + 60_000).toISOString();
-				return new Response(null, { status: 204 });
-			}
-			if (init.method === 'PUT' && refuseReason && 'customfield_10323' in body.fields) {
-				return Response.json(
-					{ errors: { customfield_10323: 'Option not valid' } },
-					{ status: 400 }
-				);
-			}
-			if (init.method === 'PUT') return new Response(null, { status: 204 });
-			return Response.json({
-				key,
-				fields: { status: { name: card.status }, updated: card.updated }
-			});
-		})
+			},
+			{ users }
+		).fetch
 	);
 
 	const comments = () =>
@@ -136,6 +149,7 @@ function fakeLarry() {
 		JIRA_PROJECT_KEY: 'TRK',
 		JIRA_USER_EMAIL: 'bot@example.com',
 		JIRA_API_TOKEN: 'token',
+		...IDENTITY_ENV,
 		LARRY: {
 			enqueue: async (message: any) => {
 				channel.push(message.embeds[0]);
@@ -336,9 +350,9 @@ describe('while the window is open', () => {
 describe('processRosterRemovals: notices', () => {
 	beforeEach(async () => {
 		await db.insert(teachersTable).values([
-			// Initials no seeded teacher holds.
-			{ cid: '2000001', roles: ['MTR'], initials: 'QX' },
-			{ cid: '2000002', roles: ['INS'], initials: 'QZ' }
+			// Their initials are identity's: see `users`.
+			{ cid: '2000001', roles: ['MTR'] },
+			{ cid: '2000002', roles: ['INS'] }
 		]);
 		await addMember({ cid: '2000001', firstName: 'Sam', lastName: 'Wells' });
 		await addMember({ cid: '2000002', firstName: 'Hal', lastName: 'Ito' });

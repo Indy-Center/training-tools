@@ -53,10 +53,15 @@ function identity(users: Record<string, Reply>) {
 	vi.stubGlobal('fetch', fakeIdentity({ users }).fetch);
 }
 
+/** What identity has for the three teachers these tests add. */
+const TEACHERS: Record<string, Reply> = {
+	'1000100': { sub: '1000100', preferred_name: 'Jo Rivera', operating_initials: 'JR' },
+	'1000101': { sub: '1000101', preferred_name: null, operating_initials: 'SW' },
+	'1000102': { sub: '1000102', preferred_name: null, operating_initials: 'XX' }
+};
+
 beforeEach(() => {
-	identity({
-		'1000100': { sub: '1000100', preferred_name: 'Jo Rivera', operating_initials: null }
-	});
+	identity(TEACHERS);
 });
 
 afterEach(() => {
@@ -90,11 +95,10 @@ describe('readGroups', () => {
 				credential('1000203', 'A-GC')
 			]);
 		await db.insert(teachersTable).values([
-			{ cid: '1000100', roles: ['MTR'], initials: 'JR', joinedAt: JOINED, updatedAt: JOINED },
+			{ cid: '1000100', roles: ['MTR'], joinedAt: JOINED, updatedAt: JOINED },
 			{
 				cid: '1000101',
 				roles: ['INS'],
-				initials: 'SW',
 				status: 'loa',
 				joinedAt: JOINED,
 				updatedAt: JOINED
@@ -102,7 +106,6 @@ describe('readGroups', () => {
 			{
 				cid: '1000102',
 				roles: ['MTR'],
-				initials: 'XX',
 				joinedAt: JOINED,
 				updatedAt: JOINED,
 				removedAt: new Date('2026-11-01T00:00:00Z')
@@ -146,13 +149,83 @@ describe('readGroups', () => {
 		]);
 	});
 
-	it('holds the group of a teacher whose identity lookup failed, and only theirs', async () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
-		identity({ '1000100': 500 });
-		const { groups } = await readGroups(db, env);
-		const teacher = (cid: string) => groups.find((group) => group.key === `teacher:${cid}`);
+	const teacherGroup = async (cid: string) =>
+		(await readGroups(db, env)).groups.find((group) => group.key === `teacher:${cid}`);
 
-		expect(teacher('1000100')).toMatchObject({ members: ['1000100', '1000201'], hold: true });
-		expect(teacher('1000101')).not.toHaveProperty('hold');
+	it("names each room's group from identity's initials, not anything kept here", async () => {
+		identity({
+			...TEACHERS,
+			'1000100': { sub: '1000100', preferred_name: 'Jo Rivera', operating_initials: 'ZQ' }
+		});
+		// The card still says JR, which is nobody's now: the student isn't theirs.
+		expect(await teacherGroup('1000100')).toEqual({
+			key: 'teacher:1000100',
+			name: 'ZQ',
+			members: ['1000100'],
+			room: { name: 'Jo Rivera', fallbackName: 'Jo 1000100' }
+		});
+	});
+
+	it.each([
+		['has no initials in identity', { sub: '1000100', operating_initials: null }],
+		['has never signed in to identity', 404]
+	] as [string, Reply][])('holds the group of a teacher who %s', async (_, reply) => {
+		identity({ ...TEACHERS, '1000100': reply });
+
+		expect(await teacherGroup('1000100')).toMatchObject({ name: '1000100', hold: true });
+		expect(await teacherGroup('1000101')).not.toHaveProperty('hold');
+	});
+
+	it('holds the newer holder of a shared pair, and leaves the older one their students', async () => {
+		await db
+			.insert(teachersTable)
+			.values({ cid: '1000103', roles: ['MTR'], joinedAt: new Date('2026-06-01T00:00:00Z') });
+		identity({ ...TEACHERS, '1000103': { sub: '1000103', operating_initials: 'JR' } });
+
+		expect(await teacherGroup('1000100')).toEqual({
+			key: 'teacher:1000100',
+			name: 'JR',
+			members: ['1000100', '1000201'],
+			room: { name: 'Jo Rivera', fallbackName: 'Jo 1000100' }
+		});
+		expect(await teacherGroup('1000103')).toEqual({
+			key: 'teacher:1000103',
+			name: '1000103',
+			members: ['1000103'],
+			hold: true
+		});
+	});
+
+	it('holds every teacher group when one lookup failed, and serves credential groups as usual', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		// A removed teacher's lookup: any teacher's failure holds them all.
+		identity({ ...TEACHERS, '1000102': 500 });
+		const { groups } = await readGroups(db, env);
+
+		const teachers = groups.filter((group) => group.key.startsWith('teacher:'));
+		expect(teachers.map((group) => [group.key, group.hold])).toEqual([
+			['teacher:1000100', true],
+			['teacher:1000101', true]
+		]);
+		expect(groups.find((group) => group.key === 'credential:S-GC')).toEqual(
+			expect.objectContaining({ members: ['1000201', '1000202'] })
+		);
+		expect(groups.filter((group) => group.key.startsWith('credential:') && group.hold)).toEqual([]);
+	});
+
+	it("holds the newer holder's group while the older holder's lookup is failing", async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		await db
+			.insert(teachersTable)
+			.values({ cid: '1000103', roles: ['MTR'], joinedAt: new Date('2026-06-01T00:00:00Z') });
+		identity({
+			...TEACHERS,
+			'1000100': 'down',
+			'1000103': { sub: '1000103', operating_initials: 'JR' }
+		});
+
+		// Without the hold, JR would pass to 1000103 for the length of the outage.
+		expect(await teacherGroup('1000103')).toMatchObject({ hold: true });
+		expect(await teacherGroup('1000100')).toMatchObject({ hold: true });
 	});
 });

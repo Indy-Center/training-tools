@@ -6,7 +6,7 @@ import { rosterMembersTable } from '$lib/db/schema/roster';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { RE_INSTRUCTOR_FIELD, TEACHER_FIELD } from '$lib/server/jira/status';
-import { testSession } from '$lib/testing/identity';
+import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { Role } from '$lib/utils/permissions';
 import { actions, load } from './+page.server';
@@ -22,7 +22,8 @@ const env = {
 	JIRA_BASE_URL: 'https://jira.test',
 	JIRA_PROJECT_KEY: 'TRK',
 	JIRA_USER_EMAIL: 'bot@example.com',
-	JIRA_API_TOKEN: 'token'
+	JIRA_API_TOKEN: 'token',
+	...IDENTITY_ENV
 } as unknown as Partial<Env>;
 
 const admin = testSession({ cid: '3000001', name: 'Sam Admin' }, [Role.ADMIN]);
@@ -72,7 +73,12 @@ type Call = { method: string; path: string; body: any };
  * TRK-9001 at Needs CATP, taught by SW and examined by HI. A move it is
  * offered changes its status, so the read-back sees where it went.
  */
-function fakeJira({ moveFails = false, fields = {} as Record<string, unknown> } = {}) {
+function fakeJira({
+	moveFails = false,
+	fields = {} as Record<string, unknown>,
+	/** Identity's answers by CID. The seeded teachers have never signed in unless given. */
+	users = {} as Record<string, Reply>
+} = {}) {
 	const calls: Call[] = [];
 	const card: Record<string, unknown> = {
 		status: { name: 'Needs CATP' },
@@ -94,48 +100,52 @@ function fakeJira({ moveFails = false, fields = {} as Record<string, unknown> } 
 
 	vi.stubGlobal(
 		'fetch',
-		vi.fn(async (url: string, init: { method: string; body?: string }) => {
-			const path = new URL(url).pathname.replace('/rest/api/3', '');
-			const body = init.body ? JSON.parse(init.body) : null;
-			calls.push({ method: init.method, path, body });
+		identityBeside(
+			async (input, request) => {
+				const init = request as { method: string; body?: string };
+				const path = new URL(String(input)).pathname.replace('/rest/api/3', '');
+				const body = init.body ? JSON.parse(init.body) : null;
+				calls.push({ method: init.method, path, body });
 
-			if (path.endsWith('/comment')) {
-				return init.method === 'GET'
-					? Response.json({ comments: [] })
-					: Response.json({}, { status: 201 });
-			}
-			if (path.endsWith('/transitions')) {
-				if (init.method === 'GET') return Response.json({ transitions });
-				if (moveFails) {
-					return Response.json({ errorMessages: ['Transition not allowed'] }, { status: 400 });
+				if (path.endsWith('/comment')) {
+					return init.method === 'GET'
+						? Response.json({ comments: [] })
+						: Response.json({}, { status: 201 });
 				}
-				const fired = transitions.find((t) => t.id === body.transition.id)!;
-				card.status = { name: fired.to.name };
-				card.updated = '2026-10-20T10:05:00.000-0400';
-				return new Response(null, { status: 204 });
-			}
-			if (path.endsWith('/editmeta')) {
-				return Response.json({
-					fields: {
-						[RE_INSTRUCTOR_FIELD]: {
-							allowedValues: [
-								{ id: '201', value: 'HI' },
-								{ id: '202', value: 'SW' },
-								{ id: '203', value: 'VATUSA' }
-							]
-						}
+				if (path.endsWith('/transitions')) {
+					if (init.method === 'GET') return Response.json({ transitions });
+					if (moveFails) {
+						return Response.json({ errorMessages: ['Transition not allowed'] }, { status: 400 });
 					}
-				});
-			}
-			if (path === '/issue/TRK-9001') {
-				if (init.method === 'PUT') {
-					Object.assign(card, body.fields);
+					const fired = transitions.find((t) => t.id === body.transition.id)!;
+					card.status = { name: fired.to.name };
+					card.updated = '2026-10-20T10:05:00.000-0400';
 					return new Response(null, { status: 204 });
 				}
-				return Response.json({ key: 'TRK-9001', fields: card });
-			}
-			return new Response('not found', { status: 404 });
-		})
+				if (path.endsWith('/editmeta')) {
+					return Response.json({
+						fields: {
+							[RE_INSTRUCTOR_FIELD]: {
+								allowedValues: [
+									{ id: '201', value: 'HI' },
+									{ id: '202', value: 'SW' },
+									{ id: '203', value: 'VATUSA' }
+								]
+							}
+						}
+					});
+				}
+				if (path === '/issue/TRK-9001') {
+					if (init.method === 'PUT') {
+						Object.assign(card, body.fields);
+						return new Response(null, { status: 204 });
+					}
+					return Response.json({ key: 'TRK-9001', fields: card });
+				}
+				return new Response('not found', { status: 404 });
+			},
+			{ users }
+		).fetch
 	);
 
 	const comments = () =>
@@ -480,9 +490,24 @@ describe('/admin/cards/{key} ?/edit saves', () => {
 		await addRow();
 		const jira = fakeJira();
 
-		const result = await actions.edit(post({ stage: 'In Training' }, admin, {}));
+		const result = await actions.edit(
+			post({ stage: 'In Training' }, admin, IDENTITY_ENV as unknown as Partial<Env>)
+		);
 
 		expect(result).toMatchObject({ status: 502 });
+		expect(jira.calls).toEqual([]);
+	});
+
+	it("saves nothing while a teacher's initials can't be read from identity", async () => {
+		await addRow();
+		// One of the seeded teachers; any teacher's failed lookup refuses the save.
+		const jira = fakeJira({ users: { '1283146': 500 } });
+
+		const result = await actions.edit(post({ stage: 'In Training', examiner: 'SW' }));
+
+		expect(result).toMatchObject(
+			refused(503, "Couldn't read initials from Indy Center sign-in. Try again in a few minutes.")
+		);
 		expect(jira.calls).toEqual([]);
 	});
 });

@@ -42,15 +42,12 @@ describe('capacityNotice', () => {
 		expect(notice?.title).toBe('Teacher availability and student slots updated');
 	});
 
-	it('says nothing for initials or status alone', () => {
+	it('says nothing for status alone', () => {
 		expect(
 			capacityNotice({
 				teacher: 'Jo',
 				changedBy: 'Admin',
-				changes: [
-					{ field: 'initials', from: null, to: 'JR' },
-					{ field: 'status', from: 'active', to: 'loa' }
-				]
+				changes: [{ field: 'status', from: 'active', to: 'loa' }]
 			})
 		).toBeNull();
 	});

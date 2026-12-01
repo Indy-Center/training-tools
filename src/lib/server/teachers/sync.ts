@@ -28,6 +28,12 @@ import { notify } from '$lib/server/notify';
 import { overLimitError } from '$lib/server/change-limit';
 import { getPeople } from '$lib/server/roster';
 import { assignmentsFor, getAssignedEnrollments, teacherLabel } from './index';
+import {
+	identityReads,
+	requireTeachers,
+	type IdentityReads,
+	type TeacherWithInitials
+} from './initials';
 import { leftRosterNotice, qualificationChangesNotice } from './notices';
 import { endQualification, startQualification } from './qualifications';
 
@@ -324,8 +330,19 @@ export function planTeacherRoster(input: {
  * the same call the roster sync makes. For the same reason the plan refuses a
  * run that removes, or takes a role from, more than `TEACHER_CHANGE_LIMIT`
  * teachers at once.
+ *
+ * A run with something to tell training admins names teachers by their
+ * initials, which identity holds. They are read before anything is written,
+ * while a leaver is still on the roster, and if identity can't be asked the
+ * run throws with nothing written, for the next one to retry. A run with
+ * nothing to tell doesn't ask.
  */
-export async function syncTeacherRoster(db: Database, env?: Partial<Env>, now = new Date()) {
+export async function syncTeacherRoster(
+	db: Database,
+	env?: Partial<Env>,
+	now = new Date(),
+	reads: IdentityReads = identityReads(env)
+) {
 	const [rosterRows, teachers, current] = await Promise.all([
 		db
 			.select({
@@ -357,6 +374,7 @@ export async function syncTeacherRoster(db: Database, env?: Partial<Env>, now = 
 	}
 
 	const plan = planTeacherRoster({ roster, teachers, current, now });
+	const named = hasNews(plan) ? await requireTeachers(db, reads) : [];
 
 	const groups: BatchStatement[][] = [];
 
@@ -403,28 +421,43 @@ export async function syncTeacherRoster(db: Database, env?: Partial<Env>, now = 
 
 	// After the writes, and never part of them: a notice that cannot be sent
 	// must not undo or fail the sync.
-	await announceRosterChanges(db, env, plan, teachers).catch((err) =>
+	await announceRosterChanges(db, env, plan, named).catch((err) =>
 		console.error('[training-tools] teacher roster notices failed', err)
 	);
 
 	return plan.summary;
 }
 
+/** What a run tells training admins about: see `announceRosterChanges()`. */
+function news(plan: TeacherRosterPlan) {
+	return {
+		leavers: plan.teachers.filter((write) => write.removedAt !== null),
+		lowered: plan.qualifications.filter(
+			(change) => change.kind !== 'automatic' && change.fromLevel !== null
+		)
+	};
+}
+
+function hasNews(plan: TeacherRosterPlan): boolean {
+	const { leavers, lowered } = news(plan);
+	return leavers.length > 0 || lowered.length > 0;
+}
+
 /**
  * Tell training admins what this run changed that they need to act on: a
  * teacher who left with students still assigned, and qualifications lowered or
  * ended by the rules. Joins, returns and role changes are timeline-only.
+ *
+ * `teachers` is as they were before the run, so a leaver's students are the
+ * ones their initials meant while they were on the roster.
  */
 async function announceRosterChanges(
 	db: Database,
 	env: Partial<Env> | undefined,
 	plan: TeacherRosterPlan,
-	teachers: readonly Teacher[]
+	teachers: readonly TeacherWithInitials[]
 ): Promise<void> {
-	const leavers = plan.teachers.filter((write) => write.removedAt !== null);
-	const lowered = plan.qualifications.filter(
-		(change) => change.kind !== 'automatic' && change.fromLevel !== null
-	);
+	const { leavers, lowered } = news(plan);
 	if (leavers.length === 0 && lowered.length === 0) return;
 
 	const byCid = new Map(teachers.map((teacher) => [teacher.cid, teacher]));
