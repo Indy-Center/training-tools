@@ -1419,9 +1419,11 @@ It lists every teacher, former ones included, whose pair here is not what
 identity holds: a different pair there, a member identity doesn't know (they
 have never signed in to an identity app), or none there. Fix each one in
 identity, or have the teacher set the pair on their profile, and run it again
-until it says there is nothing to fix; it exits 1 while there is. A teacher
-with a pair in identity and none here is listed for information only. A teacher
-it could not ask identity about is listed apart: run it again.
+until it says there is nothing to fix; it exits 1 while there is. Three more
+lists are for information only, since nobody on them loses a pair: a teacher
+with a pair in identity and none here, one identity doesn't know who has none
+here, and one with none in either. A teacher it could not ask identity about
+is listed apart: run it again.
 
 It needs a Cloudflare login on this app's account with read access to
 `training-db` (`wrangler login`, or `CLOUDFLARE_API_TOKEN` with D1 read) and the

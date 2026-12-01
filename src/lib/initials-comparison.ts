@@ -23,6 +23,7 @@ export type InitialsDifference = {
 
 export type InitialsComparison = {
 	teachers: number;
+	/** Both hold the same pair. */
 	matching: number;
 	/** Both hold a pair, and they are not the same. */
 	differing: InitialsDifference[];
@@ -32,6 +33,10 @@ export type InitialsComparison = {
 	missing: InitialsDifference[];
 	/** Identity holds a pair for a teacher this app has none for: they gain it. */
 	gaining: InitialsDifference[];
+	/** Identity has no user for them, and this app holds no pair: they lose nothing. */
+	unknownWithNone: InitialsDifference[];
+	/** Neither holds a pair, though identity knows them: they lose nothing. */
+	noneInEither: InitialsDifference[];
 	/** Identity could not be asked: nothing is known about these, so run it again. */
 	failed: string[];
 };
@@ -49,6 +54,8 @@ export function compareInitials(
 		unknown: [],
 		missing: [],
 		gaining: [],
+		unknownWithNone: [],
+		noneInEither: [],
 		failed: []
 	};
 
@@ -61,10 +68,11 @@ export function compareInitials(
 			comparison.failed.push(teacher.cid);
 		} else if (answer === 'unknown') {
 			if (ours) comparison.unknown.push({ ...row, identity: null });
-			else comparison.matching += 1;
+			else comparison.unknownWithNone.push({ ...row, identity: null });
 		} else {
 			const theirs = fold(answer.initials);
-			if (ours === theirs) comparison.matching += 1;
+			if (!ours && !theirs) comparison.noneInEither.push({ ...row, identity: null });
+			else if (ours === theirs) comparison.matching += 1;
 			else if (ours && theirs) comparison.differing.push({ ...row, identity: theirs });
 			else if (ours) comparison.missing.push({ ...row, identity: null });
 			else comparison.gaining.push({ ...row, identity: theirs });
@@ -87,7 +95,7 @@ export function formatInitialsComparison(comparison: InitialsComparison): string
 
 	const lines = [
 		`Teachers compared: ${comparison.teachers}`,
-		`Same in both, or none in either: ${comparison.matching}`,
+		`The same pair in both: ${comparison.matching}`,
 		...section(
 			'A different pair in identity',
 			comparison.differing.map(
@@ -105,6 +113,14 @@ export function formatInitialsComparison(comparison: InitialsComparison): string
 		...section(
 			'Initials in identity and none here (for information: they gain them)',
 			comparison.gaining.map((row) => `${who(row)}: ${row.identity} in identity`)
+		),
+		...section(
+			'Not known to identity, and no initials here (for information: nothing is lost)',
+			comparison.unknownWithNone.map(who)
+		),
+		...section(
+			'No initials in identity or here (for information: nothing is lost)',
+			comparison.noneInEither.map(who)
 		),
 		...section('Identity could not be asked: run this again', comparison.failed),
 		'',

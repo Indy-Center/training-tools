@@ -22,7 +22,8 @@ const KEPT = [
 	{ cid: 1000003, initials: 'EF', removed: 1 }, // identity doesn't know them
 	{ cid: 1000004, initials: 'GH', removed: 0 }, // none in identity
 	{ cid: 1000005, initials: null, removed: 0 }, // none here, a pair in identity
-	{ cid: 1000006, initials: null, removed: 0 } // none in either
+	{ cid: 1000006, initials: null, removed: 0 }, // none in either
+	{ cid: 1000007, initials: null, removed: 1 } // none here, and identity doesn't know them
 ];
 
 function compare(users: Parameters<typeof fakeIdentity>[0] = {}) {
@@ -50,19 +51,21 @@ describe('initials:compare', () => {
 		const comparison = await compare().comparison;
 
 		expect(comparison).toEqual({
-			teachers: 6,
-			matching: 2,
+			teachers: 7,
+			matching: 1,
 			differing: [{ cid: '1000002', removed: false, kept: 'CD', identity: 'ZZ' }],
 			unknown: [{ cid: '1000003', removed: true, kept: 'EF', identity: null }],
 			missing: [{ cid: '1000004', removed: false, kept: 'GH', identity: null }],
 			gaining: [{ cid: '1000005', removed: false, kept: null, identity: 'JK' }],
+			unknownWithNone: [{ cid: '1000007', removed: true, kept: null, identity: null }],
+			noneInEither: [{ cid: '1000006', removed: false, kept: null, identity: null }],
 			failed: []
 		});
 		expect(initialsAgree(comparison)).toBe(false);
 		expect(formatInitialsComparison(comparison)).toBe(
 			[
-				'Teachers compared: 6',
-				'Same in both, or none in either: 2',
+				'Teachers compared: 7',
+				'The same pair in both: 1',
 				'',
 				'A different pair in identity (1)',
 				'  1000002: CD here, ZZ in identity',
@@ -75,6 +78,12 @@ describe('initials:compare', () => {
 				'',
 				'Initials in identity and none here (for information: they gain them) (1)',
 				'  1000005: JK in identity',
+				'',
+				'Not known to identity, and no initials here (for information: nothing is lost) (1)',
+				'  1000007 (former teacher)',
+				'',
+				'No initials in identity or here (for information: nothing is lost) (1)',
+				'  1000006',
 				'',
 				'Fix each teacher listed above in identity, or on their profile, before the column is dropped.',
 				''
@@ -92,7 +101,7 @@ describe('initials:compare', () => {
 		const token = identity.requests.filter((request) => request.url.endsWith('/oauth/token'));
 		expect(token).toHaveLength(1);
 		const others = identity.requests.filter((request) => !request.url.endsWith('/oauth/token'));
-		expect(others.map((request) => request.method)).toEqual(Array(6).fill('GET'));
+		expect(others.map((request) => request.method)).toEqual(Array(7).fill('GET'));
 		expect(others.every((request) => request.url.includes('/api/users/'))).toBe(true);
 	});
 
@@ -104,11 +113,11 @@ describe('initials:compare', () => {
 		expect(comparison.unknown).toEqual([]);
 		expect(initialsAgree(comparison)).toBe(false);
 		expect(formatInitialsComparison(comparison)).toContain(
-			'Identity could not be asked: run this again (6)'
+			'Identity could not be asked: run this again (7)'
 		);
 	});
 
-	it('has nothing to fix when every pair kept here is identity’s too', async () => {
+	it('has nothing to fix when every pair kept here is identity’s too, and still lists who has none', async () => {
 		vi.stubGlobal(
 			'fetch',
 			fakeIdentity({ users: usersWithInitials({ '1000001': 'ab', '1000002': null }) }).fetch
@@ -124,7 +133,13 @@ describe('initials:compare', () => {
 		expect(formatInitialsComparison(comparison)).toBe(
 			[
 				'Teachers compared: 3',
-				'Same in both, or none in either: 3',
+				'The same pair in both: 1',
+				'',
+				'Not known to identity, and no initials here (for information: nothing is lost) (1)',
+				'  1000003 (former teacher)',
+				'',
+				'No initials in identity or here (for information: nothing is lost) (1)',
+				'  1000002',
 				'',
 				'Nothing to fix: no teacher loses or changes their initials.',
 				''
