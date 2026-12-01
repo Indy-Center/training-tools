@@ -4,6 +4,7 @@ import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { teachersTable } from '$lib/db/schema/teachers';
+import { testSession } from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { actions } from './+page.server';
 
@@ -105,14 +106,7 @@ function post(cid: string, fields: Record<string, string>) {
 	return {
 		locals: {
 			db,
-			session: {
-				roles: [],
-				user: {
-					cid,
-					attributes: {},
-					vatsimData: { personal: { name_first: 'Sam', name_last: 'Teacher' } }
-				}
-			}
+			session: testSession({ cid, name: 'Sam Teacher' })
 		},
 		request: new Request('https://training.test/teach?/completeTraining', {
 			method: 'POST',

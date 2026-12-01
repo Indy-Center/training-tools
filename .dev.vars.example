@@ -2,12 +2,18 @@
 #
 # Wrangler loads .dev.vars over the `vars` block in wrangler.jsonc, which is how
 # we point at a locally-running identity instead of the production one. Bindings
-# (D1, the IDENTITY service binding) are NOT env vars — they live in wrangler.jsonc.
+# (D1, the LARRY service binding) are NOT env vars — they live in wrangler.jsonc.
 #
-# Run identity on port 8787 with COOKIE_DOMAIN=localhost before starting this app.
+# Run identity on port 8787 before starting this app.
 # See README.md "Local development".
 
 PUBLIC_IDENTITY_URL=http://localhost:8787
+
+# The secret of the `training-api` client, for reading teachers from identity.
+# Register one in your local identity to use it. Leave it unset and signing in
+# still works, but every teacher lookup fails. In production this is a Worker
+# secret.
+IDENTITY_API_CLIENT_SECRET=
 
 # Jira, for filing enrollments into the TRK waitlist.
 #

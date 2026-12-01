@@ -1,4 +1,3 @@
-import { resolveIdentityUrl } from '$lib/server/identity';
 import { getHeldCredentials } from '$lib/server/certifications';
 import { getOwnOpenEnrollment } from '$lib/server/enrollments';
 import { getActiveTeacher } from '$lib/server/teachers';
@@ -9,7 +8,7 @@ import type { LayoutServerLoad } from './$types';
  * Header data only. Nothing here gates anything — per ADR 0004 a layout load
  * is the wrong place for that, and every route checks access itself.
  */
-export const load: LayoutServerLoad = async ({ locals, platform }) => {
+export const load: LayoutServerLoad = async ({ locals }) => {
 	const session = locals.session;
 
 	const [teacher, openEnrollment] = session
@@ -43,9 +42,6 @@ export const load: LayoutServerLoad = async ({ locals, platform }) => {
 		// Enrollment" or "My Training". Shared with the page beneath, so it costs no
 		// second query. Submitting and withdrawing both invalidate this load, so
 		// the label follows the page.
-		openEnrollmentStatus: openEnrollment?.status ?? null,
-		// The header renders outbound /login and /logout links, so the client
-		// needs to know where identity lives.
-		identityUrl: resolveIdentityUrl(platform)
+		openEnrollmentStatus: openEnrollment?.status ?? null
 	};
 };

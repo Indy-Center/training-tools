@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Role } from '$lib/utils/permissions';
 import { testDb } from '$lib/server/test-db';
+import { testSession } from '$lib/testing/identity';
 import type { Database } from '$lib/server/db';
 import { certificationsTable } from '$lib/db/schema/certifications';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
@@ -23,10 +24,7 @@ const person = (cid: string, first: string, last: string) => ({
 });
 
 const admin = {
-	session: {
-		user: { cid: '9990001', attributes: {}, vatsimData: { personal: {} } },
-		roles: [Role.ADMIN]
-	}
+	session: testSession({ cid: '9990001' }, [Role.ADMIN])
 };
 
 describe('/admin groups', () => {

@@ -1,12 +1,11 @@
 <script lang="ts">
-	import type { User } from '@indy-center/identity';
 	import { page } from '$app/state';
 	import Logo from '$lib/components/header/Logo.svelte';
 	import UserProfileDropdown from './UserProfileDropdown.svelte';
 	import NavigationLinks from './NavigationLinks.svelte';
 	import ExternalLinks from './ExternalLinks.svelte';
-	import { atcRating, displayName, operatingInitials } from '$lib/user';
-	import { loginUrl, logoutUrl } from '$lib/identity-links';
+	import { atcRating, displayName, operatingInitials, type User } from '$lib/user';
+	import { LOGOUT_URL, loginUrl } from '$lib/identity-links';
 	import { COMMUNITY_URL } from '$lib/config';
 	import { isTrainingAdmin } from '$lib/utils/permissions';
 	import IconRating from '~icons/mdi/radar';
@@ -25,7 +24,6 @@
 			isTeacher?: boolean;
 			landsOnTeach?: boolean;
 			openEnrollmentStatus?: string | null;
-			identityUrl: string;
 		};
 	} = $props();
 
@@ -70,7 +68,7 @@
 
 	<!-- Desktop Navigation on the right -->
 	<div class="hidden items-center space-x-6 md:flex">
-		<UserProfileDropdown user={data.user} roles={data.roles} identityUrl={data.identityUrl} />
+		<UserProfileDropdown user={data.user} roles={data.roles} />
 		<ExternalLinks />
 	</div>
 
@@ -161,7 +159,7 @@
 									</a>
 								{/if}
 								<a
-									href={logoutUrl(data.identityUrl, returnUrl)}
+									href={LOGOUT_URL}
 									data-sveltekit-reload
 									class="flex w-full cursor-pointer items-center justify-center space-x-2 rounded-lg border border-red-600/30 px-4 py-2 text-sm text-red-300 transition-colors duration-200 hover:border-red-500/50 hover:bg-red-600/20 hover:text-red-200"
 									onclick={() => (showMobileMenu = false)}
@@ -176,7 +174,7 @@
 					<!-- Connect VATSIM Account for non-authenticated users -->
 					<div class="mt-3 border-t border-slate-600/30 pt-3">
 						<a
-							href={loginUrl(data.identityUrl, returnUrl)}
+							href={loginUrl(returnUrl)}
 							data-sveltekit-reload
 							class="flex w-full cursor-pointer items-center justify-center space-x-2 rounded-lg border border-sky-500/30 bg-sky-600/40 px-4 py-3 text-sm font-medium text-white transition-colors duration-200 hover:border-sky-400/50 hover:bg-sky-500/50"
 							onclick={() => (showMobileMenu = false)}

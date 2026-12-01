@@ -1,5 +1,5 @@
-import type { IdentityBinding, SessionContext } from '@indy-center/identity';
 import type { Database } from '$lib/server/db';
+import type { Session } from '$lib/user';
 import type { LarryBinding } from '@indy-center/indy-larry-worker';
 
 declare global {
@@ -29,12 +29,17 @@ declare global {
 		 * teacher resources.
 		 */
 		TRAINING_API_TOKEN?: string;
+		/**
+		 * The secret of identity's `training-api` client, which reads other
+		 * members. Without it every teacher lookup fails; signing in needs none.
+		 */
+		IDENTITY_API_CLIENT_SECRET?: string;
 	}
 
 	namespace App {
 		interface Locals {
 			db: Database;
-			session: SessionContext | null;
+			session: Session | null;
 		}
 
 		/** What every page's `page.data` has: the root layout's load returns it. */
@@ -43,11 +48,10 @@ declare global {
 		}
 
 		interface Platform {
-			// `wrangler types` only knows IDENTITY and LARRY as bare Fetchers, so we
-			// replace them with the typed RPC bindings. Optional, because `vite dev`
-			// may run without a live binding — see src/lib/server/identity.ts.
-			env: Omit<Cloudflare.Env, 'IDENTITY' | 'LARRY'> & {
-				IDENTITY?: IdentityBinding;
+			// `wrangler types` only knows LARRY as a bare Fetcher, so we replace it
+			// with the typed RPC binding. Optional, because `vite dev` may run
+			// without a live binding.
+			env: Omit<Cloudflare.Env, 'LARRY'> & {
 				LARRY?: LarryBinding;
 			};
 			cf: CfProperties;

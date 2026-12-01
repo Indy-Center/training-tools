@@ -1,16 +1,22 @@
 import { redirect, type Handle } from '@sveltejs/kit';
 import { sequence } from '@sveltejs/kit/hooks';
 import { drizzle } from '$lib/server/db';
-import { getSessionContext, resolveIdentityUrl } from '$lib/server/identity';
+import { getSession } from '$lib/server/identity';
 import { loginUrl } from '$lib/identity-links';
 import { recordRosterEmail } from '$lib/server/roster';
 import { email } from '$lib/user';
 
 /**
- * Paths reachable without a session. Everything else redirects to identity.
+ * Signing in and out. No session is read for these: they need none, and signing
+ * out must work while identity is down.
+ */
+const SIGN_IN_PATHS = ['/login', '/login/callback', '/logout'];
+
+/**
+ * Paths reachable without a session. Everything else redirects to `/login`.
  *
  * `/` is public only so it can render a sign-in call to action — redirecting
- * straight to identity would give anonymous visitors no landing page at all.
+ * straight to sign-in would give anonymous visitors no landing page at all.
  * This app is training-only, so there is nothing else worth showing before
  * sign-in.
  *
@@ -24,10 +30,10 @@ import { email } from '$lib/user';
  * only ever re-reads an issue from Jira. Anything added here must carry its own
  * check the same way.
  */
-const PUBLIC_PATHS = ['/', '/api/jira/webhook'];
+const PUBLIC_PATHS = ['/', '/api/jira/webhook', ...SIGN_IN_PATHS];
 
-function isPublic(pathname: string): boolean {
-	return PUBLIC_PATHS.some((p) => pathname === p || (p !== '/' && pathname.startsWith(p + '/')));
+function isUnder(paths: string[], pathname: string): boolean {
+	return paths.some((p) => pathname === p || (p !== '/' && pathname.startsWith(p + '/')));
 }
 
 // Matches community-website: locals.db is always present so feature code can use
@@ -49,12 +55,11 @@ const dbHandle: Handle = async ({ event, resolve }) => {
  * See decisions/0004-gate-in-handle-not-layout.md
  */
 const authHandle: Handle = async ({ event, resolve }) => {
-	event.locals.session = await getSessionContext(event);
+	const { pathname } = event.url;
+	event.locals.session = isUnder(SIGN_IN_PATHS, pathname) ? null : await getSession(event);
 
-	if (!event.locals.session && !isPublic(event.url.pathname)) {
-		const identityUrl = resolveIdentityUrl(event.platform);
-		// event.url.href is absolute; identity 400s on a bare path.
-		redirect(302, loginUrl(identityUrl, event.url.href));
+	if (!event.locals.session && !isUnder(PUBLIC_PATHS, pathname)) {
+		redirect(302, loginUrl(event.url.href));
 	}
 
 	return resolve(event);

@@ -1,8 +1,7 @@
 <script lang="ts">
-	import type { User } from '@indy-center/identity';
 	import { page } from '$app/state';
-	import { atcRating, displayName, operatingInitials } from '$lib/user';
-	import { loginUrl, logoutUrl } from '$lib/identity-links';
+	import { atcRating, displayName, operatingInitials, type User } from '$lib/user';
+	import { LOGOUT_URL, loginUrl } from '$lib/identity-links';
 	import { isTrainingAdmin } from '$lib/utils/permissions';
 	import IconRating from '~icons/mdi/radar';
 	import IconLogout from '~icons/mdi/logout';
@@ -12,16 +11,13 @@
 
 	let {
 		user,
-		roles,
-		identityUrl
+		roles
 	}: {
 		user: User | undefined;
 		roles: string[] | undefined;
-		identityUrl: string;
 	} = $props();
 
-	// Absolute URL — identity rejects bare paths with a 400, and page.url.href is
-	// correct during SSR where window.location is not available.
+	// Absolute URL — see $lib/identity-links.
 	let returnUrl = $derived(page.url.href);
 
 	let showDropdown = $state(false);
@@ -112,9 +108,9 @@
 						<!-- Divider -->
 						<div class="my-2 border-t border-white/50"></div>
 
-						<!-- Sign Out — identity owns the session cookie, so this leaves the app -->
+						<!-- Sign Out — here and, through identity, in every other app -->
 						<a
-							href={logoutUrl(identityUrl, returnUrl)}
+							href={LOGOUT_URL}
 							role="menuitem"
 							data-sveltekit-reload
 							onclick={closeDropdown}
@@ -128,9 +124,9 @@
 			{/if}
 		</div>
 	{:else}
-		<!-- Sign in for non-authenticated users — handled entirely by identity -->
+		<!-- Sign in for non-authenticated users -->
 		<a
-			href={loginUrl(identityUrl, returnUrl)}
+			href={loginUrl(returnUrl)}
 			data-sveltekit-reload
 			class="flex cursor-pointer items-center space-x-1.5 rounded-md bg-sky-400/30 px-3 py-1.5 text-xs font-medium text-white transition-colors duration-200 hover:bg-sky-500/40 hover:text-gray-100"
 		>

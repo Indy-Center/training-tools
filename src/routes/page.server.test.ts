@@ -3,6 +3,7 @@ import { getWaitlistPosition } from '$lib/server/enrollments';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
+import { testSession } from '$lib/testing/identity';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { rosterMembersTable, type InsertRosterMember } from '$lib/db/schema/roster';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
@@ -48,17 +49,7 @@ async function member(overrides: Partial<InsertRosterMember>) {
 function locals() {
 	return {
 		db,
-		session: {
-			roles: [],
-			user: {
-				cid: CID,
-				attributes: {},
-				vatsimData: {
-					personal: { name_full: 'Jo Rivera' },
-					vatsim: { rating: { id: 3, short: 'S2' }, division: { id: 'USA' } }
-				}
-			}
-		}
+		session: testSession({ cid: CID, name: 'Jo Rivera', rating: 'S2', division: 'USA' })
 	} as unknown as App.Locals;
 }
 

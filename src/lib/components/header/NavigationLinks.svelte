@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { User } from '@indy-center/identity';
+	import type { User } from '$lib/user';
 	import { page } from '$app/state';
 	import { canEditCertifications, canManageTeachers } from '$lib/utils/permissions';
 	import { COMMUNITY_URL } from '$lib/config';
@@ -46,7 +46,7 @@
 	);
 
 	// Signed out, Home is all there is: every other destination is gated, so
-	// advertising it would just bounce people to identity. `/` carries the
+	// advertising it would just bounce people to sign in. `/` carries the
 	// sign-in call to action.
 	const links = $derived([
 		HOME_LINK,

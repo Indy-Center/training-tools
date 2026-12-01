@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
+import { testSession } from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { actions } from './+page.server';
 
@@ -89,14 +90,7 @@ describe('/waitlist ?/removeStudent', () => {
 		return actions.removeStudent!({
 			locals: {
 				db,
-				session: {
-					roles: ['training:students:manage'],
-					user: {
-						cid: '3000001',
-						attributes: { preferredName: 'Pat Admin' },
-						vatsimData: { personal: {} }
-					}
-				}
+				session: testSession({ cid: '3000001', name: 'Pat Admin' }, ['training:students:manage'])
 			},
 			platform: { env },
 			request: new Request('http://localhost/waitlist?/removeStudent', { method: 'POST', body })

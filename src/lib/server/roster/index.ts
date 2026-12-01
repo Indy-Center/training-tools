@@ -58,10 +58,9 @@ export const ROSTER_SEARCH_LIMIT = 50;
  * CIDs — **D1 allows only 100 bound parameters**, and the facility has more
  * members than that. This shape binds four regardless of how many match.
  *
- * DEV-115 also asks for search by operating initials. Identity's typed RPC
- * surface is `getSessionContext(token)` alone, so there is no way to look up
- * another controller's initials; the roster mirror is the only people-source we
- * have. CID and name until that changes.
+ * DEV-115 also asks for search by operating initials. Identity can be asked for
+ * one member by CID but not searched by initials, and the roster mirror holds
+ * none. CID and name until that changes.
  *
  * An empty query returns the start of the roster rather than nothing, so the
  * page has something to show before anyone types.

@@ -6,6 +6,7 @@ import { rosterMembersTable } from '$lib/db/schema/roster';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { RE_INSTRUCTOR_FIELD, TEACHER_FIELD } from '$lib/server/jira/status';
+import { testSession } from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { Role } from '$lib/utils/permissions';
 import { actions, load } from './+page.server';
@@ -24,13 +25,8 @@ const env = {
 	JIRA_API_TOKEN: 'token'
 } as unknown as Partial<Env>;
 
-const user = (cid: string) => ({
-	cid,
-	attributes: {},
-	vatsimData: { personal: { name_first: 'Sam', name_last: 'Admin' } }
-});
-const admin = { user: user('3000001'), roles: [Role.ADMIN] };
-const studentsOnly = { user: user('3000002'), roles: [Role.STUDENTS] };
+const admin = testSession({ cid: '3000001', name: 'Sam Admin' }, [Role.ADMIN]);
+const studentsOnly = testSession({ cid: '3000002', name: 'Sam Admin' }, [Role.STUDENTS]);
 
 let db: Database;
 

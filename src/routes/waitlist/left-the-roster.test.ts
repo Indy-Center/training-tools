@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
+import { testSession } from '$lib/testing/identity';
 import {
 	enrollmentsTable,
 	type InsertEnrollment,
@@ -212,14 +213,12 @@ const ADMIN = ['training:students:manage'];
 function locals(roles: string[]) {
 	return {
 		db,
-		session: {
-			roles,
-			user: {
-				cid: roles.length ? ADMIN_CID : '1000009',
-				attributes: { preferredName: roles.length ? 'Pat Admin' : 'Sid Student' },
-				vatsimData: { personal: {} }
-			}
-		}
+		session: testSession(
+			roles.length
+				? { cid: ADMIN_CID, name: 'Pat Admin' }
+				: { cid: '1000009', name: 'Sid Student' },
+			roles
+		)
 	} as unknown as App.Locals;
 }
 

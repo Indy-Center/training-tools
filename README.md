@@ -41,7 +41,7 @@ repository, or reach the Indy Center staff through
 | Piece                | Here                                                           | At another facility                                                                                                                                                                                       |
 | -------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Hosting              | Cloudflare Workers and a D1 database                           | The same, on your own account                                                                                                                                                                             |
-| Sign-in              | Indy Center's `identity` Worker, over a service binding        | Your own VATSIM Connect sign-in. The seam is `getSessionContext()` in `src/lib/server/identity.ts`: anything that returns a CID, a rating and a list of roles                                             |
+| Sign-in              | Indy Center's identity service, through its OAuth flow         | Your own VATSIM Connect sign-in. The seam is `getSession()` in `src/lib/server/identity.ts`: anything that returns a CID, a rating and a list of roles                                                    |
 | Roster               | VATUSA's public roster for `FACILITY_ID`                       | Change `FACILITY_ID` in `src/lib/config.ts`                                                                                                                                                               |
 | The queue staff work | A Jira project (`TRK`) the app files cards into and reads back | Your own Jira project. Field ids are in `src/lib/server/jira/fields.ts`, course options in `src/lib/courses.ts`, statuses are matched by name. A different tracker means replacing `src/lib/server/jira/` |
 | Discord              | "Larry", our bot's Worker, over a service binding              | Optional. Without the binding every notice is logged and skipped. Roles and rooms are larry's, made from `getGroups()`. The seams are `src/lib/server/notify/` and `src/lib/server/discord/larry.ts`      |
@@ -75,6 +75,9 @@ part works, written for whoever maintains it.
 | ---------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------ |
 | `GET /`                      | public     | Sign-in CTA signed out; signed in, the view for their situation                                                    |
 | `POST /`                     | required   | `?/enroll` submits an enrollment; `?/withdraw` withdraws an open one                                               |
+| `GET /login`                 | public     | Starts signing in; `?return_url=` is the page to come back to                                                      |
+| `GET /login/callback`        | public     | Where identity sends the browser back to, with a code for a token                                                  |
+| `GET /logout`                | public     | Signs out here, then of every app through identity                                                                 |
 | `POST /api/jira/webhook`     | HMAC       | TRK "issue updated" deliveries; re-reads the issue's status                                                        |
 | `GET /enroll/tier-2`         | required   | The self-led Tier 2 course, for anyone with E-RC but not T2                                                        |
 | `GET /waitlist`              | required   | Per-course counts and your own place; for staff, everyone waiting too                                              |
@@ -120,9 +123,10 @@ needs no identity code change — it is one row in identity's `user_roles`. Its
 milliseconds.
 
 `/` is public only so it can render the sign-in CTA. `/waitlist` needs a session:
-any signed-in VATSIM member may see the counts, plus their own position. The one
-other public path is `POST /api/jira/webhook`, which authenticates Jira by HMAC
-signature instead of a session.
+any signed-in VATSIM member may see the counts, plus their own position. The
+other public paths are the three sign-in routes (see [Sign-in](#sign-in)) and
+`POST /api/jira/webhook`, which authenticates Jira by HMAC signature instead of a
+session.
 
 Signed in, `/` **is** the student's view — there is no separate enroll page or
 dashboard. The nav links to it as **My Training** with a request open and
@@ -215,14 +219,40 @@ so a card a record filed on VATUSA has just moved to Audit is certified in the
 same run; and the announcements run last, so a card certified a
 moment ago is announced in the same run.
 
-There are deliberately **no `/login`, `/logout` or `/callback` routes**. Identity
-owns the session cookie and its whole lifecycle; this app links out to
-`auth.flyindycenter.com` for both.
+## Sign-in
 
-Everything not on the public allowlist redirects to identity's `/login`. The
-gate lives in `src/hooks.server.ts`, not in a layout load: layout loads do not
-re-run on nested navigation, form actions run before any load, and `+server.ts`
-endpoints never run one.
+Members sign in through identity's OAuth flow, at `id.flyindycenter.com`
+(decision 0046). `src/lib/server/identity.ts` is all of it:
+
+- **`/login`** keeps the return URL in a cookie named for this sign-in's `state`,
+  good for ten minutes, and sends the browser to identity's `/oauth/authorize`.
+  One cookie per sign-in, so two tabs signing in at once both finish. A return
+  URL that isn't this site's own becomes `/`.
+- **`/login/callback`** takes the code identity sends back, exchanges it at
+  `/oauth/token`, and keeps the access token in `training_token`, an HttpOnly
+  cookie on this host only. A `state` this browser began no sign-in with is a
+  400, and touches no cookie.
+- **Every request** asks identity's `/oauth/userinfo` who the token belongs to;
+  nothing is kept past the request, so a sign-out, a ban or a role change counts
+  at once. Identity refusing the token (401) clears the cookie. Identity being
+  down signs out that request only, and keeps the cookie for when it is back.
+- **`/logout`** clears the cookie and goes on to identity's `/logout`, which ends
+  the member's sessions in every app. It reads no session, so it works while
+  identity is down.
+
+The app signs in as `training-tools`, a client that is **not registered** with
+identity and has no secret: identity allows that on `*.flyindycenter.com` and
+localhost. Reading other members is a second client, `training-api`, which is
+registered with `users:read` and has a secret (see
+[Groups](#groups-and-discord-through-larry)).
+
+Everything not on the public allowlist redirects to `/login`, with an absolute
+return URL. The gate lives in `src/hooks.server.ts`, not in a layout load: layout
+loads do not re-run on nested navigation, form actions run before any load, and
+`+server.ts` endpoints never run one.
+
+The session type is `Session` in `src/lib/user.ts`; `toSession()` in
+`src/lib/server/identity.ts` is the one place identity's claims become one.
 
 Every signed-in request also records the member's VATSIM email from identity
 onto their roster row. VATUSA's public roster never includes emails, so
@@ -317,33 +347,34 @@ set to ignore scripts, and would then publish nothing but `package.json`.
 
 ## Bindings
 
-| Binding    | Type                     | What it's for                                                      |
-| ---------- | ------------------------ | ------------------------------------------------------------------ |
-| `IDENTITY` | Service (→ `identity`)   | Validates the `fic_session` cookie via `getSessionContext()`       |
-| `LARRY`    | Service (→ `indy-larry`) | Discord notices, and the group calls; see Notifications and Groups |
-| `DB`       | D1 (`training-db`)       | Roster mirror, and the training data this app owns                 |
-| `ASSETS`   | Static assets            | SvelteKit client build                                             |
+| Binding  | Type                     | What it's for                                                      |
+| -------- | ------------------------ | ------------------------------------------------------------------ |
+| `LARRY`  | Service (→ `indy-larry`) | Discord notices, and the group calls; see Notifications and Groups |
+| `DB`     | D1 (`training-db`)       | Roster mirror, and the training data this app owns                 |
+| `ASSETS` | Static assets            | SvelteKit client build                                             |
 
-| Var                   | Value                                                              |
-| --------------------- | ------------------------------------------------------------------ |
-| `PUBLIC_IDENTITY_URL` | `https://auth.flyindycenter.com` (override locally in `.dev.vars`) |
-| `JIRA_BASE_URL`       | `https://zidartcc.atlassian.net`                                   |
-| `JIRA_PROJECT_KEY`    | `TRK` — the Student Tracking waitlist                              |
-| `CTRS_SUBMIT`         | `live` files training reports; anything else only checks them      |
-| `CMS_URL`             | `https://cms.flyindycenter.com` — payload; see Teacher resources   |
+| Var                      | Value                                                              |
+| ------------------------ | ------------------------------------------------------------------ |
+| `PUBLIC_IDENTITY_URL`    | `https://id.flyindycenter.com` (override locally in `.dev.vars`)   |
+| `IDENTITY_CLIENT_ID`     | `training-tools` — the unregistered client members sign in through |
+| `IDENTITY_API_CLIENT_ID` | `training-api` — the registered client that reads teachers         |
+| `JIRA_BASE_URL`          | `https://zidartcc.atlassian.net`                                   |
+| `JIRA_PROJECT_KEY`       | `TRK` — the Student Tracking waitlist                              |
+| `CTRS_SUBMIT`            | `live` files training reports; anything else only checks them      |
+| `CMS_URL`                | `https://cms.flyindycenter.com` — payload; see Teacher resources   |
 
-| Secret                | What it is                                                       |
-| --------------------- | ---------------------------------------------------------------- |
-| `JIRA_USER_EMAIL`     | Atlassian account the API token belongs to                       |
-| `JIRA_API_TOKEN`      | Classic API token, from id.atlassian.com → Security              |
-| `JIRA_WEBHOOK_SECRET` | Secret on the TRK webhook in Jira; verifies each delivery        |
-| `VATUSA_API_KEY`      | ZID's VATUSA facility key; set by the deploy from the org secret |
-| `TRAINING_API_TOKEN`  | Reads training content from payload; see Teacher resources       |
+| Secret                       | What it is                                                       |
+| ---------------------------- | ---------------------------------------------------------------- |
+| `JIRA_USER_EMAIL`            | Atlassian account the API token belongs to                       |
+| `JIRA_API_TOKEN`             | Classic API token, from id.atlassian.com → Security              |
+| `JIRA_WEBHOOK_SECRET`        | Secret on the TRK webhook in Jira; verifies each delivery        |
+| `VATUSA_API_KEY`             | ZID's VATUSA facility key; set by the deploy from the org secret |
+| `TRAINING_API_TOKEN`         | Reads training content from payload; see Teacher resources       |
+| `IDENTITY_API_CLIENT_SECRET` | The `training-api` client's secret, from identity's operator     |
 
-**Auth needs no secrets** — service bindings aren't internet-reachable, so there
-is no client id, client secret or signing key. The Jira secrets are unrelated to
-auth: Atlassian isn't on our Cloudflare account, so it's reached over plain
-HTTPS with basic auth.
+**Signing in needs no secret**; see [Sign-in](#sign-in). Without
+`IDENTITY_API_CLIENT_SECRET` every teacher lookup fails. Atlassian isn't on our
+Cloudflare account, so Jira is reached over plain HTTPS with basic auth.
 
 Set them with `npx wrangler secret put JIRA_API_TOKEN`. Leave them unset and the
 app still works: enrollments save to D1 and the cron files them once credentials
@@ -355,7 +386,7 @@ exist.
 src/
 ├── worker.ts                  worker entry: SvelteKit fetch, the cron, and the TrainingRpc entrypoint
 ├── hooks.server.ts            db client + session load + the route gate
-├── app.d.ts                   App.Locals / App.Platform (IDENTITY is optional here on purpose)
+├── app.d.ts                   App.Locals / App.Platform, and the secrets
 ├── lib/
 │   ├── config.ts              facility id, rating thresholds, consolidation hours
 │   ├── certifications.ts      credential catalogue + the GCAP rating table (client-safe)
@@ -375,7 +406,7 @@ src/
 │   ├── request-timeline.ts    pure open request → timeline steps, with the dates we hold
 │   ├── enrollment-status.ts   status and contact-method labels, shared by every page
 │   ├── consolidation.ts       pure hours-on-position check that gates enrollment
-│   ├── user.ts                display name + rating helpers over identity's very optional types
+│   ├── user.ts                the session's shape, with display name + rating helpers
 │   ├── components/            shared components, by what they are for:
 │   │   ├── ui/                Panel, Button, Alert, Badge, ChoiceCard, FilterChip, PageHero — no knowledge of training
 │   │   ├── forms/             ActionForm (a button that posts to a named action), ActionResult
@@ -391,7 +422,7 @@ src/
 │   ├── types/vatusa.ts        VATUSA API shapes
 │   ├── types/vatsim.ts        VATSIM v2 API shapes
 │   ├── server/
-│   │   ├── identity.ts        reads fic_session, calls the IDENTITY binding
+│   │   ├── identity.ts        signing in through identity, and who is signed in
 │   │   ├── guards.ts          requireSession / requireRole, for every load and action
 │   │   ├── vatusa.ts          VATUSA roster fetch (no API key needed)
 │   │   ├── vatsim.ts          VATSIM v2 controlling history (no API key needed)
@@ -1208,9 +1239,8 @@ npm run dev
 curl http://localhost:8787/healthz   # => {"ok":true}
 ```
 
-`.dev.vars` must have `COOKIE_DOMAIN=localhost`. That single setting is what
-makes cookies work on localhost _and_ makes identity accept loopback
-`return_url`s — without it, sign-in fails with a 400.
+Identity accepts a `localhost` redirect URI from an unregistered client, so
+signing in needs nothing registered.
 
 **2. Start this app:**
 
@@ -1220,26 +1250,27 @@ cp .dev.vars.example .dev.vars   # points PUBLIC_IDENTITY_URL at localhost:8787
 npm run dev                      # http://localhost:5173
 ```
 
-`vite dev` joins Wrangler's dev registry, so the `IDENTITY` service binding
-resolves against your local identity — no `wrangler dev` needed for auth to work.
+Open it at `localhost`, not `127.0.0.1`: only there are the cookies left without
+`Secure`. Reading teachers also needs a `training-api` client registered in your
+local identity (`npm run client -- create training-api --scope users:read`
+there) and its secret in this app's `.dev.vars`; without one every lookup fails
+and the rest works.
 
 Two things to know when it misbehaves:
 
 - **`.dev.vars` is read at startup only.** Create it _before_ `npm run dev`, and
-  restart after editing. If sign-in sends you to `auth.flyindycenter.com`
-  instead of `localhost:8787`, the file wasn't loaded — and production identity
-  will reject a `localhost` return URL with a 400.
-- **If identity isn't running**, the binding resolves but the call fails with
-  `Worker "identity" not found` in the server console, and the request is
-  treated as logged out. Auth degrades silently by design, so check the console
-  before assuming login is broken.
+  restart after editing. If sign-in sends you to `id.flyindycenter.com` instead
+  of `localhost:8787`, the file wasn't loaded.
+- **If identity isn't running**, the request is treated as signed out, with
+  `identity could not say who is signed in` in the server console. Auth degrades
+  silently by design, so check the console before assuming login is broken.
 
 Also watch the port: if 5173 is taken, Vite silently moves to 5174 and you may
 be testing a stale server.
 
 The signed-out landing page (`/`) renders without identity running at all.
 
-**Larry** works the same way: run its send Worker alongside (`cd ../indy-larry/worker && npx wrangler dev`, with a test token and test channels in its `.dev.vars`) and the `LARRY` binding resolves. Without it, notices are logged and skipped.
+**Larry** is a service binding, which `vite dev` resolves through Wrangler's dev registry: run its send Worker alongside (`cd ../indy-larry/worker && npx wrangler dev`, with a test token and test channels in its `.dev.vars`) and the `LARRY` binding resolves. Without it, notices are logged and skipped.
 
 ## Database
 
