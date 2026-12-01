@@ -1,0 +1,193 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { activityLogTable } from '$lib/db/schema/activity-log';
+import { rosterMembersTable } from '$lib/db/schema/roster';
+import { teachersTable } from '$lib/db/schema/teachers';
+import { FACILITY_ID } from '$lib/config';
+import type { Database } from '$lib/server/db';
+import { testDb } from '$lib/server/test-db';
+import {
+	IDENTITY_ENV,
+	fakeIdentity,
+	testSession,
+	usersWithInitials,
+	type Reply
+} from '$lib/testing/identity';
+import { Role } from '$lib/utils/permissions';
+import { actions, load } from './+page.server';
+
+/**
+ * `/teachers/{cid}` and a teacher's initials: read from identity, shown with
+ * where to set them, and never set here. In-memory D1, identity faked at
+ * `fetch`. Made-up people.
+ */
+
+const OLDER = '1000100';
+const NEWER = '1000101';
+const FORMER = '1000102';
+const PROFILE = 'https://flyindycenter.com/profile?edit#controlling';
+
+const admin = testSession({ cid: '3000001', name: 'Sam Admin' }, [Role.ADMIN]);
+
+let db: Database;
+
+const person = (cid: string, firstName: string, lastName: string) => ({
+	cid,
+	firstName,
+	lastName,
+	rating: 4,
+	ratingShort: 'S3',
+	membership: 'home' as const,
+	facility: FACILITY_ID,
+	data: { roles: [] } as never
+});
+
+beforeEach(async () => {
+	db = testDb();
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+	// Migration 0010 seeds the real teacher roster; start from ours instead.
+	await db.delete(teachersTable);
+	await db.insert(teachersTable).values([
+		{ cid: OLDER, roles: ['MTR'], joinedAt: new Date('2026-01-01T00:00:00Z') },
+		{ cid: NEWER, roles: ['MTR'], joinedAt: new Date('2026-06-01T00:00:00Z') },
+		{
+			cid: FORMER,
+			roles: [],
+			joinedAt: new Date('2025-01-01T00:00:00Z'),
+			removedAt: new Date('2026-03-01T00:00:00Z')
+		}
+	]);
+	await db
+		.insert(rosterMembersTable)
+		.values([
+			person(OLDER, 'Jo', 'Rivera'),
+			person(NEWER, 'Kit', 'Newer'),
+			person(FORMER, 'Lee', 'Former')
+		]);
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
+
+function identity(users: Record<string, Reply>) {
+	const fake = fakeIdentity({ users });
+	vi.stubGlobal('fetch', fake.fetch);
+	return fake;
+}
+
+type LoadEvent = Parameters<typeof load>[0];
+
+async function teacherOn(cid: string, session = admin) {
+	const data = (await load({
+		locals: { db, session },
+		params: { cid },
+		platform: { env: IDENTITY_ENV }
+	} as unknown as LoadEvent)) as Exclude<Awaited<ReturnType<typeof load>>, void>;
+	return data.teacher;
+}
+
+describe('/teachers/{cid}: the initials shown', () => {
+	it("shows identity's initials, and no notice for a teacher with a pair of their own", async () => {
+		identity(usersWithInitials({ [OLDER]: 'jr', [NEWER]: 'KN' }));
+
+		expect(await teacherOn(OLDER)).toMatchObject({ initials: 'JR', initialsNotice: null });
+	});
+
+	it("shows a former teacher's initials from identity too, with no notice", async () => {
+		identity(usersWithInitials({ [OLDER]: 'JR', [FORMER]: 'LF' }));
+
+		expect(await teacherOn(FORMER)).toMatchObject({ initials: 'LF', initialsNotice: null });
+	});
+
+	it.each([
+		['has none in identity', usersWithInitials({ [OLDER]: null })],
+		['has never signed in to identity', {}]
+	])('says a teacher who %s has no initials, with the profile link', async (_, users) => {
+		identity(users);
+
+		expect(await teacherOn(OLDER)).toMatchObject({
+			initials: null,
+			initialsNotice: {
+				lead: 'Has no initials yet. Choose a pair on your ',
+				linkText: 'Indy Center profile',
+				href: PROFILE
+			}
+		});
+	});
+
+	it('tells the newer holder of a shared pair who keeps it, and still shows the pair', async () => {
+		identity(usersWithInitials({ [OLDER]: 'JR', [NEWER]: 'JR' }));
+
+		const newer = await teacherOn(NEWER);
+		expect(newer.initials).toBe('JR');
+		expect(`${newer.initialsNotice?.lead}${newer.initialsNotice?.linkText}`).toBe(
+			'Shares initials JR with Jo Rivera. Choose another pair on your Indy Center profile'
+		);
+		expect(newer.initialsNotice?.href).toBe(PROFILE);
+		// The older teacher keeps it, and is told nothing.
+		expect(await teacherOn(OLDER)).toMatchObject({ initials: 'JR', initialsNotice: null });
+	});
+
+	it('shows the notice to the teacher themselves, on their own page', async () => {
+		identity(usersWithInitials({ [OLDER]: 'JR', [NEWER]: 'JR' }));
+
+		const own = await teacherOn(NEWER, testSession({ cid: NEWER, name: 'Kit Newer' }));
+		expect(own.initialsNotice?.lead).toBe(
+			'Shares initials JR with Jo Rivera. Choose another pair on your '
+		);
+	});
+
+	it('shows no initials, and no notice, while identity cannot be asked', async () => {
+		identity({ ...usersWithInitials({ [NEWER]: 'KN' }), [OLDER]: 500 });
+
+		expect(await teacherOn(OLDER)).toMatchObject({ initials: null, initialsNotice: null });
+		// Another teacher's page says nothing either: their pair may be the failed one's.
+		expect(await teacherOn(NEWER)).toMatchObject({ initials: 'KN', initialsNotice: null });
+	});
+});
+
+describe('/teachers/{cid}: initials are not set here', () => {
+	it('offers no initials field', () => {
+		const page = readFileSync(
+			join(process.cwd(), 'src', 'routes', 'teachers', '[cid]', '+page.svelte'),
+			'utf8'
+		);
+		expect(page).not.toMatch(/name=["']initials["']/);
+		expect(page).toContain('INITIALS_SET_ON_PROFILE');
+	});
+
+	it('saves the status from a POST that still carries initials, and leaves the initials alone', async () => {
+		const fake = identity(usersWithInitials({ [OLDER]: 'JR' }));
+		const body = new FormData();
+		body.set('status', 'loa');
+		body.set('initials', 'ZZ');
+
+		const result = await actions.updateAdmin({
+			locals: { db, session: admin },
+			params: { cid: OLDER },
+			platform: { env: IDENTITY_ENV },
+			request: new Request(`https://training.test/teachers/${OLDER}?/updateAdmin`, {
+				method: 'POST',
+				body
+			})
+		} as unknown as Parameters<typeof actions.updateAdmin>[0]);
+
+		// No message about the initials: the other field is saved.
+		expect(result).toEqual({ adminSaved: true });
+		const [row] = await db.select().from(teachersTable).where(eq(teachersTable.cid, OLDER));
+		expect(row.status).toBe('loa');
+		// Nothing went to identity but reads, and no initials change was logged.
+		expect(
+			fake.requests.filter(
+				(request) => request.method !== 'GET' && !request.url.endsWith('/oauth/token')
+			)
+		).toEqual([]);
+		const events = await db.select().from(activityLogTable).where(eq(activityLogTable.cid, OLDER));
+		expect(events.map((event) => event.event)).toEqual(['teacher.status']);
+		expect(await teacherOn(OLDER)).toMatchObject({ initials: 'JR', status: 'loa' });
+	});
+});
