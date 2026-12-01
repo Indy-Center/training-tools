@@ -64,6 +64,19 @@ function answer(reply: Reply): Response {
 	return Response.json(reply);
 }
 
+/**
+ * `users` for `fakeIdentity()`, from each member's operating initials: null for
+ * a member with none. A CID left out has never signed in.
+ */
+export function usersWithInitials(initials: Record<string, string | null>): Record<string, Reply> {
+	return Object.fromEntries(
+		Object.entries(initials).map(([cid, pair]) => [
+			cid,
+			{ sub: cid, preferred_name: null, operating_initials: pair }
+		])
+	);
+}
+
 export type IdentityRequest = {
 	url: string;
 	method: string;

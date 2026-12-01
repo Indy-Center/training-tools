@@ -1,5 +1,6 @@
 import type { Database } from '$lib/server/db';
 import type { Session } from '$lib/user';
+import type { IdentityReads } from '$lib/server/teachers/initials';
 import type { LarryBinding } from '@indy-center/indy-larry-worker';
 
 declare global {
@@ -40,6 +41,8 @@ declare global {
 		interface Locals {
 			db: Database;
 			session: Session | null;
+			/** This request's reads of identity, once something has asked: `requestReads()`. */
+			identityReads?: IdentityReads;
 		}
 
 		/** What every page's `page.data` has: the root layout's load returns it. */
