@@ -7,7 +7,7 @@ import { teachersTable } from '$lib/db/schema/teachers';
 import { FACILITY_ID } from '$lib/config';
 import type { Database } from '$lib/server/db';
 import { TEACHER_FIELD } from '$lib/server/jira/status';
-import { JIRA_WEBHOOK_JOB } from '$lib/server/job-health';
+import { JIRA_WEBHOOK_JOB, recordJobRun } from '$lib/server/job-health';
 import { testDb } from '$lib/server/test-db';
 import { IDENTITY_ENV, fakeIdentity, usersWithInitials, type Reply } from '$lib/testing/identity';
 import { POST } from './+server';
@@ -137,6 +137,54 @@ describe('the Jira webhook and identity', () => {
 			lastError: `Identity could not be asked for the initials of ${TEACHER}`
 		});
 		expect(alerts()).toEqual([`Background job failing: ${JIRA_WEBHOOK_JOB}`]);
+	});
+
+	it('keeps the failure through deliveries that change no card, and recovers once', async () => {
+		const users: Record<string, Reply> = { [TEACHER]: 500 };
+		const { alerts, deliver, health } = webhook(users);
+		const failing = `Background job failing: ${JIRA_WEBHOOK_JOB}`;
+
+		// A card moved, then delivered again with nothing changed; twice over.
+		expect(await deliver('QX', '2026-11-02T10:00:00.000-0500')).toBe(204);
+		expect(await deliver('QX', '2026-11-02T10:00:05.000-0500')).toBe(204);
+		expect(await health()).toMatchObject({ lastOk: false, failuresInARow: 1 });
+		expect(await deliver('QY', '2026-11-02T10:05:00.000-0500')).toBe(204);
+		expect(await deliver('QY', '2026-11-02T10:05:05.000-0500')).toBe(204);
+
+		expect(await health()).toMatchObject({
+			lastOk: false,
+			failuresInARow: 2,
+			lastSuccessAt: null
+		});
+		expect(alerts()).toEqual([failing]);
+
+		// Identity answers again: the next card moved is what shows it.
+		Object.assign(users, usersWithInitials({ [TEACHER]: 'QX' }));
+		expect(await deliver('QX', '2026-11-02T10:10:00.000-0500')).toBe(204);
+		expect(await deliver('QX', '2026-11-02T10:10:05.000-0500')).toBe(204);
+
+		expect(await health()).toMatchObject({ lastOk: true, failuresInARow: 0 });
+		expect(alerts()).toEqual([failing, `Background job recovered: ${JIRA_WEBHOOK_JOB}`]);
+	});
+
+	it('clears a failure that was not about initials on a delivery that changes no card', async () => {
+		const { alerts, deliver, health } = webhook(usersWithInitials({ [TEACHER]: 'QX' }));
+
+		expect(await deliver('QX', '2026-11-02T10:00:00.000-0500')).toBe(204);
+		await recordJobRun(db, {
+			name: JIRA_WEBHOOK_JOB,
+			at: new Date('2026-11-02T15:01:00Z'),
+			ok: false,
+			error: new Error('Jira answered 500')
+		});
+		expect(await deliver('QX', '2026-11-02T10:02:00.000-0500')).toBe(204);
+
+		expect(await health()).toMatchObject({
+			lastOk: true,
+			failuresInARow: 0,
+			lastError: 'Jira answered 500'
+		});
+		expect(alerts()).toEqual([`Background job recovered: ${JIRA_WEBHOOK_JOB}`]);
 	});
 
 	it('records a delivery as working when identity answers', async () => {

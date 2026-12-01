@@ -12,7 +12,11 @@ import {
 import { syncMembers } from '$lib/server/discord/larry';
 import { readDelivery, verifyJiraSignature } from '$lib/server/jira/webhook';
 import { JIRA_WEBHOOK_JOB, recordAndAlert, type JobRun } from '$lib/server/job-health';
-import { InitialsUnavailable, identityReads } from '$lib/server/teachers';
+import {
+	InitialsUnavailable,
+	identityReads,
+	isInitialsUnavailableError
+} from '$lib/server/teachers';
 import type { RequestHandler } from './$types';
 
 /**
@@ -75,9 +79,12 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 	const delivery = readDelivery(payload, env?.JIRA_PROJECT_KEY ?? 'TRK');
 	if (!delivery) return new Response(null, { status: 204 });
 
-	const record = (result: { ok: true; summary: object } | { ok: false; error: unknown }) => {
+	const record = (
+		result: { ok: true; summary: object } | { ok: false; error: unknown },
+		options?: Parameters<typeof recordAndAlert>[3]
+	) => {
 		const run: JobRun = { name: JIRA_WEBHOOK_JOB, at: new Date(), ...result };
-		const write = recordAndAlert(locals.db, env, run).catch((err) =>
+		const write = recordAndAlert(locals.db, env, run, options).catch((err) =>
 			console.error('[training-tools] could not record the Jira webhook', err)
 		);
 		platform?.ctx?.waitUntil(write);
@@ -119,7 +126,10 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 		// "failed" for the same delivery, and the tech team is told when the
 		// webhook starts failing, not at every card moved while it does.
 		const delivered = { ok: true, summary: { issue: delivery.key, outcome } } as const;
-		if (outcome !== 'updated') record(delivered);
+		// A delivery that changed no card asks identity nothing, so it can't say
+		// initials are readable again: a failure recorded for that stands, and
+		// this delivery goes unrecorded, until a card's change reads them.
+		if (outcome !== 'updated') record(delivered, { keepsFailure: isInitialsUnavailableError });
 
 		// A card that has just reached Certification Update — by any hand — gets
 		// its certification now, and one just sent back into training loses its

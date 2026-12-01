@@ -25,6 +25,7 @@ export {
 	INITIALS_UNAVAILABLE,
 	InitialsUnavailable,
 	identityReads,
+	isInitialsUnavailableError,
 	readActiveTeacher,
 	readTeachers,
 	requestReads,

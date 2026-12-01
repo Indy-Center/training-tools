@@ -199,9 +199,12 @@ Every 10 minutes (`*/10 * * * *`), in this order:
 
 The list lives in `src/lib/server/scheduled.ts`; `src/worker.ts` only runs it.
 Each job records how its run went in `job_health` (one row per job, latest state
-only), and so does the Jira webhook, once for each verified delivery: as failed
-when the passes that follow a card's change could not read teachers' initials
-from identity, and as working otherwise. `/admin` reads that back — see
+only), and so does the Jira webhook, at most once for each verified delivery: as
+failed when it answers 502, or when the passes that follow a card's change could
+not read teachers' initials from identity, and as working otherwise. A delivery
+that changes no card runs no such passes, so while the row's last failure is
+one of those failed reads it is not recorded, and the failure stands until a
+card's change reads initials again. `/admin` reads that back — see
 [Admin](#admin).
 Each job is guarded separately: VATUSA being down must not stop enrollments
 reaching the staff board, Jira being down must not stop the roster refreshing,

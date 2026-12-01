@@ -24,9 +24,19 @@ export const INITIALS_UNAVAILABLE =
 /** Thrown by `requireTeachers()`: a job that needs initials stops, and the next run retries. */
 export class InitialsUnavailable extends Error {
 	constructor(readonly failed: readonly string[]) {
-		super(`Identity could not be asked for the initials of ${failed.join(', ')}`);
+		super(`${INITIALS_UNAVAILABLE_ERROR}${failed.join(', ')}`);
 		this.name = 'InitialsUnavailable';
 	}
+}
+
+const INITIALS_UNAVAILABLE_ERROR = 'Identity could not be asked for the initials of ';
+
+/**
+ * Whether a job's recorded error is an `InitialsUnavailable`. `job_health`
+ * keeps only the message, so that is what there is to tell it by.
+ */
+export function isInitialsUnavailableError(message: string): boolean {
+	return message.startsWith(INITIALS_UNAVAILABLE_ERROR);
 }
 
 type Answer = IdentityTeacher | 'unknown' | 'failed';
