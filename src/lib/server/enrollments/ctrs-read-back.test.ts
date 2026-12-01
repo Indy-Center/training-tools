@@ -178,7 +178,7 @@ function fakeEnv({ refuse = false } = {}) {
 				if (refuse) throw new Error('refused');
 				sent.push(message.embeds[0]);
 			},
-			enqueueDirect: async () => {}
+			enqueueDirect: async () => 'queued'
 		}
 	} as unknown as Partial<Env>;
 	return { env, sent };

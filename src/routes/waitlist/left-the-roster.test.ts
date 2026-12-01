@@ -204,7 +204,7 @@ function fakeJira(
 /** Larry, collecting what would have been sent. */
 function fakeLarry() {
 	const channel: { title: string; description: string }[] = [];
-	const direct: { userId: string; title: string; description: string }[] = [];
+	const direct: { cid: string; title: string; description: string }[] = [];
 	const env = {
 		JIRA_BASE_URL: 'https://jira.test',
 		JIRA_PROJECT_KEY: 'TRK',
@@ -216,7 +216,8 @@ function fakeLarry() {
 				channel.push(message.embeds[0]);
 			},
 			enqueueDirect: async (message: any) => {
-				direct.push({ userId: message.userId, ...message.embeds[0] });
+				direct.push({ cid: message.cid, ...message.embeds[0] });
+				return 'queued';
 			},
 			send: async () => ({ messageId: 'm1' }),
 			enqueueEdit: async () => {},

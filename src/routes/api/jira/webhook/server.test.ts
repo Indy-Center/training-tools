@@ -74,7 +74,7 @@ function webhook(users: Record<string, Reply>) {
 			enqueue: async (message: { embeds: { title: string }[] }) => {
 				alerts.push(message.embeds[0].title);
 			},
-			enqueueDirect: async () => {},
+			enqueueDirect: async () => 'queued',
 			send: async () => ({ messageId: 'm1' }),
 			syncMembers: async () => [],
 			postToGroup: async () => 'posted'

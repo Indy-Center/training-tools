@@ -480,28 +480,25 @@ async function announceRestore(
 	const stage = TRK_STAGE_NAMES[request.status as RosterRemovableStatus] ?? request.status;
 	const untold: string[] = [];
 
-	const tell = async (who: string, discordId: string | null, message: DirectNotice) => {
-		if (!discordId) {
-			untold.push(`${who} (no Discord ID)`);
+	const tell = async (who: string, cid: string | null, message: DirectNotice) => {
+		if (!cid) {
+			untold.push(`${who} (not on the teacher roster)`);
 			return;
 		}
-		if ((await notifyDirect(env, discordId, message)) === 'failed') {
-			untold.push(`${who} (message refused)`);
-		}
+		const outcome = await notifyDirect(env, cid, message);
+		if (outcome === 'no-account') untold.push(`${who} (no Discord account linked)`);
+		if (outcome === 'failed') untold.push(`${who} (message refused)`);
 	};
 
 	// The teacher or examiner a card names, by initials: an active teacher first.
-	const discordIdOf = (initials: string) => {
-		const teacher = findTeacher(initials, context.teachers);
-		return teacher ? (context.people.get(teacher.cid)?.discordId ?? null) : null;
-	};
+	const cidOf = (initials: string) => findTeacher(initials, context.teachers)?.cid ?? null;
 
 	if (request.notificationPreference === 'email') {
 		untold.push('the student (chose email)');
 	} else {
 		await tell(
 			'the student',
-			member?.discordId ?? null,
+			request.cid,
 			rosterRestoreStudentMessage({
 				course: request.course,
 				stage,
@@ -513,14 +510,14 @@ async function announceRestore(
 	if (request.status === 'in-training' && request.teacher) {
 		await tell(
 			`teacher ${request.teacher}`,
-			discordIdOf(request.teacher),
+			cidOf(request.teacher),
 			rosterRestoreTeacherMessage({ name: described.name, course: request.course })
 		);
 	}
 	if (request.reInstructor) {
 		await tell(
 			`examiner ${request.reInstructor}`,
-			discordIdOf(request.reInstructor),
+			cidOf(request.reInstructor),
 			rosterRestoreExaminerMessage({ name: described.name, course: request.course, stage })
 		);
 	}

@@ -13,7 +13,7 @@ import { commentOnIssue, transitionIssueToStatus } from '$lib/server/jira/enroll
 import { JIRA_FIELDS, REMOVAL_REASONS } from '$lib/server/jira/fields';
 import { REMOVED_STATUS, toFacilityDate, updateIssueFields } from '$lib/server/jira/progress';
 import { notify, notifyDirect, type DirectNotice } from '$lib/server/notify';
-import { loadMirror, memberName, type MirrorMember } from '$lib/server/roster';
+import { loadMirror, memberName } from '$lib/server/roster';
 import {
 	identityReads,
 	requireTeachers,
@@ -246,7 +246,7 @@ async function removeDepartedStudents(
 		if (closeNow) {
 			summary.push({ ...described, was: removal.stage, leftHomeOn: toFacilityDate(leftHomeAt) });
 		} else {
-			await announceRemoval(env, request, described, member, people, teachers, removal);
+			await announceRemoval(env, request, described, teachers, removal);
 		}
 	}
 
@@ -322,43 +322,38 @@ async function moveToRemoved(
 /**
  * Tell the training admins, and privately: the student (unless they chose
  * email), the teacher if the request was at In Training, and the examiner if
- * one had claimed it. Discord ids come from the roster mirror; anyone with
- * none is skipped, and the admins' notice says who.
+ * one had claimed it. Larry finds their accounts by CID; the admins' notice
+ * says who could not be told, and why.
  */
 async function announceRemoval(
 	env: Partial<Env> | undefined,
 	request: Enrollment,
 	described: NoticeRequest,
-	member: MirrorMember,
-	people: Map<string, MirrorMember>,
 	teachers: TeacherWithInitials[],
 	removal: Removal
 ): Promise<void> {
 	const restoreBy = toFacilityDate(removal.restoreBy);
 	const untold: string[] = [];
 
-	const tell = async (who: string, discordId: string | null, message: DirectNotice) => {
-		if (!discordId) {
-			untold.push(`${who} (no Discord ID)`);
+	const tell = async (who: string, cid: string | null, message: DirectNotice) => {
+		if (!cid) {
+			untold.push(`${who} (not on the teacher roster)`);
 			return;
 		}
-		if ((await notifyDirect(env, discordId, message)) === 'failed') {
-			untold.push(`${who} (message refused)`);
-		}
+		const outcome = await notifyDirect(env, cid, message);
+		if (outcome === 'no-account') untold.push(`${who} (no Discord account linked)`);
+		if (outcome === 'failed') untold.push(`${who} (message refused)`);
 	};
 
 	// The teacher or examiner a card names, by initials: an active teacher first.
-	const discordIdOf = (initials: string) => {
-		const teacher = findTeacher(initials, teachers);
-		return teacher ? (people.get(teacher.cid)?.discordId ?? null) : null;
-	};
+	const cidOf = (initials: string) => findTeacher(initials, teachers)?.cid ?? null;
 
 	if (request.notificationPreference === 'email') {
 		untold.push('the student (chose email)');
 	} else {
 		await tell(
 			'the student',
-			member.discordId,
+			request.cid,
 			rosterRemovalStudentMessage({ course: request.course, restoreBy })
 		);
 	}
@@ -367,14 +362,14 @@ async function announceRemoval(
 	if (request.status === 'in-training' && request.teacher) {
 		await tell(
 			`teacher ${request.teacher}`,
-			discordIdOf(request.teacher),
+			cidOf(request.teacher),
 			rosterRemovalTeacherMessage(about)
 		);
 	}
 	if (request.reInstructor) {
 		await tell(
 			`examiner ${request.reInstructor}`,
-			discordIdOf(request.reInstructor),
+			cidOf(request.reInstructor),
 			rosterRemovalExaminerMessage(about)
 		);
 	}

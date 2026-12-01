@@ -122,7 +122,7 @@ function fakeLarry() {
 		...IDENTITY_ENV,
 		LARRY: {
 			enqueue: async () => {},
-			enqueueDirect: async () => {},
+			enqueueDirect: async () => 'queued',
 			enqueueEdit: async () => {},
 			enqueueDelete: async () => {},
 			send: async () => ({ messageId: 'm1' }),

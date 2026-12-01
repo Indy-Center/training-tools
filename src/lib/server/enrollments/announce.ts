@@ -1,7 +1,6 @@
 import { and, asc, eq, isNotNull, isNull, ne, or } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
-import { rosterMembersTable } from '$lib/db/schema/roster';
 import { highestCertification } from '$lib/certifications';
 import { evaluatesCourse } from '$lib/course-completion';
 import { findTeacher, isAssignedTo } from '$lib/teachers';
@@ -55,7 +54,7 @@ const BATCH_SIZE = 25;
 /** Everything a notice may need about the people around a request, read once per pass. */
 type People = {
 	names: Map<string, string>;
-	discordIds: Map<string, string>;
+	/** CIDs of the evaluators who could claim a request's exam. */
 	evaluators: (course: string, request: Enrollment) => string[];
 	holds: (cid: string) => string | null;
 	/** Who TRK's `RE Instructor` value names, by name when they are one of our teachers. */
@@ -65,23 +64,15 @@ type People = {
 /** Throws while any teacher's initials can't be read: who a card names would be a guess. */
 async function loadPeople(db: Database, reads: IdentityReads): Promise<People> {
 	// Whole tables, not `IN (...)` over the requests: D1's 100-parameter limit.
-	const [people, rosterIds, teachers, levels, credentials] = await Promise.all([
+	const [people, teachers, levels, credentials] = await Promise.all([
 		getPeople(db),
-		db
-			.select({ cid: rosterMembersTable.cid, discordId: rosterMembersTable.discordId })
-			.from(rosterMembersTable),
 		requireTeachers(db, reads),
 		getAllCurrentQualifications(db),
 		getLiveCredentialsByCid(db)
 	]);
 
-	const discordIds = new Map(
-		rosterIds.flatMap((row) => (row.discordId ? [[row.cid, row.discordId] as const] : []))
-	);
-
 	return {
 		names: new Map([...people].map(([cid, person]) => [cid, person.name])),
-		discordIds,
 		// Evaluators who could claim it: on the teacher roster, not on LOA,
 		// evaluating this course — and not the student's own teacher, who may
 		// never examine them.
@@ -95,10 +86,7 @@ async function loadPeople(db: Database, reads: IdentityReads): Promise<People> {
 						evaluatesCourse(course, levels.get(teacher.cid) ?? new Map()) &&
 						!isAssignedTo(request.teacher, teacher)
 				)
-				.flatMap((teacher) => {
-					const id = discordIds.get(teacher.cid);
-					return id ? [id] : [];
-				}),
+				.map((teacher) => teacher.cid),
 		holds: (cid) => highestCertification(credentials.get(cid) ?? [])?.code ?? null,
 		examinerName: (value) => {
 			if (!value?.trim()) return null;

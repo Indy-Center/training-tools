@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
+import { InitialsUnavailable } from '$lib/server/teachers';
 import { testDb } from '$lib/server/test-db';
 import {
 	enrollmentsTable,
@@ -12,7 +13,7 @@ import { teachersTable } from '$lib/db/schema/teachers';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { RE_INSTRUCTOR_FIELD, TEACHER_FIELD } from '$lib/server/jira/status';
-import { IDENTITY_ENV, identityBeside, usersWithInitials } from '$lib/testing/identity';
+import { IDENTITY_ENV, identityBeside, usersWithInitials, type Reply } from '$lib/testing/identity';
 import { announceArrivals } from './announce';
 import { getOpenEnrollment, getWaitlistPosition } from './index';
 import { processRosterRemovals } from './roster-removals';
@@ -98,11 +99,15 @@ const TARGETS = ['Waitlist', 'In Training', 'Rating Exam', 'Needs CATP', 'Withdr
 /**
  * TRK, as far as a restore touches it. A card at Removed offers the three
  * `Restore to …` transitions plus Needs CATP and Withdrawn, unless `refuse`, or
- * `offered` names what it offers instead.
+ * `offered` names what it offers instead. `users` replaces identity's answers.
  */
 function fakeJira(
 	cards: Record<string, Card>,
-	options: { refuse?: boolean; offered?: { name: string; to: string }[] } = {}
+	options: {
+		refuse?: boolean;
+		offered?: { name: string; to: string }[];
+		users?: Record<string, Reply>;
+	} = {}
 ) {
 	const calls: { method: string; path: string; body: any }[] = [];
 	let clock = new Date('2026-10-22T00:00:00Z').getTime();
@@ -168,7 +173,7 @@ function fakeJira(
 					}
 				});
 			},
-			{ users }
+			{ users: options.users ?? users }
 		).fetch
 	);
 
@@ -189,14 +194,20 @@ function fakeJira(
 	return { calls, comments, edits, moves };
 }
 
-/** Larry, collecting what would have been sent. */
-function fakeLarry() {
+/**
+ * Larry, collecting what would have been sent. CIDs in `noAccount` have no
+ * Discord account, and a message to one in `refuse` throws.
+ */
+function fakeLarry({
+	noAccount = [],
+	refuse = []
+}: { noAccount?: string[]; refuse?: string[] } = {}) {
 	const channel: {
 		title: string;
 		description: string;
 		fields: { name: string; value: string }[];
 	}[] = [];
-	const direct: { userId: string; title: string; description: string }[] = [];
+	const direct: { cid: string; title: string; description: string }[] = [];
 	const posted: string[] = [];
 	const env = {
 		JIRA_BASE_URL: 'https://jira.test',
@@ -209,7 +220,10 @@ function fakeLarry() {
 				channel.push(message.embeds[0]);
 			},
 			enqueueDirect: async (message: any) => {
-				direct.push({ userId: message.userId, ...message.embeds[0] });
+				if (refuse.includes(message.cid)) throw new Error('identity is down');
+				if (noAccount.includes(message.cid)) return 'no-account';
+				direct.push({ cid: message.cid, ...message.embeds[0] });
+				return 'queued';
 			},
 			send: async (message: any) => {
 				posted.push(message.embeds[0].title);
@@ -578,16 +592,19 @@ describe('processRosterRemovals: notices on restore', () => {
 		await processRosterRemovals(db, env, NOW);
 
 		expect(channel.map((m) => m.title)).toEqual(['Restored: Jo Rivera', 'Restored: Ana Ruiz']);
-		expect(direct.map((m) => [m.userId, m.title])).toEqual([
-			['90000000000001000001', 'Your training request is back'],
-			['90000000000002000001', 'Jo Rivera is back in training with you'],
-			['90000000000001000003', 'Your training request is back'],
-			['90000000000002000002', "Ana Ruiz's request is back"]
+		expect(direct.map((m) => [m.cid, m.title])).toEqual([
+			['1000001', 'Your training request is back'],
+			['2000001', 'Jo Rivera is back in training with you'],
+			['1000003', 'Your training request is back'],
+			['2000002', "Ana Ruiz's request is back"]
 		]);
 	});
 
-	it('names a student who chose email, or has no Discord ID, as not told', async () => {
-		await addMember({ cid: '1000001', discordId: null });
+	const notTold = (channel: { fields: { name: string; value: string }[] }[]) =>
+		channel.map((m) => m.fields.find((f) => f.name === 'Not told')?.value);
+
+	it('names a student who chose email, or has no Discord account, as not told', async () => {
+		await addMember({ cid: '1000001' });
 		await addMember({ cid: '1000003' });
 		await addRemoved({ id: 'a', cid: '1000001', from: 'waitlist' });
 		await addRemoved({
@@ -597,15 +614,95 @@ describe('processRosterRemovals: notices on restore', () => {
 			notificationPreference: 'email'
 		});
 		fakeJira({ 'TRK-a': { status: 'Removed' }, 'TRK-b': { status: 'Removed' } });
-		const { env, channel, direct } = fakeLarry();
+		const { env, channel, direct } = fakeLarry({ noAccount: ['1000001'] });
 
 		await processRosterRemovals(db, env, NOW);
 
 		expect(direct).toEqual([]);
-		expect(channel.map((m) => m.fields.find((f) => f.name === 'Not told')?.value)).toEqual([
-			'the student (no Discord ID)',
+		expect(notTold(channel)).toEqual([
+			'the student (no Discord account linked)',
 			'the student (chose email)'
 		]);
+	});
+
+	it('names a teacher with no Discord account, and whose message was refused', async () => {
+		await addMember({ cid: '1000001' });
+		await addRemoved({ id: 'a', cid: '1000001', from: 'in-training', teacher: 'QX' });
+		fakeJira({ 'TRK-a': { status: 'Removed', teacher: 'QX' } });
+		const { env, channel, direct } = fakeLarry({ noAccount: ['2000001'], refuse: ['1000001'] });
+
+		await processRosterRemovals(db, env, NOW);
+
+		expect(direct).toEqual([]);
+		expect(notTold(channel)).toEqual([
+			'the student (message refused), teacher QX (no Discord account linked)'
+		]);
+	});
+
+	it('names initials that are nobody on the teacher roster', async () => {
+		await addMember({ cid: '1000001' });
+		await addRemoved({ id: 'a', cid: '1000001', from: 'rating-exam', reInstructor: 'QQ' });
+		fakeJira({ 'TRK-a': { status: 'Removed', reInstructor: 'QQ' } });
+		const { env, channel, direct } = fakeLarry();
+
+		await processRosterRemovals(db, env, NOW);
+
+		expect(direct.map((m) => m.cid)).toEqual(['1000001']);
+		expect(notTold(channel)).toEqual(['examiner QQ (not on the teacher roster)']);
+	});
+
+	it('messages only the older of two teachers who share a pair', async () => {
+		await db.insert(teachersTable).values({
+			cid: '2000003',
+			roles: ['MTR'],
+			joinedAt: new Date('2026-01-01T00:00:00Z')
+		});
+		await db
+			.update(teachersTable)
+			.set({ joinedAt: new Date('2026-05-01T00:00:00Z') })
+			.where(eq(teachersTable.cid, '2000001'));
+		await addMember({ cid: '2000003', firstName: 'Ana', lastName: 'Lind' });
+		await addMember({ cid: '1000001' });
+		await addMember({ cid: '1000003' });
+		await addRemoved({ id: 'a', cid: '1000001', from: 'in-training', teacher: 'QX' });
+		await addRemoved({
+			id: 'b',
+			cid: '1000003',
+			from: 'rating-exam',
+			reInstructor: 'QX',
+			createdAt: new Date('2026-09-02T00:00:00Z')
+		});
+		fakeJira(
+			{
+				'TRK-a': { status: 'Removed', teacher: 'QX' },
+				'TRK-b': { status: 'Removed', reInstructor: 'QX' }
+			},
+			{ users: usersWithInitials({ '2000001': 'QX', '2000002': 'QZ', '2000003': 'QX' }) }
+		);
+		const { env, channel, direct } = fakeLarry();
+
+		await processRosterRemovals(db, env, NOW);
+
+		expect(direct.map((m) => m.cid)).toEqual(['1000001', '2000003', '1000003', '2000003']);
+		expect(notTold(channel)).toEqual([undefined, undefined]);
+	});
+
+	it('messages nobody, and restores nothing, while a teacher could not be looked up', async () => {
+		await addMember({ cid: '1000001' });
+		await addRemoved({ id: 'a', cid: '1000001', from: 'in-training', teacher: 'QX' });
+		// Not the teacher on the card: any failure leaves who a card names unknown.
+		const jira = fakeJira(
+			{ 'TRK-a': { status: 'Removed', teacher: 'QX' } },
+			{ users: { ...users, '2000002': 500 } }
+		);
+		const { env, channel, direct } = fakeLarry();
+
+		await expect(processRosterRemovals(db, env, NOW)).rejects.toBeInstanceOf(InitialsUnavailable);
+
+		expect(direct).toEqual([]);
+		expect(channel).toEqual([]);
+		expect(jira.calls).toEqual([]);
+		expect((await row('a')).status).toBe('removed');
 	});
 });
 

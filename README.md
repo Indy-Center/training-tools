@@ -693,8 +693,13 @@ a rename shows up within ten minutes rather than when a student asks.
 A card at Needs CATP is described as a failed exam only when it arrived from
 Rating Exam; staff can also move one there from In Training.
 
-Only the people a notice names are pinged; nothing typed into a field can mention
-anyone. **Students and teachers are messaged by the app in three cases**: a
+**People are named by CID**, in a mention or a private message. Larry finds each
+one's Discord account: the one they linked, else the one VATUSA holds. A mention
+of someone with no account is left out, and a private message to them is
+reported as not sent (`no-account`). Larry refuses a notice while it can't look
+someone up, and that counts as a failure. This needs Larry 2.1.0 or later. Only
+the people a notice names are pinged; nothing typed into a field can mention
+anyone, and a change to a post pings nobody. **Students and teachers are messaged by the app in three cases**: a
 pairing, posted in the teacher's room by larry (see [The waitlist, for
 staff](#the-waitlist-for-staff)), reminders about an assigned VATUSA course,
 sent privately, and a roster removal or restore, sent privately to the student,
@@ -788,8 +793,9 @@ its restore window**: it still counts as the student's open request (so they
 cannot file another, and `/` says it is paused), but not as waiting, so the
 people behind it on `/waitlist` move up. The training admins are told, and the
 student, the teacher (if at In Training) and the examiner (if one had claimed it)
-are messaged privately; anyone with no Discord ID, or a student who chose email,
-is named in the admins' notice instead. **A request whose student left more
+are messaged privately; anyone with no Discord account linked or whose message
+was refused, initials that match nobody on the teacher roster, and a student who
+chose email are named in the admins' notice instead. **A request whose student left more
 than 30 days ago** when it comes due (on the first run, after Stop keeping in
 line, or after Jira refused its removal for a month) has no window left: it is
 removed and closed at once, as `expired`, with one summary per pass for the
@@ -879,7 +885,7 @@ What staff do from a row:
   Discord when it is assigned, with 22 and 16 days left, and when the time is up
   (`$lib/vatusa-reminders.ts`, `sendVatusaReminders`). The training admins are
   told when the time is up, and get any reminder for a student with no Discord
-  ID to pass on.
+  account linked to pass on.
 - **Assign a teacher**, for someone on the waitlist. The dropdown lists active
   teachers qualified to teach that course, most open slots first. Choosing one
   sets `Teacher` and `Teacher Assigned` on the card and moves it to In
