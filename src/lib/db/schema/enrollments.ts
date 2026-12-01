@@ -108,11 +108,11 @@ export const enrollmentsTable = sqliteTable(
 		/**
 		 * What we sent to Jira, and what they held when they asked.
 		 *
-		 * Deliberately no email or Discord id: both are derivable on demand from
-		 * `roster_members.discord_id` or identity, so a copy here would just be a
-		 * second version to keep honest. Name is the exception because it is what
-		 * went into the issue summary, and rating because "S2 when they enrolled"
-		 * is history a current lookup cannot reconstruct.
+		 * Deliberately no email or Discord account: identity has the email, and
+		 * larry finds the account by CID, so a copy here would just be a second
+		 * version to keep honest. Name is the exception because it is what went
+		 * into the issue summary, and rating because "S2 when they enrolled" is
+		 * history a current lookup cannot reconstruct.
 		 */
 		submittedName: text('submitted_name').notNull(),
 		submittedRating: text('submitted_rating'),

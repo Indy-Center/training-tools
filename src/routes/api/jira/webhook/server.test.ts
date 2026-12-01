@@ -42,7 +42,6 @@ beforeEach(async () => {
 			ratingShort: 'S3',
 			membership: 'home' as const,
 			facility: FACILITY_ID,
-			discordId: `9${cid}`,
 			data: {} as never
 		}))
 	);

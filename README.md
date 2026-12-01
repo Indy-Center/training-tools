@@ -272,7 +272,7 @@ The session type is `Session` in `src/lib/user.ts`; `toSession()` in
 Every signed-in request also records the member's VATSIM email from identity
 onto their roster row. VATUSA's public roster never includes emails, so
 `/certifications/{cid}` shows one only for people who have signed in here at
-least once. Discord ids come from the VATUSA roster on each sync.
+least once.
 
 ## RPC for other Workers
 

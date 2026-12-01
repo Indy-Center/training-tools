@@ -57,7 +57,6 @@ describe('toRosterRow', () => {
 		expect(row.membership).toBe('home');
 		expect(row.ratingShort).toBe('S1');
 		expect(row.isHomeController).toBe(true);
-		expect(row.discordId).toBe('123456789');
 		expect(row.removedAt).toBeNull();
 	});
 
@@ -76,12 +75,6 @@ describe('toRosterRow', () => {
 
 	it('treats an unexpected membership value as visiting', () => {
 		expect(toRosterRow(member({ membership: 'something-new' }), NOW).membership).toBe('visit');
-	});
-
-	it('nulls a missing discord id rather than storing "null"', () => {
-		expect(toRosterRow(member({ discord_id: null }), NOW).discordId).toBeNull();
-		expect(toRosterRow(member({ discord_id: '0' }), NOW).discordId).toBeNull();
-		expect(toRosterRow(member({ discord_id: '' }), NOW).discordId).toBeNull();
 	});
 
 	// The email column is filled from identity at sign-in. If the sync row ever

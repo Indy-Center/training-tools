@@ -29,7 +29,6 @@ export const CLAIMS = {
 	subdivision: 'ZID',
 	roles: ['training:admin'],
 	operating_initials: 'JR',
-	discord_id: null,
 	teamspeak_uid: null,
 	active: true,
 	email: 'jo@example.com',

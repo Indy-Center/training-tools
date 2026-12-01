@@ -24,7 +24,6 @@ const person = (cid: string, first: string, last: string) => ({
 	ratingShort: 'S3',
 	membership: 'home' as const,
 	facility: FACILITY_ID,
-	discordId: '123456789012345678',
 	data: { flag_nameprivacy: false, roles: [] } as never
 });
 

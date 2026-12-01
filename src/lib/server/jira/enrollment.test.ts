@@ -88,12 +88,12 @@ describe('buildEnrollmentIssuePayload', () => {
 		expect(fields.issuetype).toEqual({ id: '10057' });
 	});
 
-	// Discord id and email are derivable from the roster and identity whenever
-	// something actually needs them, so they never leave this app.
+	// Larry finds a Discord account by CID, and identity has the email, so
+	// neither is ever put on a card.
 	it('does not leak a discord id or email into the issue', () => {
 		const payload = JSON.stringify(buildEnrollmentIssuePayload('TRK', enrollment, now));
 
-		expect(payload).not.toContain('discord_id');
+		expect(payload).not.toMatch(/discord_?id/i);
 		expect(payload).not.toContain('@');
 	});
 

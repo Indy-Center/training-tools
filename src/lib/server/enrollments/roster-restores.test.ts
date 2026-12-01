@@ -62,7 +62,6 @@ async function addMember(overrides: Partial<InsertRosterMember> & { cid: string 
 		ratingShort: 'S2',
 		membership: 'home',
 		facility: 'ZID',
-		discordId: `9000000000000${overrides.cid}`,
 		data: {} as VatusaRosterMember,
 		...overrides
 	});

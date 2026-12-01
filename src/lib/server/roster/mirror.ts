@@ -6,7 +6,6 @@ export type MirrorMember = {
 	cid: string;
 	firstName: string;
 	lastName: string;
-	discordId: string | null;
 	membership: 'home' | 'visit';
 	removedAt: Date | null;
 	leftHomeAt: Date | null;
@@ -23,7 +22,6 @@ export async function loadMirror(db: Database): Promise<Map<string, MirrorMember
 			cid: rosterMembersTable.cid,
 			firstName: rosterMembersTable.firstName,
 			lastName: rosterMembersTable.lastName,
-			discordId: rosterMembersTable.discordId,
 			membership: rosterMembersTable.membership,
 			removedAt: rosterMembersTable.removedAt,
 			leftHomeAt: rosterMembersTable.leftHomeAt

@@ -52,7 +52,6 @@ const person = (cid: string, roles: string[] = [], extra = {}) => ({
 	ratingShort: 'S3',
 	membership: 'home' as const,
 	facility: FACILITY_ID,
-	discordId: `9${cid}`,
 	data: { roles: roles.map((role) => ({ facility: FACILITY_ID, role })) } as never,
 	...extra
 });

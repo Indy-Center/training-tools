@@ -1,0 +1,1 @@
+ALTER TABLE `roster_members` DROP COLUMN `discord_id`;

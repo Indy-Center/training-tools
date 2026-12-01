@@ -128,3 +128,57 @@ describe('0031: the teachers Discord columns go', () => {
 		expect(indexes()).toEqual(kept);
 	});
 });
+
+describe('0032: roster_members.discord_id goes', () => {
+	/** Two made-up members, one with an account and one without. */
+	function withMembers() {
+		const { sqlite, migration } = before('0032_');
+		sqlite.exec(
+			`INSERT INTO roster_members
+			   (cid, first_name, last_name, rating, rating_short, membership, facility, discord_id, email, data)
+			 VALUES
+			   ('1000001', 'Jo', 'Rivera', 3, 'S2', 'home', 'ZID', '111', 'jo@example.com', '{"discord_id":"111"}'),
+			   ('1000002', 'Ana', 'Lind', 5, 'C1', 'visit', 'ZID', NULL, NULL, '{}')`
+		);
+		return { sqlite, migration };
+	}
+
+	const members = (sqlite: DatabaseSync) =>
+		sqlite
+			.prepare('SELECT * FROM roster_members ORDER BY cid')
+			.all()
+			.map((row) => ({ ...row }) as Record<string, unknown>);
+
+	it('drops the column, and keeps every member and everything else about them', () => {
+		const { sqlite, migration } = withMembers();
+		const expected = members(sqlite).map(({ discord_id, ...rest }) => rest);
+		expect(expected).toHaveLength(2);
+
+		apply(sqlite, [migration]);
+
+		expect(members(sqlite)).toEqual(expected);
+	});
+
+	it('drops nothing else', () => {
+		const { sqlite, migration } = withMembers();
+		/** Every table's columns, and every index. */
+		const schema = () =>
+			sqlite
+				.prepare(`SELECT type, name FROM sqlite_master ORDER BY type, name`)
+				.all()
+				.map(({ type, name }) => ({
+					type,
+					name,
+					columns: type === 'table' ? columns(sqlite, String(name)) : []
+				}));
+		const expected = schema().map((entry) =>
+			entry.type === 'table' && entry.name === 'roster_members'
+				? { ...entry, columns: entry.columns.filter((name) => name !== 'discord_id') }
+				: entry
+		);
+
+		apply(sqlite, [migration]);
+
+		expect(schema()).toEqual(expected);
+	});
+});
