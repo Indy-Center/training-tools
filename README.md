@@ -83,7 +83,8 @@ part works, written for whoever maintains it.
 | `GET /waitlist`              | required   | Per-course counts and your own place; for staff, everyone waiting too                                              |
 | `GET /stats`                 | required   | Redirects to `/waitlist`, which replaced it                                                                        |
 | `GET /enroll`, `/dashboard`  | required   | Redirect to `/`, which replaced both                                                                               |
-| `GET /certifications`        | staff      | Search the roster by CID or name                                                                                   |
+| `GET /students`              | staff      | Find a controller: the roster and anyone with a request, by CID or name; `?open=1` keeps those with an open one    |
+| `GET /certifications`        | required   | Redirects (308) to `/students`, keeping `q`                                                                        |
 | `GET /certifications/{cid}`  | staff      | One controller's credentials and their full history                                                                |
 | `POST /certifications/{cid}` | staff      | `?/setCertification`, `?/toggleEndorsement`                                                                        |
 | `POST /waitlist`             | staff      | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/withdrawStudent`, `?/removeStudent` |
@@ -103,14 +104,14 @@ part works, written for whoever maintains it.
 
 `?/enroll` and `/enroll/tier-2` are open only to members `/` offers them to —
 both gate on `loadTrainingContext()`, the same call `/` renders from.
-`/certifications` requires `training:certifications:edit`. These are enforced in
+`/students` requires `training:certifications:edit`. These are enforced in
 the load **and** in every action that needs it — `hooks.server.ts` only checks
 for a session, and a form action runs before any load. `?/withdraw` is only
 scoped to the caller's own request. Because `/` is public, its two actions
 check for a session themselves; no other route has to.
 
 `training:admin` implies every other `training:*` role, so a training admin
-reaches `/certifications` without holding `training:certifications:edit` itself.
+reaches `/students` without holding `training:certifications:edit` itself.
 Roles are assigned in identity, not here.
 
 `/teach` is for anyone on the **teacher roster** — derived from VATUSA's `ZID:INS`

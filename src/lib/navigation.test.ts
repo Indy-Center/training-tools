@@ -31,7 +31,7 @@ const RECORDS = { label: 'Training records', href: '/records', icon: mdiFileDocu
 const TEACH = { label: 'Teach', href: '/teach', icon: mdiHumanMaleBoard };
 const WAITLIST = { label: 'Waitlist', href: '/waitlist', icon: mdiChartBar };
 const TEACHERS = { label: 'Teachers', href: '/teachers', icon: mdiAccountGroup };
-const CONTROLLERS = { label: 'Controllers', href: '/certifications', icon: mdiCertificate };
+const CONTROLLERS = { label: 'Students', href: '/students', icon: mdiCertificate };
 const AUDIT = { label: 'Audit', href: '/admin/audit', icon: mdiClipboardCheck };
 const COURSES = { label: 'Courses', href: '/stats/courses', icon: mdiViewList };
 const HEALTH = { label: 'Health', href: '/admin', icon: mdiCog };
@@ -75,7 +75,7 @@ describe('navigation', () => {
 		]);
 	});
 
-	it('puts Controllers alone under Admin for training:certifications:edit', () => {
+	it('puts Students alone under Admin for training:certifications:edit', () => {
 		expect(navigation({ ...student, roles: [Role.CERTIFICATIONS] })).toEqual([
 			TRAINING,
 			RECORDS,

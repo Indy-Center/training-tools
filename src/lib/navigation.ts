@@ -44,7 +44,7 @@ export function navigation({ user, roles, isTeacher, landsOnTeach }: NavViewer):
 			? [{ label: 'Teachers', href: '/teachers', icon: mdiAccountGroup }]
 			: []),
 		...(canEditCertifications(roles)
-			? [{ label: 'Controllers', href: '/certifications', icon: mdiCertificate }]
+			? [{ label: 'Students', href: '/students', icon: mdiCertificate }]
 			: []),
 		...(isTrainingAdmin(roles)
 			? [
