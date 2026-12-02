@@ -186,7 +186,7 @@ export function fakeVatusaRecords(
 		const method = init?.method ?? 'GET';
 		const user = url.pathname.match(/^\/v2\/user\/([^/]+)\/training\/(records?)$/);
 		const byId = url.pathname.match(/^\/v2\/training\/record\/(\d+)$/);
-		const everyone = url.pathname === `/v2/facility/${facility}/training/records`;
+		const everyone = new RegExp(`^/v2/facility/${facility}/training/(records)$`).test(url.pathname);
 		const verb: RecordsCall['verb'] =
 			user?.[2] === 'records' && method === 'GET'
 				? 'list'
