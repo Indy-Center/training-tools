@@ -190,11 +190,13 @@ describe('awaitingAuditNotice', () => {
 
 describe('stuckRequestNotice', () => {
 	// Only the tech team can fix why Jira is refusing it.
-	it('warns the tech team with the error, and sends them to the Admin page', () => {
+	it('warns the tech team with the error, and sends them to /admin, then Health', () => {
 		const notice = stuckRequestNotice(request, 'Jira 401: Unauthorized', 5);
 		expect(notice.audience).toBe('tech-team');
 		expect(notice.tone).toBe('warning');
-		expect(notice.summary).toContain('5 times');
+		expect(notice.summary).toBe(
+			'Filing it failed 5 times, so it is no longer retried. Fix the cause, then retry it from Health.'
+		);
 		expect(field(notice, 'Last error')).toBe('Jira 401: Unauthorized');
 		expect(notice.link).toMatch(/\/admin$/);
 	});

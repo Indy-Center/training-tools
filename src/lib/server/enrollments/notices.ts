@@ -324,7 +324,7 @@ export function stuckRequestNotice(
 		audience: 'tech-team',
 		tone: 'warning',
 		title: `Training enrollment not on the board: ${request.name}`,
-		summary: `Filing it failed ${attempts} times, so it is no longer retried. Fix the cause, then retry it from the Admin page.`,
+		summary: `Filing it failed ${attempts} times, so it is no longer retried. Fix the cause, then retry it from Health.`,
 		link: `${SITE_URL}/admin`,
 		fields: [
 			{ label: 'Student', value: student(request) },
