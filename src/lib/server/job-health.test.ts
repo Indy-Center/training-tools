@@ -14,6 +14,12 @@ describe('jobAlert', () => {
 		expect(notice?.fields).toEqual([{ label: 'Error', value: 'VATUSA down' }]);
 	});
 
+	// /admin no longer shows jobs, so there is nowhere to send them.
+	it('links nowhere, failing or recovered', () => {
+		expect(jobAlert(failed, 0)?.link).toBeUndefined();
+		expect(jobAlert(worked, 2)?.link).toBeUndefined();
+	});
+
 	// A broken job runs every ten minutes; one message, not one per run.
 	it('stays quiet while it keeps failing', () => {
 		expect(jobAlert(failed, 1)).toBeNull();

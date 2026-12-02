@@ -14,6 +14,7 @@ describe('scheduledJobs', () => {
 	it('runs in dependency order', () => {
 		const names = scheduledJobs({} as Database, {} as Env).map((job) => job.name);
 		expect(names).toEqual([
+			'settings',
 			'roster sync',
 			'arrival certifications',
 			'teacher roster sync',

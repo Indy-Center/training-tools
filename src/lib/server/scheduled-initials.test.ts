@@ -142,7 +142,9 @@ async function run(users: Record<string, Reply>) {
 	const { env, posts } = fakeLarry();
 
 	const runs: JobRun[] = [];
-	const jobs = scheduledJobs(db, env).filter((job) => job.name !== 'roster sync');
+	const jobs = scheduledJobs(db, env).filter(
+		(job) => job.name !== 'roster sync' && job.name !== 'settings'
+	);
 	const outcome = await runScheduledJobs(jobs, async (job) => void runs.push(job)).then(
 		() => null,
 		(err: unknown) => err

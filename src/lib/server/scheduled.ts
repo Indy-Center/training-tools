@@ -22,6 +22,7 @@ import {
 	sweepEnrollmentStatuses
 } from '$lib/server/enrollments';
 import type { JobRun } from '$lib/server/job-health';
+import { checkSettings } from '$lib/server/settings-check';
 
 /**
  * What the 10-minute cron does, in order.
@@ -64,6 +65,13 @@ export function scheduledJobs(
 	reads: IdentityReads = identityReads(env)
 ): ScheduledJob[] {
 	return [
+		{
+			// First, and never a reason for the rest not to run: a missing setting
+			// is reported by failing here, while every job after it is still tried.
+			name: 'settings',
+			description: 'Checks the settings the app needs are set.',
+			run: async () => checkSettings(env)
+		},
 		{
 			name: 'roster sync',
 			description:
