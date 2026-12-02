@@ -84,11 +84,26 @@ export async function listTrainingRecords(
 	env: RecordsEnv,
 	cid: string | number
 ): Promise<CtrsRecord[]> {
+	return listRecordsAt(env, `/v2/user/${encodeURIComponent(String(cid))}/training/records`);
+}
+
+const FACILITY_RECORDS_PATH = `/v2/facility/${FACILITY_ID}/training/records`;
+
+/**
+ * Every training record filed at Indy Center, by anyone, for any student: one
+ * unpaged call that grows with every record there has ever been. Throws as
+ * `listTrainingRecords` does. A page reads it through `readFacilityRecords`.
+ */
+export function listFacilityRecords(env: RecordsEnv): Promise<CtrsRecord[]> {
+	return listRecordsAt(env, FACILITY_RECORDS_PATH);
+}
+
+async function listRecordsAt(env: RecordsEnv, path: string): Promise<CtrsRecord[]> {
 	const apiKey = apiKeyOf(env);
 	if (!apiKey) throw new VatusaError(0, 'VATUSA training records: VATUSA_API_KEY is not set');
 
 	const answer = await send(
-		`${VATUSA_API_BASE_URL}/v2/user/${encodeURIComponent(String(cid))}/training/records?apikey=${encodeURIComponent(apiKey)}`,
+		`${VATUSA_API_BASE_URL}${path}?apikey=${encodeURIComponent(apiKey)}`,
 		{}
 	);
 	if (answer === 'unreachable') throw new VatusaUnreachable();
@@ -126,6 +141,15 @@ export function readTrainingRecords(
 		() => listTrainingRecords(env, cid),
 		options
 	);
+}
+
+/**
+ * The facility's records, as `listFacilityRecords` gives them, for showing on
+ * a page: through the same shared cache as `readTrainingRecords`, so every
+ * viewer of every teacher's page shares one request per 15 minutes.
+ */
+export function readFacilityRecords(env: RecordsEnv, options: CacheOptions): Promise<CtrsRecord[]> {
+	return readThroughCache(FACILITY_RECORDS_PATH, () => listFacilityRecords(env), options);
 }
 
 /**

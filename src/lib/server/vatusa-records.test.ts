@@ -7,6 +7,7 @@ import {
 	deleteTrainingRecord,
 	fileTrainingRecord,
 	findRecordByLink,
+	listFacilityRecords,
 	listTrainingRecords,
 	updateTrainingRecord,
 	VatusaUnreachable
@@ -157,6 +158,41 @@ describe('listTrainingRecords', () => {
 		expect(done).toBe(false);
 		await vi.advanceTimersByTimeAsync(1);
 		expect(done).toBe(true);
+	});
+});
+
+describe('listFacilityRecords', () => {
+	it("reads the facility's records, every student's, with the key", async () => {
+		const fake = vatusa({
+			[STUDENT]: [{ id: 1, instructor_id: 1000302, score: 3 }],
+			'1000303': [{ id: 2, instructor_id: null }]
+		});
+
+		const records = await listFacilityRecords(LIVE);
+
+		expect(records.map((r) => [r.id, r.studentId, r.instructorId, r.score])).toEqual([
+			[1, 1000301, 1000302, 3],
+			[2, 1000303, null, null]
+		]);
+		expect(fake.sent('facility').map((call) => call.apikey)).toEqual([KEY]);
+	});
+
+	it('throws VatusaError with VATUSA’s message on a refusal', async () => {
+		vatusa().answer('facility', { refuse: 'Forbidden' });
+
+		await expect(listFacilityRecords(LIVE)).rejects.toMatchObject({
+			status: 403,
+			message: 'VATUSA training records: Forbidden'
+		});
+	});
+
+	it('throws, calling nothing, with no key', async () => {
+		const fake = vatusa();
+
+		await expect(listFacilityRecords({})).rejects.toThrow(
+			'VATUSA training records: VATUSA_API_KEY is not set'
+		);
+		expect(fake.calls).toEqual([]);
 	});
 });
 

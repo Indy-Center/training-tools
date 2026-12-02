@@ -33,6 +33,7 @@
 	} from '@mdi/js';
 	import PersonHeader from '$lib/components/PersonHeader.svelte';
 	import Timeline from '$lib/components/Timeline.svelte';
+	import TrainingRecords from '$lib/components/TrainingRecords.svelte';
 	import {
 		CREDENTIAL_KIND_HEADINGS,
 		MAX_STUDENT_SLOTS,
@@ -295,13 +296,21 @@
 				{/if}
 			</Panel>
 
+			<!-- The student page's panel, naming each record's student. -->
+			<TrainingRecords
+				records={data.records}
+				person="student"
+				empty="No training records filed on VATUSA."
+				class="order-5 lg:order-none"
+			/>
+
 			<!-- The student page's Timeline, the same log. Comments are about the person, so they never see them here either. -->
 			<Timeline
 				entries={data.timeline}
 				names={data.names}
 				commentAction={data.comments ? '?/comment' : undefined}
 				commentError={form?.commentError}
-				class="order-5 lg:order-none"
+				class="order-6 lg:order-none"
 			/>
 		</div>
 

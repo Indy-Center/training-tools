@@ -7,6 +7,7 @@ import { requireRole, requireSession } from '$lib/server/guards';
 import { addComment, maySeeComments } from '$lib/server/comments';
 import { getPeople, namesFor } from '$lib/server/roster';
 import { getTimeline } from '$lib/server/timeline';
+import { readTeacherRecordsPanel } from '$lib/server/training-records';
 import { notifyInBackground } from '$lib/server/notify';
 import {
 	assignmentsFor,
@@ -101,11 +102,13 @@ export const load: PageServerLoad = async (event) => {
 	// themselves, which leaves training admins.
 	const comments = maySeeComments(session.user.cid, teacher.cid);
 
-	const [people, current, enrollments, timeline] = await Promise.all([
+	const [people, current, enrollments, timeline, filed] = await Promise.all([
 		getPeople(locals.db),
 		getCurrentQualifications(locals.db, teacher.cid),
 		getAssignedEnrollments(locals.db),
-		getTimeline(locals.db, teacher.cid, { comments })
+		getTimeline(locals.db, teacher.cid, { comments }),
+		// Null below: VATUSA can't be read, and the rest of the page loads.
+		readTeacherRecordsPanel(locals.db, event.platform?.env, teacher.cid, { now: new Date() })
 	]);
 
 	const person = people.get(teacher.cid);
@@ -154,6 +157,7 @@ export const load: PageServerLoad = async (event) => {
 			// level but does not offer to change it.
 			automatic: automaticLevel(credential.code, facts)
 		})),
+		records: filed.readable ? filed.records : null,
 		timeline,
 		// Whether the timeline takes comments; the entries are already in it.
 		comments,
