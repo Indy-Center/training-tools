@@ -9,6 +9,10 @@ import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { IDENTITY_ENV, identityBeside, usersWithInitials, type Reply } from '$lib/testing/identity';
+import { routeFetch } from '$lib/testing/fetch';
+import { fakeBoard, JIRA_ENV, type BoardCard } from '$lib/testing/jira';
+import { fakeLarry } from '$lib/testing/larry';
+import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { InitialsUnavailable } from '$lib/server/teachers';
 import { checkCtrsRecords } from './ctrs-read-back';
 
@@ -20,8 +24,12 @@ let db: Database;
 /** Identity's answers by CID: the two teachers' initials. */
 let users: { [cid: string]: Reply };
 
+/** TRK's cards, as `addCard` seeds them. */
+let cards: { [key: string]: BoardCard };
+
 beforeEach(async () => {
 	db = testDb();
+	cards = {};
 	vi.spyOn(console, 'log').mockImplementation(() => {});
 	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -47,7 +55,21 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+/** TRK's name for each status a row here is at. */
+const TRK_STATUS: { [status: string]: string } = {
+	'rating-exam': 'Rating Exam',
+	'in-training': 'In Training',
+	completed: 'Completed'
+};
+
 async function addCard(overrides: Partial<InsertEnrollment> & { id: string; cid: string }) {
+	const key = overrides.jiraIssueKey === undefined ? `TRK-${overrides.id}` : overrides.jiraIssueKey;
+	if (key) {
+		cards[key] = {
+			status: TRK_STATUS[overrides.status ?? 'rating-exam'],
+			updated: NOW.toISOString()
+		};
+	}
 	await db.insert(enrollmentsTable).values({
 		course: 'A-LC',
 		status: 'rating-exam',
@@ -80,107 +102,45 @@ const pass = (overrides: Partial<Record> = {}): Record => ({
 });
 
 /**
- * VATUSA's records by student CID (`'down'` answers 500), and TRK as far as the
- * read-back touches it. `options` is what RE Instructor's dropdown offers.
+ * VATUSA's records by student CID (`'down'` answers 500), and TRK holding each
+ * card `addCard` made, at its row's status. `options` is what RE Instructor's
+ * dropdown offers. Each call starts TRK afresh from the cards added.
  */
 function fakeServices(
 	records: { [cid: string]: Record[] | 'down' },
 	{ options = ['AB', 'CD', 'VATUSA'] }: { options?: string[] } = {}
 ) {
-	const cards = new Map<string, { status: string; updated: number }>();
-	const calls: { method: string; path: string; body: any }[] = [];
-
-	vi.stubGlobal(
-		'fetch',
-		identityBeside(
-			async (input, request) => {
-				const init = (request ?? {}) as { method?: string; body?: string };
-				const url = new URL(String(input));
-				if (url.hostname === 'api.vatusa.net') {
-					const cid = url.pathname.split('/')[3];
-					const found = records[cid] ?? [];
-					if (found === 'down') return new Response('down', { status: 500 });
-					return Response.json({
-						data: found.map((r) => ({ student_id: Number(cid), facility_id: 'ZID', ...r }))
-					});
-				}
-
-				const method = init.method ?? 'GET';
-				const path = url.pathname.replace('/rest/api/3', '');
-				const body = init.body ? JSON.parse(init.body) : undefined;
-				calls.push({ method, path, body });
-
-				const [, key, rest = ''] = path.match(/^\/issue\/([^/]+)(\/.*)?$/) ?? [];
-				if (!key) return Response.json({ issues: [] });
-				const card = cards.get(key) ?? { status: 'Rating Exam', updated: NOW.getTime() };
-				cards.set(key, card);
-
-				if (rest === '/editmeta') {
-					return Response.json({
-						fields: {
-							[RE_INSTRUCTOR_FIELD]: {
-								allowedValues: options.map((value, i) => ({ id: String(100 + i), value }))
-							}
-						}
-					});
-				}
-				if (rest === '/comment') return Response.json({}, { status: 201 });
-				if (rest === '/transitions' && method === 'GET') {
-					return Response.json({
-						transitions: [
-							{ id: '41', name: 'Pass', to: { id: '4', name: 'Audit' } },
-							{ id: '42', name: 'Fail', to: { id: '5', name: 'Needs CATP' } },
-							{ id: '43', name: 'Training complete', to: { id: '3', name: 'Rating Exam' } }
-						]
-					});
-				}
-				if (rest === '/transitions') {
-					card.status =
-						body.transition.id === '41'
-							? 'Audit'
-							: body.transition.id === '43'
-								? 'Rating Exam'
-								: 'Needs CATP';
-					card.updated += 60_000;
-					return new Response(null, { status: 204 });
-				}
-				if (method === 'PUT') return new Response(null, { status: 204 });
-				return Response.json({
-					key,
-					fields: { status: { name: card.status }, updated: new Date(card.updated).toISOString() }
-				});
-			},
-			{ users }
-		).fetch
+	const trk = fakeBoard(cards, {
+		transitions: [
+			{ id: '41', name: 'Pass', to: { id: '4', name: 'Audit' } },
+			{ id: '42', name: 'Fail', to: { id: '5', name: 'Needs CATP' } },
+			{ id: '43', name: 'Training complete', to: { id: '3', name: 'Rating Exam' } }
+		],
+		options: { [RE_INSTRUCTOR_FIELD]: options }
+	});
+	const ctrs = fakeVatusaRecords(
+		Object.fromEntries(Object.entries(records).filter(([, found]) => found !== 'down')) as {
+			[cid: string]: Record[];
+		}
 	);
-
-	const comments = (key: string) =>
-		calls
-			.filter((c) => c.path === `/issue/${key}/comment`)
-			.map((c) => c.body.body.content.map((p: any) => p.content[0].text).join('\n'));
-	const puts = (key: string) =>
-		calls.filter((c) => c.method === 'PUT' && c.path === `/issue/${key}`).map((c) => c.body.fields);
-
-	return { calls, comments, puts };
+	for (const [cid, found] of Object.entries(records)) {
+		if (found === 'down') ctrs.answer('list', 500, cid);
+	}
+	vi.stubGlobal('fetch', identityBeside(routeFetch(trk, ctrs), { users }).fetch);
+	return trk;
 }
 
+/** The env, with larry; `sent()` is each notice larry accepted. */
 function fakeEnv({ refuse = false } = {}) {
-	const sent: { title: string; description: string }[] = [];
+	const larry = fakeLarry();
+	if (refuse) larry.refuse('enqueue');
 	const env = {
 		VATUSA_API_KEY: 'made-up-key',
-		JIRA_BASE_URL: 'https://jira.test',
-		JIRA_PROJECT_KEY: 'TRK',
-		JIRA_USER_EMAIL: 'bot@example.com',
-		JIRA_API_TOKEN: 'token',
+		...JIRA_ENV,
 		...IDENTITY_ENV,
-		LARRY: {
-			enqueue: async (message: any) => {
-				if (refuse) throw new Error('refused');
-				sent.push(message.embeds[0]);
-			},
-			enqueueDirect: async () => 'queued'
-		}
+		LARRY: larry.binding
 	} as unknown as Partial<Env>;
+	const sent = () => larry.notices() as { title: string; description: string }[];
 	return { env, sent };
 }
 
@@ -197,8 +157,8 @@ describe('the ctrs records job, Rating Exam half', () => {
 		const result = await checkCtrsRecords(db, env, NOW);
 
 		expect(result.ratingExam).toEqual({ checked: 1, passed: 1, failed: 0, told: 0, errors: 0 });
-		expect(jira.puts('TRK-1')).toContainEqual({ [RE_INSTRUCTOR_FIELD]: { id: '101' } });
-		expect(jira.puts('TRK-1')).toContainEqual({ [JIRA_FIELDS.reCompleted]: '2026-10-25' });
+		expect(jira.writes('TRK-1')).toContainEqual({ [RE_INSTRUCTOR_FIELD]: { id: '101' } });
+		expect(jira.writes('TRK-1')).toContainEqual({ [JIRA_FIELDS.reCompleted]: '2026-10-25' });
 		expect(jira.comments('TRK-1')).toContain(
 			"Rating exam passed: CTRS record 501 of 2026-10-25, filed by Casey Dunn (1000900), found in VATUSA's records. RE Instructor set to CD. (through training.flyindycenter.com)"
 		);
@@ -216,7 +176,7 @@ describe('the ctrs records job, Rating Exam half', () => {
 		expect(jira.comments('TRK-1')).toContain(
 			"Rating exam not passed: CTRS record 501 of 2026-10-25, filed by 1000555, found in VATUSA's records. The card's examiner is EF. (through training.flyindycenter.com)"
 		);
-		expect(jira.puts('TRK-1')).not.toContainEqual(
+		expect(jira.writes('TRK-1')).not.toContainEqual(
 			expect.objectContaining({ [RE_INSTRUCTOR_FIELD]: expect.anything() })
 		);
 		expect((await row('1')).status).toBe('needs-catp');
@@ -231,7 +191,7 @@ describe('the ctrs records job, Rating Exam half', () => {
 
 		await checkCtrsRecords(db, env, NOW);
 
-		const reFailed = jira.puts('TRK-1').filter((fields) => JIRA_FIELDS.reFailed in fields);
+		const reFailed = jira.writes('TRK-1').filter((fields) => JIRA_FIELDS.reFailed in fields);
 		expect(reFailed[0]).toEqual({ [JIRA_FIELDS.reFailed]: '2026-10-25' });
 	});
 
@@ -242,7 +202,7 @@ describe('the ctrs records job, Rating Exam half', () => {
 
 		await checkCtrsRecords(db, env, NOW);
 
-		expect(jira.puts('TRK-1')).toContainEqual({ [RE_INSTRUCTOR_FIELD]: { id: '101' } });
+		expect(jira.writes('TRK-1')).toContainEqual({ [RE_INSTRUCTOR_FIELD]: { id: '101' } });
 		expect(jira.comments('TRK-1')[0]).toContain('RE Instructor set to VATUSA.');
 	});
 
@@ -254,7 +214,7 @@ describe('the ctrs records job, Rating Exam half', () => {
 		const result = await checkCtrsRecords(db, env, NOW);
 
 		expect(result.ratingExam).toMatchObject({ passed: 0, errors: 1 });
-		expect(jira.puts('TRK-1')).toEqual([]);
+		expect(jira.writes('TRK-1')).toEqual([]);
 		expect((await row('1')).status).toBe('rating-exam');
 	});
 
@@ -268,8 +228,10 @@ describe('the ctrs records job, Rating Exam half', () => {
 
 		expect(first.ratingExam).toMatchObject({ told: 1, passed: 0 });
 		expect(second.ratingExam).toMatchObject({ told: 0, passed: 0 });
-		expect(sent).toHaveLength(1);
-		expect(sent[0].description).toContain('filed by Casey Dunn, who is their teacher on the card');
+		expect(sent()).toHaveLength(1);
+		expect(sent()[0].description).toContain(
+			'filed by Casey Dunn, who is their teacher on the card'
+		);
 		expect((await row('1')).ctrsNotice).toBe('501');
 		expect(jira.comments('TRK-1')).toEqual([]);
 	});
@@ -283,7 +245,7 @@ describe('the ctrs records job, Rating Exam half', () => {
 
 		const { env, sent } = fakeEnv();
 		await checkCtrsRecords(db, env, NOW);
-		expect(sent).toHaveLength(1);
+		expect(sent()).toHaveLength(1);
 	});
 
 	it("tells once, and doesn't move or count an error, when the record names no instructor", async () => {
@@ -296,8 +258,8 @@ describe('the ctrs records job, Rating Exam half', () => {
 
 		expect(first.ratingExam).toEqual({ checked: 1, passed: 0, failed: 0, told: 1, errors: 0 });
 		expect(second.ratingExam).toEqual({ checked: 1, passed: 0, failed: 0, told: 0, errors: 0 });
-		expect(sent).toHaveLength(1);
-		expect(sent[0].description).toContain('VATUSA names no instructor on it');
+		expect(sent()).toHaveLength(1);
+		expect(sent()[0].description).toContain('VATUSA names no instructor on it');
 		expect(jira.comments('TRK-1')).toEqual([]);
 		expect((await row('1')).status).toBe('rating-exam');
 	});
@@ -347,7 +309,7 @@ describe('the ctrs records job, Rating Exam half', () => {
 			const result = await checkCtrsRecords(db, env, NOW);
 
 			expect(result.ratingExam).toMatchObject({ passed: 0, told: 1 });
-			expect(sent[0].description).toBe(
+			expect(sent()[0].description).toBe(
 				"Jo Rivera (1000001) has a CTRS record of October 25, 2026 giving a pass at XXX_CTR, but more than one of their courses could be the one it's for. The card was not moved."
 			);
 			expect((await row('1')).status).toBe('rating-exam');
@@ -379,13 +341,13 @@ describe('the ctrs records job, Rating Exam half', () => {
 				expect((await row('s')).status).toBe('certification-update');
 				expect((await row('c')).status).toBe('rating-exam');
 				expect((await row('c')).ctrsNotice).toBe('501');
-				expect(unclear(sent)).toBe(1);
+				expect(unclear(sent())).toBe(1);
 
 				// A second run, with the other card gone: the told record still doesn't move it.
 				const second = await checkCtrsRecords(db, env, NOW);
 				expect(second.ratingExam).toMatchObject({ passed: 0, told: 0, errors: 0 });
 				expect((await row('c')).status).toBe('rating-exam');
-				expect(unclear(sent)).toBe(1);
+				expect(unclear(sent())).toBe(1);
 
 				// A newer record is judged afresh: it is now the only open card.
 				fakeServices({
@@ -416,7 +378,7 @@ describe('the ctrs records job, Rating Exam half', () => {
 
 			// Nothing went to Jira: the examiner would have been written by CID.
 			expect(jira.calls).toEqual([]);
-			expect(sent).toEqual([]);
+			expect(sent()).toEqual([]);
 			expect((await row('1')).status).toBe('rating-exam');
 		}
 	);
@@ -449,7 +411,7 @@ describe('the ctrs records job, In Training half', () => {
 
 		expect(result.inTraining).toEqual({ checked: 1, moved: 1, told: 0, errors: 0 });
 		expect(result.ratingExam.checked).toBe(0);
-		expect(jira.puts('TRK-1')).toContainEqual({ [JIRA_FIELDS.trainingCompleted]: '2026-10-25' });
+		expect(jira.writes('TRK-1')).toContainEqual({ [JIRA_FIELDS.trainingCompleted]: '2026-10-25' });
 		expect(jira.comments('TRK-1')).toContain(
 			"Recommended for a rating exam: CTRS record 501 of 2026-10-25, filed by Casey Dunn (1000900), found in VATUSA's records. (through training.flyindycenter.com)"
 		);
@@ -466,8 +428,8 @@ describe('the ctrs records job, In Training half', () => {
 
 		expect(first.inTraining).toMatchObject({ moved: 0, told: 1 });
 		expect(second.inTraining).toMatchObject({ moved: 0, told: 0 });
-		expect(sent).toHaveLength(1);
-		expect(sent[0].description).toBe(
+		expect(sent()).toHaveLength(1);
+		expect(sent()[0].description).toBe(
 			"Jo Rivera (1000001)'s Advanced Local Control (A-LC) has a CTRS record of October 25, 2026 recommending a rating exam, filed by Casey Dunn, who isn't their teacher on the card (AB). The card was not moved. Ask the teacher to mark the training complete on /teach, or move the card by hand."
 		);
 		expect((await row('1')).ctrsNotice).toBe('501');
@@ -490,7 +452,7 @@ describe('the ctrs records job, In Training half', () => {
 		const result = await checkCtrsRecords(db, env, NOW);
 
 		expect(result.inTraining).toEqual({ checked: 1, moved: 0, told: 1, errors: 0 });
-		expect(sent[0].description).toContain(
+		expect(sent()[0].description).toContain(
 			"filed by Casey Dunn, who isn't their teacher on the card (CD)"
 		);
 		expect((await row('1')).status).toBe('in-training');
@@ -520,7 +482,7 @@ describe('the ctrs records job, In Training half', () => {
 		const result = await checkCtrsRecords(db, env, NOW);
 
 		expect(result.inTraining).toMatchObject({ moved: 0, told: 1 });
-		expect(sent[0].description).toContain('(no teacher)');
+		expect(sent()[0].description).toContain('(no teacher)');
 		expect((await row('1')).status).toBe('in-training');
 	});
 
@@ -532,7 +494,7 @@ describe('the ctrs records job, In Training half', () => {
 		const result = await checkCtrsRecords(db, env, NOW);
 
 		expect(result.inTraining).toEqual({ checked: 1, moved: 0, told: 0, errors: 0 });
-		expect(sent).toEqual([]);
+		expect(sent()).toEqual([]);
 	});
 
 	describe('Custom Training', () => {
@@ -557,7 +519,7 @@ describe('the ctrs records job, In Training half', () => {
 			const result = await checkCtrsRecords(db, env, NOW);
 
 			expect(result.inTraining).toMatchObject({ moved: 0, told: 1 });
-			expect(sent[0].description).toBe(
+			expect(sent()[0].description).toBe(
 				"Jo Rivera (1000001) has a CTRS record of October 25, 2026 recommending a rating exam at XXX_CTR, but more than one of their courses could be the one it's for. The card was not moved."
 			);
 			expect((await row('1')).status).toBe('in-training');
@@ -586,7 +548,7 @@ describe('the ctrs records job, In Training half', () => {
 				expect((await row('s')).status).toBe('rating-exam');
 				expect((await row('c')).status).toBe('in-training');
 				expect((await row('c')).ctrsNotice).toBe('501');
-				expect(unclear(sent)).toBe(1);
+				expect(unclear(sent())).toBe(1);
 
 				// The other card leaves; the told record still doesn't move the Custom card.
 				await db
@@ -596,7 +558,7 @@ describe('the ctrs records job, In Training half', () => {
 				const second = await checkCtrsRecords(db, env, NOW);
 				expect(second.inTraining).toMatchObject({ moved: 0, told: 0, errors: 0 });
 				expect((await row('c')).status).toBe('in-training');
-				expect(unclear(sent)).toBe(1);
+				expect(unclear(sent())).toBe(1);
 
 				// A newer record is judged afresh: it is now the only open card.
 				fakeServices({
@@ -628,12 +590,12 @@ describe('the ctrs records job, In Training half', () => {
 			expect((await row('s')).status).toBe('certification-update');
 			expect((await row('c')).status).toBe('in-training');
 			expect((await row('c')).ctrsNotice).toBe('502');
-			expect(unclear(sent)).toBe(1);
+			expect(unclear(sent())).toBe(1);
 
 			const second = await checkCtrsRecords(db, env, NOW);
 			expect(second.inTraining).toMatchObject({ moved: 0, told: 0, errors: 0 });
 			expect((await row('c')).status).toBe('in-training');
-			expect(unclear(sent)).toBe(1);
+			expect(unclear(sent())).toBe(1);
 		});
 	});
 
