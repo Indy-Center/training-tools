@@ -23,13 +23,8 @@ import {
 	requestReads,
 	studentRows
 } from '$lib/server/teachers';
-import {
-	afterTrainingOptions,
-	canCompleteExam,
-	canCompleteTraining,
-	canClaimExam,
-	evaluatesCourse
-} from '$lib/course-completion';
+import { afterTrainingOptions, canCompleteTraining } from '$lib/course-completion';
+import { mayClaimExam, mayExamine, mayRecordExam } from '$lib/server/enrollments/examiners';
 import { examResultNote } from '$lib/exam-result';
 import { trainingCompleteNote } from '$lib/mark-training-complete';
 import { isAssignedTo, QUALIFICATION_CREDENTIALS, slotSummary } from '$lib/teachers';
@@ -89,12 +84,30 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 	// The exams this teacher could claim or has claimed. Never their own
 	// students': another evaluator examines those, and they are still under
 	// "Your students".
-	const exams = enrollments.filter(
-		(enrollment) =>
-			enrollment.status === 'rating-exam' &&
-			enrollment.cid !== teacher.cid &&
-			!isAssignedTo(enrollment.teacher, teacher) &&
-			(evaluatesCourse(enrollment.course, levels) || isAssignedTo(enrollment.reInstructor, teacher))
+	const atExam = enrollments.filter((enrollment) => enrollment.status === 'rating-exam');
+	const listed = await Promise.all(
+		atExam.map(async (enrollment) => {
+			const mine = isAssignedTo(enrollment.reInstructor, teacher);
+			return (
+				(await mayExamine(enrollment, { part: 'candidate', teacher, levels })).ok ||
+				(mine && (await mayExamine(enrollment, { part: 'on-card', teacher })).ok)
+			);
+		})
+	);
+	const exams = atExam.filter((_, index) => listed[index]);
+	const mayAct = new Map(
+		await Promise.all(
+			exams.map(
+				async (enrollment) =>
+					[
+						enrollment.id,
+						{
+							canClaim: await mayClaimExam(enrollment, teacher, levels),
+							canComplete: await mayRecordExam(enrollment, teacher)
+						}
+					] as const
+			)
+		)
 	);
 
 	return {
@@ -135,8 +148,7 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 				...row,
 				taughtBy: enrollment.teacher,
 				examiner: enrollment.reInstructor,
-				canClaim: canClaimExam(enrollment, teacher, levels),
-				canComplete: canCompleteExam(enrollment, teacher)
+				...mayAct.get(enrollment.id)!
 			};
 		}),
 		// Whether to show the exams panel when it is empty: only to someone who examines.

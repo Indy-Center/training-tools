@@ -1,7 +1,7 @@
 /**
  * The words in `/teach`'s "Passed" and "Not passed" dialogs, and the card
  * comment each leaves (decisions/0038). Pure, for the page, the actions and
- * their tests; who may press the buttons is `canCompleteExam()`.
+ * their tests; who may press the buttons is `mayRecordExam()`.
  */
 import { courseName } from './courses';
 import type { ExamResult } from './ctrs';

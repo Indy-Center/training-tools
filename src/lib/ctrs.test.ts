@@ -6,7 +6,6 @@ import {
 	finishChoices,
 	ctrsMode,
 	inPageOrder,
-	isExaminerFor,
 	notesHtml,
 	otsChoices,
 	positionOptions,
@@ -57,21 +56,6 @@ describe('canReport', () => {
 		expect(canReport({ ...enrollment, status: 'waitlist' }, teacher)).toBe(false);
 		expect(canReport({ ...enrollment, status: 'certification-update' }, teacher)).toBe(false);
 		expect(canReport({ ...enrollment, cid: teacher.cid }, teacher)).toBe(false);
-	});
-});
-
-describe('isExaminerFor', () => {
-	it('is only the examiner on the card, at the exam stage', () => {
-		const exam = { ...enrollment, status: 'rating-exam', teacher: 'ZZ', reInstructor: '1000001' };
-		expect(isExaminerFor(exam, teacher)).toBe(true);
-		expect(isExaminerFor({ ...exam, status: 'needs-catp' }, teacher)).toBe(false);
-		expect(isExaminerFor({ ...exam, reInstructor: 'ZZ' }, teacher)).toBe(false);
-	});
-
-	// The result moves the card, and nobody examines their own student.
-	it('is never the student’s own teacher', () => {
-		const exam = { ...enrollment, status: 'rating-exam', teacher: 'AB', reInstructor: 'AB' };
-		expect(isExaminerFor(exam, teacher)).toBe(false);
 	});
 });
 

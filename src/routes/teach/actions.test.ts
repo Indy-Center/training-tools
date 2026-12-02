@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { testDb } from '$lib/server/test-db';
@@ -373,6 +374,23 @@ describe('/teach ?/claimExam', () => {
 		const trk = examBoard();
 
 		expect(await run('1000001')).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
+		expect(trk.calls).toEqual([]);
+	});
+
+	it('refuses a teacher on leave, though they examine the course', async () => {
+		await addRequest({ status: 'rating-exam' });
+		await db.update(teachersTable).set({ status: 'loa' }).where(eq(teachersTable.cid, '1000002'));
+		const trk = examBoard();
+
+		expect(await run('1000002')).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
+		expect(trk.calls).toEqual([]);
+	});
+
+	it('refuses the student’s teacher when the card names them by CID', async () => {
+		await addRequest({ status: 'rating-exam', teacher: '1000002' });
+		const trk = examBoard();
+
+		expect(await run('1000002')).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
 		expect(trk.calls).toEqual([]);
 	});
 

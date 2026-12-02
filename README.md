@@ -1128,7 +1128,14 @@ late. A former teacher's page has it too.
 
 How a course finishes, and who moves it. The rules are pure functions in
 `$lib/course-completion.ts`; the Jira writes are in
-`$lib/server/enrollments/completion.ts`. Each step there that ends training or
+`$lib/server/enrollments/completion.ts`. Who may examine a student is asked of
+one module, `$lib/server/enrollments/examiners.ts` (`mayExamine`: asynchronous,
+and an answer carries a reason): by the exam post, `/teach`'s exam list, the
+claim, the result, Edit card's examiner and the CTRS read-back. A candidate is
+active on the teacher roster, not the student, evaluates the course (any
+course, for Custom Training) and is not the assigned teacher; someone already on
+the card is judged only on the last two, and Edit card on the last alone, with
+teacher and examiner compared as people (initials or CID). Each step there that ends training or
 an exam (`completeTraining`, `claimExam`, `completeExam`, `failExam`) is told
 who acts: a teacher, whom it holds to the rules itself, refusing with "That is
 not yours to do, or it has already been done. Reload the page." (a 403 on

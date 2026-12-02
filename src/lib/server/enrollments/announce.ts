@@ -2,8 +2,8 @@ import { and, asc, eq, isNotNull, isNull, ne, or } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { highestCertification } from '$lib/certifications';
-import { evaluatesCourse } from '$lib/course-completion';
-import { findTeacher, isAssignedTo } from '$lib/teachers';
+import { findTeacher } from '$lib/teachers';
+import { mayExamine } from './examiners';
 import { getLiveCredentialsByCid } from '$lib/server/certifications';
 import { issueUrl } from '$lib/server/jira/client';
 import { notify, notifyDelete, notifyEdit, notifyTracked, type Notice } from '$lib/server/notify';
@@ -55,7 +55,7 @@ const BATCH_SIZE = 25;
 type People = {
 	names: Map<string, string>;
 	/** CIDs of the evaluators who could claim a request's exam. */
-	evaluators: (course: string, request: Enrollment) => string[];
+	evaluators: (request: Enrollment) => Promise<string[]>;
 	holds: (cid: string) => string | null;
 	/** Who TRK's `RE Instructor` value names, by name when they are one of our teachers. */
 	examinerName: (value: string | null) => string | null;
@@ -73,20 +73,19 @@ async function loadPeople(db: Database, reads: IdentityReads): Promise<People> {
 
 	return {
 		names: new Map([...people].map(([cid, person]) => [cid, person.name])),
-		// Evaluators who could claim it: on the teacher roster, not on LOA,
-		// evaluating this course — and not the student's own teacher, who may
-		// never examine them.
-		evaluators: (course, request) =>
-			teachers
-				.filter(
-					(teacher) =>
-						teacher.removedAt === null &&
-						teacher.status === 'active' &&
-						teacher.cid !== request.cid &&
-						evaluatesCourse(course, levels.get(teacher.cid) ?? new Map()) &&
-						!isAssignedTo(request.teacher, teacher)
+		// Whoever could be given the exam.
+		evaluators: async (request) => {
+			const answers = await Promise.all(
+				teachers.map((teacher) =>
+					mayExamine(request, {
+						part: 'candidate',
+						teacher,
+						levels: levels.get(teacher.cid) ?? new Map()
+					})
 				)
-				.map((teacher) => teacher.cid),
+			);
+			return teachers.filter((_, index) => answers[index].ok).map((teacher) => teacher.cid);
+		},
 		holds: (cid) => highestCertification(credentials.get(cid) ?? [])?.code ?? null,
 		examinerName: (value) => {
 			if (!value?.trim()) return null;
@@ -113,20 +112,20 @@ function describe(
 }
 
 /** The notice for an arrival, or null when this status tells nobody. */
-function noticeFor(
+async function noticeFor(
 	enrollment: Enrollment,
 	people: People,
 	jiraBaseUrl: string | undefined,
 	/** The status it was last announced at: where the card has just come from. */
 	from: string | null
-): Notice | null {
+): Promise<Notice | null> {
 	const request = describe(enrollment, people, jiraBaseUrl);
 
 	switch (announcementFor(enrollment.status)) {
 		case 'exam-ready':
 			return examReadyNotice(
 				{ ...request, availability: enrollment.availability },
-				people.evaluators(enrollment.course, enrollment)
+				await people.evaluators(enrollment)
 			);
 		case 'needs-catp':
 			return needsCatpNotice(request, from === 'rating-exam');
@@ -199,7 +198,7 @@ export async function announceArrivals(
 
 		if (!announces || !people) continue;
 
-		const notice = noticeFor(enrollment, people, env?.JIRA_BASE_URL, previous);
+		const notice = await noticeFor(enrollment, people, env?.JIRA_BASE_URL, previous);
 		if (!notice) continue;
 
 		// The exam post is one this app goes on looking after, so it has to know

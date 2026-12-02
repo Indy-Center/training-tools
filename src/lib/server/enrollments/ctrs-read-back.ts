@@ -172,7 +172,7 @@ async function readBackRatingExams(run: Run): Promise<CtrsHalfResult> {
 		result.checked += 1;
 		try {
 			const records = await readRecords(run, card);
-			const decision = decideRatingExam({
+			const decision = await decideRatingExam({
 				card,
 				records,
 				teachers: run.teachers,

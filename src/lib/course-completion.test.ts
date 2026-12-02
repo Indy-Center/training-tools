@@ -2,18 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
 	afterTraining,
 	afterTrainingOptions,
-	canClaimExam,
-	canCompleteExam,
 	canCompleteTraining,
 	credentialChangeFor,
-	evaluatesCourse,
 	formatHold,
 	holdLabels,
 	holdWarning,
 	missingEvidence
 } from './course-completion';
 import { COURSES, isEnrollableCourseCode } from './courses';
-import type { QualificationLevel } from './teachers';
 
 describe('afterTraining', () => {
 	// The four courses that end in a VATSIM rating exam.
@@ -117,8 +113,6 @@ describe('credentialChangeFor', () => {
 });
 
 const teacher = { cid: '100', initials: 'JR' };
-const evaluates = (...codes: string[]) =>
-	new Map<string, QualificationLevel>(codes.map((code) => [code, 'evaluator']));
 
 function request(overrides: Partial<Parameters<typeof canCompleteTraining>[0]> = {}) {
 	return {
@@ -148,66 +142,6 @@ describe('canCompleteTraining', () => {
 
 	it('is never for their own request', () => {
 		expect(canCompleteTraining(request({ cid: '100' }), teacher)).toBe(false);
-	});
-});
-
-describe('canClaimExam', () => {
-	// Taught by SW, so JR is free to examine.
-	const waiting = request({ status: 'rating-exam', teacher: 'SW' });
-
-	it('is for anyone else who evaluates the course, when nobody has claimed it', () => {
-		expect(canClaimExam(waiting, teacher, evaluates('T-RC'))).toBe(true);
-	});
-
-	it('is not for someone who only teaches it, or evaluates another course', () => {
-		const teaches = new Map<string, QualificationLevel>([['T-RC', 'teacher']]);
-		expect(canClaimExam(waiting, teacher, teaches)).toBe(false);
-		expect(canClaimExam(waiting, teacher, evaluates('S-GC'))).toBe(false);
-		expect(canClaimExam(waiting, teacher, new Map())).toBe(false);
-	});
-
-	// The exam is an independent check of the training.
-	it('is never for the student’s own teacher', () => {
-		expect(canClaimExam({ ...waiting, teacher: 'JR' }, teacher, evaluates('T-RC'))).toBe(false);
-		expect(canClaimExam({ ...waiting, teacher: '100' }, teacher, evaluates('T-RC'))).toBe(false);
-	});
-
-	it('is not offered once an examiner is on the card', () => {
-		expect(canClaimExam({ ...waiting, reInstructor: 'HI' }, teacher, evaluates('T-RC'))).toBe(
-			false
-		);
-	});
-
-	it('is not offered before the exam stage, or for their own request', () => {
-		expect(canClaimExam(request(), teacher, evaluates('T-RC'))).toBe(false);
-		expect(canClaimExam({ ...waiting, cid: '100' }, teacher, evaluates('T-RC'))).toBe(false);
-	});
-});
-
-describe('canCompleteExam', () => {
-	// Taught by SW, examined by JR.
-	const scheduled = request({ status: 'rating-exam', teacher: 'SW', reInstructor: 'JR' });
-
-	it('is for the examiner on the card', () => {
-		expect(canCompleteExam(scheduled, teacher)).toBe(true);
-		expect(canCompleteExam({ ...scheduled, reInstructor: 'Jr' }, teacher)).toBe(true);
-	});
-
-	it('is not for another evaluator, or before an examiner is set', () => {
-		expect(canCompleteExam({ ...scheduled, reInstructor: 'HI' }, teacher)).toBe(false);
-		expect(canCompleteExam({ ...scheduled, reInstructor: null }, teacher)).toBe(false);
-		// `VATUSA` is a real option on the board: the division examines.
-		expect(canCompleteExam({ ...scheduled, reInstructor: 'VATUSA' }, teacher)).toBe(false);
-	});
-
-	// Even when staff put the teacher on the card as examiner by hand.
-	it('is never for the student’s own teacher', () => {
-		expect(canCompleteExam({ ...scheduled, teacher: 'JR' }, teacher)).toBe(false);
-	});
-
-	it('is not for their own request, or outside the exam stage', () => {
-		expect(canCompleteExam({ ...scheduled, cid: '100' }, teacher)).toBe(false);
-		expect(canCompleteExam({ ...scheduled, status: 'in-training' }, teacher)).toBe(false);
 	});
 });
 
@@ -383,35 +317,5 @@ describe('afterTrainingOptions', () => {
 	// Only the teacher knows whether what they taught needs examining.
 	it('leaves Custom Training to the teacher', () => {
 		expect(afterTrainingOptions('CUSTOM')).toEqual(['rating-exam', 'certification-update']);
-	});
-});
-
-describe('evaluatesCourse', () => {
-	const levels = (entries: [string, QualificationLevel][]) => new Map(entries);
-
-	it('needs an evaluator on that course, for a standard course', () => {
-		expect(evaluatesCourse('T-RC', levels([['T-RC', 'evaluator']]))).toBe(true);
-		expect(evaluatesCourse('T-RC', levels([['S-GC', 'evaluator']]))).toBe(false);
-		expect(evaluatesCourse('T-RC', levels([['T-RC', 'teacher']]))).toBe(false);
-	});
-
-	// Custom Training has no qualification of its own.
-	it('lets anyone who evaluates any course examine Custom Training', () => {
-		expect(evaluatesCourse('CUSTOM', levels([['S-GC', 'evaluator']]))).toBe(true);
-		expect(evaluatesCourse('CUSTOM', levels([['S-GC', 'teacher']]))).toBe(false);
-		expect(evaluatesCourse('CUSTOM', levels([]))).toBe(false);
-	});
-
-	it('still keeps a Custom Training exam from the student’s own teacher', () => {
-		const custom = {
-			cid: '200',
-			course: 'CUSTOM',
-			status: 'rating-exam',
-			teacher: 'JR',
-			reInstructor: null
-		};
-		const evaluator = levels([['S-GC', 'evaluator']]);
-		expect(canClaimExam(custom, teacher, evaluator)).toBe(false);
-		expect(canClaimExam({ ...custom, teacher: 'SW' }, teacher, evaluator)).toBe(true);
 	});
 });

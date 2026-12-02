@@ -15,7 +15,9 @@ import {
 } from '$lib/server/jira/progress';
 import { mapJiraStatus, RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import { getPeople } from '$lib/server/roster';
+import { identityReads, INITIALS_UNAVAILABLE } from '$lib/server/teachers';
 import { note, onCard } from './completion';
+import { examinerIsAssignedTeacher } from './examiners';
 
 /**
  * Edit card, the Enrollment details form on `/students/{cid}/enrollments/{key}`: a training admin sets a card's stage,
@@ -93,7 +95,7 @@ export type CardEditPlan = {
 	move: { from: string; to: string } | null;
 };
 
-export type CardEditRefusal = { refused: string; status: 400 | 409 };
+export type CardEditRefusal = { refused: string; status: 400 | 409 | 503 };
 
 const shown = (value: string | null) => value ?? 'none';
 
@@ -108,12 +110,17 @@ export function planCardEdit(input: {
 	card: Card;
 	stages: readonly StageChoice[];
 	examiners: readonly SelectOption[];
+	/**
+	 * Whether the posted examiner is the card's teacher as a person
+	 * (`examinerIsAssignedTeacher()`); null when that can't be told now.
+	 */
+	examinerIsTeacher: boolean | null;
 	/** The facility's day, `YYYY-MM-DD`. */
 	today: string;
 	/** The student's name, for the refusal that names them. */
 	name: string;
 }): CardEditPlan | CardEditRefusal {
-	const { issueKey, edit, card, stages, examiners, today, name } = input;
+	const { issueKey, edit, card, stages, examiners, examinerIsTeacher, today, name } = input;
 
 	// A move to Removed needs a reason an admin may give. A card already there
 	// (a drag on the board leaves none) is not asked for one.
@@ -128,8 +135,11 @@ export function planCardEdit(input: {
 	const examinerChanged = fold(examiner) !== fold(card.reInstructor);
 	// Only a value this save changes is refused: one the card already holds and
 	// the form posts back never blocks an unrelated edit.
-	if (examinerChanged && examiner && card.teacher && fold(examiner) === fold(card.teacher)) {
-		return { refused: "The examiner can't be the student's teacher.", status: 400 };
+	if (examinerChanged && examiner) {
+		if (examinerIsTeacher === null) return { refused: INITIALS_UNAVAILABLE, status: 503 };
+		if (examinerIsTeacher) {
+			return { refused: "The examiner can't be the student's teacher.", status: 400 };
+		}
 	}
 
 	const fields: Record<string, unknown> = {};
@@ -188,7 +198,7 @@ export function planCardEdit(input: {
 	return { fields, changes, move };
 }
 
-type CardEditFailure = { ok: false; message: string; status: 400 | 409 | 502 };
+type CardEditFailure = { ok: false; message: string; status: 400 | 409 | 502 | 503 };
 
 export type CardEditResult = { ok: true } | CardEditFailure;
 
@@ -234,12 +244,16 @@ export async function editCard(
 			fetchTransitions(config, issueKey),
 			fetchSelectOptions(config, issueKey, RE_INSTRUCTOR_FIELD)
 		]);
+		const posted = edit.examiner?.trim();
 		const plan = planCardEdit({
 			issueKey,
 			edit,
 			card,
 			stages: stageChoices(card.status, transitions),
 			examiners,
+			examinerIsTeacher: posted
+				? await examinerIsAssignedTeacher(db, identityReads(env), posted, card)
+				: false,
 			today: toFacilityDate(now),
 			// Only a move to Removed's refusal names the student.
 			name: mapJiraStatus(edit.stage) === 'removed' ? await nameOf() : enrollment.submittedName
