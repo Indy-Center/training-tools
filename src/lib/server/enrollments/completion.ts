@@ -212,9 +212,11 @@ export async function completeTraining(
  * An evaluator claims a rating exam: they become the card's RE Instructor.
  *
  * The claimer is checked against `canClaimExam()` on their current
- * qualifications, all but whether it is claimed already: the card is read
- * first for that, so two evaluators pressing the button moments apart do not
- * silently overwrite each other, and the second is told who has it.
+ * qualifications, all but whether it is claimed already, before the card is
+ * read: so two evaluators pressing the button moments apart do not silently
+ * overwrite each other, and the second is told who has it. A card naming
+ * nobody is then checked against the whole rule, so our row's examiner still
+ * refuses the claim.
  */
 export async function claimExam(
 	db: Database,
@@ -234,6 +236,8 @@ export async function claimExam(
 			await syncEnrollmentIssue(db, env, issueKey);
 			return { ok: false, message: `This exam has already been claimed by ${taken}.` };
 		}
+		// The card names nobody: the rule whole, our row's examiner included.
+		if (!canClaimExam(enrollment, examiner, levels)) return refused();
 
 		const option = await findSelectOption(config, issueKey, RE_INSTRUCTOR_FIELD, [
 			examiner.initials,

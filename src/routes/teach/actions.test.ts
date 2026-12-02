@@ -214,6 +214,23 @@ describe('/teach ?/completeTraining', () => {
 		expect(trk.calls).toEqual([]);
 	});
 
+	it('refuses another teacher before judging the choice they sent', async () => {
+		await addRequest({ course: 'CUSTOM' });
+		const trk = fakeTrk();
+
+		const result = await actions.completeTraining(
+			post('1000002', { id: 'req-1', next: 'nowhere' })
+		);
+
+		expect(result).toMatchObject({
+			status: 403,
+			data: {
+				flowError: 'That is not yours to do, or it has already been done. Reload the page.'
+			}
+		});
+		expect(trk.calls).toEqual([]);
+	});
+
 	it('moves Custom Training where the teacher chose', async () => {
 		await addRequest({ course: 'CUSTOM' });
 		const trk = fakeTrk();
@@ -384,5 +401,14 @@ describe('/teach ?/claimExam', () => {
 			data: { flowError: 'This exam has already been claimed by XX.' }
 		});
 		expect(trk.writes()).toEqual([]);
+	});
+
+	it('refuses an exam our row says is claimed, though the card names nobody', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'XX' });
+		const trk = examBoard();
+
+		expect(await run('1000002')).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
+		expect(trk.writes()).toEqual([]);
+		expect(trk.comments()).toEqual([]);
 	});
 });

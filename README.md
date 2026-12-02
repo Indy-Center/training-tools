@@ -1059,7 +1059,8 @@ not yours to do, or it has already been done. Reload the page." (a 403 on
 `/teach`), or a CTRS record the read-back has already judged. The pages ask the
 same rules only to decide what to show. A claim is checked on everything but
 whether the exam is taken, then reads the card for that: "This exam has already
-been claimed by …" is the answer for a claimed exam, not the refusal. The step is also given the day to
+been claimed by …" is the answer for a claimed card, not the refusal; a card
+naming nobody is refused while our copy still names an examiner. The step is also given the day to
 date the card: a training report's session day, today for `/teach`'s buttons,
 a CTRS record's own day for the read-back.
 

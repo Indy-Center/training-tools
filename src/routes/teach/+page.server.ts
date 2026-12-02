@@ -213,7 +213,10 @@ export const actions: Actions = {
 		const next = form.get('next');
 		const options = afterTrainingOptions(enrollment.course);
 		const to = options.find((option) => option === next);
-		if (next !== null && !to) return fail(400, { flowError: NOT_YOURS });
+		// Not theirs at all is the 403 the step would give, before the choice is judged.
+		if (next !== null && !to) {
+			return fail(canCompleteTraining(enrollment, actor) ? 400 : 403, { flowError: NOT_YOURS });
+		}
 
 		const result = await completeTraining(event.locals.db, event.platform?.env, enrollment, actor, {
 			to,
