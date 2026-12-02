@@ -91,7 +91,7 @@
 </script>
 
 <svelte:head>
-	<title>Indy Center | {teacher.name}</title>
+	<title>{teacher.name} | Training | Indy Center</title>
 </svelte:head>
 
 {#snippet level(value: QualificationLevel | null)}

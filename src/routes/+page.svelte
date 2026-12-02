@@ -84,7 +84,7 @@
 </script>
 
 <svelte:head>
-	<title>Indy Center | Training</title>
+	<title>Training | Indy Center</title>
 	<meta
 		name="description"
 		content="Controller training at Indy Center — enroll and track your progress."

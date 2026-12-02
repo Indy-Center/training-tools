@@ -41,6 +41,10 @@
 	);
 </script>
 
+<svelte:head>
+	<title>Students | Training | Indy Center</title>
+</svelte:head>
+
 {#snippet who(student: Student)}
 	{#if student.membership === null}Not on the roster{:else}{student.membership === 'home'
 			? 'Home'

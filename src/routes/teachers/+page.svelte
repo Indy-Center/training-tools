@@ -45,7 +45,7 @@
 </script>
 
 <svelte:head>
-	<title>Indy Center | Teachers</title>
+	<title>Teachers | Training | Indy Center</title>
 </svelte:head>
 
 {#snippet level(teacher: Teacher, code: string)}

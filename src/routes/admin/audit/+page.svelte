@@ -34,7 +34,7 @@
 </script>
 
 <svelte:head>
-	<title>Indy Center | Training audit</title>
+	<title>Audit | Training | Indy Center</title>
 </svelte:head>
 
 <PageHeader title="Training audit" class="mb-6" />

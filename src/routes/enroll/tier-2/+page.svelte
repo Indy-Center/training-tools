@@ -16,7 +16,7 @@
 </script>
 
 <svelte:head>
-	<title>Tier 2 Center | Indy Center Training</title>
+	<title>Tier 2 Center | Training | Indy Center</title>
 </svelte:head>
 
 <div class="mx-auto w-full max-w-7xl px-4 pt-8 pb-16">
