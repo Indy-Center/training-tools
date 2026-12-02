@@ -5,7 +5,8 @@
 		Header,
 		INDY_CENTER_APPS,
 		setColorScheme,
-		setTimeZone
+		setTimeZone,
+		Toaster
 	} from '@indy-center/centerline-svelte';
 	import { page } from '$app/state';
 	import { LOGOUT_URL, loginUrl } from '$lib/identity-links';
@@ -61,3 +62,5 @@
 	</main>
 	<Footer />
 </div>
+<!-- The one Toaster: toasts raised in the browser, or by an action's toastFromServer(). -->
+<Toaster />
