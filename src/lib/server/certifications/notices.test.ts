@@ -17,7 +17,7 @@ describe('reviewNeededNotice', () => {
 		const notice = reviewNeededNotice([grant]);
 		expect(notice?.audience).toBe('training-admins');
 		expect(notice?.title).toBe('Certification to review: Jo Rivera');
-		expect(notice?.link).toMatch(/\/certifications\/1234567$/);
+		expect(notice?.link).toMatch(/\/students\/1234567$/);
 		expect(notice?.fields).toEqual([
 			{ label: 'Jo Rivera (1234567)', value: 'E-RC. SUP: C1 inferred from hours' }
 		]);
@@ -26,7 +26,7 @@ describe('reviewNeededNotice', () => {
 	it('lists several in one notice', () => {
 		const notice = reviewNeededNotice([grant, { ...grant, name: 'Sam Lee', cid: '7654321' }]);
 		expect(notice?.title).toBe('2 certifications to review');
-		expect(notice?.link).toMatch(/\/certifications$/);
+		expect(notice?.link).toMatch(/\/students$/);
 		expect(notice?.fields).toHaveLength(2);
 	});
 });

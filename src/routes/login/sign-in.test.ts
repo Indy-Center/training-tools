@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 const TRAINING = 'https://training.flyindycenter.com';
-const PAGE = `${TRAINING}/certifications?q=jo`;
+const PAGE = `${TRAINING}/students?q=jo`;
 const EXPIRED = 'This sign-in has expired. Open the training site again to sign in.';
 
 function request(

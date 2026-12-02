@@ -55,7 +55,7 @@
 					<div class="min-w-0">
 						<div class="flex flex-wrap items-center gap-2">
 							<a
-								href="/certifications/{request.cid}"
+								href="/students/{request.cid}"
 								class="text-sm font-medium text-white hover:text-sky-300"
 							>
 								{request.name}
