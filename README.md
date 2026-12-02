@@ -95,7 +95,7 @@ part works, written for whoever maintains it.
 | `POST /teach/report/{id}`   | teacher       | `?/submit` files the report in VATUSA's CTRS                                                                       |
 | `GET /teachers`             | admin         | The teacher roster, open slots                                                                                     |
 | `GET /teachers/{cid}`       | admin/self    | One teacher's profile, students and timeline                                                                       |
-| `POST /teachers/{cid}`      | admin/self    | `?/updateProfile` (self too), `?/updateAdmin`, `?/setQualifications`                                               |
+| `POST /teachers/{cid}`      | admin/self    | `?/updateProfile` (self too), `?/updateAdmin`, `?/setQualifications`, `?/comment` (admin, never on their own page) |
 | `GET /admin`                | admin         | Health: a held roster change, requests that never reached TRK, TRK's teacher dropdowns to change                   |
 | `POST /admin`               | admin         | `?/retry` files a stuck request again; `?/applyRosterHold` applies a held roster removal now                       |
 | `GET /admin/audit`          | admin         | Finished courses waiting on the TA                                                                                 |
@@ -602,7 +602,8 @@ teacher, `RE Instructor` every active teacher who evaluates anything.
 **Initials come from identity.** A teacher's operating initials are identity's
 `operating_initials`, which they set on their Indy Center profile
 (`https://flyindycenter.com/profile?edit#controlling`). This app keeps no copy
-and sets none: `/teachers/{cid}` shows them, with that link. Everything that
+and sets none: `/teachers/{cid}` shows them, with that link, and says so while
+identity can't be asked rather than calling them missing. Everything that
 needs a teacher's initials reads them through `readTeachers()` in
 `$lib/server/teachers/initials.ts`, for every teacher, former ones included (a
 card or a notice can still name them), with one lookup each

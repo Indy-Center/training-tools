@@ -316,12 +316,14 @@ export type StudentRow = {
 	course: string;
 	status: string;
 	availability: string | null;
+	/** The card's key, for this app's own request page; null before it is filed. */
+	key: string | null;
 };
 
 /**
- * Enrollments as the teacher pages list them. Without the TRK card: teachers
- * have no access to the board. Only the waitlist sheet links to it, for
- * `training:students:manage`.
+ * Enrollments as the teacher pages list them. Without a link to the TRK card:
+ * teachers have no access to the board. Only the waitlist sheet links to it,
+ * for `training:students:manage`. The key opens the request's page here.
  */
 export function studentRows(
 	enrollments: readonly Enrollment[],
@@ -334,7 +336,8 @@ export function studentRows(
 			name: people.get(enrollment.cid)?.name ?? enrollment.submittedName,
 			course: enrollment.course,
 			status: enrollment.status,
-			availability: enrollment.availability
+			availability: enrollment.availability,
+			key: enrollment.jiraIssueKey
 		}))
 		.sort((a, b) => a.status.localeCompare(b.status) || a.name.localeCompare(b.name));
 }

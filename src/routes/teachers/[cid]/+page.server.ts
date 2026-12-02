@@ -1,7 +1,10 @@
 import { error, fail, redirect } from '@sveltejs/kit';
+import { toastFromServer } from '@indy-center/centerline-svelte';
 import { canManageTeachers } from '$lib/utils/permissions';
 import { displayName } from '$lib/user';
+import { findCourse } from '$lib/courses';
 import { requireRole, requireSession } from '$lib/server/guards';
+import { addComment, maySeeComments } from '$lib/server/comments';
 import { getPeople, namesFor } from '$lib/server/roster';
 import { getTimeline } from '$lib/server/timeline';
 import { notifyInBackground } from '$lib/server/notify';
@@ -91,15 +94,18 @@ function recheckDropdowns(event: Pick<RequestEvent, 'locals' | 'platform'>) {
 }
 
 export const load: PageServerLoad = async (event) => {
-	const { manager, self } = access(event);
+	const { session, manager, self } = access(event);
 	const { teacher, unread } = await loadTeacher(event, manager);
 	const { locals } = event;
+	// The comments' own rule: everyone who may open this page but the teacher
+	// themselves, which leaves training admins.
+	const comments = maySeeComments(session.user.cid, teacher.cid);
 
 	const [people, current, enrollments, timeline] = await Promise.all([
 		getPeople(locals.db),
 		getCurrentQualifications(locals.db, teacher.cid),
 		getAssignedEnrollments(locals.db),
-		getTimeline(locals.db, teacher.cid)
+		getTimeline(locals.db, teacher.cid, { comments })
 	]);
 
 	const person = people.get(teacher.cid);
@@ -113,12 +119,15 @@ export const load: PageServerLoad = async (event) => {
 		teacher: {
 			cid: teacher.cid,
 			name: person?.name ?? teacher.cid,
-			ratingShort: person?.ratingShort ?? '—',
+			rating: person?.ratingShort ?? null,
 			roles: teacher.roles,
 			status: teacher.status,
 			// The pair identity holds, shown even when an older teacher keeps it, or
 			// for a former teacher when one on the roster now holds it.
 			initials: teacher.labelInitials ?? teacher.sharedInitials?.initials ?? null,
+			// Identity couldn't be asked just now, so nobody's initials can be told
+			// apart from none: the page says so rather than "No initials".
+			initialsUnread: unread,
 			// Why they count as having none, with where to set a pair. Not while
 			// identity can't be asked: nobody's initials can be called missing then.
 			initialsNotice: unread
@@ -131,7 +140,10 @@ export const load: PageServerLoad = async (event) => {
 			removedAt: teacher.removedAt,
 			joinedAt: teacher.joinedAt
 		},
-		students: studentRows(assignments.students, people),
+		students: studentRows(assignments.students, people).map((row) => ({
+			...row,
+			courseName: findCourse(row.course)?.name ?? row.course
+		})),
 		qualifications: QUALIFICATION_CREDENTIALS.map((credential) => ({
 			code: credential.code,
 			name: credential.name,
@@ -143,6 +155,8 @@ export const load: PageServerLoad = async (event) => {
 			automatic: automaticLevel(credential.code, facts)
 		})),
 		timeline,
+		// Whether the timeline takes comments; the entries are already in it.
+		comments,
 		names: namesFor(
 			timeline.map((entry) => entry.actor),
 			people
@@ -194,6 +208,7 @@ export const actions: Actions = {
 		});
 		if (notice) notifyInBackground(event.platform, notice);
 
+		toastFromServer(event.cookies, 'success', 'Availability and slots saved.');
 		return { profileSaved: true };
 	},
 
@@ -225,11 +240,14 @@ export const actions: Actions = {
 		}
 
 		const statusChange = changes.find((change) => change.field === 'status');
+		let saved = 'Saved.';
 		if (statusChange) {
 			const [people, enrollments] = await Promise.all([
 				getPeople(event.locals.db),
 				getAssignedEnrollments(event.locals.db)
 			]);
+			const name = people.get(teacher.cid)?.name ?? teacher.cid;
+			saved = status === 'loa' ? `${name} is on LOA.` : `${name} is active.`;
 			const notice = statusNotice({
 				teacher: teacherLabel(teacher, people.get(teacher.cid)),
 				from: teacher.status,
@@ -245,6 +263,7 @@ export const actions: Actions = {
 		}
 
 		if (changes.length > 0) recheckDropdowns(event);
+		toastFromServer(event.cookies, 'success', saved);
 		return { adminSaved: true };
 	},
 
@@ -292,6 +311,33 @@ export const actions: Actions = {
 		if (!result.ok) return fail(400, { qualificationErrors: result.problems });
 
 		if (result.changed > 0) recheckDropdowns(event);
+		toastFromServer(event.cookies, 'success', 'Qualifications saved.');
 		return { qualificationsSaved: true };
+	},
+
+	/**
+	 * A comment on this person's timeline, the same log as `/students/[cid]`'s:
+	 * training admins only, and not on their own page (`maySeeComments()`). The
+	 * teacher on their own page has no box, and is refused all the same. The
+	 * save is `addComment()`, as on the student's page.
+	 */
+	comment: async (event) => {
+		const session = requireSession(event.locals);
+		if (!canManageTeachers(session.roles) || !maySeeComments(session.user.cid, event.params.cid)) {
+			error(403, 'Forbidden');
+		}
+		const { teacher } = await loadTeacher(event, true);
+
+		const data = await event.request.formData();
+		const result = await addComment(event.locals.db, {
+			cid: teacher.cid,
+			authorCid: session.user.cid,
+			text: String(data.get('comment') ?? ''),
+			now: new Date()
+		});
+		if ('error' in result) return fail(400, { commentError: result.error });
+
+		toastFromServer(event.cookies, 'success', 'Comment added.');
+		return { commentSaved: true };
 	}
 };
