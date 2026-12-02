@@ -10,7 +10,8 @@ export const CENTERLINE_ROUTES: ReadonlySet<string> = new Set([
 	'/teachers/[cid]'
 ]);
 
-/** Whether a page keeps the old dark backdrop under it: every page not yet moved. */
-export function keepsDarkBackdrop(routeId: string | null): boolean {
+/** Whether a page keeps the old dark backdrop under it: every page not yet moved. The error page is Centerline's and never does, though it has no route id. */
+export function keepsDarkBackdrop(routeId: string | null, error = false): boolean {
+	if (error) return false;
 	return !routeId || !CENTERLINE_ROUTES.has(routeId);
 }

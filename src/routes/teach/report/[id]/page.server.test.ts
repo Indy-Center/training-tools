@@ -3,7 +3,7 @@ import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession } from '$lib/testing/identity';
-import { seedStudent, TEACHER } from '$lib/testing/seed';
+import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { load } from './+page.server';
 
 const CMS_URL = 'https://cms.example.com';
@@ -46,6 +46,23 @@ const position = (callsign: string, retired: boolean) => ({
 	radioName: 'Made-up Radio',
 	frequency: 121_900_000,
 	retired
+});
+
+describe('/teach/report/[id] load: who may file', () => {
+	it('refuses a member who is not a teacher with a 403 and its message', async () => {
+		const refused = await Promise.resolve(
+			load({
+				locals: { db, session: testSession({ cid: STUDENT.cid, name: 'Jo Rivera' }) },
+				params: { id: 'req-1' },
+				platform: { env: ENV }
+			} as unknown as Parameters<typeof load>[0])
+		).catch((e: unknown) => e);
+
+		expect(refused).toMatchObject({
+			status: 403,
+			body: { message: 'Only teachers can file a training report.' }
+		});
+	});
 });
 
 describe('/teach/report/[id] load: positions', () => {
