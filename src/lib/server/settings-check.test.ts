@@ -66,8 +66,9 @@ describe('the settings job', () => {
 		await run(bad);
 		expect(larry.channel).toHaveLength(1);
 		expect(larry.channel[0].channel).toBe('tech-team-alerts');
-		expect(larry.channel[0].embeds[0].title).toBe('Background job failing: settings');
-		expect(larry.channel[0].embeds[0].fields).toEqual([
+		const [failing] = larry.channel[0].embeds ?? [];
+		expect(failing.title).toBe('Background job failing: settings');
+		expect(failing.fields).toEqual([
 			{
 				inline: false,
 				name: 'Error',
@@ -81,8 +82,9 @@ describe('the settings job', () => {
 
 		await run(good);
 		expect(larry.channel).toHaveLength(2);
-		expect(larry.channel[1].embeds[0].title).toBe('Background job recovered: settings');
-		expect(larry.channel[1].embeds[0].description).toBe('Working again after 2 failed runs.');
+		const [recovered] = larry.channel[1].embeds ?? [];
+		expect(recovered.title).toBe('Background job recovered: settings');
+		expect(recovered.description).toBe('Working again after 2 failed runs.');
 	});
 
 	it('never stops the jobs after it', async () => {
