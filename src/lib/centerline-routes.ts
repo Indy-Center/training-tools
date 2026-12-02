@@ -4,7 +4,8 @@ export const CENTERLINE_ROUTES: ReadonlySet<string> = new Set([
 	'/students/[cid]',
 	'/admin',
 	'/teach/report/[id]',
-	'/teachers'
+	'/teachers',
+	'/teachers/[cid]'
 ]);
 
 /** Whether a page keeps the old dark backdrop under it: every page not yet moved. */

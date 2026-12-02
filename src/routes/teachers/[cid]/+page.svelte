@@ -1,42 +1,64 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { enhance } from '$app/forms';
-	import Alert from '$lib/components/ui/Alert.svelte';
-	import Badge from '$lib/components/ui/Badge.svelte';
-	import Button from '$lib/components/ui/Button.svelte';
-	import ChoiceCard from '$lib/components/ui/ChoiceCard.svelte';
-	import EnrollmentStatusBadge from '$lib/components/enrollment/EnrollmentStatusBadge.svelte';
-	import Panel from '$lib/components/ui/Panel.svelte';
-	import TeacherStatusBadge from '$lib/components/teachers/TeacherStatusBadge.svelte';
-	import Timeline from '$lib/components/controller/Timeline.svelte';
+	import type { SubmitFunction } from '@sveltejs/kit';
+	import {
+		Alert,
+		Badge,
+		Breadcrumbs,
+		Button,
+		Chip,
+		DescriptionList,
+		EmptyState,
+		Field,
+		Fieldset,
+		Icon,
+		Input,
+		Link,
+		Member,
+		Panel,
+		Radio,
+		Select,
+		Text,
+		Textarea,
+		Time,
+		type BadgeVariant
+	} from '@indy-center/centerline-svelte';
+	import {
+		mdiAccountMultipleCheck,
+		mdiCalendarClock,
+		mdiCog,
+		mdiOpenInNew,
+		mdiSeal
+	} from '@mdi/js';
+	import PersonHeader from '$lib/components/PersonHeader.svelte';
+	import Timeline from '$lib/components/Timeline.svelte';
 	import {
 		CREDENTIAL_KIND_HEADINGS,
-		INITIALS_SET_ON_PROFILE,
 		MAX_STUDENT_SLOTS,
-		STUDENT_MESSAGE_MAX_LENGTH,
 		QUALIFICATION_LEVEL_LABELS,
-		TEACHER_STATUS_LABELS
+		STUDENT_MESSAGE_MAX_LENGTH,
+		type QualificationLevel
 	} from '$lib/teachers';
+	import { levelBadge, roleWords } from '$lib/teacher-roster';
 	import { AVAILABILITY_MAX_LENGTH } from '$lib/enrollment';
-	import IconArrowLeft from '~icons/mdi/arrow-left';
-	import IconCalendarClock from '~icons/mdi/calendar-clock';
-	import IconCog from '~icons/mdi/cog';
-	import IconSeal from '~icons/mdi/seal';
-	import IconAccountMultiple from '~icons/mdi/account-multiple-check';
-	import IconCheck from '~icons/mdi/check-circle';
+	import { REQUEST_STATUS } from '../../students/status';
 
 	let { data, form } = $props();
 
+	const teacher = $derived(data.teacher);
+
 	/**
 	 * Which of the page's forms is being saved, if any. Each panel is its own
-	 * form and saves only its own fields, so only its button says so; the others
-	 * are held until it is done, so two saves cannot cross.
+	 * form and saves only its own fields; the others' buttons wait until it is
+	 * done, so two saves cannot cross.
 	 */
 	let saving = $state<'profile' | 'qualifications' | 'admin' | null>(null);
 
-	function submitting(which: NonNullable<typeof saving>) {
+	function submitting(which: NonNullable<typeof saving>): SubmitFunction {
 		return () => {
 			saving = which;
-			return async ({ update }: { update: (options?: { reset?: boolean }) => Promise<void> }) => {
+			return async ({ update }) => {
 				// Keep what was typed on the form after saving; it is the saved value.
 				await update({ reset: false });
 				saving = null;
@@ -44,314 +66,372 @@
 		};
 	}
 
-	const canEditProfile = $derived(data.teacher.onRoster && (data.manager || data.self));
-	const canAdmin = $derived(data.teacher.onRoster && data.manager);
+	const canEditProfile = $derived(teacher.onRoster && (data.manager || data.self));
+	const canAdmin = $derived(teacher.onRoster && data.manager);
 
-	const inputClasses =
-		'w-full rounded-lg border border-slate-600/50 bg-slate-900/60 px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-sky-500 focus:ring-sky-500/50';
+	const crumbs = $derived([
+		data.manager ? { href: '/teachers', label: 'Teachers' } : { href: '/teach', label: 'Teach' },
+		{ href: `/teachers/${teacher.cid}`, label: teacher.name }
+	]);
+
+	// The choice is the page's own until it is saved; a save reloads it.
+	let status = $derived<string>(teacher.status);
+
+	// The first field the save refused takes focus, so its message is read.
+	const PROFILE_FIELDS = ['studentSlots', 'availability', 'studentMessage'] as const;
+	$effect(() => {
+		const errors = form?.profileErrors as Partial<Record<string, string>> | undefined;
+		const first = errors && PROFILE_FIELDS.find((field) => errors[field]);
+		if (first) tick().then(() => document.getElementById(first)?.focus());
+	});
+
+	const profileError = (field: (typeof PROFILE_FIELDS)[number]) =>
+		(form?.profileErrors as Partial<Record<string, string>> | undefined)?.[field];
 </script>
 
 <svelte:head>
-	<title>Indy Center | {data.teacher.name}</title>
+	<title>Indy Center | {teacher.name}</title>
 </svelte:head>
 
-{#if data.manager}
-	<a
-		href="/teachers"
-		class="inline-flex items-center gap-2 text-sm text-sky-400 hover:text-sky-300"
-	>
-		<IconArrowLeft class="h-4 w-4" />
-		Teacher roster
-	</a>
-{:else}
-	<a href="/teach" class="inline-flex items-center gap-2 text-sm text-sky-400 hover:text-sky-300">
-		<IconArrowLeft class="h-4 w-4" />
-		Back to Teach
-	</a>
-{/if}
+{#snippet level(value: QualificationLevel | null)}
+	{#if value}
+		<Badge size="sm" variant={levelBadge(value).variant as BadgeVariant}>
+			{QUALIFICATION_LEVEL_LABELS[value]}
+		</Badge>
+	{:else}
+		<span class="text-muted-foreground">{QUALIFICATION_LEVEL_LABELS.none}</span>
+	{/if}
+{/snippet}
 
-<div class="mt-4 mb-8">
-	<div class="flex flex-wrap items-center gap-3">
-		<h1 class="text-3xl font-bold text-white">{data.teacher.name}</h1>
-		<TeacherStatusBadge status={data.teacher.status} />
-		{#if !data.teacher.onRoster}
-			<Badge size="sm" color="gray" label="Not on the teacher roster" />
-		{/if}
-	</div>
-	<p class="mt-2 font-mono text-sm text-gray-400">
-		{data.teacher.cid} · {data.teacher.ratingShort} · {data.teacher.roles.length > 0
-			? `ZID ${data.teacher.roles.join(' + ')}`
-			: 'no ZID teaching role'} · {data.teacher.initials
-			? `initials ${data.teacher.initials}`
-			: 'no initials'}
-	</p>
-	<!-- Why they count as having no initials here, for the teacher and for staff. -->
-	{#if data.teacher.initialsNotice}
-		{@const notice = data.teacher.initialsNotice}
-		<Alert tone="warning" class="mt-4">
-			{notice.lead}<a
-				href={notice.href}
-				target="_blank"
-				rel="noopener noreferrer"
-				class="font-medium underline hover:text-orange-200">{notice.linkText}</a
-			>
+<div class="mx-auto w-full max-w-7xl px-4 pt-8 pb-16">
+	<Breadcrumbs items={crumbs} class="mb-4" />
+	<PersonHeader
+		name={teacher.name}
+		cid={teacher.cid}
+		rating={teacher.rating}
+		about={roleWords(teacher.roles) || 'No teaching role'}
+		class="mb-6"
+	>
+		{#snippet more()}
+			{#if teacher.initials}
+				<Chip>{teacher.initials}<span class="sr-only">, operating initials</span></Chip>
+			{:else if teacher.initialsUnread}
+				<span>Initials couldn’t be read</span>
+			{:else}
+				<span>No initials</span>
+			{/if}
+		{/snippet}
+		{#snippet children()}
+			<span class="flex flex-wrap items-center gap-2">
+				{#if teacher.onRoster}
+					<Badge size="sm" pill variant={teacher.status === 'loa' ? 'orange' : 'green'}>
+						{teacher.status === 'loa' ? 'LOA' : 'Active'}
+					</Badge>
+				{:else}
+					<Badge size="sm" pill variant="gray">Not on the teacher roster</Badge>
+					{#if teacher.removedAt}
+						<Text size="small" as="span" class="text-muted-foreground">
+							Left <Time value={teacher.removedAt} show="date" />
+						</Text>
+					{/if}
+				{/if}
+			</span>
+		{/snippet}
+		{#snippet actions()}
+			<!-- The same person's student page; it has a "Teacher page" button back. -->
+			{#if data.manager}
+				<Button variant="secondary" href="/students/{teacher.cid}">Student page</Button>
+			{/if}
+		{/snippet}
+	</PersonHeader>
+
+	<!-- Why their initials can't be shown, or why they count as having none. -->
+	{#if teacher.initialsUnread}
+		<Alert level="caution" class="mb-6">
+			Initials couldn’t be read from identity just now, so this page can’t say whether {data.self
+				? 'you have'
+				: 'they have'} a pair. Reload the page in a moment.
+		</Alert>
+	{:else if teacher.initialsNotice}
+		{@const notice = teacher.initialsNotice}
+		<Alert level="caution" class="mb-6">
+			{notice.lead}<Link href={notice.href} target="_blank" rel="noopener noreferrer"
+				>{notice.linkText}<Icon path={mdiOpenInNew} class="ml-0.5 inline" /><span class="sr-only">
+					(new tab)</span
+				></Link
+			>.
 		</Alert>
 	{/if}
-</div>
 
-<!-- Who they are teaching first, then what they offer beside what they may teach. -->
-<Panel title="Students" icon={IconAccountMultiple}>
-	{#if data.students.length === 0}
-		<p class="px-4 py-5 text-sm text-gray-400">Nobody is assigned right now.</p>
-	{:else}
-		<ul class="divide-y divide-slate-700/60">
-			{#each data.students as student (student.enrollmentId)}
-				<li class="flex flex-wrap items-center gap-2 px-4 py-3">
-					<span class="text-sm text-white">{student.name}</span>
-					<span class="font-mono text-xs text-gray-500">{student.cid}</span>
-					<Badge size="sm" color="sky" label={student.course} />
-					<EnrollmentStatusBadge status={student.status} />
-				</li>
-			{/each}
-		</ul>
-	{/if}
-</Panel>
-
-<div class="mt-6 grid gap-6 lg:grid-cols-2">
-	<Panel title="Availability and slots" icon={IconCalendarClock}>
-		<div class="px-4 py-5">
-			{#if form?.profileSaved}
-				<p class="mb-4 flex items-center gap-2 text-sm text-green-400">
-					<IconCheck class="h-4 w-4" /> Saved.
-				</p>
-			{/if}
-			{#if form?.profileError}
-				<p class="mb-4 text-sm text-red-400">{form.profileError}</p>
-			{/if}
-
-			{#if canEditProfile}
-				<form
-					method="POST"
-					action="?/updateProfile"
-					use:enhance={submitting('profile')}
-					class="space-y-4"
-				>
-					<div>
-						<label for="studentSlots" class="block text-sm text-gray-400">
-							Students you can take at once
-						</label>
-						<input
-							id="studentSlots"
-							name="studentSlots"
-							type="number"
-							min="0"
-							max={MAX_STUDENT_SLOTS}
-							step="1"
-							value={data.teacher.studentSlots ?? ''}
-							placeholder="Not set"
-							class="mt-2 w-32 {inputClasses}"
-						/>
-						{#if form?.profileErrors?.studentSlots}
-							<p class="mt-2 text-sm text-red-400">{form.profileErrors.studentSlots}</p>
-						{/if}
-					</div>
-
-					<div>
-						<label for="availability" class="block text-sm text-gray-400">
-							When you can teach
-						</label>
-						<textarea
-							id="availability"
-							name="availability"
-							rows="4"
-							maxlength={AVAILABILITY_MAX_LENGTH}
-							placeholder="e.g. Weeknights after 7pm Eastern, most Sundays"
-							class="mt-2 {inputClasses}">{data.teacher.availability ?? ''}</textarea
-						>
-						{#if form?.profileErrors?.availability}
-							<p class="mt-2 text-sm text-red-400">{form.profileErrors.availability}</p>
-						{/if}
-					</div>
-
-					<div>
-						<label for="studentMessage" class="block text-sm text-gray-400">
-							Message to your students
-						</label>
-						<textarea
-							id="studentMessage"
-							name="studentMessage"
-							rows="3"
-							maxlength={STUDENT_MESSAGE_MAX_LENGTH}
-							placeholder="e.g. Book a session with me at https://…"
-							class="mt-2 {inputClasses}">{data.teacher.studentMessage ?? ''}</textarea
-						>
-						<p class="mt-1 text-xs text-gray-500">
-							Sent to each new student in Discord when you are paired: a booking link, how you like
-							to work, anything they should know.
-						</p>
-						{#if form?.profileErrors?.studentMessage}
-							<p class="mt-2 text-sm text-red-400">{form.profileErrors.studentMessage}</p>
-						{/if}
-					</div>
-
-					<Button type="submit" disabled={saving !== null}>
-						{saving === 'profile' ? 'Saving…' : 'Save'}
-					</Button>
-				</form>
-			{:else}
-				<p class="text-sm whitespace-pre-line text-white">
-					{data.teacher.availability ?? 'No availability set.'}
-				</p>
-				{#if data.teacher.studentMessage}
-					<h3 class="mt-4 text-xs font-semibold tracking-wide text-gray-400 uppercase">
-						Message to students
-					</h3>
-					<p class="mt-1 text-sm whitespace-pre-line text-white">{data.teacher.studentMessage}</p>
-				{/if}
-			{/if}
-		</div>
-	</Panel>
-
-	<Panel title="Qualifications" icon={IconSeal} fill>
-		<div class="px-4 py-5">
-			{#if form?.qualificationsSaved}
-				<p class="mb-4 flex items-center gap-2 text-sm text-green-400">
-					<IconCheck class="h-4 w-4" /> Saved.
-				</p>
-			{/if}
-			{#if form?.qualificationErrors}
-				<Alert class="mb-4">
-					<ul>
-						{#each form.qualificationErrors as problem (problem)}
-							<li>{problem}</li>
+	<!-- Phones: Students, Availability, Qualifications, Status, Timeline. From lg: two columns. -->
+	<div class="flex flex-col gap-6 lg:grid lg:grid-cols-3 lg:items-start">
+		<div class="contents lg:col-span-2 lg:flex lg:min-w-0 lg:flex-col lg:gap-6">
+			<Panel title="Students" level={2} flush class="order-1 lg:order-none">
+				{#snippet icon()}<Icon path={mdiAccountMultipleCheck} />{/snippet}
+				{#if data.students.length === 0}
+					<EmptyState size="inline" class="px-4 py-6">Nobody is assigned right now.</EmptyState>
+				{:else}
+					<ul class="divide-y divide-border">
+						{#each data.students as student (student.enrollmentId)}
+							<li class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3">
+								<Member name={student.name} cid={student.cid} href="/students/{student.cid}" />
+								<span class="flex flex-wrap items-center gap-2">
+									<Badge size="sm">{student.course}</Badge>
+									{#if student.key}
+										<Link href="/students/{student.cid}/enrollments/{student.key}"
+											>{student.courseName}<span class="sr-only">, {student.name}’s request</span
+											></Link
+										>
+									{:else}
+										<span>{student.courseName}</span>
+									{/if}
+									<Badge
+										size="sm"
+										pill
+										variant={(REQUEST_STATUS[student.status]?.[1] ?? 'gray') as BadgeVariant}
+									>
+										{REQUEST_STATUS[student.status]?.[0] ?? student.status}
+									</Badge>
+								</span>
+							</li>
 						{/each}
 					</ul>
-				</Alert>
-			{/if}
+				{/if}
+			</Panel>
 
-			<form method="POST" action="?/setQualifications" use:enhance={submitting('qualifications')}>
-				<fieldset disabled={!canAdmin}>
+			<Panel title="Availability and slots" level={2} class="order-2 lg:order-none">
+				{#snippet icon()}<Icon path={mdiCalendarClock} />{/snippet}
+				{#if canEditProfile}
+					<form
+						method="POST"
+						action="?/updateProfile"
+						novalidate
+						use:enhance={submitting('profile')}
+						class="flex flex-col gap-4"
+					>
+						{#if form?.profileError}
+							<Alert level="danger">{form.profileError}</Alert>
+						{/if}
+						<Field
+							id="studentSlots"
+							label="Students you can take at once"
+							error={profileError('studentSlots')}
+						>
+							{#snippet children(control)}
+								<Input
+									{...control}
+									name="studentSlots"
+									type="number"
+									min="0"
+									max={MAX_STUDENT_SLOTS}
+									step="1"
+									value={teacher.studentSlots ?? ''}
+									placeholder="Not set"
+									class="max-w-32"
+								/>
+							{/snippet}
+						</Field>
+						<Field
+							id="availability"
+							label="When you can teach"
+							error={profileError('availability')}
+						>
+							{#snippet children(control)}
+								<Textarea
+									{...control}
+									name="availability"
+									rows={4}
+									maxlength={AVAILABILITY_MAX_LENGTH}
+									placeholder="e.g. Weeknights after 7pm Eastern, most Sundays"
+									value={teacher.availability ?? ''}
+								/>
+							{/snippet}
+						</Field>
+						<Field
+							id="studentMessage"
+							label="Message to your students"
+							hint="Sent to each new student in Discord when you are paired: a booking link, how you like to work, anything they should know."
+							error={profileError('studentMessage')}
+						>
+							{#snippet children(control)}
+								<Textarea
+									{...control}
+									name="studentMessage"
+									rows={3}
+									maxlength={STUDENT_MESSAGE_MAX_LENGTH}
+									placeholder="e.g. Book a session with me at https://…"
+									value={teacher.studentMessage ?? ''}
+								/>
+							{/snippet}
+						</Field>
+						<div>
+							<Button
+								type="submit"
+								busy={saving === 'profile'}
+								busyLabel="Saving"
+								disabled={saving !== null && saving !== 'profile'}
+							>
+								Save
+							</Button>
+						</div>
+					</form>
+				{:else}
+					<DescriptionList>
+						<div>
+							<dt>Students at once</dt>
+							<dd>{teacher.studentSlots ?? 'Not set'}</dd>
+						</div>
+						<div>
+							<dt>When they can teach</dt>
+							<dd class="whitespace-pre-line">{teacher.availability ?? 'No availability set.'}</dd>
+						</div>
+						{#if teacher.studentMessage}
+							<div>
+								<dt>Message to students</dt>
+								<dd class="whitespace-pre-line">{teacher.studentMessage}</dd>
+							</div>
+						{/if}
+					</DescriptionList>
+				{/if}
+			</Panel>
+
+			<!-- The student page's Timeline, the same log. Comments are about the person, so they never see them here either. -->
+			<Timeline
+				entries={data.timeline}
+				names={data.names}
+				commentAction={data.comments ? '?/comment' : undefined}
+				commentError={form?.commentError}
+				class="order-5 lg:order-none"
+			/>
+		</div>
+
+		<div class="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-6">
+			<Panel title="Qualifications" level={2} class="order-3 lg:order-none">
+				{#snippet icon()}<Icon path={mdiSeal} />{/snippet}
+				{#if canAdmin}
+					<form
+						method="POST"
+						action="?/setQualifications"
+						use:enhance={submitting('qualifications')}
+						class="flex flex-col gap-5"
+					>
+						{#if form?.qualificationErrors}
+							<Alert level="danger">
+								<ul>
+									{#each form.qualificationErrors as problem (problem)}
+										<li>{problem}</li>
+									{/each}
+								</ul>
+							</Alert>
+						{/if}
+						{#each CREDENTIAL_KIND_HEADINGS as group (group.kind)}
+							{@const rows = data.qualifications.filter((row) => row.kind === group.kind)}
+							{#if rows.length > 0}
+								<fieldset class="flex flex-col gap-4">
+									<legend class="mb-3 text-sm font-semibold">{group.title}</legend>
+									{#each rows as qualification (qualification.code)}
+										{#if qualification.automatic}
+											<div>
+												<p class="text-sm font-medium">
+													{qualification.name} ({qualification.code})
+												</p>
+												<p class="mt-1 flex flex-wrap items-center gap-2">
+													{@render level(qualification.automatic)}<Text
+														size="small"
+														as="span"
+														class="text-muted-foreground">Automatic for instructors</Text
+													>
+												</p>
+											</div>
+										{:else}
+											<Field label="{qualification.name} ({qualification.code})">
+												{#snippet children(control)}
+													<Select
+														{...control}
+														name="level:{qualification.code}"
+														value={qualification.level ?? ''}
+													>
+														<option value="">{QUALIFICATION_LEVEL_LABELS.none}</option>
+														{#each qualification.allowed as allowed (allowed)}
+															<option value={allowed}>{QUALIFICATION_LEVEL_LABELS[allowed]}</option>
+														{/each}
+													</Select>
+												{/snippet}
+											</Field>
+										{/if}
+									{/each}
+								</fieldset>
+							{/if}
+						{/each}
+						<div>
+							<Button
+								type="submit"
+								busy={saving === 'qualifications'}
+								busyLabel="Saving"
+								disabled={saving !== null && saving !== 'qualifications'}
+							>
+								Save qualifications
+							</Button>
+						</div>
+					</form>
+				{:else}
 					{#each CREDENTIAL_KIND_HEADINGS as group (group.kind)}
 						{@const rows = data.qualifications.filter((row) => row.kind === group.kind)}
 						{#if rows.length > 0}
-							<h3
-								class="mt-5 text-xs font-medium tracking-wide uppercase first:mt-0 {group.classes}"
-							>
-								{group.title}
-							</h3>
-							<ul class="divide-y divide-slate-700/60">
+							<h3 class="mb-2 text-sm font-semibold [&:not(:first-child)]:mt-5">{group.title}</h3>
+							<DescriptionList>
 								{#each rows as qualification (qualification.code)}
-									<li class="flex flex-wrap items-center justify-between gap-3 py-2">
-										<label for="level-{qualification.code}" class="min-w-0 text-sm text-white">
-											{qualification.name}
-											<span class="font-mono text-xs text-gray-500">({qualification.code})</span>
-										</label>
-										{#if qualification.automatic}
-											<span class="text-sm text-green-300">
-												{QUALIFICATION_LEVEL_LABELS[qualification.automatic]}
-												<span class="block text-right text-xs text-gray-500">automatic</span>
-											</span>
-										{:else if canAdmin}
-											<select
-												id="level-{qualification.code}"
-												name="level:{qualification.code}"
-												class="w-52 rounded-lg border border-slate-600/50 bg-slate-900/60 py-1.5 text-sm text-white focus:border-sky-500 focus:ring-sky-500/50"
-											>
-												<option value="" selected={qualification.level === null}>
-													{QUALIFICATION_LEVEL_LABELS.none}
-												</option>
-												{#each qualification.allowed as level (level)}
-													<option value={level} selected={qualification.level === level}>
-														{QUALIFICATION_LEVEL_LABELS[level]}
-													</option>
-												{/each}
-											</select>
-										{:else}
-											<span
-												class={qualification.level ? 'text-sm text-white' : 'text-sm text-gray-500'}
-											>
-												{QUALIFICATION_LEVEL_LABELS[qualification.level ?? 'none']}
-											</span>
-										{/if}
-									</li>
+									<div>
+										<dt>{qualification.name} ({qualification.code})</dt>
+										<dd>
+											{@render level(
+												qualification.automatic ?? qualification.level
+											)}{#if qualification.automatic}<Text
+													size="small"
+													as="span"
+													class="ml-2 text-muted-foreground">Automatic</Text
+												>{/if}
+										</dd>
+									</div>
 								{/each}
-							</ul>
+							</DescriptionList>
 						{/if}
 					{/each}
-
-					{#if canAdmin}
-						<Button type="submit" disabled={saving !== null} class="mt-4">
-							{saving === 'qualifications' ? 'Saving…' : 'Save qualifications'}
-						</Button>
-					{/if}
-				</fieldset>
-			</form>
-		</div>
-	</Panel>
-</div>
-
-{#if data.manager}
-	<div class="mt-6 grid gap-6 lg:grid-cols-2">
-		<Panel title="Status and initials" icon={IconCog}>
-			<div class="px-4 py-5">
-				{#if form?.adminSaved}
-					<p class="mb-4 flex items-center gap-2 text-sm text-green-400">
-						<IconCheck class="h-4 w-4" /> Saved.
-					</p>
 				{/if}
-				{#if form?.adminError}
-					<p class="mb-4 text-sm text-red-400">{form.adminError}</p>
-				{/if}
+			</Panel>
 
-				<form
-					method="POST"
-					action="?/updateAdmin"
-					use:enhance={submitting('admin')}
-					class="space-y-4"
-				>
-					<fieldset disabled={!canAdmin} class="space-y-4">
-						<div>
-							<span class="block text-sm text-gray-400">Status</span>
-							<div class="mt-2 flex gap-3">
-								{#each ['active', 'loa'] as const as status (status)}
-									<ChoiceCard
-										type="radio"
-										name="status"
-										value={status}
-										checked={data.teacher.status === status}
-										compact
-									>
-										<span class="text-sm text-white">{TEACHER_STATUS_LABELS[status]}</span>
-									</ChoiceCard>
-								{/each}
-							</div>
-						</div>
-
-						<!-- Read from identity, never set here: decisions/0046, and
-						     `$lib/server/teachers/initials.ts`. -->
-						<div>
-							<span class="block text-sm text-gray-400">Operating initials</span>
-							<p class="mt-2 font-mono text-sm text-white">{data.teacher.initials ?? 'None'}</p>
-							<p class="mt-2 text-sm text-gray-400">
-								{INITIALS_SET_ON_PROFILE.lead}<a
-									href={INITIALS_SET_ON_PROFILE.href}
-									target="_blank"
-									rel="noopener noreferrer"
-									class="text-sky-400 hover:text-sky-300">{INITIALS_SET_ON_PROFILE.linkText}</a
+			{#if data.manager}
+				<!-- Initials are identity's, shown in the header, and set on the teacher's profile. -->
+				<Panel title="Status" level={2} class="order-4 lg:order-none">
+					{#snippet icon()}<Icon path={mdiCog} />{/snippet}
+					<form
+						method="POST"
+						action="?/updateAdmin"
+						use:enhance={submitting('admin')}
+						class="flex flex-col gap-4"
+					>
+						{#if form?.adminError}
+							<Alert level="danger">{form.adminError}</Alert>
+						{/if}
+						<Fieldset legend="Teacher status" inline disabled={!canAdmin}>
+							<Radio label="Active" name="status" value="active" bind:group={status} />
+							<Radio label="LOA" name="status" value="loa" bind:group={status} />
+						</Fieldset>
+						{#if canAdmin}
+							<div>
+								<Button
+									type="submit"
+									busy={saving === 'admin'}
+									busyLabel="Saving"
+									disabled={saving !== null && saving !== 'admin'}
 								>
-							</p>
-						</div>
-
-						<Button type="submit" disabled={saving !== null}>
-							{saving === 'admin' ? 'Saving…' : 'Save'}
-						</Button>
-					</fieldset>
-				</form>
-			</div>
-		</Panel>
+									Save
+								</Button>
+							</div>
+						{/if}
+					</form>
+				</Panel>
+			{/if}
+		</div>
 	</div>
-{/if}
-
-<div class="mt-6">
-	<Timeline entries={data.timeline} names={data.names} />
 </div>
