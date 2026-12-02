@@ -87,7 +87,7 @@ part works, written for whoever maintains it.
 | `GET /students/{cid}`                    | staff/teacher | One controller: timeline, every request, VATUSA training records, (staff) email and credentials                    |
 | `POST /students/{cid}`                   | staff/teacher | `?/setCertification`, `?/toggleEndorsement` (staff); `?/comment` (whoever may open the page)                       |
 | `GET /students/{cid}/enrollments/{key}`  | admin         | One request by its TRK key: the card read live, its training records narrowed to it, its actions while open        |
-| `POST /students/{cid}/enrollments/{key}` | staff         | `/waitlist`'s actions on the request, as `POST /waitlist` takes them; `?/edit` (admin), as Edit card              |
+| `POST /students/{cid}/enrollments/{key}` | staff         | `/waitlist`'s actions on the request, as `POST /waitlist` takes them; `?/edit` (admin), as Edit card               |
 | `GET /certifications`                    | required      | Redirects (308) to `/students`, keeping `q`                                                                        |
 | `GET /certifications/{cid}`              | required      | Redirects (308) to `/students/{cid}`                                                                               |
 | `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/withdrawStudent`, `?/removeStudent` |
