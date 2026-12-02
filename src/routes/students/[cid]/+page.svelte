@@ -22,6 +22,7 @@
 	import { mdiCertificate, mdiOpenInNew, mdiSchool, mdiSeal } from '@mdi/js';
 	import PersonHeader from '$lib/components/PersonHeader.svelte';
 	import Timeline from '$lib/components/Timeline.svelte';
+	import TrainingRecords from '$lib/components/TrainingRecords.svelte';
 	import { findCredential } from '$lib/certifications';
 	import type { StudentEnrollment } from '$lib/server/student-page';
 	import { REQUEST_STATUS } from '../status';
@@ -199,6 +200,8 @@
 					</ul>
 				{/if}
 			</Panel>
+
+			<TrainingRecords records={data.records} />
 		</div>
 
 		<div class="flex min-w-0 flex-col gap-6">

@@ -84,7 +84,7 @@ part works, written for whoever maintains it.
 | `GET /stats`                | required      | Redirects to `/waitlist`, which replaced it                                                                        |
 | `GET /enroll`, `/dashboard` | required      | Redirect to `/`, which replaced both                                                                               |
 | `GET /students`             | staff         | Find a controller: the roster and anyone with a request, by CID or name; `?open=1` keeps those with an open one    |
-| `GET /students/{cid}`       | staff/teacher | One controller: their timeline, every request, and (staff) their email and credentials                             |
+| `GET /students/{cid}`       | staff/teacher | One controller: timeline, every request, VATUSA training records, (staff) email and credentials                    |
 | `POST /students/{cid}`      | staff/teacher | `?/setCertification`, `?/toggleEndorsement` (staff); `?/comment` (whoever may open the page)                       |
 | `GET /certifications`       | required      | Redirects (308) to `/students`, keeping `q`                                                                        |
 | `GET /certifications/{cid}` | required      | Redirects (308) to `/students/{cid}`                                                                               |
@@ -444,7 +444,8 @@ src/
 │   │   ├── teachers/          a teacher's status badge, and the teacher dropdown
 │   │   ├── controller/        Timeline, one controller's history, on pages not yet on Centerline
 │   │   ├── PersonHeader       a person's page header: name, CID, rating, what they are here
-│   │   └── Timeline           a person's timeline on Centerline, five to a page
+│   │   ├── Timeline           a person's timeline on Centerline, five to a page
+│   │   └── TrainingRecords    the Training records panel: VATUSA's records, ten to a page, each in a popup
 │   ├── format.ts              date formatting, pinned to one locale
 │   ├── job-health.ts          the cron's interval (client-safe)
 │   ├── health.ts              /admin's summary: a line per panel that shows, linking to it
@@ -456,6 +457,9 @@ src/
 │   │   ├── guards.ts          requireSession / requireRole, for every load and action
 │   │   ├── vatusa.ts          VATUSA roster fetch (no API key needed) and the academy
 │   │   ├── vatusa-records.ts  VATUSA's training records (CTRS): the only code that calls them
+│   │   ├── vatusa-cache.ts    VATUSA reads kept 15 minutes, shared by every viewer
+│   │   ├── training-records.ts the Training records panel's records, and narrowing them to a request
+│   │   ├── ctrs-notes.ts      a CTRS record's notes, cleaned to VATUSA's own tags for showing
 │   │   ├── vatsim.ts          VATSIM v2 controlling history (no API key needed)
 │   │   ├── roster/            roster lookup, search, the reconciling sync, and the RPC's roster read
 │   │   ├── groups.ts          the RPC's groups read: the group plan's inputs, from D1 and identity
@@ -1090,6 +1094,21 @@ counts as filed:
 - **Find by link** lists the student's records and returns this facility's one
   whose notes hold the link whole (not as the start of a longer link), or none;
   a list that fails is an error, not none.
+- **For a page** (`readTrainingRecords`), the list goes through
+  `$lib/server/vatusa-cache.ts`, so VATUSA isn't asked on every page load. A
+  copy is kept in the Workers Cache API (`caches.default`, under a made-up
+  `https://vatusa-cache.invalid/…` address) and given to every viewer for 15
+  minutes; within a Worker instance only one request per controller is in
+  flight, and a load that finds one waits for it. When VATUSA refuses and a
+  copy is kept (for a day), the copy is shown instead. Each request to VATUSA
+  is logged by its path, without the key or the answer.
+
+The **Training records** panel on `/students/{cid}` lists every record the
+controller has, newest first, ten to a page; another facility's are for
+training admins only. Each opens in a popup with its notes, cleaned to the
+tags VATUSA keeps (`$lib/server/ctrs-notes.ts`: no attributes but a link's web
+or mail address, no images, scripts dropped whole). When VATUSA can't be read
+and no copy is kept, the panel says so and the rest of the page loads.
 
 ### The end of a course
 

@@ -1,5 +1,6 @@
 import { error, fail } from '@sveltejs/kit';
-import { canEditCertifications } from '$lib/utils/permissions';
+import { canEditCertifications, isTrainingAdmin } from '$lib/utils/permissions';
+import { readRecordsPanel } from '$lib/server/training-records';
 import { requireRole, requireSession } from '$lib/server/guards';
 import { setCertification, toggleEndorsement } from '$lib/server/certifications';
 import { toastFromServer } from '@indy-center/centerline-svelte';
@@ -32,7 +33,14 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
 		params.cid
 	);
 	if (!data) error(404, 'Not found');
-	return data;
+
+	// Another facility's records are for training admins only. Null: VATUSA
+	// can't be read, and the rest of the page loads.
+	const records = await readRecordsPanel(locals.db, platform?.env, params.cid, {
+		otherFacilities: isTrainingAdmin(session.roles),
+		now: new Date()
+	});
+	return { ...data, records: records.readable ? records.records : null };
 };
 
 export const actions: Actions = {
