@@ -37,11 +37,6 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 		// A teacher with nothing left to take as a student: for them the site opens
 		// on `/teach`, so the header links to the student view by name instead of
 		// to the bare `/`, which would bounce.
-		landsOnTeach,
-		// So the header can name its link to `/` for what is there: "Enroll", "My
-		// Enrollment" or "My Training". Shared with the page beneath, so it costs no
-		// second query. Submitting and withdrawing both invalidate this load, so
-		// the label follows the page.
-		openEnrollmentStatus: openEnrollment?.status ?? null
+		landsOnTeach
 	};
 };
