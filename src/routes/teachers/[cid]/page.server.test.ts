@@ -11,6 +11,7 @@ import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import {
 	IDENTITY_ENV,
+	cookieJar,
 	fakeIdentity,
 	testSession,
 	usersWithInitials,
@@ -142,12 +143,183 @@ describe('/teachers/{cid}: the initials shown', () => {
 		);
 	});
 
-	it('shows no initials, and no notice, while identity cannot be asked', async () => {
+	it('shows no initials, and no notice, while identity cannot be asked, and says so', async () => {
 		identity({ ...usersWithInitials({ [NEWER]: 'KN' }), [OLDER]: 500 });
 
-		expect(await teacherOn(OLDER)).toMatchObject({ initials: null, initialsNotice: null });
+		expect(await teacherOn(OLDER)).toMatchObject({
+			initials: null,
+			initialsNotice: null,
+			initialsUnread: true
+		});
 		// Another teacher's page says nothing either: their pair may be the failed one's.
-		expect(await teacherOn(NEWER)).toMatchObject({ initials: 'KN', initialsNotice: null });
+		expect(await teacherOn(NEWER)).toMatchObject({
+			initials: 'KN',
+			initialsNotice: null,
+			initialsUnread: true
+		});
+	});
+
+	it('says nothing is unread while identity answers', async () => {
+		identity(usersWithInitials({ [OLDER]: 'JR' }));
+
+		expect((await teacherOn(OLDER)).initialsUnread).toBe(false);
+	});
+});
+
+describe('/teachers/{cid}: who opens it', () => {
+	it('gives a training admin the header facts and every panel', async () => {
+		identity(usersWithInitials({ [OLDER]: 'JR' }));
+
+		const data = (await load({
+			locals: { db, session: admin },
+			params: { cid: OLDER },
+			platform: { env: IDENTITY_ENV }
+		} as unknown as LoadEvent)) as Exclude<Awaited<ReturnType<typeof load>>, void>;
+		expect(data).toMatchObject({ manager: true, self: false, comments: true });
+		expect(data.teacher).toMatchObject({
+			cid: OLDER,
+			name: 'Jo Rivera',
+			rating: 'S3',
+			roles: ['MTR'],
+			status: 'active',
+			onRoster: true,
+			removedAt: null
+		});
+	});
+
+	it('gives the teacher their own page, without comments', async () => {
+		identity(usersWithInitials({ [OLDER]: 'JR' }));
+
+		const data = (await load({
+			locals: { db, session: testSession({ cid: OLDER, name: 'Jo Rivera' }) },
+			params: { cid: OLDER },
+			platform: { env: IDENTITY_ENV }
+		} as unknown as LoadEvent)) as Exclude<Awaited<ReturnType<typeof load>>, void>;
+		expect(data).toMatchObject({ manager: false, self: true, comments: false });
+	});
+
+	it("sends another teacher home from someone else's page", async () => {
+		identity(usersWithInitials({ [OLDER]: 'JR' }));
+
+		await expect(
+			load({
+				locals: { db, session: testSession({ cid: NEWER, name: 'Kit Newer' }) },
+				params: { cid: OLDER },
+				platform: { env: IDENTITY_ENV }
+			} as unknown as LoadEvent)
+		).rejects.toMatchObject({ status: 303, location: '/' });
+	});
+
+	it('shows a former teacher off the roster, with when they left', async () => {
+		identity(usersWithInitials({ [FORMER]: 'LF' }));
+
+		expect(await teacherOn(FORMER)).toMatchObject({
+			onRoster: false,
+			removedAt: new Date('2026-03-01T00:00:00Z'),
+			roles: []
+		});
+	});
+
+	it("lists a student with the course's name and the request's key", async () => {
+		identity(usersWithInitials({ [OLDER]: 'JR' }));
+		await db.insert(enrollmentsTable).values({
+			id: 'e9',
+			cid: '1000009',
+			course: 'S-GC',
+			status: 'in-training',
+			submittedName: 'Pat Pupil',
+			teacher: 'JR',
+			jiraIssueKey: 'TRK-98213'
+		});
+
+		const data = (await load({
+			locals: { db, session: admin },
+			params: { cid: OLDER },
+			platform: { env: IDENTITY_ENV }
+		} as unknown as LoadEvent)) as Exclude<Awaited<ReturnType<typeof load>>, void>;
+		expect(data.students).toEqual([
+			expect.objectContaining({
+				cid: '1000009',
+				name: 'Pat Pupil',
+				course: 'S-GC',
+				courseName: expect.any(String),
+				key: 'TRK-98213',
+				status: 'in-training'
+			})
+		]);
+		expect(data.students[0].courseName).not.toBe('S-GC');
+	});
+});
+
+describe('/teachers/{cid}: what each save says', () => {
+	async function post(
+		name: 'updateProfile' | 'updateAdmin' | 'setQualifications',
+		fields: Record<string, string>,
+		session = admin
+	) {
+		const jar = cookieJar();
+		const result = await actions[name]({
+			locals: { db, session },
+			params: { cid: OLDER },
+			platform: { env: IDENTITY_ENV },
+			cookies: jar.cookies,
+			request: new Request(`https://training.test/teachers/${OLDER}?/${name}`, {
+				method: 'POST',
+				body: new URLSearchParams(fields)
+			})
+		} as unknown as Parameters<(typeof actions)[typeof name]>[0]);
+		return { result, toasts: jar.set.map((cookie) => decodeURIComponent(cookie.value)) };
+	}
+
+	beforeEach(() => {
+		identity(usersWithInitials({ [OLDER]: 'JR' }));
+	});
+
+	it('says availability and slots were saved, for the teacher themselves too', async () => {
+		const { result, toasts } = await post(
+			'updateProfile',
+			{ studentSlots: '2', availability: 'Evenings', studentMessage: '' },
+			testSession({ cid: OLDER, name: 'Jo Rivera' })
+		);
+		expect(result).toEqual({ profileSaved: true });
+		expect(toasts.join()).toContain('Availability and slots saved.');
+	});
+
+	it("returns the profile's errors by field, with no toast", async () => {
+		const { result, toasts } = await post('updateProfile', {
+			studentSlots: '99',
+			availability: '',
+			studentMessage: ''
+		});
+		expect(result).toMatchObject({
+			status: 400,
+			data: { profileErrors: { studentSlots: expect.any(String) } }
+		});
+		expect(toasts).toEqual([]);
+	});
+
+	it('names the teacher when their status changes, and says "Saved." when it does not', async () => {
+		expect((await post('updateAdmin', { status: 'loa' })).toasts.join()).toContain(
+			'Jo Rivera is on LOA.'
+		);
+		expect((await post('updateAdmin', { status: 'loa' })).toasts.join()).toContain('Saved.');
+		expect((await post('updateAdmin', { status: 'active' })).toasts.join()).toContain(
+			'Jo Rivera is active.'
+		);
+	});
+
+	it('says qualifications were saved', async () => {
+		const { result, toasts } = await post('setQualifications', {});
+		expect(result).toEqual({ qualificationsSaved: true });
+		expect(toasts.join()).toContain('Qualifications saved.');
+	});
+
+	it('still sends the teacher home from the status and qualification saves', async () => {
+		const own = testSession({ cid: OLDER, name: 'Jo Rivera' });
+		await expect(post('updateAdmin', { status: 'loa' }, own)).rejects.toMatchObject({
+			status: 303
+		});
+		await expect(post('setQualifications', {}, own)).rejects.toMatchObject({ status: 303 });
 	});
 });
 
@@ -195,7 +367,6 @@ describe('/teachers/{cid}: initials are not set here', () => {
 			'utf8'
 		);
 		expect(page).not.toMatch(/name=["']initials["']/);
-		expect(page).toContain('INITIALS_SET_ON_PROFILE');
 	});
 
 	it('saves the status from a POST that still carries initials, and leaves the initials alone', async () => {
@@ -208,6 +379,7 @@ describe('/teachers/{cid}: initials are not set here', () => {
 			locals: { db, session: admin },
 			params: { cid: OLDER },
 			platform: { env: IDENTITY_ENV },
+			cookies: cookieJar().cookies,
 			request: new Request(`https://training.test/teachers/${OLDER}?/updateAdmin`, {
 				method: 'POST',
 				body

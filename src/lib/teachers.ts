@@ -67,8 +67,8 @@ export const QUALIFICATION_CREDENTIALS = CREDENTIALS;
 
 /** The two kinds of credential, as a list of qualifications heads them. */
 export const CREDENTIAL_KIND_HEADINGS = [
-	{ kind: 'certification', title: 'Certifications', classes: 'text-sky-300' },
-	{ kind: 'endorsement', title: 'Endorsements', classes: 'text-purple-300' }
+	{ kind: 'certification', title: 'Certifications' },
+	{ kind: 'endorsement', title: 'Endorsements' }
 ] as const;
 
 /**
