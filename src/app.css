@@ -1,4 +1,9 @@
 @import 'tailwindcss';
+@import '@indy-center/centerline-tokens/tokens.css';
+@import '@indy-center/centerline-tokens/theme.css';
+@import '@indy-center/centerline-tokens/base.css';
+@import '@indy-center/centerline-tokens/fonts.css';
+@source '../node_modules/@indy-center/centerline-svelte';
 @plugin '@tailwindcss/forms';
 @plugin '@tailwindcss/typography';
 
