@@ -1037,7 +1037,8 @@ counts as filed:
   location to classroom or clear a score or the notes: those changes are named
   back to the caller and the rest are sent.
 - **Find by link** lists the student's records and returns this facility's one
-  whose notes hold the link, or none; a list that fails is an error, not none.
+  whose notes hold the link whole (not as the start of a longer link), or none;
+  a list that fails is an error, not none.
 
 ### The end of a course
 

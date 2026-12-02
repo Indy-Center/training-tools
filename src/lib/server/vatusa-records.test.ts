@@ -294,6 +294,17 @@ describe('findRecordByLink', () => {
 		expect(await findRecordByLink(LIVE, STUDENT, `${LINK}0`)).toBeNull();
 	});
 
+	it('does not take a longer link that starts with it', async () => {
+		vatusa({
+			[STUDENT]: [
+				{ id: 624, notes: `<p>Another.</p><p>${LINK}0</p>` },
+				{ id: 625, notes: `<p>Another.</p><p><a href="${LINK}/edit">${LINK}/edit</a></p>` }
+			]
+		});
+
+		expect(await findRecordByLink(LIVE, STUDENT, LINK)).toBeNull();
+	});
+
 	it('throws when the list fails, never answering none', async () => {
 		vatusa(records).answer('list', 500);
 

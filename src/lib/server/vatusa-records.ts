@@ -3,9 +3,6 @@
  * student's, file one, find one by a link in its notes, update and delete. It
  * owns the API key, test mode (`CTRS_SUBMIT`) and what counts as filed.
  * Roster and academy calls stay in `vatusa.ts`.
- *
- * What VATUSA's API can and can't do is in research/vatusa-ctrs-api.md;
- * decisions/0053 makes this its own module.
  */
 import { FACILITY_ID } from '$lib/config';
 import { ctrsMode, type OtsStatus, type TrainingRecord } from '$lib/ctrs';
@@ -114,6 +111,11 @@ export async function listTrainingRecords(
  * The student's record of this facility whose notes hold `link`, or null when
  * there is none. A list that fails throws, as `listTrainingRecords` does: it
  * is never "none".
+ *
+ * The link must stand whole: a character that could carry a URL on (`gs-70`
+ * for `gs-7`, `/edit`) on either side means another link. When several
+ * records hold it, the first VATUSA lists is returned; which one should count
+ * is not settled yet.
  */
 export async function findRecordByLink(
 	env: RecordsEnv,
@@ -122,9 +124,23 @@ export async function findRecordByLink(
 ): Promise<CtrsRecord | null> {
 	const records = await listTrainingRecords(env, cid);
 	return (
-		records.find((record) => record.facility === FACILITY_ID && !!record.notes?.includes(link)) ??
-		null
+		records.find(
+			(record) => record.facility === FACILITY_ID && holdsLink(record.notes ?? '', link)
+		) ?? null
 	);
+}
+
+/** Any character a URL may hold (RFC 3986, with `%`). */
+const URL_CHARACTER = /[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]/;
+
+function holdsLink(notes: string, link: string): boolean {
+	if (!link) return false;
+	for (let at = notes.indexOf(link); at >= 0; at = notes.indexOf(link, at + 1)) {
+		const before = notes[at - 1] ?? '';
+		const after = notes[at + link.length] ?? '';
+		if (!URL_CHARACTER.test(before) && !URL_CHARACTER.test(after)) return true;
+	}
+	return false;
 }
 
 /**
