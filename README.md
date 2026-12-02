@@ -102,8 +102,7 @@ part works, written for whoever maintains it.
 | `POST /admin`                            | admin         | `?/retry` files a stuck request again; `?/applyRosterHold` applies a held roster removal now                       |
 | `GET /admin/audit`                       | admin         | Finished courses waiting on the TA                                                                                 |
 | `POST /admin/audit`                      | admin         | `?/complete` moves the card to Completed                                                                           |
-| `GET /admin/cards/{key}`                 | admin         | One TRK card, read live: its fields                                                                                |
-| `POST /admin/cards/{key}`                | admin         | `?/edit` sets the card's stage, dates and examiner, then reads it back                                             |
+| `GET /admin/cards/{key}`                 | admin         | Redirects (308) to `/students/{cid}/enrollments/{key}`, the request filed as `key`; 404 for a key no request has   |
 
 `?/enroll` and `/enroll/tier-2` are open only to members `/` offers them to —
 both gate on `loadTrainingContext()`, the same call `/` renders from.
@@ -429,7 +428,7 @@ src/
 │   ├── content/               site copy as markdown, compiled at build time (DEV-119)
 │   ├── course-placement.ts    pure "which course is next" logic (DEV-119)
 │   ├── course-completion.ts   pure end-of-course rules: who may act, what it earns
-│   ├── card-page.ts           the admin card page's path and its editable date fields (client-safe)
+│   ├── card-page.ts           a request's page path and the card's editable date fields (client-safe)
 │   ├── courses.ts             the six courses + their Jira option ids (client-safe)
 │   ├── enrollment.ts          pure enrollment-form validation
 │   ├── identity-links.ts      login/logout URL builders (client-safe)
@@ -1279,16 +1278,19 @@ job's outcome is bookkeeping: if the write fails it is logged, and neither fails
 the job nor stops the next one. What larry made of the groups this app serves is
 in larry's role-sync logs and its `getGroupStatus('training')`.
 
-**The card page**, `/admin/cards/{key}` (`TRK-14`), shows one request's TRK
-card read live from Jira: its stage, Teacher, RE Instructor, dates and
-`RE Attempts`, its `Removal Reason` (shown, set only with a move to Removed), and what a held certification lacks. If Jira can't be read it
-shows the request and Jira's error. It isn't in the nav: for a training admin,
-the TRK key on each `/waitlist` and `/admin/audit` row links there, and so do
-the notices about a held certification or a CTRS record the app didn't act on.
+**A request's page**, `/students/{cid}/enrollments/{key}` (`TRK-14`), shows a
+training admin the request's TRK card read live from Jira: its stage, RE
+Instructor, `Removal Reason` (set only with a move to Removed) and dates in
+Enrollment details, its `RE Attempts` in the Training panel, and what a held
+certification lacks above them. If Jira can't be read, Enrollment details shows
+Jira's error and no form, and the rest of the page still loads. It isn't in the
+nav: the request's line on `/students/{cid}` links there, and for a training
+admin so does the TRK key on each `/waitlist` and `/admin/audit` row, and the
+notices about a held certification or a CTRS record the app didn't act on. The
+old card page, `/admin/cards/{key}`, redirects there (308) for a training admin.
 
-**Edit card**, on that page and as Enrollment details on
-`/students/{cid}/enrollments/{key}` (one form, refused with a 404 for another
-controller's key), lets a training admin change the card without
+**Edit card**, as Enrollment details on that page (one form, refused with a 404
+for another controller's key), lets a training admin change the card without
 opening the board: its stage (the moves Jira offers it now, never Completed,
 which stays with the audit), its dates (`Recommended for RE` and `RE Failed`
 among them), and RE Instructor. A save writes the

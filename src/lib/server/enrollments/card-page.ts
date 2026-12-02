@@ -10,8 +10,9 @@ import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import { getPeople } from '$lib/server/roster';
 
 /**
- * What `/admin/cards/{key}` shows: our row and the card as Jira has it now.
- * The page is training admins'; the route checks that before calling in here.
+ * The card a request's page (`/students/{cid}/enrollments/{key}`) shows: our
+ * row and the card as Jira has it now. The page's card is training admins';
+ * the route checks that before calling in here.
  *
  * See decisions/0040-admins-act-in-the-app-the-board-stays.md
  */
@@ -101,7 +102,7 @@ export async function loadCardPage(
 		return { ...page, card, transitions, examiners };
 	} catch (err) {
 		const detail = err instanceof JiraError ? err.message : String(err);
-		console.error('[training-tools] card page: could not read', issueKey, detail);
+		console.error('[training-tools] request page: could not read the card', issueKey, detail);
 		return { ...page, jiraError: `Couldn't read ${issueKey} from Jira: ${detail}` };
 	}
 }

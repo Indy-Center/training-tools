@@ -63,7 +63,7 @@
 							<span class="font-mono text-xs text-gray-500">{request.cid}</span>
 							{#if request.issueKey}
 								<span class="font-mono text-xs">
-									<IssueLink issueKey={request.issueKey} url={null} />
+									<IssueLink cid={request.cid} issueKey={request.issueKey} url={null} />
 								</span>
 							{/if}
 							<Badge size="sm" color="sky" label={request.course} />

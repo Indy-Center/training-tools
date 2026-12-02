@@ -41,7 +41,7 @@
 		<a href="/students/{row.cid}" class="text-white hover:text-sky-300">{row.name}</a>
 		<div class="mt-0.5 flex flex-wrap gap-2 font-mono text-xs text-gray-500">
 			<span>{row.cid}</span>
-			<IssueLink issueKey={row.issueKey} url={row.issueUrl} />
+			<IssueLink cid={row.cid} issueKey={row.issueKey} url={row.issueUrl} />
 		</div>
 		{#if row.keptInLineBy}
 			<p class="mt-1 text-xs text-sky-300">Kept in line by {row.keptInLineBy}</p>

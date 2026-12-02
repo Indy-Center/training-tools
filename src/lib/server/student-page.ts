@@ -2,6 +2,7 @@ import { desc, eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { teachersTable } from '$lib/db/schema/teachers';
+import { enrollmentPagePath } from '$lib/card-page';
 import { findCourse } from '$lib/courses';
 import {
 	CERTIFICATIONS,
@@ -151,7 +152,7 @@ export async function readStudentPage(
 		since: request.statusSince,
 		href:
 			request.jiraIssueKey && viewer.mayOpen(request)
-				? `/students/${cid}/enrollments/${request.jiraIssueKey}`
+				? enrollmentPagePath(cid, request.jiraIssueKey)
 				: null
 	}));
 

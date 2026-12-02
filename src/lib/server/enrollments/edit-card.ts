@@ -18,7 +18,7 @@ import { getPeople } from '$lib/server/roster';
 import { note, onCard } from './completion';
 
 /**
- * Edit card, on `/admin/cards/{key}`: a training admin sets a card's stage,
+ * Edit card, the Enrollment details form on `/students/{cid}/enrollments/{key}`: a training admin sets a card's stage,
  * dates and examiner in one save, and it behaves as the same edit on the board
  * would. Jira is written first and the card read back through `onCard()`, so
  * the passes that follow (dates on the move, the certification and its hold,

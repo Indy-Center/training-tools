@@ -50,7 +50,7 @@
 								</a>
 								<div class="mt-0.5 flex flex-wrap gap-2 font-mono text-xs text-gray-500">
 									<span>{row.cid}</span>
-									<IssueLink issueKey={row.issueKey} url={row.issueUrl} />
+									<IssueLink cid={row.cid} issueKey={row.issueKey} url={row.issueUrl} />
 								</div>
 							</td>
 							<td class="px-3 py-3 text-gray-300">

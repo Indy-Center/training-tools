@@ -1,4 +1,4 @@
-import { cardPagePath } from '$lib/card-page';
+import { enrollmentPagePath } from '$lib/card-page';
 import { SITE_URL } from '$lib/config';
 import { findCourse } from '$lib/courses';
 import type { ExamResult } from '$lib/ctrs';
@@ -56,12 +56,15 @@ function student(request: Pick<NoticeRequest, 'name' | 'cid'>): string {
 }
 
 /**
- * The training admins' card page for the request (`/admin/cards/{key}`),
- * absolute, or null when it has no card. For a notice whose next step is an
- * admin's on the card; the card on Jira stays in the `TRK card` field.
+ * The request's page (`/students/{cid}/enrollments/{key}`), where a training
+ * admin edits its card, absolute, or null when it has no card. For a notice
+ * whose next step is an admin's on the card; the card on Jira stays in the
+ * `TRK card` field.
  */
-function cardPage(request: Pick<NoticeRequest, 'issueKey'>): string | null {
-	return request.issueKey ? `${SITE_URL}${cardPagePath(request.issueKey)}` : null;
+function cardPage(request: Pick<NoticeRequest, 'cid' | 'issueKey'>): string | null {
+	return request.issueKey
+		? `${SITE_URL}${enrollmentPagePath(request.cid, request.issueKey)}`
+		: null;
 }
 
 function card(request: NoticeRequest): NonNullable<Notice['fields']> {

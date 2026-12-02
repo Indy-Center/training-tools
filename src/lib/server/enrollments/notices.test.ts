@@ -289,8 +289,8 @@ describe('CTRS record notices', () => {
 		).toContain('recommending a rating exam, but VATUSA names no instructor');
 	});
 
-	// The card page is where the admin moves the card the record did not.
-	it('links each to the card page, keeping the card on Jira as a field', () => {
+	// The request's page is where the admin moves the card the record did not.
+	it("links each to the request's page, keeping the card on Jira as a field", () => {
 		const notices = [
 			ctrsTeacherRecordNotice(request, record),
 			ctrsRecommendNotice(request, { ...record, says: 'recommend' }),
@@ -298,7 +298,7 @@ describe('CTRS record notices', () => {
 			ctrsUnclearCourseNotice({ ...request, course: 'CUSTOM' }, record)
 		];
 		for (const notice of notices) {
-			expect(notice.link).toBe(`${SITE_URL}/admin/cards/TRK-42`);
+			expect(notice.link).toBe(`${SITE_URL}/students/1234567/enrollments/TRK-42`);
 			expect(field(notice, 'TRK card')).toBe('[TRK-42](https://jira.test/browse/TRK-42)');
 		}
 	});
@@ -314,11 +314,11 @@ describe('certificationHeldNotice', () => {
 		expect(notice.summary).toContain('nothing has been granted');
 	});
 
-	it('links to the card page, and to the card on Jira beside it', () => {
-		expect(notice.link).toBe(`${SITE_URL}/admin/cards/TRK-42`);
+	it("links to the request's page, and to the card on Jira beside it", () => {
+		expect(notice.link).toBe(`${SITE_URL}/students/1234567/enrollments/TRK-42`);
 		expect(field(notice, 'TRK card')).toBe('[TRK-42](https://jira.test/browse/TRK-42)');
 		expect(certificationHeldNotice({ ...request, issueUrl: null }, ['x']).link).toBe(
-			`${SITE_URL}/admin/cards/TRK-42`
+			`${SITE_URL}/students/1234567/enrollments/TRK-42`
 		);
 	});
 

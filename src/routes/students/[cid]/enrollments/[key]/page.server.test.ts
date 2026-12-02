@@ -9,6 +9,7 @@ import { STUDENT, seedStudent } from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { actions, load } from './+page.server';
+import { load as redirectLoad } from '../../../../admin/cards/[issueKey]/+page.server';
 
 /**
  * `/students/[cid]/enrollments/[key]`: one request, its card read live, its
@@ -218,6 +219,41 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 
 		for (const roles of [['training:certifications:edit'], ['training:students:manage'], []]) {
 			const thrown = await refusal(run(db, { roles }));
+			expect(thrown.status).toBe(303);
+			expect(thrown.location).toBe('/');
+		}
+	});
+});
+
+describe('/admin/cards/[issueKey]', () => {
+	async function redirectRun(db: ReturnType<typeof testDb>, issueKey: string, roles = ADMIN) {
+		return redirectLoad({
+			locals: { db, session: testSession({ cid: VIEWER }, roles) },
+			params: { issueKey }
+		} as unknown as Parameters<typeof redirectLoad>[0]);
+	}
+
+	it("redirects to the request's page with a 308", async () => {
+		const { db } = await setUp();
+
+		const thrown = await refusal(redirectRun(db, 'TRK-1'));
+		expect(thrown.status).toBe(308);
+		expect(thrown.location).toBe(`/students/${STUDENT.cid}/enrollments/TRK-1`);
+	});
+
+	it('is a 404 for a key no request has', async () => {
+		const { db } = await setUp();
+
+		const thrown = await refusal(redirectRun(db, 'TRK-404'));
+		expect(thrown.status).toBe(404);
+		expect(thrown.body?.message).toBe('No enrollment in the app for TRK-404.');
+	});
+
+	it('turns away anyone but a training admin, without naming the CID', async () => {
+		const { db } = await setUp();
+
+		for (const roles of [['training:certifications:edit'], ['training:students:manage'], []]) {
+			const thrown = await refusal(redirectRun(db, 'TRK-1', roles));
 			expect(thrown.status).toBe(303);
 			expect(thrown.location).toBe('/');
 		}
