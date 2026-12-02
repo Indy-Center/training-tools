@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { testDb } from '$lib/server/test-db';
@@ -373,6 +374,24 @@ describe('/teach ?/claimExam', () => {
 		const trk = examBoard();
 
 		expect(await run('1000001')).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
+		expect(trk.calls).toEqual([]);
+	});
+
+	// As it always has: leave is not asked of a claim.
+	it('lets a teacher on leave who examines the course claim it', async () => {
+		await addRequest({ status: 'rating-exam' });
+		await db.update(teachersTable).set({ status: 'loa' }).where(eq(teachersTable.cid, '1000002'));
+		const trk = examBoard();
+
+		expect(await run('1000002')).toEqual({ flowDone: 'Exam claimed for Jo Rivera.' });
+		expect(trk.writes('TRK-1')[0]).toEqual({ [RE_INSTRUCTOR_FIELD]: { id: '100' } });
+	});
+
+	it('refuses the student’s teacher when the card names them by CID', async () => {
+		await addRequest({ status: 'rating-exam', teacher: '1000002' });
+		const trk = examBoard();
+
+		expect(await run('1000002')).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
 		expect(trk.calls).toEqual([]);
 	});
 

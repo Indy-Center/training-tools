@@ -11,6 +11,7 @@ import {
 const SINCE = new Date('2026-10-20T16:00:00Z');
 
 const card = (overrides: Partial<ExamCard> = {}): ExamCard => ({
+	cid: '1000700',
 	course: 'A-LC',
 	teacher: 'AB',
 	reInstructor: null,
@@ -54,8 +55,8 @@ const decide = (
 	});
 
 describe('decideRatingExam', () => {
-	it('moves a pass, dated from the session', () => {
-		expect(decide()).toEqual({
+	it('moves a pass, dated from the session', async () => {
+		expect(await decide()).toEqual({
 			action: 'act',
 			result: 'passed',
 			record: record(),
@@ -65,37 +66,37 @@ describe('decideRatingExam', () => {
 		});
 	});
 
-	it('moves a fail', () => {
-		const decision = decide({ records: [record({ otsStatus: 2 })] });
+	it('moves a fail', async () => {
+		const decision = await decide({ records: [record({ otsStatus: 2 })] });
 		expect(decision).toMatchObject({ action: 'act', result: 'not-passed' });
 	});
 
-	it('does nothing with no record', () => {
-		expect(decide({ records: [] })).toEqual({ action: 'nothing' });
+	it('does nothing with no record', async () => {
+		expect(await decide({ records: [] })).toEqual({ action: 'nothing' });
 	});
 
-	it('does nothing on a Recommend or a record of another position type', () => {
+	it('does nothing on a Recommend or a record of another position type', async () => {
 		expect(
-			decide({ records: [record({ otsStatus: 3 }), record({ position: 'XXX_APP' })] })
+			await decide({ records: [record({ otsStatus: 3 }), record({ position: 'XXX_APP' })] })
 		).toEqual({ action: 'nothing' });
 	});
 
-	it('ignores a record from before the card reached Rating Exam', () => {
-		expect(decide({ records: [record({ sessionDate: '2026-10-19 23:00:00' })] })).toEqual({
+	it('ignores a record from before the card reached Rating Exam', async () => {
+		expect(await decide({ records: [record({ sessionDate: '2026-10-19 23:00:00' })] })).toEqual({
 			action: 'nothing'
 		});
 	});
 
-	it('does nothing for a card with no status_since', () => {
-		expect(decide({ card: { statusSince: null } })).toEqual({ action: 'nothing' });
+	it('does nothing for a card with no status_since', async () => {
+		expect(await decide({ card: { statusSince: null } })).toEqual({ action: 'nothing' });
 	});
 
-	it('does nothing for a course with no position type', () => {
-		expect(decide({ card: { course: 'S-LC' } })).toEqual({ action: 'nothing' });
+	it('does nothing for a course with no position type', async () => {
+		expect(await decide({ card: { course: 'S-LC' } })).toEqual({ action: 'nothing' });
 	});
 
-	it("tells, and doesn't move, when the instructor is the student's teacher", () => {
-		expect(decide({ card: { teacher: 'CD' } })).toEqual({
+	it("tells, and doesn't move, when the instructor is the student's teacher", async () => {
+		expect(await decide({ card: { teacher: 'CD' } })).toEqual({
 			action: 'tell',
 			reason: 'teacher',
 			record: record(),
@@ -103,62 +104,73 @@ describe('decideRatingExam', () => {
 		});
 	});
 
-	it('matches the teacher whatever the case', () => {
-		expect(decide({ card: { teacher: 'cd ' } })).toMatchObject({ action: 'tell' });
+	it('matches the teacher whatever the case', async () => {
+		expect(await decide({ card: { teacher: 'cd ' } })).toMatchObject({ action: 'tell' });
 	});
 
-	it('tells once for the same record, and again for a new one', () => {
-		expect(decide({ card: { teacher: 'CD', ctrsNotice: '501' } })).toEqual({ action: 'nothing' });
+	it('matches the teacher by CID as well as initials', async () => {
+		expect(await decide({ card: { teacher: '1000900' } })).toMatchObject({
+			action: 'tell',
+			reason: 'teacher'
+		});
+	});
+
+	it('tells once for the same record, and again for a new one', async () => {
+		expect(await decide({ card: { teacher: 'CD', ctrsNotice: '501' } })).toEqual({
+			action: 'nothing'
+		});
 		expect(
-			decide({ card: { teacher: 'CD', ctrsNotice: '501' }, records: [record({ id: 502 })] })
+			await decide({ card: { teacher: 'CD', ctrsNotice: '501' }, records: [record({ id: 502 })] })
 		).toMatchObject({ action: 'tell', reason: 'teacher' });
 	});
 
-	it('fills RE Instructor by CID, then VATUSA, for an instructor not on the teacher roster', () => {
-		expect(decide({ records: [record({ instructorId: 1000777 })] })).toMatchObject({
+	it('fills RE Instructor by CID, then VATUSA, for an instructor not on the teacher roster', async () => {
+		expect(await decide({ records: [record({ instructorId: 1000777 })] })).toMatchObject({
 			action: 'act',
 			examiner: { kind: 'fill', candidates: ['1000777', 'VATUSA'] }
 		});
 	});
 
-	it('names a different examiner on the card rather than overwriting it', () => {
-		expect(decide({ card: { reInstructor: 'EF' } })).toMatchObject({
+	it('names a different examiner on the card rather than overwriting it', async () => {
+		expect(await decide({ card: { reInstructor: 'EF' } })).toMatchObject({
 			action: 'act',
 			examiner: { kind: 'named', examiner: 'EF' }
 		});
 	});
 
-	it("says nothing about the examiner when it is the record's instructor", () => {
-		expect(decide({ card: { reInstructor: 'cd' } })).toMatchObject({
+	it("says nothing about the examiner when it is the record's instructor", async () => {
+		expect(await decide({ card: { reInstructor: 'cd' } })).toMatchObject({
 			action: 'act',
 			examiner: { kind: 'same' }
 		});
 	});
 
-	it("tells, and doesn't move, when the record names no instructor; once per record", () => {
-		expect(decide({ records: [record({ instructorId: null })] })).toEqual({
+	it("tells, and doesn't move, when the record names no instructor; once per record", async () => {
+		expect(await decide({ records: [record({ instructorId: null })] })).toEqual({
 			action: 'tell',
 			reason: 'no-instructor',
 			record: record({ instructorId: null }),
 			instructorCid: null
 		});
 		expect(
-			decide({ card: { ctrsNotice: '501' }, records: [record({ instructorId: null })] })
+			await decide({ card: { ctrsNotice: '501' }, records: [record({ instructorId: null })] })
 		).toEqual({ action: 'nothing' });
 	});
 
 	describe('Custom Training', () => {
 		const custom = { course: 'CUSTOM' as const };
 
-		it('the only open card moves on a record of any position type', () => {
-			expect(decide({ card: custom, records: [record({ position: 'XXX_CTR' })] })).toMatchObject({
+		it('the only open card moves on a record of any position type', async () => {
+			expect(
+				await decide({ card: custom, records: [record({ position: 'XXX_CTR' })] })
+			).toMatchObject({
 				action: 'act',
 				result: 'passed'
 			});
 		});
 
-		it("with another open card, it tells and doesn't move", () => {
-			expect(decide({ card: custom, otherOpenCards: true })).toEqual({
+		it("with another open card, it tells and doesn't move", async () => {
+			expect(await decide({ card: custom, otherOpenCards: true })).toEqual({
 				action: 'tell',
 				reason: 'unclear-course',
 				record: record(),
@@ -166,19 +178,23 @@ describe('decideRatingExam', () => {
 			});
 		});
 
-		it('tells about an unclear course once per record', () => {
-			expect(decide({ card: { ...custom, ctrsNotice: '501' }, otherOpenCards: true })).toEqual({
+		it('tells about an unclear course once per record', async () => {
+			expect(
+				await decide({ card: { ...custom, ctrsNotice: '501' }, otherOpenCards: true })
+			).toEqual({
 				action: 'nothing'
 			});
 		});
 
-		it('never acts on a record it holds, even as the only open card', () => {
-			expect(decide({ card: { ...custom, ctrsNotice: '501' } })).toEqual({ action: 'nothing' });
+		it('never acts on a record it holds, even as the only open card', async () => {
+			expect(await decide({ card: { ...custom, ctrsNotice: '501' } })).toEqual({
+				action: 'nothing'
+			});
 		});
 
-		it('judges a newer record afresh', () => {
+		it('judges a newer record afresh', async () => {
 			expect(
-				decide({
+				await decide({
 					card: { ...custom, ctrsNotice: '501' },
 					records: [record({ id: 502, sessionDate: '2026-10-26 19:00:00' })]
 				})

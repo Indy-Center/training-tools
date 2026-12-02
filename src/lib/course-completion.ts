@@ -20,7 +20,7 @@
  */
 import { canHold, findCredential, highestCertification } from './certifications';
 import { findCourse } from './courses';
-import { hasEvaluation, isAssignedTo, type QualificationLevel } from './teachers';
+import { hasEvaluation, isAssignedTo } from './teachers';
 
 export type AfterTraining = 'rating-exam' | 'certification-update';
 
@@ -39,21 +39,6 @@ export function afterTraining(course: string): AfterTraining {
 export function afterTrainingOptions(course: string): AfterTraining[] {
 	if (findCourse(course)?.examOptional) return ['rating-exam', 'certification-update'];
 	return [afterTraining(course)];
-}
-
-/**
- * Whether someone with these qualifications may examine a course.
- *
- * For a standard course, they must be an evaluator on that course. A course
- * with an optional exam has no qualification of its own, so anyone who
- * evaluates any course may examine it.
- */
-export function evaluatesCourse(
-	course: string,
-	levels: ReadonlyMap<string, QualificationLevel>
-): boolean {
-	if (findCourse(course)?.examOptional) return [...levels.values()].includes('evaluator');
-	return levels.get(course) === 'evaluator';
 }
 
 export type CredentialChange =
@@ -209,43 +194,4 @@ export function canCompleteTraining(request: Request, teacher: Teacher): boolean
 	);
 }
 
-/**
- * The rating exam is an independent check of the training, so the teacher who
- * gave it can never be the one who examines it — whatever they are qualified
- * for, and whoever is on the card.
- */
-function taughtThem(request: Request, teacher: Teacher): boolean {
-	return isAssignedTo(request.teacher, teacher);
-}
-
-/**
- * Anyone qualified to evaluate the course may claim an exam nobody has claimed
- * yet, unless they taught the student. Claiming puts them on the card as its
- * RE Instructor.
- */
-export function canClaimExam(
-	request: Request,
-	teacher: Teacher,
-	levels: ReadonlyMap<string, QualificationLevel>
-): boolean {
-	return (
-		request.status === 'rating-exam' &&
-		!request.reInstructor &&
-		!isOwn(request, teacher) &&
-		!taughtThem(request, teacher) &&
-		evaluatesCourse(request.course, levels)
-	);
-}
-
-/**
- * Only the examiner on the card records the result, passed or not — and never
- * the student's own teacher, even if staff put them on the card by hand.
- */
-export function canCompleteExam(request: Request, teacher: Teacher): boolean {
-	return (
-		request.status === 'rating-exam' &&
-		!isOwn(request, teacher) &&
-		!taughtThem(request, teacher) &&
-		isAssignedTo(request.reInstructor, teacher)
-	);
-}
+/** Who may claim an exam and record its result is `$lib/server/enrollments/examiners.ts`. */

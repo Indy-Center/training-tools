@@ -5,7 +5,6 @@ import {
 	canReport,
 	checkReport,
 	finishChoices,
-	isExaminerFor,
 	otsChoices,
 	readReport
 } from '$lib/ctrs';
@@ -18,6 +17,7 @@ import {
 	type FlowResult,
 	type TeacherActor
 } from '$lib/server/enrollments';
+import { mayRecordExam } from '$lib/server/enrollments/examiners';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import { requireSession } from '$lib/server/guards';
 import { getPeople } from '$lib/server/roster';
@@ -72,7 +72,7 @@ async function reporting(event: Pick<RequestEvent, 'locals' | 'params' | 'platfo
 		teacher,
 		enrollment,
 		allowed: {
-			examiner: isExaminerFor(enrollment, teacher),
+			examiner: await mayRecordExam(enrollment, teacher),
 			finish: finishChoices(enrollment, teacher)
 		}
 	};

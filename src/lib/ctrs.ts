@@ -9,12 +9,7 @@
  * `Training_records_endpoints.md`) on 2026-10-06. See research/vatusa-roster.md
  */
 import { findCredential } from './certifications';
-import {
-	afterTrainingOptions,
-	canCompleteExam,
-	canCompleteTraining,
-	type AfterTraining
-} from './course-completion';
+import { afterTrainingOptions, canCompleteTraining, type AfterTraining } from './course-completion';
 import { isRealDate } from './format';
 import { ASSIGNED_STATUSES, isAssignedTo } from './teachers';
 
@@ -164,15 +159,6 @@ type Reportable = {
 	reInstructor: string | null;
 };
 type Reporter = { cid: string; initials: string | null };
-
-/**
- * Whether this teacher is the examiner on the card, at the exam stage — and so
- * the one whose report carries the result. Never the student's own teacher,
- * even if staff put them on the card by hand.
- */
-export function isExaminerFor(enrollment: Reportable, teacher: Reporter): boolean {
-	return canCompleteExam(enrollment, teacher);
-}
 
 /**
  * Whether this teacher may report a session with this student: they are the

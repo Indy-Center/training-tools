@@ -3,8 +3,6 @@ import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import {
 	afterTrainingOptions,
-	canClaimExam,
-	canCompleteExam,
 	canCompleteTraining,
 	credentialChangeFor,
 	formatHold,
@@ -37,6 +35,7 @@ import { announceArrivals } from './announce';
 import { announcePairings } from './pairings';
 import { notify } from '$lib/server/notify';
 import { identityReads, type IdentityReads } from '$lib/server/teachers';
+import { mayClaimExam, mayRecordExam } from './examiners';
 import { getCurrentQualifications } from '$lib/server/teachers/qualifications';
 import { certificationHeldNotice } from './notices';
 
@@ -211,7 +210,7 @@ export async function completeTraining(
 /**
  * An evaluator claims a rating exam: they become the card's RE Instructor.
  *
- * The claimer is checked against `canClaimExam()` on their current
+ * The claimer is checked against `mayClaimExam()` on their current
  * qualifications, all but whether it is claimed already, before the card is
  * read: so two evaluators pressing the button moments apart do not silently
  * overwrite each other, and the second is told who has it. A card naming
@@ -226,7 +225,10 @@ export async function claimExam(
 ): Promise<FlowResult> {
 	const qualifications = await getCurrentQualifications(db, examiner.cid);
 	const levels = new Map(qualifications.map((row) => [row.code, row.level]));
-	if (!canClaimExam({ ...enrollment, reInstructor: null }, examiner, levels)) return refused();
+	const candidate = { cid: examiner.cid, initials: examiner.initials };
+	if (!(await mayClaimExam({ ...enrollment, reInstructor: null }, candidate, levels))) {
+		return refused();
+	}
 
 	return onCard(db, env, enrollment, 'claim exam', async (config, issueKey) => {
 		const live = await fetchEnrollmentIssue(config, issueKey);
@@ -237,7 +239,7 @@ export async function claimExam(
 			return { ok: false, message: `This exam has already been claimed by ${taken}.` };
 		}
 		// The card names nobody: the rule whole, our row's examiner included.
-		if (!canClaimExam(enrollment, examiner, levels)) return refused();
+		if (!(await mayClaimExam(enrollment, candidate, levels))) return refused();
 
 		const option = await findSelectOption(config, issueKey, RE_INSTRUCTOR_FIELD, [
 			examiner.initials,
@@ -272,7 +274,7 @@ export async function completeExam(
 	actor: Actor,
 	{ on, comment, reads }: StepOptions & { on: string }
 ): Promise<FlowResult> {
-	if (actor.kind === 'teacher' && !canCompleteExam(enrollment, actor)) return refused();
+	if (actor.kind === 'teacher' && !(await mayRecordExam(enrollment, actor))) return refused();
 
 	const write: CardWrite = async (config, issueKey) => {
 		await updateIssueFields(config, issueKey, { [JIRA_FIELDS.reCompleted]: on });
@@ -308,7 +310,7 @@ export async function failExam(
 	actor: Actor,
 	{ on, comment, reads }: StepOptions & { on?: string } = {}
 ): Promise<FlowResult> {
-	if (actor.kind === 'teacher' && !canCompleteExam(enrollment, actor)) return refused();
+	if (actor.kind === 'teacher' && !(await mayRecordExam(enrollment, actor))) return refused();
 
 	const write: CardWrite = async (config, issueKey) => {
 		if (on) await updateIssueFields(config, issueKey, { [JIRA_FIELDS.reFailed]: on });

@@ -7,7 +7,13 @@ import { teachersTable } from '$lib/db/schema/teachers';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { RE_INSTRUCTOR_FIELD, TEACHER_FIELD } from '$lib/server/jira/status';
-import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
+import {
+	IDENTITY_ENV,
+	identityBeside,
+	testSession,
+	usersWithInitials,
+	type Reply
+} from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { Role } from '$lib/utils/permissions';
 import { actions, load } from './+page.server';
@@ -31,8 +37,16 @@ const studentsOnly = testSession({ cid: '3000002', name: 'Sam Admin' }, [Role.ST
 
 let db: Database;
 
+/** Two teachers on the roster, whose initials are SW and HI. */
+const SW = '3000100';
+const HI = '3000101';
+
 beforeEach(async () => {
 	db = testDb();
+	await db.insert(teachersTable).values([
+		{ cid: SW, roles: ['INS'] },
+		{ cid: HI, roles: ['INS'] }
+	]);
 	vi.spyOn(console, 'error').mockImplementation(() => {});
 	vi.spyOn(console, 'log').mockImplementation(() => {});
 	vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -81,8 +95,8 @@ function fakeJira({
 	fields = {} as Record<string, unknown>,
 	/** Where the card's moves lead, by status name; the five below unless given. */
 	offers = undefined as string[] | undefined,
-	/** Identity's answers by CID. The seeded teachers have never signed in unless given. */
-	users = {} as Record<string, Reply>
+	/** Identity's answers by CID: the two teachers seeded below, SW and HI, unless given. */
+	users = usersWithInitials({ [SW]: 'SW', [HI]: 'HI' }) as Record<string, Reply>
 } = {}) {
 	const calls: Call[] = [];
 	const card: Record<string, unknown> = {
@@ -240,6 +254,46 @@ describe('/students/[cid]/enrollments/[key] ?/edit refusals', () => {
 		const result = await actions.edit(post({ examiner: 'sw' }));
 
 		expect(result).toMatchObject(refused(400, "The examiner can't be the student's teacher."));
+		expect(jira.writes()).toEqual([]);
+	});
+
+	it('refuses initials as examiner when the card names the teacher by CID', async () => {
+		await addRow({ teacher: SW });
+		const jira = fakeJira({ fields: { [TEACHER_FIELD]: { value: SW } } });
+
+		expect(await actions.edit(post({ examiner: 'sw' }))).toMatchObject(
+			refused(400, "The examiner can't be the student's teacher.")
+		);
+		expect(jira.writes()).toEqual([]);
+	});
+
+	it('refuses a CID as examiner when the card names the teacher by initials', async () => {
+		await addRow();
+		const jira = fakeJira();
+
+		expect(await actions.edit(post({ examiner: SW }))).toMatchObject(
+			refused(400, "The examiner can't be the student's teacher.")
+		);
+		expect(jira.writes()).toEqual([]);
+	});
+
+	it('accepts an examiner who is a different person from the teacher', async () => {
+		await addRow({ teacher: SW, reInstructor: null });
+		const jira = fakeJira({
+			fields: { [TEACHER_FIELD]: { value: SW }, [RE_INSTRUCTOR_FIELD]: null }
+		});
+
+		expect(await actions.edit(post({ examiner: 'HI' }))).toEqual({ edited: 'TRK-9001' });
+		expect(jira.puts()).toEqual([{ [RE_INSTRUCTOR_FIELD]: { id: '201' } }]);
+	});
+
+	it('refuses with a 503 while identity cannot say who the examiner is', async () => {
+		await addRow();
+		const jira = fakeJira({ users: { [SW]: 'down', [HI]: 'down' } });
+
+		const result = await actions.edit(post({ examiner: 'VATUSA' }));
+
+		expect(result).toMatchObject({ status: 503 });
 		expect(jira.writes()).toEqual([]);
 	});
 

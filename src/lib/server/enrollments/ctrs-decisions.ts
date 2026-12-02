@@ -14,6 +14,7 @@ import {
 	type CtrsRecord
 } from '$lib/server/ctrs-records';
 import { isAssignedTo } from '$lib/teachers';
+import { mayExamine } from './examiners';
 
 /**
  * What the CTRS read-back does with a card, given ZID's records for its student.
@@ -46,7 +47,7 @@ type Tell<Reason> = {
 /** As much of a request as the Rating Exam rule reads. */
 export type ExamCard = Pick<
 	Enrollment,
-	'course' | 'teacher' | 'reInstructor' | 'statusSince' | 'ctrsNotice'
+	'cid' | 'course' | 'teacher' | 'reInstructor' | 'statusSince' | 'ctrsNotice'
 >;
 
 /**
@@ -132,12 +133,12 @@ function tellOnce<Reason extends string>(
  * - Each record is told once: not again while `ctrsNotice` holds its id. A
  *   Custom Training card never acts on a record whose id it holds.
  */
-export function decideRatingExam(input: {
+export async function decideRatingExam(input: {
 	card: ExamCard;
 	records: readonly CtrsRecord[];
 	teachers: readonly RosterTeacher[];
 	otherOpenCards: boolean;
-}): RatingExamDecision {
+}): Promise<RatingExamDecision> {
 	const { card, records, teachers, otherOpenCards } = input;
 	const found = match(card, records, teachers, [OTS_PASSED, OTS_NOT_PASSED]);
 	if (!found) return NOTHING;
@@ -145,7 +146,8 @@ export function decideRatingExam(input: {
 
 	if (card.course === 'CUSTOM' && otherOpenCards) return tellOnce(found, 'unclear-course');
 	if (!instructor) return tellOnce(found, 'no-instructor');
-	if (isAssignedTo(card.teacher, instructor)) return tellOnce(found, 'teacher');
+	const answer = await mayExamine(card, { part: 'teacher-only', teacher: instructor });
+	if (!answer.ok) return tellOnce(found, 'teacher');
 
 	const onCard = card.reInstructor?.trim();
 	const examiner: ExamExaminer = !onCard
