@@ -423,6 +423,29 @@ export function findTeacher<
 	);
 }
 
+/** The levels that teach a course: a teacher in training on it does not. */
+const TEACHING_LEVELS: readonly QualificationLevel[] = ['teacher', 'evaluator'];
+
+/**
+ * Whether this teacher may open a student's request: they are on the roster
+ * and active (not on LOA), qualified to teach its course, and it is at In
+ * Training, Rating Exam or Needs CATP. Never their own request.
+ *
+ * The one rule for a teacher reaching a student, whoever the card names: any
+ * teacher qualified on the course may cover.
+ */
+export function mayOpenRequest(
+	request: { cid: string; course: string; status: string; withdrawnAt?: Date | null },
+	teacher: { cid: string; status: string; removedAt: Date | null },
+	levels: ReadonlyMap<string, QualificationLevel>
+): boolean {
+	if (teacher.removedAt !== null || teacher.status !== 'active') return false;
+	if (request.cid === teacher.cid || request.withdrawnAt) return false;
+	if (!(ASSIGNED_STATUSES as readonly string[]).includes(request.status)) return false;
+	const level = levels.get(request.course);
+	return level !== undefined && TEACHING_LEVELS.includes(level);
+}
+
 /** Guards against a typo like 30 for 3; no real teacher is near it. */
 export const MAX_STUDENT_SLOTS = 20;
 

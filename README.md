@@ -71,36 +71,37 @@ part works, written for whoever maintains it.
 
 ## HTTP surface
 
-| Route                        | Auth       | Purpose                                                                                                            |
-| ---------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------ |
-| `GET /`                      | public     | Sign-in CTA signed out; signed in, the view for their situation                                                    |
-| `POST /`                     | required   | `?/enroll` submits an enrollment; `?/withdraw` withdraws an open one                                               |
-| `GET /login`                 | public     | Starts signing in; `?return_url=` is the page to come back to                                                      |
-| `GET /login/callback`        | public     | Where identity sends the browser back to, with a code for a token                                                  |
-| `GET /logout`                | public     | Signs out here, then of every app through identity                                                                 |
-| `POST /api/jira/webhook`     | HMAC       | TRK "issue updated" deliveries; re-reads the issue's status                                                        |
-| `GET /enroll/tier-2`         | required   | The self-led Tier 2 course, for anyone with E-RC but not T2                                                        |
-| `GET /waitlist`              | required   | Per-course counts and your own place; for staff, everyone waiting too                                              |
-| `GET /stats`                 | required   | Redirects to `/waitlist`, which replaced it                                                                        |
-| `GET /enroll`, `/dashboard`  | required   | Redirect to `/`, which replaced both                                                                               |
-| `GET /students`              | staff      | Find a controller: the roster and anyone with a request, by CID or name; `?open=1` keeps those with an open one    |
-| `GET /certifications`        | required   | Redirects (308) to `/students`, keeping `q`                                                                        |
-| `GET /certifications/{cid}`  | staff      | One controller's credentials and their full history                                                                |
-| `POST /certifications/{cid}` | staff      | `?/setCertification`, `?/toggleEndorsement`                                                                        |
-| `POST /waitlist`             | staff      | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/withdrawStudent`, `?/removeStudent` |
-| `GET /teach`                 | teacher    | A teacher's assigned students, slots, qualifications and the teacher resources                                     |
-| `POST /teach`                | teacher    | `?/completeTraining`, `?/claimExam`, `?/completeExam`                                                              |
-| `GET /teach/report/{id}`     | teacher    | A training report form for one of their students                                                                   |
-| `POST /teach/report/{id}`    | teacher    | `?/submit` files the report in VATUSA's CTRS                                                                       |
-| `GET /teachers`              | admin      | The teacher roster, open slots, TRK dropdown drift                                                                 |
-| `GET /teachers/{cid}`        | admin/self | One teacher's profile, students and timeline                                                                       |
-| `POST /teachers/{cid}`       | admin/self | `?/updateProfile` (self too), `?/updateAdmin`, `?/setQualifications`                                               |
-| `GET /admin`                 | admin      | Requests that never reached TRK, a held roster change, and the health of the background jobs                       |
-| `POST /admin`                | admin      | `?/retry` files a stuck request again; `?/applyRosterHold` applies a held roster removal now                       |
-| `GET /admin/audit`           | admin      | Finished courses waiting on the TA                                                                                 |
-| `POST /admin/audit`          | admin      | `?/complete` moves the card to Completed                                                                           |
-| `GET /admin/cards/{key}`     | admin      | One TRK card, read live: its fields and latest comments                                                            |
-| `POST /admin/cards/{key}`    | admin      | `?/edit` sets the card's stage, dates and examiner, then reads it back                                             |
+| Route                       | Auth          | Purpose                                                                                                            |
+| --------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `GET /`                     | public        | Sign-in CTA signed out; signed in, the view for their situation                                                    |
+| `POST /`                    | required      | `?/enroll` submits an enrollment; `?/withdraw` withdraws an open one                                               |
+| `GET /login`                | public        | Starts signing in; `?return_url=` is the page to come back to                                                      |
+| `GET /login/callback`       | public        | Where identity sends the browser back to, with a code for a token                                                  |
+| `GET /logout`               | public        | Signs out here, then of every app through identity                                                                 |
+| `POST /api/jira/webhook`    | HMAC          | TRK "issue updated" deliveries; re-reads the issue's status                                                        |
+| `GET /enroll/tier-2`        | required      | The self-led Tier 2 course, for anyone with E-RC but not T2                                                        |
+| `GET /waitlist`             | required      | Per-course counts and your own place; for staff, everyone waiting too                                              |
+| `GET /stats`                | required      | Redirects to `/waitlist`, which replaced it                                                                        |
+| `GET /enroll`, `/dashboard` | required      | Redirect to `/`, which replaced both                                                                               |
+| `GET /students`             | staff         | Find a controller: the roster and anyone with a request, by CID or name; `?open=1` keeps those with an open one    |
+| `GET /students/{cid}`       | staff/teacher | One controller: their timeline, every request, and (staff) their email and credentials                             |
+| `POST /students/{cid}`      | staff         | `?/setCertification`, `?/toggleEndorsement`                                                                        |
+| `GET /certifications`       | required      | Redirects (308) to `/students`, keeping `q`                                                                        |
+| `GET /certifications/{cid}` | required      | Redirects (308) to `/students/{cid}`                                                                               |
+| `POST /waitlist`            | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/withdrawStudent`, `?/removeStudent` |
+| `GET /teach`                | teacher       | A teacher's assigned students, slots, qualifications and the teacher resources                                     |
+| `POST /teach`               | teacher       | `?/completeTraining`, `?/claimExam`, `?/completeExam`                                                              |
+| `GET /teach/report/{id}`    | teacher       | A training report form for one of their students                                                                   |
+| `POST /teach/report/{id}`   | teacher       | `?/submit` files the report in VATUSA's CTRS                                                                       |
+| `GET /teachers`             | admin         | The teacher roster, open slots, TRK dropdown drift                                                                 |
+| `GET /teachers/{cid}`       | admin/self    | One teacher's profile, students and timeline                                                                       |
+| `POST /teachers/{cid}`      | admin/self    | `?/updateProfile` (self too), `?/updateAdmin`, `?/setQualifications`                                               |
+| `GET /admin`                | admin         | Requests that never reached TRK, a held roster change, and the health of the background jobs                       |
+| `POST /admin`               | admin         | `?/retry` files a stuck request again; `?/applyRosterHold` applies a held roster removal now                       |
+| `GET /admin/audit`          | admin         | Finished courses waiting on the TA                                                                                 |
+| `POST /admin/audit`         | admin         | `?/complete` moves the card to Completed                                                                           |
+| `GET /admin/cards/{key}`    | admin         | One TRK card, read live: its fields and latest comments                                                            |
+| `POST /admin/cards/{key}`   | admin         | `?/edit` sets the card's stage, dates and examiner, then reads it back                                             |
 
 `?/enroll` and `/enroll/tier-2` are open only to members `/` offers them to —
 both gate on `loadTrainingContext()`, the same call `/` renders from.
@@ -112,6 +113,14 @@ check for a session themselves; no other route has to.
 
 `training:admin` implies every other `training:*` role, so a training admin
 reaches `/students` without holding `training:certifications:edit` itself.
+
+`/students/{cid}` also opens to a **teacher of theirs**: an active teacher (on the
+roster, not on LOA) qualified as Teacher or Teacher and Evaluator on the course
+of one of the controller's requests at In Training, Rating Exam or Needs CATP,
+never their own (`mayOpenRequest()` in `$lib/teachers.ts`). They see the
+timeline, the requests and what the controller holds; not the email, and not the
+controls. Anyone else, and a CID with no roster row and no request, is a 404.
+Training admins open each request with a card, a teacher those they may open.
 Roles are assigned in identity, not here.
 
 `/teach` is for anyone on the **teacher roster** — derived from VATUSA's `ZID:INS`
@@ -273,7 +282,7 @@ The session type is `Session` in `src/lib/user.ts`; `toSession()` in
 
 Every signed-in request also records the member's VATSIM email from identity
 onto their roster row. VATUSA's public roster never includes emails, so
-`/certifications/{cid}` shows one only for people who have signed in here at
+`/students/{cid}` shows one only for people who have signed in here at
 least once.
 
 ## RPC for other Workers
@@ -433,8 +442,10 @@ src/
 │   │   ├── content/           CopyPanel, for the markdown site copy
 │   │   ├── enrollment/        a request's status badge and its TRK card link
 │   │   ├── teachers/          a teacher's status badge, and the teacher dropdown
-│   │   ├── controller/        Timeline, one controller's history
-│   │   └── admin/             GroupsPanel, the groups served to larry
+│   │   ├── controller/        Timeline, one controller's history, on pages not yet on Centerline
+│   │   ├── admin/             GroupsPanel, the groups served to larry
+│   │   ├── PersonHeader       a person's page header: name, CID, rating, what they are here
+│   │   └── Timeline           a person's timeline on Centerline, five to a page
 │   ├── format.ts              date formatting, pinned to one locale
 │   ├── job-health.ts          pure "is this job healthy" rules for /admin
 │   ├── db/schema/             drizzle tables (roster, enrollments, certifications, teachers, activity_log, job_health, cms_copies)
@@ -451,6 +462,7 @@ src/
 │   │   ├── teachers/          teacher roster sync, profiles, qualifications, dropdown check
 │   │   ├── notify/            Discord notices, queued through Larry
 │   │   ├── timeline.ts        one controller's history, merged from every source
+│   │   ├── student-page.ts    /students/{cid}: who may see it, and what each viewer gets
 │   │   ├── activity.ts        activity_log writes
 │   │   ├── enrollments/       submit, withdraw, waitlist position and stats, and the Jira passes
 │   │   ├── scheduled.ts       the cron's job list, in order, and the runner that guards each
@@ -656,7 +668,7 @@ run by hand. Nothing else asks identity about another member.
 
 ### Timelines and the activity log
 
-`/teachers/{cid}` and `/certifications/{cid}` show one timeline per controller:
+`/teachers/{cid}` and `/students/{cid}` show one timeline per controller:
 roster joins and departures (every controller), teacher roster, role and profile
 changes, qualification changes and certification grants and revocations. Roster
 and teacher events are in `activity_log`; the rest is read from each table's own
