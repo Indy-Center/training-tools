@@ -8,6 +8,7 @@
 		setTimeZone
 	} from '@indy-center/centerline-svelte';
 	import { page } from '$app/state';
+	import { keepsDarkBackdrop } from '$lib/centerline-routes';
 	import { LOGOUT_URL, loginUrl } from '$lib/identity-links';
 	import { currentNavPath, navigation } from '$lib/navigation';
 	import { displayName } from '$lib/user';
@@ -50,7 +51,10 @@
 		signOutHref={LOGOUT_URL}
 	/>
 	<!-- Page bodies keep today's dark backdrop until each is restyled. -->
-	<main id="main" class="flex w-full flex-1 flex-col bg-gray-900">
+	<main
+		id="main"
+		class={['flex w-full flex-1 flex-col', keepsDarkBackdrop(page.route.id) && 'bg-gray-900']}
+	>
 		{#if isHomePage}
 			{@render children?.()}
 		{:else}

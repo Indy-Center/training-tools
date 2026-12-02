@@ -27,10 +27,7 @@
 	<title>Indy Center | {data.controller.name}</title>
 </svelte:head>
 
-<a
-	href="/certifications"
-	class="inline-flex items-center gap-2 text-sm text-sky-400 hover:text-sky-300"
->
+<a href="/students" class="inline-flex items-center gap-2 text-sm text-sky-400 hover:text-sky-300">
 	<IconArrowLeft class="h-4 w-4" />
 	Back to search
 </a>

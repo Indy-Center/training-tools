@@ -54,10 +54,10 @@ const ok = () => vi.fn(async () => new Response('ok'));
 /** No roster to write the email to: keep the request quiet about it. */
 const noEmail = { ...CLAIMS, email: null };
 
-const GATED = '/certifications?q=jo';
+const GATED = '/students?q=jo';
 const toSignIn = {
 	status: 302,
-	location: '/login?return_url=https%3A%2F%2Ftraining.flyindycenter.com%2Fcertifications%3Fq%3Djo'
+	location: '/login?return_url=https%3A%2F%2Ftraining.flyindycenter.com%2Fstudents%3Fq%3Djo'
 };
 
 describe('handle, on a gated page', () => {

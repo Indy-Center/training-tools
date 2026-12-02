@@ -38,7 +38,7 @@
      none, so the two read as one entry. -->
 <tr class="border-t border-slate-700/60 align-top transition-colors duration-200 hover:bg-white/5">
 	<td class="px-3 py-3">
-		<a href="/certifications/{row.cid}" class="text-white hover:text-sky-300">{row.name}</a>
+		<a href="/students/{row.cid}" class="text-white hover:text-sky-300">{row.name}</a>
 		<div class="mt-0.5 flex flex-wrap gap-2 font-mono text-xs text-gray-500">
 			<span>{row.cid}</span>
 			<IssueLink issueKey={row.issueKey} url={row.issueUrl} />
