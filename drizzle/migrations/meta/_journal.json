@@ -225,6 +225,13 @@
       "when": 1796112797589,
       "tag": "0032_burly_weapon_omega",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1796202051472,
+      "tag": "0033_silky_goliath",
+      "breakpoints": true
     }
   ]
 }

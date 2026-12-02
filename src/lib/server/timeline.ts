@@ -2,6 +2,8 @@ import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { activityLogTable, type ActivityLogEntry } from '$lib/db/schema/activity-log';
 import { certificationsTable, type Certification } from '$lib/db/schema/certifications';
+import type { Comment } from '$lib/db/schema/comments';
+import { getComments } from '$lib/server/comments';
 import { teacherQualificationsTable, type TeacherQualification } from '$lib/db/schema/teachers';
 import { ACTIVITY_LABELS, type ActivityDetail, type ActivityEvent } from '$lib/activity';
 import {
@@ -23,7 +25,7 @@ import {
  * read these tables for history themselves.
  */
 
-export type TimelineKind = 'roster' | 'teacher' | 'qualification' | 'certification';
+export type TimelineKind = 'roster' | 'teacher' | 'qualification' | 'certification' | 'comment';
 
 export type TimelineEntry = {
 	at: Date;
@@ -155,25 +157,60 @@ function fromCertifications(rows: readonly Certification[]): TimelineEntry[] {
 	return entries;
 }
 
-/** Merge the three sources, newest first. Pure. */
+/** A comment: `actor` is its author, `detail` its text, and there is no title. */
+function fromComment(row: Comment): TimelineEntry {
+	return {
+		at: row.createdAt,
+		kind: 'comment',
+		title: 'commented',
+		detail: row.text,
+		actor: row.authorCid,
+		tag: null,
+		flag: null
+	};
+}
+
+/** Merge the sources, newest first. Pure. */
 export function buildTimeline(input: {
 	activity: readonly ActivityLogEntry[];
 	qualifications: readonly TeacherQualification[];
 	certifications: readonly Certification[];
+	comments?: readonly Comment[];
 }): TimelineEntry[] {
 	return [
 		...input.activity.map(fromActivity),
 		...fromQualifications(input.qualifications),
-		...fromCertifications(input.certifications)
+		...fromCertifications(input.certifications),
+		...(input.comments ?? []).map(fromComment)
 	].sort((a, b) => b.at.getTime() - a.at.getTime());
 }
 
-export async function getTimeline(db: Database, cid: string): Promise<TimelineEntry[]> {
-	const [activity, qualifications, certifications] = await Promise.all([
+/**
+ * One controller's timeline. Comments about them are left out unless the
+ * caller asks (`comments: true`) after `maySeeComments()` allowed it, so a
+ * page that never asks can never show them.
+ */
+export async function getTimeline(
+	db: Database,
+	cid: string,
+	options?: { comments?: false }
+): Promise<(TimelineEntry & { kind: Exclude<TimelineKind, 'comment'> })[]>;
+export async function getTimeline(
+	db: Database,
+	cid: string,
+	options: { comments: boolean }
+): Promise<TimelineEntry[]>;
+export async function getTimeline(
+	db: Database,
+	cid: string,
+	options: { comments?: boolean } = {}
+): Promise<TimelineEntry[]> {
+	const [activity, qualifications, certifications, comments] = await Promise.all([
 		db.select().from(activityLogTable).where(eq(activityLogTable.cid, cid)),
 		db.select().from(teacherQualificationsTable).where(eq(teacherQualificationsTable.cid, cid)),
-		db.select().from(certificationsTable).where(eq(certificationsTable.cid, cid))
+		db.select().from(certificationsTable).where(eq(certificationsTable.cid, cid)),
+		options.comments ? getComments(db, cid) : Promise.resolve([])
 	]);
 
-	return buildTimeline({ activity, qualifications, certifications });
+	return buildTimeline({ activity, qualifications, certifications, comments });
 }

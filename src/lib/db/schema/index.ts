@@ -6,3 +6,4 @@ export * from './teachers';
 export * from './activity-log';
 export * from './job-health';
 export * from './cms-copies';
+export * from './comments';
