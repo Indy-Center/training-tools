@@ -180,8 +180,8 @@
 					<dd class="font-mono">{viewing.position}</dd>
 				</div>
 				<div>
-					<dt>Instructor</dt>
-					<dd>{viewing.instructor}</dd>
+					<dt>{person === 'student' ? 'Student' : 'Instructor'}</dt>
+					<dd>{named(viewing)}</dd>
 				</div>
 				<div>
 					<dt>Duration</dt>

@@ -5,7 +5,8 @@ import { testDb } from '$lib/server/test-db';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { rosterMember } from '$lib/testing/seed';
 import type { TrainingRecordRow } from '$lib/training-records';
-import { narrowToRequest, readRecordsPanel } from './training-records';
+import { fakeCache } from '$lib/testing/cache';
+import { narrowToRequest, readRecordsPanel, readTeacherRecordsPanel } from './training-records';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -153,6 +154,109 @@ describe('readRecordsPanel', () => {
 			await readRecordsPanel(db, {}, STUDENT, { otherFacilities: true, now: NOW, cache: null })
 		).toEqual({ readable: false });
 		expect(ctrs.calls).toEqual([]);
+	});
+});
+
+describe('readTeacherRecordsPanel', () => {
+	const OTHER_TEACHER = 1000311;
+	const OFF_ROSTER = '1000399';
+	const minutes = (n: number) => new Date(NOW.getTime() + n * 60_000);
+
+	async function readTeacher(
+		seeded: Parameters<typeof fakeVatusaRecords>[0],
+		options: { now?: Date; cache?: Cache | null } = {}
+	) {
+		const db = testDb();
+		await db
+			.insert(rosterMembersTable)
+			.values([
+				rosterMember({ cid: STUDENT, firstName: 'Ola', lastName: 'Fern' }),
+				rosterMember({ cid: TAUGHT_BY, firstName: 'Kit', lastName: 'Marsh' })
+			]);
+		const ctrs = fakeVatusaRecords(seeded);
+		vi.stubGlobal('fetch', ctrs.fetch);
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.spyOn(console, 'info').mockImplementation(() => {});
+		const panel = () =>
+			readTeacherRecordsPanel(db, ENV, TAUGHT_BY, { now: NOW, cache: null, ...options });
+		return { panel, ctrs };
+	}
+
+	const seeded = {
+		[STUDENT]: [
+			{ id: 1, instructor_id: Number(TAUGHT_BY), session_date: '2026-10-01 18:00:00' },
+			{ id: 2, instructor_id: Number(TAUGHT_BY), session_date: '2026-10-09 18:00:00' },
+			{ id: 3, instructor_id: OTHER_TEACHER, session_date: '2026-10-20 18:00:00' }
+		],
+		[OFF_ROSTER]: [{ id: 4, instructor_id: Number(TAUGHT_BY), session_date: '2026-10-05 18:00:00' }]
+	};
+
+	it("keeps only the teacher's records, newest first, naming each student", async () => {
+		const { panel } = await readTeacher(seeded);
+
+		const result = await panel();
+		expect(result.readable && result.records.map((r) => [r.id, r.student, r.instructor])).toEqual([
+			[2, { cid: STUDENT, name: 'Ola Fern' }, 'Kit Marsh'],
+			[4, { cid: OFF_ROSTER, name: `CID ${OFF_ROSTER}` }, 'Kit Marsh'],
+			[1, { cid: STUDENT, name: 'Ola Fern' }, 'Kit Marsh']
+		]);
+	});
+
+	it('is empty for a teacher who has filed none', async () => {
+		const { panel } = await readTeacher({ [STUDENT]: [{ id: 3, instructor_id: OTHER_TEACHER }] });
+		expect(await panel()).toEqual({ readable: true, records: [] });
+	});
+
+	it("says it can't read VATUSA when it refuses, and with no key", async () => {
+		const { panel, ctrs } = await readTeacher(seeded);
+		ctrs.answer('facility', 500);
+		expect(await panel()).toEqual({ readable: false });
+
+		const db = testDb();
+		const keyless = fakeVatusaRecords(seeded);
+		vi.stubGlobal('fetch', keyless.fetch);
+		expect(await readTeacherRecordsPanel(db, {}, TAUGHT_BY, { now: NOW, cache: null })).toEqual({
+			readable: false
+		});
+		expect(keyless.calls).toEqual([]);
+	});
+
+	it('makes one request for two loads within 15 minutes, and another after', async () => {
+		const { cache } = fakeCache();
+		const { ctrs, panel } = await readTeacher(seeded, { cache, now: NOW });
+		await panel();
+		await panel();
+		expect(ctrs.sent('facility')).toHaveLength(1);
+
+		const later = await readTeacher(seeded, { cache, now: minutes(16) });
+		await later.panel();
+		expect(later.ctrs.sent('facility')).toHaveLength(1);
+	});
+
+	it('makes one request for two loads at once', async () => {
+		const { ctrs, panel } = await readTeacher(seeded);
+		const [first, second] = await Promise.all([panel(), panel()]);
+		expect(ctrs.sent('facility')).toHaveLength(1);
+		expect(first).toEqual(second);
+	});
+
+	it('shows the cached copy when VATUSA refuses after it', async () => {
+		const { cache } = fakeCache();
+		const first = await readTeacher(seeded, { cache, now: NOW });
+		const fresh = await first.panel();
+
+		const later = await readTeacher(seeded, { cache, now: minutes(20) });
+		later.ctrs.answer('facility', 503);
+		expect(await later.panel()).toEqual(fresh);
+		expect(later.ctrs.sent('facility')).toHaveLength(1);
+	});
+
+	it('logs each request to VATUSA by its path', async () => {
+		const { panel } = await readTeacher(seeded);
+		await panel();
+		expect(console.info).toHaveBeenCalledWith(
+			expect.stringContaining('VATUSA: GET /v2/facility/ZID/')
+		);
 	});
 });
 

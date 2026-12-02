@@ -19,7 +19,7 @@ import type {
 import { cleanCtrsNotes } from './ctrs-notes';
 import { recordFacilityDay, type CtrsRecord } from './ctrs-records';
 import type { CacheOptions } from './vatusa-cache';
-import { readTrainingRecords, type RecordsEnv } from './vatusa-records';
+import { readFacilityRecords, readTrainingRecords, type RecordsEnv } from './vatusa-records';
 
 /** The records, or that VATUSA can't be read (refused, no answer, no key) and none is kept. */
 export type RecordsPanel = { readable: true; records: TrainingRecordRow[] } | { readable: false };
@@ -71,24 +71,73 @@ export async function readRecordsPanel(
 
 	return {
 		readable: true,
-		records: shown.map((record) => {
-			const student = String(record.studentId || cid);
-			return {
-				id: record.id,
-				student: { cid: student, name: people.get(student)?.name ?? `CID ${student}` },
-				day: recordFacilityDay(record),
-				at: `${record.sessionDate.slice(0, 10)}T${record.sessionDate.slice(11, 19) || '00:00:00'}Z`,
-				position: record.position,
-				exam: EXAM[record.otsStatus] ?? null,
-				instructor: nameOf(record.instructorId),
-				minutes: minutesOf(record.duration),
-				location: record.location === null ? null : (LOCATION[record.location] ?? null),
-				score: record.score,
-				facility: record.facility,
-				notes: cleanCtrsNotes(record.notes),
-				lesson: options.lessons?.get(record.id) ?? null
-			};
-		})
+		records: shown.map((record) =>
+			rowOf(
+				record,
+				String(record.studentId || cid),
+				people,
+				nameOf(record.instructorId),
+				options.lessons
+			)
+		)
+	};
+}
+
+/**
+ * Every record `teacherCid` has filed at Indy Center, all time, newest first,
+ * as the panel shows them (it names each record's student). They come from the
+ * facility's one list, through the shared cache. A student off our roster is
+ * "CID {n}".
+ */
+export async function readTeacherRecordsPanel(
+	db: Database,
+	env: RecordsEnv,
+	teacherCid: string,
+	options: CacheOptions & { lessons?: ReadonlyMap<number, RecordLesson> }
+): Promise<RecordsPanel> {
+	let records: CtrsRecord[];
+	try {
+		records = await readFacilityRecords(env, options);
+	} catch (error) {
+		console.error('[training-tools] teacher records: VATUSA could not be read', error);
+		return { readable: false };
+	}
+
+	const people = await getPeople(db);
+	const instructor = people.get(teacherCid)?.name ?? `CID ${teacherCid}`;
+	const shown = records
+		.filter((record) => String(record.instructorId) === teacherCid)
+		.sort((a, b) => b.sessionDate.localeCompare(a.sessionDate) || b.id - a.id);
+
+	return {
+		readable: true,
+		records: shown.map((record) =>
+			rowOf(record, String(record.studentId), people, instructor, options.lessons)
+		)
+	};
+}
+
+function rowOf(
+	record: CtrsRecord,
+	student: string,
+	people: Awaited<ReturnType<typeof getPeople>>,
+	instructor: string,
+	lessons: ReadonlyMap<number, RecordLesson> | undefined
+): TrainingRecordRow {
+	return {
+		id: record.id,
+		student: { cid: student, name: people.get(student)?.name ?? `CID ${student}` },
+		day: recordFacilityDay(record),
+		at: `${record.sessionDate.slice(0, 10)}T${record.sessionDate.slice(11, 19) || '00:00:00'}Z`,
+		position: record.position,
+		exam: EXAM[record.otsStatus] ?? null,
+		instructor,
+		minutes: minutesOf(record.duration),
+		location: record.location === null ? null : (LOCATION[record.location] ?? null),
+		score: record.score,
+		facility: record.facility,
+		notes: cleanCtrsNotes(record.notes),
+		lesson: lessons?.get(record.id) ?? null
 	};
 }
 

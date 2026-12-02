@@ -1116,6 +1116,14 @@ tags VATUSA keeps (`$lib/server/ctrs-notes.ts`: no attributes but a link's web
 or mail address, no images, scripts dropped whole). When VATUSA can't be read
 and no copy is kept, the panel says so and the rest of the page loads.
 
+`/teachers/{cid}` has the same panel (`TrainingRecords` with `person="student"`:
+each row and the popup name the student, linking VATUSA's page for them) for the
+records that teacher has filed at Indy Center, all time. They come from the
+facility's one list (`readFacilityRecords`, `GET /v2/facility/ZID/training/records`,
+unpaged), through the same cache, so every viewer of every teacher's page shares
+one request per 15 minutes; a record filed or changed shows up to 15 minutes
+late. A former teacher's page has it too.
+
 ### The end of a course
 
 How a course finishes, and who moves it. The rules are pure functions in

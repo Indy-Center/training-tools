@@ -32,7 +32,8 @@ export type VatusaRecord = {
 /** A record as a test seeds it: anything left out takes a made-up default. */
 export type SeededRecord = Partial<VatusaRecord> & Pick<VatusaRecord, 'id'>;
 
-export type RecordVerb = 'list' | 'file' | 'update' | 'delete';
+/** `facility` is the facility's whole list (every student's records at ZID). */
+export type RecordVerb = 'list' | 'facility' | 'file' | 'update' | 'delete';
 
 /**
  * How a call answers instead of doing its work:
@@ -143,6 +144,10 @@ export function fakeVatusaRecords(
 		if (call.verb === 'list') {
 			return Response.json({ data: saved.get(call.cid!) ?? [], testing: false });
 		}
+		if (call.verb === 'facility') {
+			const all = [...saved.values()].flat().filter((r) => r.facility_id === facility);
+			return Response.json({ data: all, testing: false });
+		}
 		if (call.verb === 'file') {
 			if (call.test) return ok({ id: null }, true);
 			const id = nextId++;
@@ -181,16 +186,19 @@ export function fakeVatusaRecords(
 		const method = init?.method ?? 'GET';
 		const user = url.pathname.match(/^\/v2\/user\/([^/]+)\/training\/(records?)$/);
 		const byId = url.pathname.match(/^\/v2\/training\/record\/(\d+)$/);
+		const everyone = new RegExp(`^/v2/facility/${facility}/training/(records)$`).test(url.pathname);
 		const verb: RecordsCall['verb'] =
 			user?.[2] === 'records' && method === 'GET'
 				? 'list'
-				: user?.[2] === 'record' && method === 'POST'
-					? 'file'
-					: byId && method === 'PUT'
-						? 'update'
-						: byId && method === 'DELETE'
-							? 'delete'
-							: 'other';
+				: everyone && method === 'GET'
+					? 'facility'
+					: user?.[2] === 'record' && method === 'POST'
+						? 'file'
+						: byId && method === 'PUT'
+							? 'update'
+							: byId && method === 'DELETE'
+								? 'delete'
+								: 'other';
 		const call: RecordsCall = {
 			verb,
 			method,
