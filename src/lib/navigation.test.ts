@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import {
+	mdiAccountGroup,
+	mdiCertificate,
+	mdiChartBar,
+	mdiClipboardCheck,
+	mdiCog,
+	mdiFileDocumentMultiple,
+	mdiHumanMaleBoard,
+	mdiSchool,
+	mdiShieldAccount,
+	mdiViewList
+} from '@mdi/js';
+import type { User } from '$lib/user';
+import { currentNavPath, navigation } from './navigation';
+import { Role } from './utils/permissions';
+
+const user: User = {
+	cid: '1700123',
+	name: 'Pat Example',
+	rating: 'S1',
+	division: 'USA',
+	email: null,
+	operatingInitials: null
+};
+
+const student = { user, roles: [], isTeacher: false, landsOnTeach: false };
+
+const TRAINING = { label: 'Training', href: '/', icon: mdiSchool };
+const RECORDS = { label: 'Training records', href: '/records', icon: mdiFileDocumentMultiple };
+const TEACH = { label: 'Teach', href: '/teach', icon: mdiHumanMaleBoard };
+const WAITLIST = { label: 'Waitlist', href: '/waitlist', icon: mdiChartBar };
+const TEACHERS = { label: 'Teachers', href: '/teachers', icon: mdiAccountGroup };
+const CONTROLLERS = { label: 'Controllers', href: '/certifications', icon: mdiCertificate };
+const AUDIT = { label: 'Audit', href: '/admin/audit', icon: mdiClipboardCheck };
+const COURSES = { label: 'Courses', href: '/stats/courses', icon: mdiViewList };
+const HEALTH = { label: 'Health', href: '/admin', icon: mdiCog };
+const admin = (...children: object[]) => ({ label: 'Admin', icon: mdiShieldAccount, children });
+
+describe('navigation', () => {
+	it('is empty signed out', () => {
+		expect(
+			navigation({ user: undefined, roles: [], isTeacher: false, landsOnTeach: false })
+		).toEqual([]);
+	});
+
+	it('gives a student their training, records and the waitlist, and no Admin', () => {
+		expect(navigation(student)).toEqual([TRAINING, RECORDS, WAITLIST]);
+	});
+
+	it('gives a teacher who lands on /teach Teach, and the student view by name', () => {
+		expect(navigation({ ...student, isTeacher: true, landsOnTeach: true })).toEqual([
+			{ ...TRAINING, href: '/?view=student' },
+			RECORDS,
+			TEACH,
+			WAITLIST
+		]);
+	});
+
+	it('gives a teacher with training still to take the bare /', () => {
+		expect(navigation({ ...student, isTeacher: true })).toEqual([
+			TRAINING,
+			RECORDS,
+			TEACH,
+			WAITLIST
+		]);
+	});
+
+	it('puts Teachers alone under Admin for training:teachers:manage', () => {
+		expect(navigation({ ...student, roles: [Role.TEACHERS] })).toEqual([
+			TRAINING,
+			RECORDS,
+			WAITLIST,
+			admin(TEACHERS)
+		]);
+	});
+
+	it('puts Controllers alone under Admin for training:certifications:edit', () => {
+		expect(navigation({ ...student, roles: [Role.CERTIFICATIONS] })).toEqual([
+			TRAINING,
+			RECORDS,
+			WAITLIST,
+			admin(CONTROLLERS)
+		]);
+	});
+
+	it('adds no Admin for training:students:manage, whose page is the Waitlist', () => {
+		expect(navigation({ ...student, roles: [Role.STUDENTS] })).toEqual([
+			TRAINING,
+			RECORDS,
+			WAITLIST
+		]);
+	});
+
+	it('gives training:admin every Admin page, in order', () => {
+		expect(navigation({ ...student, roles: [Role.ADMIN] })).toEqual([
+			TRAINING,
+			RECORDS,
+			WAITLIST,
+			admin(TEACHERS, CONTROLLERS, AUDIT, COURSES, HEALTH)
+		]);
+	});
+});
+
+describe('currentNavPath', () => {
+	const at = (path: string) => currentNavPath(new URL(path, 'https://training.example.test'));
+
+	it('is the path for most pages', () => {
+		expect(at('/waitlist')).toBe('/waitlist');
+		expect(at('/admin/audit?page=2')).toBe('/admin/audit');
+		expect(at('/')).toBe('/');
+	});
+
+	it('marks Training from an enrollment page', () => {
+		expect(at('/enroll/tier-2')).toBe('/');
+	});
+
+	it("passes the student view itself, so a teacher's Training link marks", () => {
+		expect(at('/?view=student')).toBe('/?view=student');
+	});
+
+	it('marks Teach from a training report and a student', () => {
+		expect(at('/teach/report/1')).toBe('/teach');
+		expect(at('/students/1700123')).toBe('/teach');
+	});
+});
