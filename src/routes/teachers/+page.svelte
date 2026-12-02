@@ -1,40 +1,46 @@
 <script lang="ts">
-	import Alert from '$lib/components/ui/Alert.svelte';
-	import Panel from '$lib/components/ui/Panel.svelte';
-	import TeacherStatusBadge from '$lib/components/teachers/TeacherStatusBadge.svelte';
-	import { formatDate, formatDateTime } from '$lib/format';
 	import {
-		CREDENTIAL_KIND_HEADINGS,
-		QUALIFICATION_LEVEL_LABELS,
-		QUALIFICATION_LEVEL_SHORT,
-		SLOTS_TONE_CLASSES,
-		slotsTone,
-		type QualificationLevel
-	} from '$lib/teachers';
-	import IconAccountGroup from '~icons/mdi/account-group';
-	import IconHistory from '~icons/mdi/history';
-	import IconCheck from '~icons/mdi/check-circle';
+		Alert,
+		Badge,
+		Chip,
+		Credential,
+		DescriptionList,
+		Icon,
+		Member,
+		PageHeader,
+		Panel,
+		Rating,
+		Table,
+		Text,
+		Th,
+		Time
+	} from '@indy-center/centerline-svelte';
+	import { mdiAccountGroup, mdiHistory } from '@mdi/js';
+	import { CREDENTIAL_KIND_HEADINGS, QUALIFICATION_LEVEL_LABELS } from '$lib/teachers';
+	import {
+		LEVEL_LEGEND,
+		initialsChip,
+		levelBadge,
+		levelsHeld,
+		roleWords,
+		slotsPill
+	} from '$lib/teacher-roster';
 
 	let { data } = $props();
 
-	const LEVEL_CLASSES: Record<QualificationLevel, string> = {
-		training: 'bg-yellow-500/10 text-yellow-300',
-		teacher: 'bg-sky-500/10 text-sky-300',
-		evaluator: 'bg-green-500/10 text-green-300'
-	};
+	type Teacher = (typeof data.current)[number];
+
+	type Column = (typeof data.credentials)[number];
+	const credentialByCode = $derived(
+		new Map<string, Column>(data.credentials.map((c) => [c.code, c]))
+	);
 
 	/** A rule down the table where the endorsements begin. */
-	const GROUP_EDGE = 'border-l border-slate-700/60';
-
-	function groupEdge(index: number) {
+	function edge(index: number) {
 		const credential = data.credentials[index];
 		return credential.kind === 'endorsement' && data.credentials[index - 1]?.kind !== 'endorsement'
-			? GROUP_EDGE
+			? 'border-l border-border'
 			: '';
-	}
-
-	function slotsCount(slots: { total: number | null; used: number }) {
-		return slots.total === null ? `${slots.used} / —` : `${slots.used} / ${slots.total}`;
 	}
 </script>
 
@@ -42,144 +48,189 @@
 	<title>Indy Center | Teachers</title>
 </svelte:head>
 
-<div class="mb-8">
-	<h1 class="text-3xl font-bold text-white">Teachers</h1>
-</div>
-
-{#if data.dropdowns}
-	{@const drift = [
-		...data.dropdowns.teacher.map((line) => `Teacher — ${line}`),
-		...data.dropdowns.reInstructor.map((line) => `RE Instructor — ${line}`)
-	]}
-	{#if drift.length > 0}
-		<Alert tone="warning" class="mb-6">
-			<p>
-				TRK's dropdowns do not match the teacher roster. Jira cannot be updated from here for this
-				project, so make these changes by hand on the Student Enrollment issue type:
-			</p>
-			<ul class="mt-2 list-disc pl-5">
-				{#each drift as line (line)}
-					<li>{line}</li>
-				{/each}
-			</ul>
-			<p class="mt-2 text-xs text-orange-300/70">
-				Checked {formatDateTime(data.dropdowns.checkedAt)}.
-			</p>
-		</Alert>
+{#snippet level(teacher: Teacher, code: string)}
+	{@const badge = levelBadge(teacher.levels[code])}
+	{#if badge.variant}
+		<Badge size="sm" variant={badge.variant}
+			><span aria-hidden="true">{badge.short}</span><span class="sr-only">{badge.label}</span
+			></Badge
+		>
 	{:else}
-		<p class="mb-6 flex items-center gap-2 text-sm text-gray-400">
-			<IconCheck class="h-4 w-4 text-green-400" />
-			TRK's Teacher and RE Instructor dropdowns match the roster (checked
-			{formatDateTime(data.dropdowns.checkedAt)}).
-		</p>
+		<span class="text-muted-foreground"
+			><span aria-hidden="true">{badge.short}</span><span class="sr-only">{badge.label}</span></span
+		>
 	{/if}
-{/if}
+{/snippet}
+{#snippet facts(teacher: Teacher)}
+	<span class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+		{#if teacher.rating !== null}<Rating rating={teacher.rating} />{:else}<span
+				class="text-muted-foreground">&mdash;</span
+			>{/if}
+		<span>{roleWords(teacher.roles)}</span>
+	</span>
+{/snippet}
+<!-- Their initials in front of their name, one width so the names line up. -->
+{#snippet who(teacher: Teacher)}
+	{@const chip = initialsChip(teacher.initials)}
+	<span class="flex items-center gap-2 whitespace-nowrap">
+		<Chip class="w-9 justify-center">
+			{#if teacher.initials}{chip.shown}<span class="sr-only">{chip.hidden}</span>{:else}<span
+					aria-hidden="true">{chip.shown}</span
+				><span class="sr-only">{chip.hidden}</span>{/if}
+		</Chip>
+		<Member name={teacher.name} href="/teachers/{teacher.cid}" />
+	</span>
+{/snippet}
+<!-- On LOA the pill says so in place of the count. -->
+{#snippet load(teacher: Teacher)}
+	{@const pill = slotsPill(teacher.slots, teacher.status)}
+	<Badge size="sm" pill variant={pill.variant} class="whitespace-nowrap"
+		>{pill.text}{#if pill.words}<span class="sr-only">, {pill.words}</span>{/if}</Badge
+	>
+{/snippet}
+{#snippet availability(teacher: Teacher)}
+	{teacher.availability ?? 'Not set.'}
+{/snippet}
 
-<Panel title="Teacher roster" icon={IconAccountGroup}>
-	<div class="overflow-x-auto">
-		<table class="w-full text-left text-sm">
-			<thead class="border-b border-slate-700/60 text-xs text-gray-400 uppercase">
-				<!-- Which columns are certifications and which endorsements. -->
-				<tr>
-					<th colspan="4"></th>
-					{#each CREDENTIAL_KIND_HEADINGS as heading (heading.kind)}
-						{@const count = data.credentials.filter((c) => c.kind === heading.kind).length}
-						{#if count > 0}
-							<th
-								colspan={count}
-								class="px-2 pt-3 text-center font-medium {heading.classes} {heading.kind ===
-								'endorsement'
-									? GROUP_EDGE
-									: ''}"
-							>
-								{heading.title}
-							</th>
-						{/if}
-					{/each}
-				</tr>
-				<tr>
-					<th class="px-4 py-3 font-medium">Teacher</th>
-					<th class="px-4 py-3 font-medium">Availability</th>
-					<th class="px-4 py-3 font-medium">Status</th>
-					<th class="px-4 py-3 text-center font-medium" title="In training / slots set"
-						>Students / Slots</th
-					>
-					{#each data.credentials as credential, index (credential.code)}
-						<th class="px-2 py-3 text-center font-mono font-medium {groupEdge(index)}">
-							{credential.code}
-						</th>
-					{/each}
-				</tr>
-			</thead>
-			<tbody class="divide-y divide-slate-700/60">
-				{#each data.current as teacher (teacher.cid)}
-					<tr class="transition-colors duration-200 hover:bg-white/5">
-						<td class="px-4 py-3">
-							<a href="/teachers/{teacher.cid}" class="text-white hover:text-sky-300">
-								{teacher.name}
-							</a>
-							<div class="mt-0.5 flex gap-2 font-mono text-xs text-gray-500">
-								<span>{teacher.initials ?? '—'}</span>
-								<span>{teacher.cid}</span>
-								<span>{teacher.ratingShort}</span>
-								<span>{teacher.roles.join('+')}</span>
-							</div>
-						</td>
-						<!-- When they can teach, in their own words, for whoever is pairing students. -->
-						<td class="max-w-xs px-4 py-3 text-xs whitespace-pre-line text-gray-400">
-							{teacher.availability ?? ''}
-						</td>
-						<td class="px-4 py-3">
-							<TeacherStatusBadge status={teacher.status} />
-						</td>
-						<td
-							class="px-4 py-3 text-center font-mono {SLOTS_TONE_CLASSES[
-								slotsTone(teacher.slots, teacher.status)
-							]}"
+<div class="mx-auto w-full max-w-7xl px-4 pt-8 pb-16">
+	<PageHeader title="Teachers" class="mb-6" />
+
+	{#if data.initialsUnread}
+		<Alert level="caution" class="mb-6">
+			Initials couldn’t be read from identity just now, so none show. Reload the page in a moment.
+		</Alert>
+	{/if}
+
+	<Panel title="Teacher roster" level={2}>
+		{#snippet icon()}<Icon path={mdiAccountGroup} />{/snippet}
+		<!-- What each level's short form means, so the grid isn't read by colour. -->
+		<dl class="mb-4 hidden flex-wrap items-center gap-x-4 gap-y-2 text-sm md:flex">
+			{#each LEVEL_LEGEND as badge (badge.short)}
+				<div class="flex items-center gap-2">
+					<dt><Badge size="sm" variant={badge.variant ?? 'gray'}>{badge.short}</Badge></dt>
+					<dd>{badge.label}</dd>
+				</div>
+			{/each}
+			<div class="flex items-center gap-2">
+				<dt class="text-muted-foreground">–</dt>
+				<dd>{QUALIFICATION_LEVEL_LABELS.none}</dd>
+			</div>
+		</dl>
+
+		<div class="hidden md:block">
+			<!-- Below about 960 the table scrolls in its own region. `relative` keeps the
+			     visually hidden words inside that region: positioned against the page,
+			     they would widen it. -->
+			<Table hideCaption class="relative">
+				{#snippet caption()}Teacher roster{/snippet}
+				<thead>
+					<!-- Teacher and Students / Slots head both rows; the credentials are grouped above their codes. -->
+					<tr>
+						<Th scope="col" rowspan={2} class="align-bottom">Teacher</Th>
+						<Th scope="col" rowspan={2} class="text-center align-bottom whitespace-nowrap"
+							>Students / Slots</Th
 						>
-							{slotsCount(teacher.slots)}
-							{#if teacher.status === 'loa' && teacher.slots.total !== null}
-								<span class="block text-xs text-orange-400">not open</span>
+						{#each CREDENTIAL_KIND_HEADINGS as heading (heading.kind)}
+							{@const count = data.credentials.filter((c) => c.kind === heading.kind).length}
+							{#if count > 0}
+								<Th
+									scope="colgroup"
+									colspan={count}
+									class="text-center {heading.kind === 'endorsement'
+										? 'border-l border-border'
+										: ''}">{heading.title}</Th
+								>
 							{/if}
-						</td>
-						{#each data.credentials as credential, index (credential.code)}
-							{@const level = teacher.levels[credential.code]}
-							<td class="px-2 py-3 text-center {groupEdge(index)}">
-								{#if level}
-									<span
-										class="rounded px-1.5 py-0.5 font-mono text-xs {LEVEL_CLASSES[level]}"
-										title={QUALIFICATION_LEVEL_LABELS[level]}
-									>
-										{QUALIFICATION_LEVEL_SHORT[level]}
-									</span>
-								{:else}
-									<span class="text-gray-600" title={QUALIFICATION_LEVEL_LABELS.none}>·</span>
-								{/if}
-							</td>
 						{/each}
 					</tr>
-				{/each}
-			</tbody>
-		</table>
-	</div>
-</Panel>
+					<tr>
+						{#each data.credentials as credential, index (credential.code)}
+							<Th scope="col" class="text-center font-mono whitespace-nowrap {edge(index)}"
+								>{credential.code}</Th
+							>
+						{/each}
+					</tr>
+				</thead>
+				<tbody>
+					{#each data.current as teacher (teacher.cid)}
+						<tr>
+							<Th scope="row">
+								<span class="flex flex-col gap-1 whitespace-nowrap"
+									>{@render who(teacher)}{@render facts(teacher)}</span
+								>
+							</Th>
+							<td class="text-center whitespace-nowrap">{@render load(teacher)}</td>
+							{#each data.credentials as credential (credential.code)}
+								<td class="text-center">{@render level(teacher, credential.code)}</td>
+							{/each}
+						</tr>
+						<!-- When they can teach, in their own words, for whoever is pairing students. -->
+						<tr data-continues>
+							<td colspan={2 + data.credentials.length}>
+								<span class="block max-w-3xl whitespace-pre-line"
+									><span class="font-medium text-foreground">Availability:</span>
+									{@render availability(teacher)}</span
+								>
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</Table>
+		</div>
 
-{#if data.former.length > 0}
-	<div class="mt-6">
-		<Panel title="Former teachers" icon={IconHistory}>
-			<ul class="divide-y divide-slate-700/60">
+		<ul class="-mx-4 -my-4 divide-y divide-border md:hidden">
+			{#each data.current as teacher (teacher.cid)}
+				<li class="flex flex-col gap-2 px-4 py-4">
+					{@render who(teacher)}
+					{@render facts(teacher)}
+					<DescriptionList>
+						<div>
+							<dt>Students / Slots</dt>
+							<dd>{@render load(teacher)}</dd>
+						</div>
+						<div>
+							<dt>Availability</dt>
+							<dd class="whitespace-pre-line">{@render availability(teacher)}</dd>
+						</div>
+						{#each levelsHeld(teacher.levels) as held (held.level)}
+							<div>
+								<dt>{held.label}</dt>
+								<dd>
+									<span class="flex flex-wrap gap-1">
+										{#each held.codes as code (code)}
+											{@const credential = credentialByCode.get(code)}
+											<Credential {code} name={credential?.name} kind={credential?.kind} />
+										{/each}
+									</span>
+								</dd>
+							</div>
+						{:else}
+							<div>
+								<dt>Qualifications</dt>
+								<dd>None yet</dd>
+							</div>
+						{/each}
+					</DescriptionList>
+				</li>
+			{/each}
+		</ul>
+	</Panel>
+
+	{#if data.former.length > 0}
+		<Panel title="Former teachers" level={2} flush class="mt-6">
+			{#snippet icon()}<Icon path={mdiHistory} />{/snippet}
+			<ul class="divide-y divide-border">
 				{#each data.former as teacher (teacher.cid)}
-					<li class="flex items-center justify-between gap-3 px-4 py-3 text-sm">
-						<a href="/teachers/{teacher.cid}" class="text-gray-300 hover:text-sky-300">
-							{teacher.name}
-							<span class="font-mono text-xs text-gray-500">{teacher.cid}</span>
-						</a>
-						<span class="text-xs text-gray-500">
-							Left {teacher.removedAt ? formatDate(teacher.removedAt) : '—'}
-						</span>
+					<li class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3">
+						<Member name={teacher.name} cid={teacher.cid} href="/teachers/{teacher.cid}" />
+						{#if teacher.removedAt}
+							<Text size="small" class="text-muted-foreground"
+								>Left <Time value={teacher.removedAt} show="date" /></Text
+							>
+						{/if}
 					</li>
 				{/each}
 			</ul>
 		</Panel>
-	</div>
-{/if}
+	{/if}
+</div>

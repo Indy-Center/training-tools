@@ -93,7 +93,7 @@ part works, written for whoever maintains it.
 | `POST /teach`               | teacher       | `?/completeTraining`, `?/claimExam`, `?/completeExam`                                                              |
 | `GET /teach/report/{id}`    | teacher       | A training report form for one of their students                                                                   |
 | `POST /teach/report/{id}`   | teacher       | `?/submit` files the report in VATUSA's CTRS                                                                       |
-| `GET /teachers`             | admin         | The teacher roster, open slots, TRK dropdown drift                                                                 |
+| `GET /teachers`             | admin         | The teacher roster, open slots                                                                                     |
 | `GET /teachers/{cid}`       | admin/self    | One teacher's profile, students and timeline                                                                       |
 | `POST /teachers/{cid}`      | admin/self    | `?/updateProfile` (self too), `?/updateAdmin`, `?/setQualifications`                                               |
 | `GET /admin`                | admin         | Health: a held roster change, requests that never reached TRK, TRK's teacher dropdowns to change                   |
@@ -420,6 +420,7 @@ src/
 │   ├── config.ts              facility id, rating thresholds, consolidation hours
 │   ├── certifications.ts      credential catalogue + the GCAP rating table (client-safe)
 │   ├── teachers.ts            teacher roster rules: evaluators, slots, initials (client-safe)
+│   ├── teacher-roster.ts      how /teachers says slots, levels, initials and roles
 │   ├── groups.ts              pure group plan for getGroups(): credential groups top down, then teacher groups
 │   ├── teacher-groups.ts      a teacher's group and how their room is named
 │   ├── activity.ts            activity_log event vocabulary and labels (client-safe)
@@ -583,7 +584,10 @@ every qualification**; someone back sooner still holds them.
 as assigned but do not. A teacher on **LOA** keeps their slots visible but none
 count as open anywhere. On `/teachers` and in the assignment dropdown a teacher's
 count is yellow with room to spare, green when exactly full, red when over their
-slots, and grey on LOA or with no slots set (`slotsTone()` in `$lib/teachers.ts`).
+slots, and grey with no slots set (`slotsTone()` in `$lib/teachers.ts`). On LOA
+the dropdown greys it, and `/teachers` shows an orange "LOA" pill in place of the
+count (`slotsPill()` in `$lib/teacher-roster.ts`). `/teachers` says when identity
+couldn't be read for a teacher's initials.
 Students are matched to a teacher by TRK's `Teacher`
 value — their initials, or their CID while they count as having none. A teacher
 can also be a student; they are never listed as their own.
