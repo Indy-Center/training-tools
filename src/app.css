@@ -6,6 +6,7 @@
 @source '../node_modules/@indy-center/centerline-svelte';
 @plugin '@tailwindcss/forms';
 @plugin '@tailwindcss/typography';
+@import '@indy-center/centerline-tokens/prose.css';
 
 /* Custom scrollbar styles for all browsers */
 * {
