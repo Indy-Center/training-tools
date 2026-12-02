@@ -12,6 +12,7 @@
  */
 import { CREDENTIALS, findCredential, type CredentialCode } from './certifications';
 import { FACILITY_ID, RATING_S3 } from './config';
+import { findCourse } from './courses';
 import { AVAILABILITY_MAX_LENGTH } from './enrollment';
 
 /**
@@ -421,6 +422,36 @@ export function findTeacher<
 		matches.sort((a, b) => b.removedAt!.getTime() - a.removedAt!.getTime())[0] ??
 		null
 	);
+}
+
+/**
+ * Whether a teacher's qualifications let them take a student on a course:
+ * Teacher, or Teacher and Evaluator. Custom Training has no qualification of
+ * its own, so any teacher may be given it.
+ */
+export function mayTeach(course: string, levels: ReadonlyMap<string, string> | undefined): boolean {
+	if (findCourse(course)?.examOptional) return true;
+	const level = levels?.get(course);
+	return level === 'teacher' || level === 'evaluator';
+}
+
+/**
+ * Whether this teacher may open a student's request: they are on the roster
+ * and active (not on LOA), may teach its course (`mayTeach`), and it is at In
+ * Training, Rating Exam or Needs CATP. Never their own request.
+ *
+ * The one rule for a teacher reaching a student, whoever the card names: any
+ * teacher who may teach the course may cover.
+ */
+export function mayOpenRequest(
+	request: { cid: string; course: string; status: string; withdrawnAt?: Date | null },
+	teacher: { cid: string; status: string; removedAt: Date | null },
+	levels: ReadonlyMap<string, QualificationLevel>
+): boolean {
+	if (teacher.removedAt !== null || teacher.status !== 'active') return false;
+	if (request.cid === teacher.cid || request.withdrawnAt) return false;
+	if (!(ASSIGNED_STATUSES as readonly string[]).includes(request.status)) return false;
+	return mayTeach(request.course, levels);
 }
 
 /** Guards against a typo like 30 for 3; no real teacher is near it. */

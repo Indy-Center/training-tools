@@ -32,7 +32,7 @@ import {
 	fetchAcademyTranscript,
 	VatusaError
 } from '$lib/server/vatusa';
-import { findTeacher, isAssignedTo, slotSummary } from '$lib/teachers';
+import { findTeacher, isAssignedTo, mayTeach, slotSummary } from '$lib/teachers';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { academyExamFor, firstPass, pickAcademyAssigner, teacherGate } from '$lib/vatusa-academy';
 import {
@@ -235,17 +235,6 @@ export async function getLeftTheRoster(
 		issueKey: request.jiraIssueKey,
 		issueUrl: issueUrl(jiraBaseUrl, request.jiraIssueKey)
 	}));
-}
-
-/**
- * Whether a teacher's qualifications let them take a student on a course:
- * Teacher, or Teacher and Evaluator. Custom Training has no qualification of
- * its own, so any teacher may be given it.
- */
-function mayTeach(course: string, levels: ReadonlyMap<string, string> | undefined): boolean {
-	if (findCourse(course)?.examOptional) return true;
-	const level = levels?.get(course);
-	return level === 'teacher' || level === 'evaluator';
 }
 
 /** Who VATUSA records as assigning a course: our TA, or the ATM when there is none. */
