@@ -1283,6 +1283,14 @@ job's outcome is bookkeeping: if the write fails it is logged, and neither fails
 the job nor stops the next one. What larry made of the groups this app serves is
 in larry's role-sync logs and its `getGroupStatus('training')`.
 
+`/admin/audit`, **Audit** in the Admin menu, lists every request at Audit for
+training admins: a table from 1024px, a list below it. Each row names the
+student, the card (linking to the request's page), course, teacher, examiner,
+what the student now holds and when the certification was applied; a held or
+not-yet-applied row says why under it. **Audit complete** stays disabled until
+the certification is applied, asks first, and on success moves the card to
+Completed and says so in a toast. A refusal shows above the list and takes focus.
+
 **A request's page**, `/students/{cid}/enrollments/{key}` (`TRK-14`), shows a
 training admin the request's TRK card read live from Jira: its stage, RE
 Instructor, `Removal Reason` (set only with a move to Removed) and dates in

@@ -1,142 +1,202 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
-	import Alert from '$lib/components/ui/Alert.svelte';
-	import Badge from '$lib/components/ui/Badge.svelte';
-	import Button from '$lib/components/ui/Button.svelte';
-	import Panel from '$lib/components/ui/Panel.svelte';
-	import IssueLink from '$lib/components/enrollment/IssueLink.svelte';
+	import { tick } from 'svelte';
+	import {
+		Alert,
+		Badge,
+		Button,
+		Credential,
+		EmptyState,
+		Icon,
+		Link,
+		Member,
+		PageHeader,
+		Panel,
+		Table,
+		Text,
+		Th,
+		Time,
+		confirmAction
+	} from '@indy-center/centerline-svelte';
+	import { mdiAlertOutline, mdiClipboardCheckOutline } from '@mdi/js';
+	import { auditConfirmation, auditWarning, mayComplete, nowHolds } from '$lib/audit';
+	import { enrollmentPagePath } from '$lib/card-page';
 	import { findCourse } from '$lib/courses';
-	import { formatDate } from '$lib/format';
-	import { CRON_INTERVAL_MINUTES } from '$lib/job-health';
-	import IconArrowLeft from '~icons/mdi/arrow-left';
-	import IconCheck from '~icons/mdi/check-circle';
-	import IconClipboardCheck from '~icons/mdi/clipboard-check-outline';
 
 	let { data, form } = $props();
 
-	/** The request being closed, so only its button shows as busy. */
+	type Request = (typeof data.requests)[number];
+
+	/** The request being closed, so only its button shows as busy and the rest wait. */
 	let busyId = $state<string | null>(null);
+	let refusal = $state<HTMLDivElement>();
 </script>
 
 <svelte:head>
 	<title>Indy Center | Training audit</title>
 </svelte:head>
 
-<a href="/admin" class="inline-flex items-center gap-2 text-sm text-sky-400 hover:text-sky-300">
-	<IconArrowLeft class="h-4 w-4" />
-	Admin
-</a>
-
-<div class="mt-4 mb-8">
-	<h1 class="text-3xl font-bold text-white">Training audit</h1>
-	<p class="mt-2 text-gray-400">
-		Courses that are finished and waiting on your review. Each has had the certification it earns
-		applied already. Check it, then mark the audit complete to move the card to Completed.
-	</p>
-</div>
+<PageHeader title="Training audit" class="mb-6" />
 
 {#if form?.auditError}
-	<Alert class="mb-6">{form.auditError}</Alert>
-{:else if form?.audited}
-	<p class="mb-6 flex items-center gap-2 text-sm text-green-400">
-		<IconCheck class="h-4 w-4" />
-		Audit complete for {form.audited}.
-	</p>
+	<div bind:this={refusal} tabindex="-1" class="mb-6 outline-none">
+		<Alert level="danger">{form.auditError}</Alert>
+	</div>
 {/if}
 
-<Panel title="Waiting for audit" icon={IconClipboardCheck}>
-	{#if data.requests.length === 0}
-		<p class="px-4 py-5 text-sm text-gray-400">Nothing is waiting for an audit.</p>
-	{:else}
-		<ul class="divide-y divide-slate-700/60">
-			{#each data.requests as request (request.id)}
-				<li class="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
-					<div class="min-w-0">
-						<div class="flex flex-wrap items-center gap-2">
-							<a
-								href="/students/{request.cid}"
-								class="text-sm font-medium text-white hover:text-sky-300"
-							>
-								{request.name}
-							</a>
-							<span class="font-mono text-xs text-gray-500">{request.cid}</span>
-							{#if request.issueKey}
-								<span class="font-mono text-xs">
-									<IssueLink cid={request.cid} issueKey={request.issueKey} url={null} />
-								</span>
-							{/if}
-							<Badge size="sm" color="sky" label={request.course} />
-						</div>
+{#snippet student(request: Request)}
+	<Member name={request.name} cid={request.cid} href="/students/{request.cid}" />
+{/snippet}
 
-						<p class="mt-1 text-xs text-gray-400">
+{#snippet card(request: Request)}
+	{#if request.issueKey}
+		<Link href={enrollmentPagePath(request.cid, request.issueKey)} class="font-mono">
+			{request.issueKey}
+		</Link>
+	{/if}
+{/snippet}
+
+{#snippet holds(request: Request)}
+	{#if !request.certification}
+		<span class="text-muted-foreground">no certification</span>
+	{/if}
+	{#each nowHolds(request.certification, request.endorsements) as credential (credential.code)}
+		<Credential code={credential.code} name={credential.name} kind={credential.kind} />
+	{/each}
+{/snippet}
+
+{#snippet warning(request: Request)}
+	{@const words = auditWarning(request)}
+	{#if words}
+		<Text size="small" class="flex gap-2 text-foreground-soft">
+			<Icon path={mdiAlertOutline} class="mt-0.5 shrink-0 text-warning" />
+			<span>{words}</span>
+		</Text>
+	{/if}
+{/snippet}
+
+{#snippet complete(request: Request)}
+	<form
+		method="POST"
+		action="?/complete"
+		class="shrink-0"
+		use:enhance={async ({ cancel }) => {
+			if (!(await confirmAction(auditConfirmation(request.name)))) return cancel();
+
+			busyId = request.id;
+			return async ({ result, update }) => {
+				await update();
+				// A refusal can mean the row changed under the page (moved on the board).
+				if (result.type === 'failure') await invalidateAll();
+				busyId = null;
+				await tick();
+				if (result.type === 'failure') refusal?.focus();
+			};
+		}}
+	>
+		<input type="hidden" name="id" value={request.id} />
+		<Button
+			type="submit"
+			size="sm"
+			busy={busyId === request.id}
+			busyLabel="Completing"
+			disabled={!mayComplete(request, busyId)}
+		>
+			Audit complete
+		</Button>
+	</form>
+{/snippet}
+
+{#snippet panelIcon()}<Icon path={mdiClipboardCheckOutline} />{/snippet}
+
+{#if data.requests.length === 0}
+	<Panel title="Waiting for audit" level={2} icon={panelIcon}>
+		<EmptyState size="inline">Nothing is waiting for an audit.</EmptyState>
+	</Panel>
+{:else}
+	<!-- Below 1024, a list. -->
+	<Panel title="Waiting for audit" level={2} icon={panelIcon} flush class="lg:hidden">
+		<ul class="divide-y divide-border">
+			{#each data.requests as request (request.id)}
+				<li class="flex flex-col items-start gap-3 px-4 py-3 sm:flex-row sm:justify-between">
+					<div class="min-w-0 flex-1">
+						<div class="flex flex-wrap items-center gap-2">
+							{@render student(request)}
+							{@render card(request)}
+							<Badge size="sm">{request.course}</Badge>
+						</div>
+						<Text size="small" class="mt-1 text-muted-foreground">
 							{findCourse(request.course)?.name ?? request.course} · taught by
 							<span class="font-mono">{request.teacher ?? '—'}</span>
 							{#if request.examiner}
 								· examined by <span class="font-mono">{request.examiner}</span>
 							{/if}
-						</p>
-
-						<div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-400">
+						</Text>
+						<div class="mt-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
 							<span>Now holds</span>
-							{#if request.certification}
-								<Badge size="sm" color="sky" label={request.certification} />
-							{:else}
-								<span class="text-gray-500">no certification</span>
-							{/if}
-							{#each request.endorsements as endorsement (endorsement)}
-								<Badge size="sm" color="purple" label={endorsement} />
-							{/each}
-							{#if request.appliedAt}
-								<span>· applied {formatDate(request.appliedAt)}</span>
-							{/if}
+							{@render holds(request)}
 						</div>
-
-						{#if request.missing.length > 0}
-							<p class="mt-2 text-xs text-orange-300">
-								On hold: the card is missing {request.missing.join(', ')}, so no certification has
-								been applied. Fill it in on the card, or move the card back if it is here by
-								mistake. It is checked again every {CRON_INTERVAL_MINUTES} minutes.
-							</p>
-						{:else if !request.appliedAt}
-							<p class="mt-2 text-xs text-orange-300">
-								The certification for this course has not been applied yet. It is retried every {CRON_INTERVAL_MINUTES}
-								minutes, and the audit can be completed once it has.
-							</p>
+						{#if request.appliedAt}
+							<Text size="small" class="mt-1 text-muted-foreground">
+								Applied <Time value={request.appliedAt} show="datetime" />
+							</Text>
+						{/if}
+						{#if auditWarning(request)}
+							<div class="mt-2">{@render warning(request)}</div>
 						{/if}
 					</div>
-
-					<form
-						method="POST"
-						action="?/complete"
-						use:enhance={({ cancel }) => {
-							if (
-								!confirm(
-									`Audit complete for ${request.name}?\n\nThis moves the card to Completed and closes the request.`
-								)
-							) {
-								return cancel();
-							}
-							busyId = request.id;
-							return async ({ update }) => {
-								await update();
-								await invalidateAll();
-								busyId = null;
-							};
-						}}
-					>
-						<input type="hidden" name="id" value={request.id} />
-						<Button
-							type="submit"
-							size="sm"
-							disabled={busyId !== null || !request.appliedAt}
-							class="shrink-0"
-						>
-							{busyId === request.id ? 'Working…' : 'Audit complete'}
-						</Button>
-					</form>
+					{@render complete(request)}
 				</li>
 			{/each}
 		</ul>
-	{/if}
-</Panel>
+	</Panel>
+
+	<!-- From 1024, a table. -->
+	<Panel title="Waiting for audit" level={2} icon={panelIcon} class="hidden lg:block">
+		<Table hideCaption>
+			{#snippet caption()}Waiting for audit{/snippet}
+			<thead>
+				<tr>
+					<Th scope="col">Student</Th>
+					<Th scope="col">Card</Th>
+					<Th scope="col">Course</Th>
+					<Th scope="col">Taught by</Th>
+					<Th scope="col">Examined by</Th>
+					<Th scope="col">Now holds</Th>
+					<Th scope="col">Applied</Th>
+					<td></td>
+				</tr>
+			</thead>
+			<tbody>
+				{#each data.requests as request (request.id)}
+					<tr>
+						<Th scope="row">{@render student(request)}</Th>
+						<td>{@render card(request)}</td>
+						<td><Badge size="sm">{request.course}</Badge></td>
+						<td class="font-mono">{request.teacher ?? '—'}</td>
+						<td class="font-mono">{request.examiner ?? '—'}</td>
+						<td>
+							<span class="inline-flex flex-wrap items-center gap-1.5">
+								{@render holds(request)}
+							</span>
+						</td>
+						<td class="whitespace-nowrap">
+							{#if request.appliedAt}
+								<Time value={request.appliedAt} show="datetime" />
+							{:else}
+								<span class="text-muted-foreground">Not yet</span>
+							{/if}
+						</td>
+						<td class="text-right">{@render complete(request)}</td>
+					</tr>
+					{#if auditWarning(request)}
+						<tr data-continues>
+							<td colspan="8">{@render warning(request)}</td>
+						</tr>
+					{/if}
+				{/each}
+			</tbody>
+		</Table>
+	</Panel>
+{/if}
