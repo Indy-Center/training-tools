@@ -68,6 +68,7 @@ describe('/students/[cid] load', () => {
 			email: 'jo@example.com'
 		});
 		expect(data.certification).toBe('S-GC');
+		expect(data.needsReview).toBe(false);
 		expect(data.endorsements.map((e: any) => e.code)).toEqual(['S-LC', 'T2-CTR']);
 		expect(data.holds).toBeNull();
 		expect(data.teacherPage).toBe(false);
@@ -129,6 +130,48 @@ describe('/students/[cid] load', () => {
 		const { users } = await seed(db, { request: { teacher: 'XX' } });
 
 		expect((await run(db, { cid: TEACHER.cid }, STUDENT.cid, users)).viewer).toBe('teacher');
+	});
+
+	it('opens a Custom Training request to any teacher, with no qualification on it', async () => {
+		const db = testDb();
+		const { users } = await seed(db, {
+			request: { course: 'CUSTOM', createdAt: new Date('2026-09-01T12:00:00Z') },
+			qualification: null
+		});
+
+		const data = await run(db, { cid: TEACHER.cid }, STUDENT.cid, users);
+
+		expect(data.viewer).toBe('teacher');
+		expect(data.enrollments.map((e: any) => e.href)).toEqual([
+			null,
+			`/students/${STUDENT.cid}/enrollments/TRK-1`
+		]);
+	});
+
+	it('is a 404 for a teacher with no qualification on a standard course', async () => {
+		const db = testDb();
+		await seed(db, { qualification: null });
+
+		await expect(run(db, { cid: TEACHER.cid })).rejects.toMatchObject({ status: 404 });
+	});
+
+	it('tells staff when a held certification needs review', async () => {
+		const db = testDb();
+		const { users } = await seed(db);
+		await db.insert(certificationsTable).values([
+			{
+				id: 'c1',
+				cid: STUDENT.cid,
+				code: 'S-GC',
+				kind: 'certification',
+				grantBasis: 'manual',
+				needsReview: true
+			}
+		] as never);
+
+		const data = await run(db, { cid: '2000001', roles: STAFF }, STUDENT.cid, users);
+
+		expect(data.needsReview).toBe(true);
 	});
 
 	it('is a 404 for a teacher of another course', async () => {
