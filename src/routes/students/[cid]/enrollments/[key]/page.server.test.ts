@@ -1,0 +1,273 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { testDb } from '$lib/server/test-db';
+import { JIRA_FIELDS } from '$lib/server/jira/fields';
+import type { InsertEnrollment } from '$lib/db/schema/enrollments';
+import { IDENTITY_ENV, identityBeside, testSession } from '$lib/testing/identity';
+import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
+import { routeFetch } from '$lib/testing/fetch';
+import { STUDENT, seedStudent } from '$lib/testing/seed';
+import { fakeVatusaRecords } from '$lib/testing/vatusa';
+import { describeNamedActions } from '$lib/testing/named-actions';
+import { actions, load } from './+page.server';
+import { load as redirectLoad } from '../../../../admin/cards/[issueKey]/+page.server';
+
+/**
+ * `/students/[cid]/enrollments/[key]`: one request, its card read live, its
+ * records narrowed to it, and `/waitlist`'s actions while it is open. Jira,
+ * VATUSA and identity are faked at `fetch`.
+ */
+
+const ADMIN = ['training:admin'];
+const VIEWER = '2000088';
+const ENV = { ...JIRA_ENV, ...IDENTITY_ENV, VATUSA_API_KEY: 'made-up-key' };
+const NOW = new Date('2026-10-20T18:00:00Z');
+
+/** The student's records: one in the request's window on its positions, and three not. */
+const RECORDS = {
+	[STUDENT.cid]: [
+		{ id: 71, session_date: '2026-10-05 23:00:00', position: 'XXX_GND' },
+		{ id: 72, session_date: '2026-09-01 22:00:00', position: 'XXX_GND' },
+		{ id: 73, session_date: '2026-10-06 22:00:00', position: 'XXX_TWR' },
+		{ id: 74, session_date: '2026-10-07 22:00:00', position: 'YYY_GND', facility_id: 'ZXX' }
+	]
+};
+
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+	vi.spyOn(console, 'info').mockImplementation(() => {});
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+});
+
+async function setUp(request: Partial<InsertEnrollment> = {}) {
+	const db = testDb();
+	const { users } = await seedStudent(db, {
+		request: {
+			createdAt: new Date('2026-10-01T12:00:00Z'),
+			statusSince: new Date('2026-10-03T12:00:00Z'),
+			availability: 'Weeknights after 2300Z.',
+			notificationPreference: 'discord',
+			...request
+		}
+	});
+	const trk = fakeBoard({
+		'TRK-1': { status: 'In Training', fields: { [JIRA_FIELDS.reAttempts]: 2 } }
+	});
+	const ctrs = fakeVatusaRecords(RECORDS);
+	vi.stubGlobal('fetch', identityBeside(routeFetch(trk, ctrs), { users }).fetch);
+	return { db, trk, ctrs };
+}
+
+async function run(
+	db: ReturnType<typeof testDb>,
+	{
+		roles = ADMIN,
+		cid = STUDENT.cid as string,
+		key = 'TRK-1',
+		env = ENV as Record<string, string>
+	} = {}
+) {
+	return (await load({
+		locals: { db, session: testSession({ cid: VIEWER }, roles) },
+		params: { cid, key },
+		platform: { env }
+	} as unknown as Parameters<typeof load>[0])) as any;
+}
+
+async function refusal(promise: Promise<unknown>) {
+	try {
+		await promise;
+	} catch (thrown) {
+		return thrown as { status: number; body?: { message: string }; location?: string };
+	}
+	throw new Error('expected the load to refuse');
+}
+
+describe('/students/[cid]/enrollments/[key] load', () => {
+	it('gives a training admin the request, its card and its actions', async () => {
+		const { db } = await setUp();
+		const data = await run(db);
+
+		expect(data.person).toEqual({ cid: STUDENT.cid, name: 'Jo Rivera' });
+		expect(data.request).toMatchObject({
+			key: 'TRK-1',
+			course: 'S-GC',
+			status: 'in-training',
+			closed: false,
+			teacher: 'Sam Teacher',
+			examiner: null,
+			availability: 'Weeknights after 2300Z.',
+			contact: 'Discord message'
+		});
+		expect(data.card.reAttempts).toBe(2);
+		expect(data.jiraError).toBeNull();
+		expect(data.jiraUrl).toBe('https://jira.test/browse/TRK-1');
+		expect(data.row).toMatchObject({ id: 'req-1', status: 'in-training' });
+		expect(data).not.toHaveProperty('comments');
+	});
+
+	it("gives Enrollment details the card's fields and the reasons an admin may choose, reading no comments", async () => {
+		const { db, trk } = await setUp();
+		trk.card('TRK-1')!.fields[JIRA_FIELDS.trainingCompleted] = '2026-10-04';
+
+		const data = await run(db);
+
+		expect(data.card).toMatchObject({
+			status: 'In Training',
+			dates: { trainingCompleted: '2026-10-04', reCompleted: null }
+		});
+		expect(data.stages[0]).toEqual({ name: 'In Training', audit: false, removal: false });
+		expect(data.stages.map((stage: { name: string }) => stage.name)).not.toContain('Completed');
+		expect(data.removalReasons).toEqual([
+			{ name: 'no-response', label: 'No response' },
+			{ name: 'not-eligible', label: 'Not eligible' },
+			{ name: 'duplicate', label: 'Duplicate or mistake' },
+			{ name: 'other', label: 'Other' }
+		]);
+		expect(trk.calls.filter((call) => call.rest === '/comment')).toEqual([]);
+	});
+
+	it('says Jira isn’t set up, with no form, without Jira', async () => {
+		const { db, trk } = await setUp();
+		const { JIRA_USER_EMAIL: _email, JIRA_API_TOKEN: _token, ...env } = ENV;
+
+		const data = await run(db, { env });
+		expect(data.card).toBeNull();
+		expect(data.stages).toEqual([]);
+		expect(data.jiraError).toBe(
+			"Couldn't read TRK-1 from Jira: Jira isn't configured for this app."
+		);
+		expect(trk.calls).toEqual([]);
+	});
+
+	it('lists what a held card is missing', async () => {
+		const { db } = await setUp({
+			status: 'certification-update',
+			certificationHold: 're-instructor,re-completed'
+		});
+
+		expect((await run(db)).hold).toEqual(['RE Instructor', 'RE Completed']);
+	});
+
+	it('narrows the records to the request: its days, its positions, Indy Center', async () => {
+		const { db } = await setUp();
+		const data = await run(db);
+
+		expect(data.records.map((record: any) => record.id)).toEqual([71]);
+		expect(data.lead).toEqual({ types: ['DEL', 'GND'], from: '2026-10-01', to: null });
+	});
+
+	it('loads the rest of the page, with no records, when VATUSA is down', async () => {
+		const { db, ctrs } = await setUp();
+		ctrs.answer('list', 'down');
+
+		const data = await run(db);
+		expect(data.records).toBeNull();
+		expect(data.request.key).toBe('TRK-1');
+	});
+
+	it('loads without the card, and so no form, when Jira is down', async () => {
+		const { db, trk } = await setUp();
+		trk.fail(() => true, 500, 'Internal error');
+
+		const data = await run(db);
+		expect(data.card).toBeNull();
+		expect(data.stages).toEqual([]);
+		expect(data.jiraError).toMatch(/^Couldn't read TRK-1 from Jira: /);
+		expect(data.request.key).toBe('TRK-1');
+	});
+
+	it('offers no actions on a closed request, and no availability or contact', async () => {
+		const { db } = await setUp({ status: 'completed' });
+		const data = await run(db);
+
+		expect(data.row).toBeNull();
+		expect(data.request).toMatchObject({ closed: true, availability: null, contact: null });
+	});
+
+	it('offers no actions at Audit', async () => {
+		const { db } = await setUp({ status: 'certification-update' });
+		const data = await run(db);
+
+		expect(data.row).toBeNull();
+		expect(data.request.closed).toBe(false);
+	});
+
+	it("is a 404 for a key that isn't this controller's request", async () => {
+		const { db } = await setUp();
+
+		const thrown = await refusal(run(db, { cid: '1000999' }));
+		expect(thrown.status).toBe(404);
+		expect(thrown.body?.message).toBe('No enrollment in the app for TRK-1.');
+	});
+
+	it('is a 404 for a key no request has', async () => {
+		const { db } = await setUp();
+
+		const thrown = await refusal(run(db, { key: 'TRK-404' }));
+		expect(thrown.status).toBe(404);
+		expect(thrown.body?.message).toBe('No enrollment in the app for TRK-404.');
+	});
+
+	it('turns away anyone but a training admin', async () => {
+		const { db } = await setUp();
+
+		for (const roles of [['training:certifications:edit'], ['training:students:manage'], []]) {
+			const thrown = await refusal(run(db, { roles }));
+			expect(thrown.status).toBe(303);
+			expect(thrown.location).toBe('/');
+		}
+	});
+});
+
+describe('/admin/cards/[issueKey]', () => {
+	async function redirectRun(db: ReturnType<typeof testDb>, issueKey: string, roles = ADMIN) {
+		return redirectLoad({
+			locals: { db, session: testSession({ cid: VIEWER }, roles) },
+			params: { issueKey }
+		} as unknown as Parameters<typeof redirectLoad>[0]);
+	}
+
+	it("redirects to the request's page with a 308", async () => {
+		const { db } = await setUp();
+
+		const thrown = await refusal(redirectRun(db, 'TRK-1'));
+		expect(thrown.status).toBe(308);
+		expect(thrown.location).toBe(`/students/${STUDENT.cid}/enrollments/TRK-1`);
+	});
+
+	it('is a 404 for a key no request has', async () => {
+		const { db } = await setUp();
+
+		const thrown = await refusal(redirectRun(db, 'TRK-404'));
+		expect(thrown.status).toBe(404);
+		expect(thrown.body?.message).toBe('No enrollment in the app for TRK-404.');
+	});
+
+	it('turns away anyone but a training admin, without naming the CID', async () => {
+		const { db } = await setUp();
+
+		for (const roles of [['training:certifications:edit'], ['training:students:manage'], []]) {
+			const thrown = await refusal(redirectRun(db, 'TRK-1', roles));
+			expect(thrown.status).toBe(303);
+			expect(thrown.location).toBe('/');
+		}
+	});
+});
+
+describeNamedActions('/students/[cid]/enrollments/[key]', actions, [
+	'assignVatusa',
+	'completeVatusa',
+	'assignTeacher',
+	'changeTeacher',
+	'removeStudent',
+	'withdrawStudent',
+	'keepInLine',
+	'stopKeepingInLine',
+	'edit'
+]);

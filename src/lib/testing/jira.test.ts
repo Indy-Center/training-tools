@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { JiraError, resolveJiraConfig, type JiraConfig } from '$lib/server/jira/client';
-import { fetchCard, fetchLatestComments, fetchTransitions } from '$lib/server/jira/card';
+import {
+	JiraError,
+	jiraRequest,
+	resolveJiraConfig,
+	type JiraConfig
+} from '$lib/server/jira/client';
+import { fetchCard, fetchTransitions } from '$lib/server/jira/card';
 import { commentOnIssue, transitionIssueToStatus } from '$lib/server/jira/enrollment';
 import { fetchSelectOptions, updateIssueFields } from '$lib/server/jira/progress';
 import { fetchStatusSince, searchEnrollmentIssues } from '$lib/server/jira/issues';
-import { RE_INSTRUCTOR_FIELD, TEACHER_FIELD } from '$lib/server/jira/status';
+import { RE_INSTRUCTOR_FIELD, TEACHER_FIELD, textareaText } from '$lib/server/jira/status';
 import { routeFetch } from './fetch';
 import { fakeBoard, JIRA_ENV } from './jira';
 
@@ -127,8 +132,12 @@ describe('fakeBoard', () => {
 		await commentOnIssue(config, 'TRK-7', 'First line.\nSecond line.');
 
 		expect(trk.comments('TRK-7')).toEqual(['First line.\nSecond line.']);
-		const comments = await fetchLatestComments(config, 'TRK-7');
-		expect(comments.map(({ author, text }) => ({ author, text }))).toEqual([
+		const { comments } = await jiraRequest<{
+			comments: { author: { displayName: string }; body: unknown }[];
+		}>(config, '/issue/TRK-7/comment', { method: 'GET' });
+		expect(
+			comments.map(({ author, body }) => ({ author: author.displayName, text: textareaText(body) }))
+		).toEqual([
 			{ author: 'Training Bot', text: 'First line.\nSecond line.' },
 			{ author: 'Pat Example', text: 'Seeded note.' }
 		]);
