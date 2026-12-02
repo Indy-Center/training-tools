@@ -30,6 +30,8 @@
 	import RequestDetails from './RequestDetails.svelte';
 	import { loginUrl } from '$lib/identity-links';
 	import { page } from '$app/state';
+	import { onMount } from 'svelte';
+	import { browserDraftStorage, dropEnrollDraft } from '$lib/enrollment-form';
 	import { findCourse, formatWeeksRange } from '$lib/courses';
 	import { fillCopy, SHARED_COPY, TRAINING_COPY, TRAINING_TEXT } from '$lib/content/training';
 	import { NOTIFICATION_LABELS } from '$lib/enrollment-status';
@@ -64,6 +66,12 @@
 	let enrollCourses = $derived(data.courseOptions.flatMap((code) => findCourse(code) ?? []));
 	let offersCourse = $derived(enrollCourses.length > 0 && !!data.enroll);
 	let showsEnrollForm = $derived(panels?.main === 'enroll' && offersCourse);
+
+	// A draft kept across an expired sign-in is for the form alone: any other
+	// view of this page throws it away unused. (The form reads it itself.)
+	onMount(() => {
+		if (!showsEnrollForm) dropEnrollDraft(browserDraftStorage());
+	});
 
 	// The old, dark-only parts still showing keep the whole signed-in body dark, in both schemes.
 	let oldParts = $derived(data.flow ? keepsOldParts(data.flow) : false);
