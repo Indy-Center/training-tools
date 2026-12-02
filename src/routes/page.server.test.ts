@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getWaitlistPosition } from '$lib/server/enrollments';
+import { addComment } from '$lib/server/comments';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -208,5 +209,22 @@ describe('/ extra courses', () => {
 
 		expect(data.flow).toBeNull();
 		expect(data.extraCourses).toEqual([]);
+	});
+});
+
+describe('/ never carries comments about the student', () => {
+	it("leaves a comment on the student out of the student's own page", async () => {
+		await member({});
+		await addComment(db, {
+			cid: CID,
+			authorCid: '1000002',
+			text: 'Keep an eye on phraseology.',
+			now: new Date('2026-10-22T15:00:00Z')
+		});
+
+		const data = (await visit()) as Exclude<Awaited<ReturnType<typeof visit>>, void>;
+
+		expect(Object.keys(data)).not.toContain('comments');
+		expect(JSON.stringify(data)).not.toContain('phraseology');
 	});
 });

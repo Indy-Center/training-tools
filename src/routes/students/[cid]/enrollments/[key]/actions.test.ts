@@ -16,6 +16,8 @@ import {
 } from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { Role } from '$lib/utils/permissions';
+import { routeFetch } from '$lib/testing/fetch';
+import { defaultTransitions, fakeBoard } from '$lib/testing/jira';
 import { actions, load } from './+page.server';
 
 /**
@@ -82,101 +84,55 @@ async function addRow(overrides: Partial<InsertEnrollment> = {}) {
 	});
 }
 
-type Call = { method: string; path: string; body: any };
+/** Nothing was written to the card: no field, no move, no comment. */
+function expectNoWrites(board: ReturnType<typeof stubBoard>) {
+	expect(board.writes()).toEqual([]);
+	expect(board.moves()).toEqual([]);
+	expect(board.comments()).toEqual([]);
+}
 
 /**
- * TRK-9001 at Needs CATP, taught by SW and examined by HI. A move it is
- * offered changes its status, so the read-back sees where it went.
+ * TRK-9001 at Needs CATP (or `status`), taught by SW and examined by HI, on
+ * the shared fake board. A move it accepts changes its status, so the
+ * read-back sees where it went.
  */
-function fakeJira({
+function stubBoard({
+	status = 'Needs CATP',
 	moveFails = false,
 	/** Every Jira call answers 500. */
 	down = false,
 	fields = {} as Record<string, unknown>,
-	/** Where the card's moves lead, by status name; the five below unless given. */
-	offers = undefined as string[] | undefined,
+	/** Where the card's moves lead, by status name; the four below unless given. */
+	offers = ['In Training', 'Removed', 'Completed', 'Audit'] as string[],
 	/** Identity's answers by CID: the two teachers seeded below, SW and HI, unless given. */
 	users = usersWithInitials({ [SW]: 'SW', [HI]: 'HI' }) as Record<string, Reply>
 } = {}) {
-	const calls: Call[] = [];
-	const card: Record<string, unknown> = {
-		status: { name: 'Needs CATP' },
-		[TEACHER_FIELD]: { value: 'SW' },
-		[RE_INSTRUCTOR_FIELD]: { value: 'HI' },
-		[JIRA_FIELDS.trainingCompleted]: '2026-10-01',
-		[JIRA_FIELDS.reCompleted]: '2026-10-05',
-		[JIRA_FIELDS.teacherAssigned]: '2026-09-01',
-		updated: '2026-10-20T10:00:00.000-0400',
-		...fields
-	};
-	const transitions = [
-		{ id: '11', name: 'Back to training', to: { id: '1', name: 'In Training' } },
-		{ id: '12', name: 'Retrain', to: { id: '1', name: 'In Training' } },
-		{ id: '13', name: 'Remove', to: { id: '2', name: 'Removed' } },
-		{ id: '14', name: 'Done', to: { id: '3', name: 'Completed' } },
-		{ id: '15', name: 'To Audit', to: { id: '4', name: 'Audit' } }
-	].filter((transition) => !offers || offers.includes(transition.to.name));
-
-	vi.stubGlobal(
-		'fetch',
-		identityBeside(
-			async (input, request) => {
-				const init = request as { method: string; body?: string };
-				const path = new URL(String(input)).pathname.replace('/rest/api/3', '');
-				const body = init.body ? JSON.parse(init.body) : null;
-				calls.push({ method: init.method, path, body });
-				if (down) return new Response('Internal error', { status: 500 });
-
-				if (path.endsWith('/comment')) {
-					return init.method === 'GET'
-						? Response.json({ comments: [] })
-						: Response.json({}, { status: 201 });
+	const board = fakeBoard(
+		{
+			'TRK-9001': {
+				status,
+				updated: '2026-10-20T10:00:00.000-0400',
+				fields: {
+					[TEACHER_FIELD]: { value: 'SW' },
+					[RE_INSTRUCTOR_FIELD]: { value: 'HI' },
+					[JIRA_FIELDS.trainingCompleted]: '2026-10-01',
+					[JIRA_FIELDS.reCompleted]: '2026-10-05',
+					[JIRA_FIELDS.teacherAssigned]: '2026-09-01',
+					...fields
 				}
-				if (path.endsWith('/transitions')) {
-					if (init.method === 'GET') return Response.json({ transitions });
-					if (moveFails) {
-						return Response.json({ errorMessages: ['Transition not allowed'] }, { status: 400 });
-					}
-					const fired = transitions.find((t) => t.id === body.transition.id)!;
-					card.status = { name: fired.to.name };
-					card.updated = '2026-10-20T10:05:00.000-0400';
-					return new Response(null, { status: 204 });
-				}
-				if (path.endsWith('/editmeta')) {
-					return Response.json({
-						fields: {
-							[RE_INSTRUCTOR_FIELD]: {
-								allowedValues: [
-									{ id: '201', value: 'HI' },
-									{ id: '202', value: 'SW' },
-									{ id: '203', value: 'VATUSA' }
-								]
-							}
-						}
-					});
-				}
-				if (path === '/issue/TRK-9001') {
-					if (init.method === 'PUT') {
-						Object.assign(card, body.fields);
-						return new Response(null, { status: 204 });
-					}
-					return Response.json({ key: 'TRK-9001', fields: card });
-				}
-				return new Response('not found', { status: 404 });
-			},
-			{ users }
-		).fetch
+			}
+		},
+		{
+			options: { [RE_INSTRUCTOR_FIELD]: ['HI', 'SW', 'VATUSA'] },
+			transitions: defaultTransitions(status).filter((transition) =>
+				offers.includes(transition.to.name)
+			)
+		}
 	);
-
-	const comments = () =>
-		calls
-			.filter((call) => call.path.endsWith('/comment') && call.method === 'POST')
-			.map((call) => call.body.body.content.map((p: any) => p.content[0].text).join('\n'));
-	const writes = () => calls.filter((call) => call.method !== 'GET');
-	const puts = () => calls.filter((call) => call.method === 'PUT').map((call) => call.body.fields);
-	const moves = () =>
-		calls.filter((call) => call.path.endsWith('/transitions') && call.method === 'POST');
-	return { calls, comments, writes, puts, moves };
+	if (down) board.fail(() => true, 500);
+	if (moveFails) board.refuseMoves();
+	vi.stubGlobal('fetch', identityBeside(routeFetch(board), { users }).fetch);
+	return board;
 }
 
 type EditEvent = Parameters<typeof actions.edit>[0];
@@ -205,7 +161,7 @@ const refused = (status: number, editError: string) => ({ status, data: { editEr
 describe('/students/[cid]/enrollments/[key] ?/edit access', () => {
 	it('sends someone who manages students but is not a training admin home, before Jira', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		await expect(async () =>
 			actions.edit(post({ stage: 'In Training' }, studentsOnly))
@@ -215,19 +171,19 @@ describe('/students/[cid]/enrollments/[key] ?/edit access', () => {
 
 	it("refuses another controller's request, writing nothing", async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		const result = await actions.edit(post({ stage: 'In Training' }, admin, env, '1000999'));
 
 		expect(result).toMatchObject(refused(404, 'No enrollment in the app for TRK-9001.'));
-		expect(jira.writes()).toEqual([]);
+		expectNoWrites(jira);
 	});
 });
 
 describe('/students/[cid]/enrollments/[key] ?/edit refusals', () => {
 	it('refuses a request the student withdrew here, before Jira', async () => {
 		await addRow({ withdrawnAt: new Date('2026-10-10T00:00:00Z'), status: 'withdrawn' });
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		const result = await actions.edit(post({ trainingCompleted: '2026-10-02' }));
 
@@ -239,7 +195,7 @@ describe('/students/[cid]/enrollments/[key] ?/edit refusals', () => {
 
 	it('refuses Completed posted by hand, before Jira', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		const result = await actions.edit(post({ stage: 'Completed' }));
 
@@ -249,67 +205,67 @@ describe('/students/[cid]/enrollments/[key] ?/edit refusals', () => {
 
 	it('refuses the student’s teacher as examiner, writing nothing', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		const result = await actions.edit(post({ examiner: 'sw' }));
 
 		expect(result).toMatchObject(refused(400, "The examiner can't be the student's teacher."));
-		expect(jira.writes()).toEqual([]);
+		expectNoWrites(jira);
 	});
 
 	it('refuses initials as examiner when the card names the teacher by CID', async () => {
 		await addRow({ teacher: SW });
-		const jira = fakeJira({ fields: { [TEACHER_FIELD]: { value: SW } } });
+		const jira = stubBoard({ fields: { [TEACHER_FIELD]: { value: SW } } });
 
 		expect(await actions.edit(post({ examiner: 'sw' }))).toMatchObject(
 			refused(400, "The examiner can't be the student's teacher.")
 		);
-		expect(jira.writes()).toEqual([]);
+		expectNoWrites(jira);
 	});
 
 	it('refuses a CID as examiner when the card names the teacher by initials', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		expect(await actions.edit(post({ examiner: SW }))).toMatchObject(
 			refused(400, "The examiner can't be the student's teacher.")
 		);
-		expect(jira.writes()).toEqual([]);
+		expectNoWrites(jira);
 	});
 
 	it('accepts an examiner who is a different person from the teacher', async () => {
 		await addRow({ teacher: SW, reInstructor: null });
-		const jira = fakeJira({
+		const jira = stubBoard({
 			fields: { [TEACHER_FIELD]: { value: SW }, [RE_INSTRUCTOR_FIELD]: null }
 		});
 
 		expect(await actions.edit(post({ examiner: 'HI' }))).toEqual({ edited: 'TRK-9001' });
-		expect(jira.puts()).toEqual([{ [RE_INSTRUCTOR_FIELD]: { id: '201' } }]);
+		expect(jira.writes()).toEqual([{ [RE_INSTRUCTOR_FIELD]: { id: '100' } }]);
 	});
 
 	it('refuses with a 503 while identity cannot say who the examiner is', async () => {
 		await addRow();
-		const jira = fakeJira({ users: { [SW]: 'down', [HI]: 'down' } });
+		const jira = stubBoard({ users: { [SW]: 'down', [HI]: 'down' } });
 
 		const result = await actions.edit(post({ examiner: 'VATUSA' }));
 
 		expect(result).toMatchObject({ status: 503 });
-		expect(jira.writes()).toEqual([]);
+		expectNoWrites(jira);
 	});
 
 	it('refuses a date after today, writing nothing', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		const result = await actions.edit(post({ reCompleted: '2999-01-01' }));
 
 		expect(result).toMatchObject(refused(400, 'RE Completed must be a date no later than today.'));
-		expect(jira.writes()).toEqual([]);
+		expectNoWrites(jira);
 	});
 
 	it('refuses a malformed date, writing nothing', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		for (const date of ['10/01/2026', '2026-02-30', 'soon']) {
 			const result = await actions.edit(post({ trainingCompleted: date }));
@@ -317,37 +273,37 @@ describe('/students/[cid]/enrollments/[key] ?/edit refusals', () => {
 				refused(400, 'Training Completed must be a date no later than today.')
 			);
 		}
-		expect(jira.writes()).toEqual([]);
+		expectNoWrites(jira);
 	});
 
 	it('does not refuse a future date the card already holds, posted back unchanged', async () => {
 		await addRow();
-		const jira = fakeJira({ fields: { [JIRA_FIELDS.reCompleted]: '2999-01-01' } });
+		const jira = stubBoard({ fields: { [JIRA_FIELDS.reCompleted]: '2999-01-01' } });
 
 		const result = await actions.edit(
 			post({ reCompleted: '2999-01-01', trainingCompleted: '2026-10-02' })
 		);
 		expect(result).toEqual({ edited: 'TRK-9001' });
-		expect(jira.puts()).toEqual([{ [JIRA_FIELDS.trainingCompleted]: '2026-10-02' }]);
+		expect(jira.writes()).toEqual([{ [JIRA_FIELDS.trainingCompleted]: '2026-10-02' }]);
 
 		const moved = await actions.edit(post({ reCompleted: '2999-01-01', stage: 'In Training' }));
 		expect(moved).toEqual({ edited: 'TRK-9001' });
-		expect(jira.moves().map((call) => call.body.transition.id)).toEqual(['11']);
+		expect(jira.moves().map((move) => move.to)).toEqual(['In Training']);
 	});
 
 	it('does not refuse an examiner who is the teacher when the card already has them', async () => {
 		await addRow({ reInstructor: 'SW' });
-		const jira = fakeJira({ fields: { [RE_INSTRUCTOR_FIELD]: { value: 'SW' } } });
+		const jira = stubBoard({ fields: { [RE_INSTRUCTOR_FIELD]: { value: 'SW' } } });
 
 		const result = await actions.edit(post({ examiner: 'SW', trainingCompleted: '2026-10-02' }));
 
 		expect(result).toEqual({ edited: 'TRK-9001' });
-		expect(jira.puts()).toEqual([{ [JIRA_FIELDS.trainingCompleted]: '2026-10-02' }]);
+		expect(jira.writes()).toEqual([{ [JIRA_FIELDS.trainingCompleted]: '2026-10-02' }]);
 	});
 
 	it('still refuses a changed value when the card holds another bad one', async () => {
 		await addRow();
-		const jira = fakeJira({ fields: { [JIRA_FIELDS.reCompleted]: '2999-01-01' } });
+		const jira = stubBoard({ fields: { [JIRA_FIELDS.reCompleted]: '2999-01-01' } });
 
 		expect(await actions.edit(post({ reCompleted: '2999-02-02' }))).toMatchObject(
 			refused(400, 'RE Completed must be a date no later than today.')
@@ -355,24 +311,24 @@ describe('/students/[cid]/enrollments/[key] ?/edit refusals', () => {
 		expect(await actions.edit(post({ examiner: 'SW', reCompleted: '2999-01-01' }))).toMatchObject(
 			refused(400, "The examiner can't be the student's teacher.")
 		);
-		expect(jira.writes()).toEqual([]);
+		expectNoWrites(jira);
 	});
 
 	it('refuses a save that changes nothing', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		const result = await actions.edit(
 			post({ stage: 'Needs CATP', examiner: 'HI', trainingCompleted: '2026-10-01', removed: '' })
 		);
 
 		expect(result).toMatchObject(refused(400, 'Nothing changed.'));
-		expect(jira.writes()).toEqual([]);
+		expectNoWrites(jira);
 	});
 
 	it('gives the earlier refusal in the spec’s order when two apply', async () => {
 		await addRow();
-		fakeJira();
+		stubBoard();
 
 		expect(
 			await actions.edit(post({ examiner: 'SW', trainingCompleted: '2999-01-01' }))
@@ -384,27 +340,27 @@ describe('/students/[cid]/enrollments/[key] ?/edit refusals', () => {
 
 	it('refuses a move to Removed without a reason, writing nothing', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		const result = await actions.edit(post({ stage: 'Removed' }));
 
 		expect(result).toMatchObject(refused(400, 'Pick a reason for removing Jo Rivera.'));
-		expect(jira.writes()).toEqual([]);
+		expectNoWrites(jira);
 	});
 
 	it('refuses Roster removal posted by hand as no reason', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		const result = await actions.edit(post({ stage: 'Removed', removalReason: 'roster-removal' }));
 
 		expect(result).toMatchObject(refused(400, 'Pick a reason for removing Jo Rivera.'));
-		expect(jira.writes()).toEqual([]);
+		expectNoWrites(jira);
 	});
 
 	it('asks for the reason before it checks the examiner', async () => {
 		await addRow();
-		fakeJira();
+		stubBoard();
 
 		expect(await actions.edit(post({ stage: 'Removed', examiner: 'SW' }))).toMatchObject(
 			refused(400, 'Pick a reason for removing Jo Rivera.')
@@ -415,38 +371,38 @@ describe('/students/[cid]/enrollments/[key] ?/edit refusals', () => {
 	// later is not a removal.
 	it('does not ask for a reason on a card already in Removed', async () => {
 		await addRow({ status: 'removed' });
-		const jira = fakeJira({ fields: { status: { name: 'Removed' } } });
+		const jira = stubBoard({ status: 'Removed' });
 
 		const result = await actions.edit(post({ stage: 'Removed', removed: '2026-10-03' }));
 
 		expect(result).toEqual({ edited: 'TRK-9001' });
-		expect(jira.puts()).toEqual([{ [JIRA_FIELDS.removed]: '2026-10-03' }]);
+		expect(jira.writes()).toEqual([{ [JIRA_FIELDS.removed]: '2026-10-03' }]);
 	});
 
 	it('refuses a stage Jira does not offer the card now, writing nothing', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		const result = await actions.edit(post({ stage: 'Rating Exam' }));
 
 		expect(result).toMatchObject(
 			refused(409, "TRK-9001 can't move to Rating Exam from Needs CATP now. Reload and try again.")
 		);
-		expect(jira.writes()).toEqual([]);
+		expectNoWrites(jira);
 	});
 });
 
 describe('/students/[cid]/enrollments/[key] ?/edit saves', () => {
 	it('writes only the changed dates, in one call, with no move', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		const result = await actions.edit(
 			post({ stage: 'Needs CATP', trainingCompleted: '2026-10-02', reCompleted: '' })
 		);
 
 		expect(result).toEqual({ edited: 'TRK-9001' });
-		expect(jira.puts()).toEqual([
+		expect(jira.writes()).toEqual([
 			{ [JIRA_FIELDS.trainingCompleted]: '2026-10-02', [JIRA_FIELDS.reCompleted]: null }
 		]);
 		expect(jira.moves()).toEqual([]);
@@ -457,14 +413,14 @@ describe('/students/[cid]/enrollments/[key] ?/edit saves', () => {
 
 	it('edits Recommended for RE and RE Failed like the other dates', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		const result = await actions.edit(
 			post({ stage: 'Needs CATP', recommendedForRe: '2026-09-20', reFailed: '2026-10-03' })
 		);
 
 		expect(result).toEqual({ edited: 'TRK-9001' });
-		expect(jira.puts()).toEqual([
+		expect(jira.writes()).toEqual([
 			{ customfield_10326: '2026-09-20', customfield_10324: '2026-10-03' }
 		]);
 		expect(jira.comments()).toEqual([
@@ -474,13 +430,13 @@ describe('/students/[cid]/enrollments/[key] ?/edit saves', () => {
 
 	it('moves Needs CATP → In Training by name, comments, and reads the card back', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		const result = await actions.edit(post({ stage: 'In Training' }));
 
 		expect(result).toEqual({ edited: 'TRK-9001' });
-		expect(jira.puts()).toEqual([]);
-		expect(jira.moves().map((call) => call.body.transition.id)).toEqual(['11']);
+		expect(jira.writes()).toEqual([]);
+		expect(jira.moves().map((move) => move.to)).toEqual(['In Training']);
 		expect(jira.comments()).toEqual([
 			'Edited by Sam Admin: moved Needs CATP → In Training. (through training.flyindycenter.com)'
 		]);
@@ -491,25 +447,22 @@ describe('/students/[cid]/enrollments/[key] ?/edit saves', () => {
 
 	it('writes the reason with the other fields, then moves to Removed, and the comment names it', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		const result = await actions.edit(
 			post({ stage: 'Removed', removalReason: 'not-eligible', trainingCompleted: '2026-10-02' })
 		);
 
 		expect(result).toEqual({ edited: 'TRK-9001' });
-		const [fields, move, comment] = jira.writes();
-		expect(fields).toMatchObject({
-			method: 'PUT',
-			body: {
-				fields: {
-					[JIRA_FIELDS.trainingCompleted]: '2026-10-02',
-					customfield_10323: { id: '10182' }
-				}
-			}
-		});
-		expect(move.body.transition.id).toBe('13');
-		expect(comment.path).toBe('/issue/TRK-9001/comment');
+		expect(
+			jira.calls.filter((call) => call.accepted && call.method !== 'GET').map((call) => call.rest)
+		).toEqual(['', '/transitions', '/comment', '']);
+		expect(jira.writes()).toEqual([
+			{ [JIRA_FIELDS.trainingCompleted]: '2026-10-02', customfield_10323: { id: '10182' } },
+			// The removal date is stamped after the move, with the day the edit is made.
+			{ [JIRA_FIELDS.removed]: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }
+		]);
+		expect(jira.moves()).toEqual([{ issue: 'TRK-9001', id: '17', to: 'Removed' }]);
 		expect(jira.comments()).toEqual([
 			'Edited by Sam Admin: Training Completed 2026-10-01 → 2026-10-02; Removal Reason none → Not eligible; moved Needs CATP → Removed. (through training.flyindycenter.com)'
 		]);
@@ -517,15 +470,17 @@ describe('/students/[cid]/enrollments/[key] ?/edit saves', () => {
 
 	it('keeps the fields when the move fails, and says why', async () => {
 		await addRow();
-		const jira = fakeJira({ moveFails: true });
+		const jira = stubBoard({ moveFails: true });
 
 		const result = await actions.edit(post({ stage: 'In Training', removed: '2026-10-03' }));
 
-		expect(result).toMatchObject({ status: 409 });
-		expect((result as any).data.editError).toMatch(
-			/^TRK-9001 can't move to In Training from Needs CATP now\. Reload and try again\. \(.*Transition not allowed.*\)$/
+		expect(result).toMatchObject(
+			refused(
+				409,
+				'TRK-9001 can\'t move to In Training from Needs CATP now. Reload and try again. (Jira POST /issue/TRK-9001/transitions returned 400: {"errorMessages":["Transition not allowed"],"errors":{}})'
+			)
 		);
-		expect(jira.puts()).toEqual([{ [JIRA_FIELDS.removed]: '2026-10-03' }]);
+		expect(jira.writes()).toEqual([{ [JIRA_FIELDS.removed]: '2026-10-03' }]);
 		expect(jira.comments()).toEqual([
 			'Edited by Sam Admin: Removed none → 2026-10-03. (through training.flyindycenter.com)'
 		]);
@@ -533,11 +488,11 @@ describe('/students/[cid]/enrollments/[key] ?/edit saves', () => {
 
 	it('clears the examiner with null', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		expect(await actions.edit(post({ examiner: '' }))).toEqual({ edited: 'TRK-9001' });
 
-		expect(jira.puts()).toEqual([{ [RE_INSTRUCTOR_FIELD]: null }]);
+		expect(jira.writes()).toEqual([{ [RE_INSTRUCTOR_FIELD]: null }]);
 		expect(jira.comments()).toEqual([
 			'Edited by Sam Admin: RE Instructor HI → none. (through training.flyindycenter.com)'
 		]);
@@ -545,25 +500,25 @@ describe('/students/[cid]/enrollments/[key] ?/edit saves', () => {
 
 	it('sets the examiner by option id', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		expect(await actions.edit(post({ examiner: 'VATUSA' }))).toEqual({ edited: 'TRK-9001' });
 
-		expect(jira.puts()).toEqual([{ [RE_INSTRUCTOR_FIELD]: { id: '203' } }]);
+		expect(jira.writes()).toEqual([{ [RE_INSTRUCTOR_FIELD]: { id: '102' } }]);
 	});
 
 	it('saves a move to Audit that will be held: the warning never refuses', async () => {
 		await addRow();
-		const jira = fakeJira({ fields: { [JIRA_FIELDS.trainingCompleted]: null } });
+		const jira = stubBoard({ fields: { [JIRA_FIELDS.trainingCompleted]: null } });
 
 		expect(await actions.edit(post({ stage: 'Audit' }))).toEqual({ edited: 'TRK-9001' });
 
-		expect(jira.moves().map((call) => call.body.transition.id)).toEqual(['15']);
+		expect(jira.moves().map((move) => move.to)).toEqual(['Audit']);
 	});
 
 	it('says Jira isn’t set up, and writes nothing, without Jira', async () => {
 		await addRow();
-		const jira = fakeJira();
+		const jira = stubBoard();
 
 		const result = await actions.edit(
 			post({ stage: 'In Training' }, admin, IDENTITY_ENV as unknown as Partial<Env>)
@@ -579,7 +534,7 @@ describe('/students/[cid]/enrollments/[key] ?/edit saves', () => {
 		await db
 			.insert(teachersTable)
 			.values({ cid: '2000009', roles: ['MTR'], joinedAt: new Date('2026-01-01T00:00:00Z') });
-		const jira = fakeJira({ users: { '2000009': 500 } });
+		const jira = stubBoard({ users: { '2000009': 500 } });
 
 		const result = await actions.edit(post({ stage: 'In Training', examiner: 'SW' }));
 
@@ -601,26 +556,26 @@ describe('/students/[cid]/enrollments/[key] Enrollment details choices', () => {
 
 	it('offers the current stage and each move but Completed, and the RE Instructor options', async () => {
 		await addRow();
-		fakeJira();
+		stubBoard();
 
 		const data = await loaded();
 
 		expect(data.stages).toEqual([
 			{ name: 'Needs CATP', audit: false, removal: false },
 			{ name: 'In Training', audit: false, removal: false },
-			{ name: 'Removed', audit: false, removal: true },
-			{ name: 'Audit', audit: true, removal: false }
+			{ name: 'Audit', audit: true, removal: false },
+			{ name: 'Removed', audit: false, removal: true }
 		]);
 		expect(data.examiners).toEqual([
-			{ id: '201', value: 'HI' },
-			{ id: '202', value: 'SW' },
-			{ id: '203', value: 'VATUSA' }
+			{ id: '100', value: 'HI' },
+			{ id: '101', value: 'SW' },
+			{ id: '102', value: 'VATUSA' }
 		]);
 	});
 
 	it('offers only the card’s own stage at Audit, where only the audit moves it on', async () => {
 		await addRow({ status: 'certification-update' });
-		fakeJira({ fields: { status: { name: 'Audit' } }, offers: ['Completed'] });
+		stubBoard({ status: 'Audit', offers: ['Completed'] });
 
 		const data = await loaded();
 
@@ -629,19 +584,21 @@ describe('/students/[cid]/enrollments/[key] Enrollment details choices', () => {
 
 	it('gives no choices when Jira is down', async () => {
 		await addRow();
-		fakeJira({ down: true });
+		stubBoard({ down: true });
 
 		const data = await loaded();
 
 		expect(data.card).toBeNull();
 		expect(data.stages).toEqual([]);
 		expect(data.examiners).toEqual([]);
-		expect(data.jiraError).toMatch(/^Couldn't read TRK-9001 from Jira: /);
+		expect(data.jiraError).toEqual(
+			'Couldn\'t read TRK-9001 from Jira: Jira GET /issue/TRK-9001?fields=status,customfield_10250,customfield_10254,customfield_10248,customfield_10253,customfield_10326,customfield_10324,customfield_10247,customfield_10251,customfield_10289,customfield_10288,customfield_10325,customfield_10323 returned 500: {"errorMessages":["Refused"],"errors":{}}'
+		);
 	});
 
 	it('does not mark a card already in Removed as a removal', async () => {
 		await addRow({ status: 'removed' });
-		fakeJira({ fields: { status: { name: 'Removed' } } });
+		stubBoard({ status: 'Removed' });
 
 		const data = await loaded();
 

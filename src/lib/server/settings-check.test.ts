@@ -65,14 +65,26 @@ describe('the settings job', () => {
 
 		await run(bad);
 		expect(larry.channel).toHaveLength(1);
-		expect(JSON.stringify(larry.channel[0])).toContain('VATUSA API key is not set');
+		expect(larry.channel[0].channel).toBe('tech-team-alerts');
+		const [failing] = larry.channel[0].embeds ?? [];
+		expect(failing.title).toBe('Background job failing: settings');
+		expect(failing.fields).toEqual([
+			{
+				inline: false,
+				name: 'Error',
+				value:
+					'VATUSA API key is not set: Written courses cannot be assigned on VATUSA from the waitlist, and passes are not picked up automatically.'
+			}
+		]);
 
 		await run(bad);
 		expect(larry.channel).toHaveLength(1);
 
 		await run(good);
 		expect(larry.channel).toHaveLength(2);
-		expect(JSON.stringify(larry.channel[1])).toContain('recovered');
+		const [recovered] = larry.channel[1].embeds ?? [];
+		expect(recovered.title).toBe('Background job recovered: settings');
+		expect(recovered.description).toBe('Working again after 2 failed runs.');
 	});
 
 	it('never stops the jobs after it', async () => {

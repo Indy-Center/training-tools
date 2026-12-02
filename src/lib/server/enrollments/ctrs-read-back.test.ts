@@ -203,7 +203,9 @@ describe('the ctrs records job, Rating Exam half', () => {
 		await checkCtrsRecords(db, env, NOW);
 
 		expect(jira.writes('TRK-1')).toContainEqual({ [RE_INSTRUCTOR_FIELD]: { id: '101' } });
-		expect(jira.comments('TRK-1')[0]).toContain('RE Instructor set to VATUSA.');
+		expect(jira.comments('TRK-1')[0]).toEqual(
+			"Rating exam passed: CTRS record 501 of 2026-10-25, filed by Casey Dunn (1000900), found in VATUSA's records. RE Instructor set to VATUSA. (through training.flyindycenter.com)"
+		);
 	});
 
 	it('does not act, and counts an error, with neither the instructor nor VATUSA offered', async () => {
@@ -229,8 +231,8 @@ describe('the ctrs records job, Rating Exam half', () => {
 		expect(first.ratingExam).toMatchObject({ told: 1, passed: 0 });
 		expect(second.ratingExam).toMatchObject({ told: 0, passed: 0 });
 		expect(sent()).toHaveLength(1);
-		expect(sent()[0].description).toContain(
-			'filed by Casey Dunn, who is their teacher on the card'
+		expect(sent()[0].description).toEqual(
+			"Jo Rivera (1000001)'s Advanced Local Control (A-LC) has a CTRS record of October 25, 2026 giving a pass, filed by Casey Dunn, who is their teacher on the card. The card was not moved: the examiner can't be the student's teacher. Check the record on VATUSA, and move the card by hand if it stands."
 		);
 		expect((await row('1')).ctrsNotice).toBe('501');
 		expect(jira.comments('TRK-1')).toEqual([]);
@@ -259,7 +261,9 @@ describe('the ctrs records job, Rating Exam half', () => {
 		expect(first.ratingExam).toEqual({ checked: 1, passed: 0, failed: 0, told: 1, errors: 0 });
 		expect(second.ratingExam).toEqual({ checked: 1, passed: 0, failed: 0, told: 0, errors: 0 });
 		expect(sent()).toHaveLength(1);
-		expect(sent()[0].description).toContain('VATUSA names no instructor on it');
+		expect(sent()[0].description).toEqual(
+			"Jo Rivera (1000001)'s Advanced Local Control (A-LC) has a CTRS record of October 25, 2026 giving a pass, but VATUSA names no instructor on it, so it can't be checked against their teacher on the card (AB). The card was not moved. Check the record on VATUSA, and move the card by hand if it stands."
+		);
 		expect(jira.comments('TRK-1')).toEqual([]);
 		expect((await row('1')).status).toBe('rating-exam');
 	});
@@ -452,8 +456,8 @@ describe('the ctrs records job, In Training half', () => {
 		const result = await checkCtrsRecords(db, env, NOW);
 
 		expect(result.inTraining).toEqual({ checked: 1, moved: 0, told: 1, errors: 0 });
-		expect(sent()[0].description).toContain(
-			"filed by Casey Dunn, who isn't their teacher on the card (CD)"
+		expect(sent()[0].description).toEqual(
+			"Jo Rivera (1000001)'s Advanced Local Control (A-LC) has a CTRS record of October 25, 2026 recommending a rating exam, filed by Casey Dunn, who isn't their teacher on the card (CD). The card was not moved. Ask the teacher to mark the training complete on /teach, or move the card by hand."
 		);
 		expect((await row('1')).status).toBe('in-training');
 		expect(jira.comments('TRK-1')).toEqual([]);
@@ -482,7 +486,9 @@ describe('the ctrs records job, In Training half', () => {
 		const result = await checkCtrsRecords(db, env, NOW);
 
 		expect(result.inTraining).toMatchObject({ moved: 0, told: 1 });
-		expect(sent()[0].description).toContain('(no teacher)');
+		expect(sent()[0].description).toEqual(
+			"Jo Rivera (1000001)'s Advanced Local Control (A-LC) has a CTRS record of October 25, 2026 recommending a rating exam, filed by Casey Dunn, who isn't their teacher on the card (no teacher). The card was not moved. Ask the teacher to mark the training complete on /teach, or move the card by hand."
+		);
 		expect((await row('1')).status).toBe('in-training');
 	});
 
