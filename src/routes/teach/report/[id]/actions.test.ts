@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
+import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { testDb } from '$lib/server/test-db';
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession } from '$lib/testing/identity';
@@ -206,5 +207,79 @@ describe('/teach/report/[id] ?/submit', () => {
 		expect(ctrs.sent('file')).toEqual([expect.objectContaining({ test: true, saved: false })]);
 		expect(ctrs.records(STUDENT.cid)).toEqual([]);
 		expect(trk.moves()).toEqual([]);
+	});
+});
+
+describe('/teach/report/[id] ?/submit dates the card with the session’s facility day', () => {
+	it('dates Training Completed the day before for a session at 02:30 Zulu', async () => {
+		const { trk, env } = await setUp('live');
+
+		const answer = await submit(env, {
+			...REPORT,
+			date: '2026-11-22',
+			time: '02:30',
+			finish: 'rating-exam'
+		}).catch((thrown: unknown) => thrown);
+
+		expect(answer).toMatchObject({ status: 303, location: '/teach?reported=7101&card=moved' });
+		expect(trk.writes('TRK-1')[0]).toEqual({ [JIRA_FIELDS.trainingCompleted]: '2026-11-21' });
+		expect(trk.card('TRK-1')!.fields[JIRA_FIELDS.trainingCompleted]).toBe('2026-11-21');
+	});
+
+	/** The reporting teacher examines: the card is at Rating Exam, taught by someone else. */
+	async function setUpExam() {
+		const { users } = await seedStudent(db, {
+			request: { status: 'rating-exam', teacher: 'OT', reInstructor: TEACHER.initials }
+		});
+		const trk = fakeBoard(
+			{
+				'TRK-1': {
+					status: 'Rating Exam',
+					fields: { [JIRA_FIELDS.trainingCompleted]: '2026-11-10' }
+				}
+			},
+			{
+				transitions: [
+					{ id: '2', name: 'To Audit', to: { id: '2', name: 'Audit' } },
+					{ id: '3', name: 'To Needs CATP', to: { id: '3', name: 'Needs CATP' } }
+				]
+			}
+		);
+		const ctrs = fakeVatusaRecords({}, { nextId: 7101 });
+		vi.stubGlobal('fetch', identityBeside(routeFetch(trk, ctrs), { users }).fetch);
+		const env = {
+			...JIRA_ENV,
+			...IDENTITY_ENV,
+			VATUSA_API_KEY: 'made-up-key',
+			CTRS_SUBMIT: 'live'
+		} as unknown as Partial<Env>;
+		return { trk, env };
+	}
+
+	const LATE_EXAM = { ...REPORT, date: '2026-11-22', time: '02:30' };
+
+	it('dates RE Completed with the session’s day on a pass', async () => {
+		const { trk, env } = await setUpExam();
+
+		const answer = await submit(env, { ...LATE_EXAM, otsStatus: '1' }).catch(
+			(thrown: unknown) => thrown
+		);
+
+		expect(answer).toMatchObject({ status: 303, location: expect.stringContaining('card=moved') });
+		expect(trk.writes('TRK-1')[0]).toEqual({ [JIRA_FIELDS.reCompleted]: '2026-11-21' });
+		expect(trk.moves()).toEqual([{ issue: 'TRK-1', id: '2', to: 'Audit' }]);
+	});
+
+	it('writes RE Failed with the session’s day before the move on a fail', async () => {
+		const { trk, env } = await setUpExam();
+
+		const answer = await submit(env, { ...LATE_EXAM, otsStatus: '2' }).catch(
+			(thrown: unknown) => thrown
+		);
+
+		expect(answer).toMatchObject({ status: 303, location: expect.stringContaining('card=moved') });
+		expect(trk.writes('TRK-1')[0]).toEqual({ [JIRA_FIELDS.reFailed]: '2026-11-21' });
+		expect(trk.moves()).toEqual([{ issue: 'TRK-1', id: '3', to: 'Needs CATP' }]);
+		expect(trk.card('TRK-1')!.fields[JIRA_FIELDS.reFailed]).toBe('2026-11-21');
 	});
 });

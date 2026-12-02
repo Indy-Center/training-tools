@@ -39,8 +39,11 @@ export {
 	getAuditQueue,
 	getEnrollment,
 	claimExam,
+	NOT_YOURS,
+	type Actor,
 	type CertificationPassResult,
-	type FlowResult
+	type FlowResult,
+	type TeacherActor
 } from './completion';
 export {
 	applyIssueMove,

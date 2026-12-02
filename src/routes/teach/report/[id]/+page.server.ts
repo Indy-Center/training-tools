@@ -14,8 +14,10 @@ import {
 	completeTraining,
 	failExam,
 	getEnrollment,
-	type FlowResult
+	type FlowResult,
+	type TeacherActor
 } from '$lib/server/enrollments';
+import { toFacilityDate } from '$lib/server/jira/progress';
 import { requireSession } from '$lib/server/guards';
 import { getPeople } from '$lib/server/roster';
 import { INITIALS_UNAVAILABLE, readActiveTeacher, requestReads } from '$lib/server/teachers';
@@ -73,6 +75,11 @@ async function reporting(event: Pick<RequestEvent, 'locals' | 'params' | 'platfo
 			finish: finishChoices(enrollment, teacher)
 		}
 	};
+}
+
+/** The facility day of a session that started at `sessionDate`, `YYYY-MM-DD HH:MM` Zulu. */
+function facilityDayOf(sessionDate: string): string {
+	return toFacilityDate(new Date(`${sessionDate.replace(' ', 'T')}:00Z`));
 }
 
 export const load: PageServerLoad = async (event) => {
@@ -149,15 +156,24 @@ export const actions: Actions = {
 		// form: filing it twice would be worse than a card left for a training admin.
 		const { db } = event.locals;
 		const env = event.platform?.env;
-		const by = displayName(session.user);
+		const actor: TeacherActor = {
+			kind: 'teacher',
+			cid: teacher.cid,
+			initials: teacher.initials,
+			name: displayName(session.user)
+		};
+		// The card is dated with the session's day, not the day it was filed.
+		const on = facilityDayOf(checked.record.sessionDate);
 
+		// A step refused here (not theirs after all) leaves the card as one that
+		// didn't move: the report is filed either way.
 		let result: FlowResult | null = null;
 		if (checked.finish) {
-			result = await completeTraining(db, env, enrollment, by, checked.finish);
+			result = await completeTraining(db, env, enrollment, actor, { to: checked.finish, on });
 		} else if (checked.examResult === 'passed') {
-			result = await completeExam(db, env, enrollment, by);
+			result = await completeExam(db, env, enrollment, actor, { on });
 		} else if (checked.examResult === 'not-passed') {
-			result = await failExam(db, env, enrollment, by);
+			result = await failExam(db, env, enrollment, actor, { on });
 		}
 
 		let card = '';

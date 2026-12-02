@@ -9,8 +9,11 @@ import {
 	failExam,
 	getEnrollment,
 	claimExam,
-	type FlowResult
+	NOT_YOURS,
+	type FlowResult,
+	type TeacherActor
 } from '$lib/server/enrollments';
+import { toFacilityDate } from '$lib/server/jira/progress';
 import {
 	INITIALS_UNAVAILABLE,
 	assignmentsFor,
@@ -151,7 +154,8 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 /**
  * Who is acting, and on which request. A form action runs before any load, so
  * being a teacher is checked again here; whether **this** teacher may take
- * **this** step is each action's own check, against `$lib/course-completion`.
+ * **this** step is the step's own check (`$lib/server/enrollments`), refused
+ * as a 403.
  */
 async function acting(event: Pick<RequestEvent, 'locals' | 'request' | 'platform'>) {
 	const session = requireSession(event.locals);
@@ -165,12 +169,17 @@ async function acting(event: Pick<RequestEvent, 'locals' | 'request' | 'platform
 	const form = await event.request.formData();
 	const id = form.get('id');
 	const enrollment = typeof id === 'string' && id ? await getEnrollment(event.locals.db, id) : null;
+	const actor: TeacherActor = {
+		kind: 'teacher',
+		cid: teacher.cid,
+		initials: teacher.initials,
+		name: displayName(session.user)
+	};
 
-	return { session, teacher, unavailable, enrollment, form };
+	return { actor, unavailable, enrollment, form };
 }
 
 const GONE = 'That request is no longer open. Reload the page.';
-const NOT_YOURS = 'That is not yours to do, or it has already been done. Reload the page.';
 
 /**
  * Every action's first answer while any teacher's initials can't be read:
@@ -178,10 +187,14 @@ const NOT_YOURS = 'That is not yours to do, or it has already been done. Reload 
  */
 const unreadable = () => fail(503, { flowError: INITIALS_UNAVAILABLE });
 
+/** A step's answer: refused as not theirs (403), or as Jira's or the card's (502). */
 function finish(result: FlowResult, done: string, enrollment: Enrollment) {
-	if (!result.ok) return fail(502, { flowError: result.message });
+	if (!result.ok) return fail(result.refused ? 403 : 502, { flowError: result.message });
 	return { flowDone: `${done} for ${enrollment.submittedName}.` };
 }
+
+/** `/teach`'s buttons date the card with the day they are pressed. */
+const today = () => toFacilityDate(new Date());
 
 export const actions: Actions = {
 	/**
@@ -191,78 +204,64 @@ export const actions: Actions = {
 
 	/** The assigned teacher: the card is dated, and moves on. */
 	completeTraining: async (event) => {
-		const { session, teacher, unavailable, enrollment, form } = await acting(event);
+		const { actor, unavailable, enrollment, form } = await acting(event);
 		if (unavailable) return unreadable();
 		if (!enrollment) return fail(404, { flowError: GONE });
-		if (!canCompleteTraining(enrollment, teacher)) return fail(403, { flowError: NOT_YOURS });
 
 		// Only a course with a choice sends one; anything it does not allow is
 		// refused, so a standard course cannot be steered past its exam from here.
 		const next = form.get('next');
 		const options = afterTrainingOptions(enrollment.course);
 		const to = options.find((option) => option === next);
-		if (next !== null && !to) return fail(400, { flowError: NOT_YOURS });
+		// Not theirs at all is the 403 the step would give, before the choice is judged.
+		if (next !== null && !to) {
+			return fail(canCompleteTraining(enrollment, actor) ? 400 : 403, { flowError: NOT_YOURS });
+		}
 
-		const by = displayName(session.user);
-		const result = await completeTraining(
-			event.locals.db,
-			event.platform?.env,
-			enrollment,
-			by,
+		const result = await completeTraining(event.locals.db, event.platform?.env, enrollment, actor, {
 			to,
-			{
-				// Not the report form's note: from here nothing was filed with VATUSA, so
-				// the TA checks a CTRS record exists at audit (0038).
-				comment: trainingCompleteNote(by)
-			}
-		);
+			on: today(),
+			// Not the report form's note: from here nothing was filed with VATUSA, so
+			// the TA checks a CTRS record exists at audit (0038).
+			comment: trainingCompleteNote(actor.name)
+		});
 		return finish(result, 'Training marked complete', enrollment);
 	},
 
 	/** An evaluator on the course claims the exam: they go on the card. */
 	claimExam: async (event) => {
-		const { session, teacher, unavailable, enrollment } = await acting(event);
+		const { actor, unavailable, enrollment } = await acting(event);
 		if (unavailable) return unreadable();
 		if (!enrollment) return fail(404, { flowError: GONE });
 
-		const qualifications = await getCurrentQualifications(event.locals.db, teacher.cid);
-		const levels = new Map(qualifications.map((row) => [row.code, row.level]));
-		if (!canClaimExam(enrollment, teacher, levels)) {
-			return fail(403, { flowError: NOT_YOURS });
-		}
-
-		const result = await claimExam(event.locals.db, event.platform?.env, enrollment, {
-			cid: teacher.cid,
-			initials: teacher.initials,
-			name: displayName(session.user)
-		});
+		const result = await claimExam(event.locals.db, event.platform?.env, enrollment, actor);
 		return finish(result, 'Exam claimed', enrollment);
 	},
 
 	/** The examiner on the card, after a pass: the exam is dated, and the card moves on. */
 	completeExam: async (event) => {
-		const { session, teacher, unavailable, enrollment } = await acting(event);
+		const { actor, unavailable, enrollment } = await acting(event);
 		if (unavailable) return unreadable();
 		if (!enrollment) return fail(404, { flowError: GONE });
-		if (!canCompleteExam(enrollment, teacher)) return fail(403, { flowError: NOT_YOURS });
 
-		const by = displayName(session.user);
-		const result = await completeExam(event.locals.db, event.platform?.env, enrollment, by, {
-			comment: examResultNote('passed', by)
+		const result = await completeExam(event.locals.db, event.platform?.env, enrollment, actor, {
+			on: today(),
+			comment: examResultNote('passed', actor.name)
 		});
 		return finish(result, 'Rating exam marked complete', enrollment);
 	},
 
-	/** The examiner on the card, after a fail: the card goes to the TA as Needs CATP. */
+	/**
+	 * The examiner on the card, after a fail: the card goes to the TA as Needs
+	 * CATP, and the move stamps `RE Failed` with today.
+	 */
 	failExam: async (event) => {
-		const { session, teacher, unavailable, enrollment } = await acting(event);
+		const { actor, unavailable, enrollment } = await acting(event);
 		if (unavailable) return unreadable();
 		if (!enrollment) return fail(404, { flowError: GONE });
-		if (!canCompleteExam(enrollment, teacher)) return fail(403, { flowError: NOT_YOURS });
 
-		const by = displayName(session.user);
-		const result = await failExam(event.locals.db, event.platform?.env, enrollment, by, {
-			comment: examResultNote('not-passed', by)
+		const result = await failExam(event.locals.db, event.platform?.env, enrollment, actor, {
+			comment: examResultNote('not-passed', actor.name)
 		});
 		return finish(result, 'Rating exam marked not passed', enrollment);
 	}
