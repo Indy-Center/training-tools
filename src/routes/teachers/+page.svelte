@@ -118,7 +118,10 @@
 		</dl>
 
 		<div class="hidden md:block">
-			<Table hideCaption>
+			<!-- Below about 960 the table scrolls in its own region. `relative` keeps the
+			     visually hidden words inside that region: positioned against the page,
+			     they would widen it. -->
+			<Table hideCaption class="relative">
 				{#snippet caption()}Teacher roster{/snippet}
 				<thead>
 					<!-- Teacher and Students / Slots head both rows; the credentials are grouped above their codes. -->
