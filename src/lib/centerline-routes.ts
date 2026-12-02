@@ -8,7 +8,8 @@ export const CENTERLINE_ROUTES: ReadonlySet<string> = new Set([
 	'/admin/audit',
 	'/teach/report/[id]',
 	'/teachers',
-	'/teachers/[cid]'
+	'/teachers/[cid]',
+	'/enroll/tier-2'
 ]);
 
 /** Whether a page keeps the old dark backdrop under it: every page not yet moved. The error page is Centerline's and never does, though it has no route id. */
