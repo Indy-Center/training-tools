@@ -1,5 +1,6 @@
 import { redirect, type Handle } from '@sveltejs/kit';
 import { sequence } from '@sveltejs/kit/hooks';
+import { colorSchemeHandle } from '@indy-center/centerline-svelte/hooks';
 import { drizzle } from '$lib/server/db';
 import { getSession } from '$lib/server/identity';
 import { loginUrl } from '$lib/identity-links';
@@ -86,4 +87,16 @@ const emailHandle: Handle = async ({ event, resolve }) => {
 	return resolve(event);
 };
 
-export const handle = sequence(dbHandle, authHandle, emailHandle);
+/**
+ * Writes `data-theme` onto `<html>` from the shared `indy-color-scheme` cookie,
+ * dark when the member hasn't chosen. The root layout's `setColorScheme` takes
+ * the same fallback.
+ *
+ * Centerline 0.4.0 types `resolve` as always returning a promise, which Kit 2's
+ * may not, so it gets one that does.
+ */
+const colorScheme = colorSchemeHandle({ fallback: 'dark' });
+const themeHandle: Handle = ({ event, resolve }) =>
+	colorScheme({ event, resolve: async (event, opts) => resolve(event, opts) });
+
+export const handle = sequence(themeHandle, dbHandle, authHandle, emailHandle);

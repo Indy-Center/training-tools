@@ -403,7 +403,7 @@ exist.
 ```
 src/
 ├── worker.ts                  worker entry: SvelteKit fetch, the cron, and the TrainingRpc entrypoint
-├── hooks.server.ts            db client + session load + the route gate
+├── hooks.server.ts            colour scheme + db client + session load + the route gate
 ├── app.d.ts                   App.Locals / App.Platform, and the secrets
 ├── lib/
 │   ├── config.ts              facility id, rating thresholds, consolidation hours
@@ -432,8 +432,7 @@ src/
 │   │   ├── enrollment/        a request's status badge and its TRK card link
 │   │   ├── teachers/          a teacher's status badge, and the teacher dropdown
 │   │   ├── controller/        Timeline, one controller's history
-│   │   ├── admin/             GroupsPanel, the groups served to larry
-│   │   └── header/            the site header, navigation and logo
+│   │   └── admin/             GroupsPanel, the groups served to larry
 │   ├── format.ts              date formatting, pinned to one locale
 │   ├── job-health.ts          pure "is this job healthy" rules for /admin
 │   ├── db/schema/             drizzle tables (roster, enrollments, certifications, teachers, activity_log, job_health, cms_copies)

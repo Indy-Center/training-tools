@@ -1,3 +1,4 @@
+import { readTimeZone } from '@indy-center/centerline-svelte/server';
 import { getHeldCredentials } from '$lib/server/certifications';
 import { getOwnOpenEnrollment } from '$lib/server/enrollments';
 import { getActiveTeacher } from '$lib/server/teachers';
@@ -5,10 +6,11 @@ import { hasFinishedTraining } from '$lib/training-flow';
 import type { LayoutServerLoad } from './$types';
 
 /**
- * Header data only. Nothing here gates anything — per ADR 0004 a layout load
- * is the wrong place for that, and every route checks access itself.
+ * Header data and the member's time zone only. Nothing here gates anything —
+ * per ADR 0004 a layout load is the wrong place for that, and every route
+ * checks access itself.
  */
-export const load: LayoutServerLoad = async ({ locals }) => {
+export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 	const session = locals.session;
 
 	const [teacher, openEnrollment] = session
@@ -38,10 +40,8 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 		// on `/teach`, so the header links to the student view by name instead of
 		// to the bare `/`, which would bounce.
 		landsOnTeach,
-		// So the header can name its link to `/` for what is there: "Enroll", "My
-		// Enrollment" or "My Training". Shared with the page beneath, so it costs no
-		// second query. Submitting and withdrawing both invalidate this load, so
-		// the label follows the page.
-		openEnrollmentStatus: openEnrollment?.status ?? null
+		// From the shared `indy-time-zone` cookie alone: identity has no time-zone
+		// field yet, so there is no profile setting to fall back on.
+		timeZone: readTimeZone(cookies)
 	};
 };
