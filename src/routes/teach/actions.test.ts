@@ -377,13 +377,14 @@ describe('/teach ?/claimExam', () => {
 		expect(trk.calls).toEqual([]);
 	});
 
-	it('refuses a teacher on leave, though they examine the course', async () => {
+	// As it always has: leave is not asked of a claim.
+	it('lets a teacher on leave who examines the course claim it', async () => {
 		await addRequest({ status: 'rating-exam' });
 		await db.update(teachersTable).set({ status: 'loa' }).where(eq(teachersTable.cid, '1000002'));
 		const trk = examBoard();
 
-		expect(await run('1000002')).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
-		expect(trk.calls).toEqual([]);
+		expect(await run('1000002')).toEqual({ flowDone: 'Exam claimed for Jo Rivera.' });
+		expect(trk.writes('TRK-1')[0]).toEqual({ [RE_INSTRUCTOR_FIELD]: { id: '100' } });
 	});
 
 	it('refuses the student’s teacher when the card names them by CID', async () => {

@@ -89,7 +89,7 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 		atExam.map(async (enrollment) => {
 			const mine = isAssignedTo(enrollment.reInstructor, teacher);
 			return (
-				(await mayExamine(enrollment, { part: 'candidate', teacher, levels })).ok ||
+				(await mayExamine(enrollment, { part: 'claimant', teacher, levels })).ok ||
 				(mine && (await mayExamine(enrollment, { part: 'on-card', teacher })).ok)
 			);
 		})

@@ -48,6 +48,10 @@ export type ExamineAnswer = { ok: true } | { ok: false; reason: ExamineReason };
  * - `candidate`: someone who could be given the exam. On the teacher roster and
  *   active, not the student, evaluates the course (any course, for Custom
  *   Training), and not the assigned teacher.
+ * - `claimant`: a teacher the caller has already found on the roster, asking
+ *   to see or claim the exam. As a candidate, but leave is not asked: `/teach`
+ *   and the claim have always let a teacher on leave through. Only the exam
+ *   post, who is pinged, asks it.
  * - `on-card`: someone already on the card, acting. Not the student and not
  *   the assigned teacher.
  * - `teacher-only`: only not the assigned teacher.
@@ -56,6 +60,11 @@ export type ExamineAs =
 	| {
 			part: 'candidate';
 			teacher: RosterTeacher;
+			levels: ReadonlyMap<string, QualificationLevel | string>;
+	  }
+	| {
+			part: 'claimant';
+			teacher: Person;
 			levels: ReadonlyMap<string, QualificationLevel | string>;
 	  }
 	| { part: 'on-card'; teacher: Person }
@@ -79,7 +88,7 @@ export async function mayExamine(exam: ExamFacts, as: ExamineAs): Promise<Examin
 		if (as.teacher.status !== 'active') return no('on-leave');
 	}
 	if (as.part !== 'teacher-only' && as.teacher.cid === exam.cid) return no('is-student');
-	if (as.part === 'candidate' && !evaluates(exam.course, as.levels)) return no('not-qualified');
+	if ('levels' in as && !evaluates(exam.course, as.levels)) return no('not-qualified');
 	if (isAssignedTo(exam.teacher, as.teacher)) return no('assigned-teacher');
 	return yes;
 }
@@ -89,11 +98,11 @@ type Request = ExamFacts & { status: string; reInstructor: string | null };
 /** Someone claims a rating exam nobody has claimed yet. */
 export async function mayClaimExam(
 	request: Request,
-	teacher: RosterTeacher,
+	teacher: Person,
 	levels: ReadonlyMap<string, QualificationLevel | string>
 ): Promise<boolean> {
 	if (request.status !== 'rating-exam' || request.reInstructor) return false;
-	return (await mayExamine(request, { part: 'candidate', teacher, levels })).ok;
+	return (await mayExamine(request, { part: 'claimant', teacher, levels })).ok;
 }
 
 /** The examiner on the card records the result, passed or not. */

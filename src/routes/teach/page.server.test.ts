@@ -233,3 +233,43 @@ describe('/teach load: teacher resources', () => {
 		]);
 	});
 });
+
+describe('/teach load: exams', () => {
+	const waiting = {
+		id: 'e1',
+		cid: '1000900',
+		course: 'S-GC',
+		status: 'rating-exam',
+		teacher: 'ZZ',
+		reInstructor: null,
+		submittedName: 'Made Up',
+		availability: null,
+		jiraIssueKey: 'TRK-9',
+		notificationPreference: 'discord'
+	};
+
+	// An evaluator on leave still sees an unclaimed exam and can claim it.
+	it('lists an unclaimed exam for a teacher on leave who evaluates the course, claimable', async () => {
+		const teachers = await import('$lib/server/teachers');
+		vi.mocked(teachers.readActiveTeacher).mockResolvedValueOnce({
+			teacher: {
+				cid: '1000001',
+				initials: 'TT',
+				status: 'loa',
+				availability: null,
+				roles: [],
+				studentSlots: 2
+			},
+			unavailable: false
+		} as never);
+		vi.mocked(teachers.getAssignedEnrollments).mockResolvedValueOnce([waiting] as never);
+		vi.mocked(teachers.getCurrentQualifications).mockResolvedValueOnce([
+			{ code: 'S-GC', level: 'evaluator' }
+		] as never);
+
+		const data = (await loaded(event())) as unknown as { exams: Record<string, unknown>[] };
+
+		expect(data.exams).toHaveLength(1);
+		expect(data.exams[0]).toMatchObject({ enrollmentId: 'e1', canClaim: true, canComplete: false });
+	});
+});

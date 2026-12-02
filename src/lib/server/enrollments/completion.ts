@@ -34,7 +34,7 @@ import { syncEnrollmentIssue } from './status-sync';
 import { announceArrivals } from './announce';
 import { announcePairings } from './pairings';
 import { notify } from '$lib/server/notify';
-import { getActiveTeacher, identityReads, type IdentityReads } from '$lib/server/teachers';
+import { identityReads, type IdentityReads } from '$lib/server/teachers';
 import { mayClaimExam, mayRecordExam } from './examiners';
 import { getCurrentQualifications } from '$lib/server/teachers/qualifications';
 import { certificationHeldNotice } from './notices';
@@ -225,9 +225,7 @@ export async function claimExam(
 ): Promise<FlowResult> {
 	const qualifications = await getCurrentQualifications(db, examiner.cid);
 	const levels = new Map(qualifications.map((row) => [row.code, row.level]));
-	const onRoster = await getActiveTeacher(db, examiner.cid);
-	if (!onRoster) return refused();
-	const candidate = { ...onRoster, initials: examiner.initials };
+	const candidate = { cid: examiner.cid, initials: examiner.initials };
 	if (!(await mayClaimExam({ ...enrollment, reInstructor: null }, candidate, levels))) {
 		return refused();
 	}

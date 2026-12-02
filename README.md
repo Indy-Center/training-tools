@@ -1131,10 +1131,11 @@ How a course finishes, and who moves it. The rules are pure functions in
 `$lib/server/enrollments/completion.ts`. Who may examine a student is asked of
 one module, `$lib/server/enrollments/examiners.ts` (`mayExamine`: asynchronous,
 and an answer carries a reason): by the exam post, `/teach`'s exam list, the
-claim, the result, Edit card's examiner and the CTRS read-back. A candidate is
-active on the teacher roster, not the student, evaluates the course (any
-course, for Custom Training) and is not the assigned teacher; someone already on
-the card is judged only on the last two, and Edit card on the last alone, with
+claim, the result, Edit card's examiner and the CTRS read-back. A candidate (who
+the exam post pings) is active on the teacher roster, not the student, evaluates
+the course (any course, for Custom Training) and is not the assigned teacher;
+`/teach` and the claim ask the same of a teacher already found on the roster,
+but not whether they are on leave; someone already on the card is judged only on the last two, and Edit card on the last alone, with
 teacher and examiner compared as people (initials or CID). Each step there that ends training or
 an exam (`completeTraining`, `claimExam`, `completeExam`, `failExam`) is told
 who acts: a teacher, whom it holds to the rules itself, refusing with "That is

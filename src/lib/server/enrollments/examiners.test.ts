@@ -112,8 +112,21 @@ describe('mayClaimExam', () => {
 		).toBe(false);
 	});
 
-	it('is not for a teacher on leave', async () => {
-		expect(await mayClaimExam(waiting, { ...examiner, status: 'loa' }, evaluates('T-RC'))).toBe(
+	// As before: leave is asked only of who is pinged, not of who sees or claims.
+	it('does not ask about leave', async () => {
+		const onLeave: RosterTeacher = { ...examiner, status: 'loa' };
+		expect(await mayClaimExam(waiting, onLeave, evaluates('T-RC'))).toBe(true);
+		expect(
+			await mayExamine(exam, { part: 'claimant', teacher: onLeave, levels: evaluates('T-RC') })
+		).toEqual({ ok: true });
+	});
+
+	it('still asks for the course, the student and the assigned teacher', async () => {
+		expect(await mayClaimExam(waiting, examiner, evaluates('S-GC'))).toBe(false);
+		expect(await mayClaimExam({ ...waiting, teacher: 'JR' }, examiner, evaluates('T-RC'))).toBe(
+			false
+		);
+		expect(await mayClaimExam({ ...waiting, cid: '1000200' }, examiner, evaluates('T-RC'))).toBe(
 			false
 		);
 	});
