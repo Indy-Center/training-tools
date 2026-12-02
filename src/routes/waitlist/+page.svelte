@@ -7,7 +7,7 @@
 </script>
 
 <svelte:head>
-	<title>Indy Center | Waitlist</title>
+	<title>Waitlist | Training | Indy Center</title>
 	<meta
 		name="description"
 		content="How many controllers are waiting for and in training for each Indy Center course, and how long each course takes."

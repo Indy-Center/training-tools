@@ -43,7 +43,7 @@
 </script>
 
 <svelte:head>
-	<title>Indy Center | Admin</title>
+	<title>Health | Training | Indy Center</title>
 </svelte:head>
 
 <PageHeader title="Health" class="mb-6">

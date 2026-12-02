@@ -61,7 +61,7 @@
 </script>
 
 <svelte:head>
-	<title>Indy Center | {person.name}</title>
+	<title>{person.name} | Training | Indy Center</title>
 </svelte:head>
 
 {#snippet course(enrollment: StudentEnrollment)}

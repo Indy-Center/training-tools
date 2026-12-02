@@ -38,10 +38,6 @@
 	let isHomePage = $derived(page.url.pathname === '/');
 </script>
 
-<svelte:head>
-	<title>Indy Center | Training</title>
-</svelte:head>
-
 <div class="flex min-h-screen w-full flex-col">
 	<Header
 		{app}

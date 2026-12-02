@@ -182,7 +182,7 @@
 </script>
 
 <svelte:head>
-	<title>Indy Center | Training report for {data.student.name}</title>
+	<title>Training report for {data.student.name} | Training | Indy Center</title>
 </svelte:head>
 
 <div class="flex max-w-3xl flex-col gap-6">

@@ -33,7 +33,7 @@
 </script>
 
 <svelte:head>
-	<title>Indy Center | {request.key}</title>
+	<title>{request.courseName}, {person.name} | Training | Indy Center</title>
 </svelte:head>
 
 <div class="mx-auto w-full max-w-7xl px-4 pt-8 pb-16">

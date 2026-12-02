@@ -76,7 +76,7 @@
 </script>
 
 <svelte:head>
-	<title>Indy Center | Teach</title>
+	<title>Teach | Training | Indy Center</title>
 </svelte:head>
 
 <div class="mb-8 flex flex-wrap items-end justify-between gap-4">
