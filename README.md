@@ -154,7 +154,19 @@ leaves mid-training can still see and withdraw it. Roster membership is checked
 misroute people already training with us. "On another VATUSA roster" is inferred
 from the division identity reports plus the rating; we only mirror our own
 roster. Anyone on our roster holding E-RC but not `T2-CTR` is also offered the
-self-led Tier 2 course, on the extra-courses and visitor views. For a
+self-led Tier 2 course, on the extra-courses and visitor views.
+
+With no open request, `/` is drawn in Centerline: signed out a `PageHero` with
+the sign-in button; signed in a `PageHeader`, "Your training", over the view's
+panels. `homePanels()` in `src/lib/home-panels.ts` says which panels and where.
+Anyone on the roster gets two columns from `md`: what to do next in the main
+one (two thirds), and **Extra courses** beside it; due Tier 2, the offer leads
+and a visitor's own panel moves beside it. Extra courses alone (the top of the
+ladder, Tier 2 held) is the main panel, one column. Off the roster: one column.
+One column is `max-w-3xl`, at the header's left edge. Extra courses lists the
+load's `extraCourses`, none yet, so it shows "No extra courses right now." The
+open-request views and the enrol form keep the old parts until they move, and
+while one shows, the page keeps the dark backdrop in the dark scheme. For a
 **teacher** with nothing left to take — the highest certification, Tier 2, and
 no open request — the site opens on `/teach`: the bare `/` redirects there. The
 student view is still on their menu, linked as `/?view=student`, which is what
@@ -423,14 +435,18 @@ src/
 │   ├── enrollment.ts          pure enrollment-form validation
 │   ├── identity-links.ts      login/logout URL builders (client-safe)
 │   ├── training-flow.ts       pure request+roster+rating → view logic
+│   ├── home-panels.ts         pure: which panels `/` shows with no open request, and in which column
 │   ├── request-timeline.ts    pure open request → timeline steps, with the dates we hold
 │   ├── enrollment-status.ts   status and contact-method labels, shared by every page
 │   ├── consolidation.ts       pure hours-on-position check that gates enrollment
 │   ├── user.ts                the session's shape, with display name + rating helpers
-│   ├── components/            shared components, by what they are for:
+│   ├── components/            shared components, by what they are for; at the top, Centerline student-page parts:
+│   │   ├── CopyPanel.svelte   a copy block as a Centerline Panel: icon, Prose body, the page's data, buttons
+│   │   ├── PageColumns.svelte a page's body under its PageHeader: main and side columns, or one
+│   │   ├── NewTabMark.svelte  the new-tab icon and its screen-reader words, last in a link or button
 │   │   ├── ui/                Panel, Button, Alert, Badge, ChoiceCard, FilterChip, PageHero — no knowledge of training
 │   │   ├── forms/             ActionForm (a button that posts to a named action), ActionResult
-│   │   ├── content/           CopyPanel, for the markdown site copy
+│   │   ├── content/           the old CopyPanel, for pages not yet on Centerline
 │   │   ├── enrollment/        a request's status badge and its TRK card link
 │   │   ├── teachers/          a teacher's status badge, and the teacher dropdown
 │   │   └── controller/        Timeline, one controller's history

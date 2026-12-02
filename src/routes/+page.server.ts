@@ -19,6 +19,7 @@ import { findCredential, highestCertification } from '$lib/certifications';
 import { TERMS_VERSION } from '$lib/content/enrollment';
 import { asksForStudentView, hasFinishedTraining, isDueTier2 } from '$lib/training-flow';
 import { displayName } from '$lib/user';
+import type { ExtraCourse } from '$lib/home-panels';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
@@ -44,6 +45,7 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 			rosterMember: null,
 			consolidation: null,
 			tier2Due: false,
+			extraCourses: [] as ExtraCourse[],
 			nextCourse: null,
 			courseOptions: [],
 			request: null,
@@ -75,15 +77,11 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 	return {
 		flow,
 		consolidation,
-		rosterMember: rosterMember
-			? {
-					membership: rosterMember.membership,
-					ratingShort: rosterMember.ratingShort,
-					facility: rosterMember.facility
-				}
-			: null,
-		// Offered alongside the extra-courses and visitor copy; `/enroll/tier-2` gates on the same test.
+		rosterMember: rosterMember ? { membership: rosterMember.membership } : null,
+		// Leads the extra-courses and visitor views; `/enroll/tier-2` gates on the same test.
 		tier2Due: rosterMember !== null && isDueTier2(held),
+		// The optional courses this member may take, shown to anyone on the roster. None are read yet.
+		extraCourses: [] as ExtraCourse[],
 		// The next course in their progression, and the one consolidation is holding back.
 		nextCourse,
 		// What the enroll view offers: that course, and sometimes one beside it.
