@@ -4,6 +4,7 @@ import { keepsDarkBackdrop } from './centerline-routes';
 describe('keepsDarkBackdrop', () => {
 	it('drops the backdrop for a moved page', () => {
 		expect(keepsDarkBackdrop('/students')).toBe(false);
+		expect(keepsDarkBackdrop('/admin')).toBe(false);
 	});
 
 	it('keeps it for a page not yet moved, and for no route', () => {

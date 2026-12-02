@@ -33,7 +33,6 @@ describe('scheduledJobs', () => {
 		]);
 	});
 
-	// `/admin` lists every job by its description.
 	it('describes every job', () => {
 		for (const { description } of scheduledJobs({} as Database, {} as Env)) {
 			expect(description.trim()).not.toBe('');

@@ -1,5 +1,5 @@
 /** Route ids already moved to Centerline; each page's own change adds its route, and the set goes once every page has moved. */
-export const CENTERLINE_ROUTES: ReadonlySet<string> = new Set(['/students']);
+export const CENTERLINE_ROUTES: ReadonlySet<string> = new Set(['/students', '/admin']);
 
 /** Whether a page keeps the old dark backdrop under it: every page not yet moved. */
 export function keepsDarkBackdrop(routeId: string | null): boolean {

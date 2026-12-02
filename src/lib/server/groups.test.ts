@@ -7,7 +7,7 @@ import { FACILITY_ID } from '$lib/config';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { IDENTITY_ENV, fakeIdentity, type Reply } from '$lib/testing/identity';
-import { getGroupsPanel, readGroups } from './groups';
+import { readGroups } from './groups';
 
 // Made-up people; nothing here is a real controller.
 const JOINED = new Date('2026-01-01T00:00:00Z');
@@ -152,14 +152,6 @@ describe('readGroups', () => {
 	const teacherGroup = async (cid: string) =>
 		(await readGroups(db, env)).groups.find((group) => group.key === `teacher:${cid}`);
 
-	/** Why each teacher's group is held, as `/admin` is told: null for one that isn't. */
-	const heldWhy = async () =>
-		Object.fromEntries(
-			(await getGroupsPanel(db, env))
-				.filter((group) => group.key.startsWith('teacher:'))
-				.map((group) => [group.key.slice('teacher:'.length), group.held])
-		);
-
 	it("names each room's group from identity's initials, not anything kept here", async () => {
 		identity({
 			...TEACHERS,
@@ -182,8 +174,6 @@ describe('readGroups', () => {
 
 		expect(await teacherGroup('1000100')).toMatchObject({ name: '1000100', hold: true });
 		expect(await teacherGroup('1000101')).not.toHaveProperty('hold');
-		// They have a name for a room (the roster's), so it is the initials that hold them.
-		expect(await heldWhy()).toEqual({ '1000100': 'no-initials', '1000101': null });
 	});
 
 	/** A second teacher on the roster since June, with a name for a room. */
@@ -211,11 +201,6 @@ describe('readGroups', () => {
 			members: ['1000103'],
 			room: { name: 'Kit Newer', fallbackName: 'Kit 1000103' },
 			hold: true
-		});
-		expect(await heldWhy()).toEqual({
-			'1000100': null,
-			'1000101': null,
-			'1000103': 'shared-initials'
 		});
 	});
 
@@ -267,10 +252,5 @@ describe('readGroups', () => {
 			hold: true
 		});
 		expect(await teacherGroup('1000100')).toMatchObject({ hold: true });
-		expect(await heldWhy()).toEqual({
-			'1000100': 'name-uncertain',
-			'1000101': 'name-uncertain',
-			'1000103': 'name-uncertain'
-		});
 	});
 });

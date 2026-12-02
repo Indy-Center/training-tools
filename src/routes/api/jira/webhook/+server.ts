@@ -46,7 +46,7 @@ import type { RequestHandler } from './$types';
  *
  * The 10-minute sweep catches anything that runs out of retries.
  *
- * Each verified delivery is also recorded for `/admin`, off the response path.
+ * Each verified delivery is also recorded in `job_health`, off the response path.
  * Unverified requests are not: the endpoint is public, and a row anyone can
  * write to says nothing about whether Jira is reaching us.
  * See decisions/0014-enrollment-status-from-jira.md

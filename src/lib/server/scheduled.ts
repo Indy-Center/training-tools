@@ -33,7 +33,7 @@ import { checkSettings } from '$lib/server/settings-check';
 export type ScheduledJob = {
 	/** Appears in every log line the job produces, and keys its row in `job_health`. */
 	name: string;
-	/** One line on what it does, for `/admin`. */
+	/** One line on what it does, for whoever reads the list. */
 	description: string;
 	/**
 	 * Do the work and return what is worth logging, or null to stay quiet —
@@ -276,7 +276,7 @@ export function scheduledJobs(
  * first failure is rethrown so the invocation shows as failed in Workers
  * observability — a silent success would hide it.
  *
- * `record` is told how each job went, which is what `/admin` reads back. It is
+ * `record` is told how each job went, which is what the job alerts read back. It is
  * bookkeeping: if it throws, that is logged and nothing else changes — it must
  * never be why a job counts as failed, or why the next one does not run.
  */
