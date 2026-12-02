@@ -1,6 +1,12 @@
 <script lang="ts">
 	import '../app.css';
-	import { Footer, Header, INDY_CENTER_APPS, setColorScheme } from '@indy-center/centerline-svelte';
+	import {
+		Footer,
+		Header,
+		INDY_CENTER_APPS,
+		setColorScheme,
+		setTimeZone
+	} from '@indy-center/centerline-svelte';
 	import { page } from '$app/state';
 	import { LOGOUT_URL, loginUrl } from '$lib/identity-links';
 	import { currentNavPath, navigation } from '$lib/navigation';
@@ -10,6 +16,9 @@
 
 	// The same fallback as the hook's in src/hooks.server.ts.
 	setColorScheme({ fallback: 'dark' });
+	// No saveToProfile: identity has no time-zone field yet, so the choice lives
+	// in the shared cookie alone.
+	setTimeZone(() => data.timeZone);
 
 	const app = INDY_CENTER_APPS.find((app) => app.label === 'Training');
 
