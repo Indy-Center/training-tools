@@ -177,7 +177,7 @@ const UNFILED_LIMIT = 100;
  * not taken off by a roster removal.
  *
  * Covers both kinds — those the cron is still retrying, and those past
- * `MAX_JIRA_SYNC_ATTEMPTS` that it has given up on. `/admin` shows them apart.
+ * `MAX_JIRA_SYNC_ATTEMPTS` that it has given up on. `/admin` shows only the latter.
  * Oldest first, because that is who has been invisible to staff longest.
  */
 export async function getUnfiledEnrollments(db: Database): Promise<Enrollment[]> {

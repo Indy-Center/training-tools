@@ -94,7 +94,7 @@ part works, written for whoever maintains it.
 | `GET /teachers`              | admin      | The teacher roster, open slots, TRK dropdown drift                                                                 |
 | `GET /teachers/{cid}`        | admin/self | One teacher's profile, students and timeline                                                                       |
 | `POST /teachers/{cid}`       | admin/self | `?/updateProfile` (self too), `?/updateAdmin`, `?/setQualifications`                                               |
-| `GET /admin`                 | admin      | Requests that never reached TRK, a held roster change, and the health of the background jobs                       |
+| `GET /admin`                 | admin      | Health: a held roster change, and requests that never reached TRK                                                  |
 | `POST /admin`                | admin      | `?/retry` files a stuck request again; `?/applyRosterHold` applies a held roster removal now                       |
 | `GET /admin/audit`           | admin      | Finished courses waiting on the TA                                                                                 |
 | `POST /admin/audit`          | admin      | `?/complete` moves the card to Completed                                                                           |
@@ -205,8 +205,8 @@ failed when it answers 502, or when the passes that follow a card's change could
 not read teachers' initials from identity, and as working otherwise. A delivery
 that changes no card runs no such passes, so while the row's last failure is
 one of those failed reads it is not recorded, and the failure stands until a
-card's change reads initials again. `/admin` reads that back — see
-[Admin](#admin).
+card's change reads initials again. The job alerts read it back (see
+Notifications); `/admin` does not show it.
 Each job is guarded separately: VATUSA being down must not stop enrollments
 reaching the staff board, Jira being down must not stop the roster refreshing,
 and VATSIM being down must not stop either. A job logs a one-line summary only
@@ -218,7 +218,7 @@ check, the roster removals, the CTRS records, the pairings and the
 announcements) read them from identity, and share one set of reads in a run:
 each teacher is asked about once, one the run has just added included. If
 identity can't be asked about any teacher, each of those jobs stops before it
-writes anything, shows as failed on `/admin`, and is retried on the next run;
+writes anything, is recorded as failed, and is retried on the next run;
 the other jobs run as usual. See [Teachers](#teachers).
 
 Order matters twelve times, and each is commented in `scheduled.ts`: certification
@@ -432,10 +432,10 @@ src/
 │   │   ├── content/           CopyPanel, for the markdown site copy
 │   │   ├── enrollment/        a request's status badge and its TRK card link
 │   │   ├── teachers/          a teacher's status badge, and the teacher dropdown
-│   │   ├── controller/        Timeline, one controller's history
-│   │   └── admin/             GroupsPanel, the groups served to larry
+│   │   └── controller/        Timeline, one controller's history
 │   ├── format.ts              date formatting, pinned to one locale
-│   ├── job-health.ts          pure "is this job healthy" rules for /admin
+│   ├── job-health.ts          the cron's interval (client-safe)
+│   ├── health.ts              /admin's summary: a line per panel that shows, linking to it
 │   ├── db/schema/             drizzle tables (roster, enrollments, certifications, teachers, activity_log, job_health, cms_copies)
 │   ├── types/vatusa.ts        VATUSA API shapes
 │   ├── types/vatsim.ts        VATSIM v2 API shapes
@@ -453,7 +453,7 @@ src/
 │   │   ├── activity.ts        activity_log writes
 │   │   ├── enrollments/       submit, withdraw, waitlist position and stats, and the Jira passes
 │   │   ├── scheduled.ts       the cron's job list, in order, and the runner that guards each
-│   │   ├── job-health.ts      records each job's last run; read back by /admin
+│   │   ├── job-health.ts      records each job's last run, and alerts the tech team on a change
 │   │   ├── training-flow.ts   loadTrainingContext(): the one gate for / and /enroll/tier-2
 │   │   ├── jira/              Jira client, field ids, issue payload builder, live card reads
 │   │   ├── cms/               the one CMS (payload) reader, through copies kept in D1
@@ -1152,34 +1152,25 @@ been applied.
 
 ### Admin
 
-`/admin` is for training admins (`training:admin`), and exists so that a problem
-behind the scenes is seen before a student has to report it.
+`/admin`, **Health** in the Admin menu, is for training admins
+(`training:admin`): what the app couldn't finish on its own and needs one of
+them to finish. A summary at the top links to each panel that shows; with
+nothing to show it says "Nothing needs you". Each panel shows only while it has
+something in it.
 
+- **Held roster change.** When the roster sync is holding removals back (see the
+  roster sync), who is held and when it applies by itself, with **Apply now**,
+  which asks first, naming them.
 - **Requests not on the TRK board.** The cron stops retrying a filing after five
   failures, on purpose. Those requests are listed with Jira's error, and **Retry
   now** resets the count and files again; a retry that fails leaves the request
-  back in the cron's queue. Requests still inside their retries are listed
-  separately, with nothing to do.
-- **Scheduled jobs.** Each of the seven, with when it last ran and one of four
-  states: OK, Failing (its last run threw), Not running (no run for 30 minutes —
-  three missed intervals), or No runs recorded. A failure shows its message and
-  how many runs in a row; the last error stays visible after a recovery.
-- **Held roster change.** When the roster sync is holding removals back (see the
-  roster sync), who is held and when it applies by itself, with **Apply now**.
-- **Jira webhook.** The last verified delivery. It is never "Not running": it
-  fires when staff change an issue, so a quiet board is not a fault.
-- **Configuration.** Whether the Jira credentials, the webhook secret and the
-  Larry binding are set — never their values.
-- **Groups.** At the bottom, read-only: each group this app serves larry, by
-  name, with its members named and counted, its room's name if it has one, and
-  each held group with why (no initials, initials shared with an older teacher,
-  no usable name, or identity couldn't be asked). Only this app's side: what larry made of them
-  in Discord is in larry's role-sync logs and its `getGroupStatus('training')`.
+  back in the cron's queue. Requests still inside their retries are not shown.
 
-Recording a job's outcome is bookkeeping: if the write fails it is logged, and
-neither fails the job nor stops the next one. Training admins are told in
-Discord when a request gets stuck, and when a job starts failing or recovers —
-see Notifications.
+Failing or late jobs, the Jira webhook and unset settings are not on the page:
+the tech team is alerted in Discord instead (see Notifications). Recording a
+job's outcome is bookkeeping: if the write fails it is logged, and neither fails
+the job nor stops the next one. What larry made of the groups this app serves is
+in larry's role-sync logs and its `getGroupStatus('training')`.
 
 **The card page**, `/admin/cards/{key}` (`TRK-14`), shows one request's TRK
 card read live from Jira: its stage, Teacher, RE Instructor, dates and
