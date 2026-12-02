@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { onMount } from 'svelte';
 	import {
 		Alert,
 		Button,
@@ -29,6 +30,12 @@
 		AGREED_ID,
 		AVAILABILITY_ID,
 		REFUSAL_ID,
+		SIGNED_IN_AGAIN,
+		browserDraftStorage,
+		enrollDraftFrom,
+		keepDraftAndSignIn,
+		takeEnrollDraft,
+		type EnrollDraft,
 		answersToFix,
 		answersToFixTitle,
 		contactControlId,
@@ -58,7 +65,18 @@
 
 	// The first course starts chosen, or what a refused form sent back. Assigned
 	// to as they pick between two.
-	let chosen = $derived(firstCourse(codes, form));
+	// Answers kept across an expired sign-in, read once when the form is shown.
+	let restored = $state<EnrollDraft | null>(null);
+	onMount(() => {
+		const draft = takeEnrollDraft(browserDraftStorage());
+		// An answer from the server is newer than a draft: the draft is only dropped.
+		if (!form) restored = draft;
+	});
+
+	// What the controls start from: the server's answer, else a restored draft.
+	let values = $derived(form?.values ?? restored ?? undefined);
+
+	let chosen = $derived(firstCourse(codes, { values }));
 
 	// The action's field errors, in page order, each linking to its control.
 	let toFix = $derived(answersToFix(form, codes));
@@ -80,6 +98,10 @@
 <!-- DEV-119: read before filling anything in, not after. The agreement stays
      last, right before submit. -->
 <CopyPanel copy={TRAINING_COPY.enroll} path={mdiInformationOutline} />
+
+{#if restored && !form}
+	<Alert level="info">{SIGNED_IN_AGAIN}</Alert>
+{/if}
 
 {#if form?.formError}
 	<!-- A refusal of the whole form: the message alone, focused. -->
@@ -104,9 +126,17 @@
 	method="POST"
 	action="?/enroll"
 	novalidate
-	use:enhance={() => {
+	use:enhance={({ formData }) => {
 		submitting = true;
-		return async ({ update }) => {
+		return async ({ result, update }) => {
+			// The sign-in expired under the form: keep the answers and sign in again.
+			if (
+				keepDraftAndSignIn(result, enrollDraftFrom(formData), browserDraftStorage(), (url) =>
+					window.location.assign(url)
+				)
+			) {
+				return;
+			}
 			await update();
 			submitting = false;
 		};
@@ -202,7 +232,7 @@
 						rows={4}
 						maxlength={1000}
 						placeholder="e.g. Weeknights after 7pm eastern, and most of Sunday afternoon."
-						value={form?.values?.availability ?? ''}
+						value={values?.availability ?? ''}
 					/>
 				{/snippet}
 			</Field>
@@ -213,7 +243,7 @@
 						label={NOTIFICATION_LABELS[value]}
 						name="notificationPreference"
 						{value}
-						group={form?.values?.notificationPreference}
+						group={values?.notificationPreference}
 						id={contactControlId(value)}
 					/>
 				{/each}
@@ -229,7 +259,7 @@
 						type="checkbox"
 						name="agreed"
 						label="I've read what's asked of me."
-						checked={form?.values?.agreed ?? false}
+						checked={values?.agreed ?? false}
 						id={AGREED_ID}
 					/>
 				</Fieldset>

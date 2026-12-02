@@ -2,10 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
 	answersToFix,
 	answersToFixTitle,
+	dropEnrollDraft,
+	ENROLL_DRAFT_KEY,
+	enrollDraftFrom,
 	firstCourse,
 	focusTarget,
+	keepDraftAndSignIn,
 	REFUSAL_ID,
-	showsAcademyNote
+	showsAcademyNote,
+	takeEnrollDraft,
+	type DraftStorage
 } from './enrollment-form';
 
 describe('firstCourse', () => {
@@ -121,5 +127,112 @@ describe('focusTarget', () => {
 				courses
 			)
 		).toBe(REFUSAL_ID);
+	});
+});
+
+describe('the draft kept across an expired sign-in', () => {
+	function memory(
+		initial: Record<string, string> = {}
+	): DraftStorage & { items: Map<string, string> } {
+		const items = new Map(Object.entries(initial));
+		return {
+			items,
+			getItem: (key) => items.get(key) ?? null,
+			setItem: (key, value) => void items.set(key, value),
+			removeItem: (key) => void items.delete(key)
+		};
+	}
+	const answers = {
+		course: 'A-GC',
+		availability: 'Weeknights after seven.',
+		notificationPreference: 'discord',
+		agreed: true
+	};
+
+	it('reads the answers from the submitted form', () => {
+		const data = new FormData();
+		data.set('course', 'A-GC');
+		data.set('availability', 'Weeknights after seven.');
+		data.set('notificationPreference', 'discord');
+		data.set('agreed', 'on');
+		expect(enrollDraftFrom(data)).toEqual(answers);
+		expect(enrollDraftFrom(new FormData()).agreed).toBe(false);
+	});
+
+	it('on a 401 saves the answers and goes to sign in, back to /', () => {
+		const storage = memory();
+		const go: string[] = [];
+		const handled = keepDraftAndSignIn({ type: 'error', status: 401 }, answers, storage, (u) =>
+			go.push(u)
+		);
+		expect(handled).toBe(true);
+		expect(JSON.parse(storage.items.get(ENROLL_DRAFT_KEY) ?? '')).toEqual(answers);
+		expect(go).toEqual(['/login?return_url=%2F']);
+	});
+
+	it('still goes to sign in when storage refuses the draft', () => {
+		const go: string[] = [];
+		const refusing = {
+			...memory(),
+			setItem: () => {
+				throw new Error('full');
+			}
+		};
+		keepDraftAndSignIn({ type: 'error', status: 401 }, answers, refusing, (u) => go.push(u));
+		expect(go).toEqual(['/login?return_url=%2F']);
+	});
+
+	it.each([
+		{ type: 'error', status: 500 },
+		{ type: 'failure', status: 401 },
+		{ type: 'success', status: 200 },
+		{ type: 'redirect', status: 303 }
+	])('leaves a $type result with status $status alone', (result) => {
+		const storage = memory();
+		const go: string[] = [];
+		expect(keepDraftAndSignIn(result, answers, storage, (u) => go.push(u))).toBe(false);
+		expect(storage.items.size).toBe(0);
+		expect(go).toEqual([]);
+	});
+
+	it('restores the answers once and deletes the key', () => {
+		const storage = memory({ [ENROLL_DRAFT_KEY]: JSON.stringify(answers) });
+		expect(takeEnrollDraft(storage)).toEqual(answers);
+		expect(storage.items.has(ENROLL_DRAFT_KEY)).toBe(false);
+		expect(takeEnrollDraft(storage)).toBeNull();
+	});
+
+	it('falls back to the first course when the kept one is no longer offered', () => {
+		const draft = takeEnrollDraft(
+			memory({ [ENROLL_DRAFT_KEY]: JSON.stringify({ ...answers, course: 'E-RC' }) })
+		);
+		expect(firstCourse(['S-LC', 'A-GC'], { values: draft ?? undefined })).toBe('S-LC');
+		expect(firstCourse(['S-LC', 'A-GC'], { values: { course: 'A-GC' } })).toBe('A-GC');
+	});
+
+	it('keeps only its own fields, as the right kinds, and deletes a broken draft', () => {
+		const storage = memory({
+			[ENROLL_DRAFT_KEY]: JSON.stringify({
+				...answers,
+				notificationPreference: 'pigeon',
+				agreed: 'yes',
+				extra: 1
+			})
+		});
+		expect(takeEnrollDraft(storage)).toEqual({
+			...answers,
+			notificationPreference: '',
+			agreed: false
+		});
+		const broken = memory({ [ENROLL_DRAFT_KEY]: '{nope' });
+		expect(takeEnrollDraft(broken)).toBeNull();
+		expect(broken.items.size).toBe(0);
+	});
+
+	it('drops the draft unused for a page without the form', () => {
+		const storage = memory({ [ENROLL_DRAFT_KEY]: JSON.stringify(answers) });
+		dropEnrollDraft(storage);
+		expect(storage.items.size).toBe(0);
+		dropEnrollDraft(null);
 	});
 });
