@@ -95,7 +95,7 @@ part works, written for whoever maintains it.
 | `GET /teachers`              | admin      | The teacher roster, open slots, TRK dropdown drift                                                                 |
 | `GET /teachers/{cid}`        | admin/self | One teacher's profile, students and timeline                                                                       |
 | `POST /teachers/{cid}`       | admin/self | `?/updateProfile` (self too), `?/updateAdmin`, `?/setQualifications`                                               |
-| `GET /admin`                 | admin      | Health: a held roster change, and requests that never reached TRK                                                  |
+| `GET /admin`                 | admin      | Health: a held roster change, requests that never reached TRK, TRK's teacher dropdowns to change                   |
 | `POST /admin`                | admin      | `?/retry` files a stuck request again; `?/applyRosterHold` applies a held roster removal now                       |
 | `GET /admin/audit`           | admin      | Finished courses waiting on the TA                                                                                 |
 | `POST /admin/audit`          | admin      | `?/complete` moves the card to Completed                                                                           |
@@ -575,7 +575,7 @@ can also be a student; they are never listed as their own.
 dropdowns**, but cannot edit them: TRK is a team-managed Jira project, and Jira
 has no supported API for a team-managed field's options. The cron compares them
 with the roster and tells training admins what to change by hand, once per new
-difference; `/teachers` shows the same list. `Teacher` should offer every active
+difference; Health (`/admin`) shows the same list while there is a line to change. `Teacher` should offer every active
 teacher, `RE Instructor` every active teacher who evaluates anything.
 
 **Initials come from identity.** A teacher's operating initials are identity's

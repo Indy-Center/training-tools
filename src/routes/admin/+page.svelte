@@ -16,14 +16,23 @@
 		Text,
 		Time
 	} from '@indy-center/centerline-svelte';
-	import { mdiAccountMinusOutline, mdiCheckCircleOutline, mdiClipboardAlertOutline } from '@mdi/js';
+	import {
+		mdiAccountGroup,
+		mdiAccountMinusOutline,
+		mdiCheckCircleOutline,
+		mdiClipboardAlertOutline
+	} from '@mdi/js';
 	import { findCourse } from '$lib/courses';
 	import { healthSummary, summaryTitle } from '$lib/health';
 
 	let { data, form } = $props();
 
 	const summary = $derived(
-		healthSummary({ held: data.rosterHold?.members.length ?? 0, stuck: data.stuck.length })
+		healthSummary({
+			held: data.rosterHold?.members.length ?? 0,
+			stuck: data.stuck.length,
+			dropdowns: data.dropdowns !== null
+		})
 	);
 
 	/** The request being retried, so only its button shows as busy. */
@@ -186,6 +195,25 @@
 					{/each}
 				</ul>
 			{/if}
+		</Panel>
+	{/if}
+
+	{#if data.dropdowns}
+		<Panel title="TRK’s teacher dropdowns" level={2} id="dropdowns">
+			{#snippet icon()}<Icon path={mdiAccountGroup} />{/snippet}
+			<Text>
+				The teacher roster changed, and TRK’s Teacher or RE Instructor dropdown no longer matches
+				it. Jira cannot be updated from here for this project, so make these changes by hand on the
+				Student Enrollment issue type:
+			</Text>
+			<ul class="mt-2 list-disc pl-5">
+				{#each data.dropdowns.lines as line (line)}
+					<li>{line}</li>
+				{/each}
+			</ul>
+			<Text size="small" class="mt-3">
+				Checked <Time value={data.dropdowns.checkedAt} show="datetime" />.
+			</Text>
 		</Panel>
 	{/if}
 </div>

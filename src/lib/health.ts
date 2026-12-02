@@ -12,6 +12,8 @@ export type HealthCounts = {
 	held: number;
 	/** Requests the cron has stopped retrying. */
 	stuck: number;
+	/** TRK's teacher dropdowns have lines to change: one thing, however many lines. */
+	dropdowns: boolean;
 };
 
 export type SummaryLine = { href: string; text: string };
@@ -19,7 +21,7 @@ export type SummaryLine = { href: string; text: string };
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
 /** The summary's lines, in panel order; none when nothing needs a training admin. */
-export function healthSummary({ held, stuck }: HealthCounts): SummaryLine[] {
+export function healthSummary({ held, stuck, dropdowns }: HealthCounts): SummaryLine[] {
 	const lines: SummaryLine[] = [];
 	if (held > 0) {
 		lines.push({
@@ -32,6 +34,9 @@ export function healthSummary({ held, stuck }: HealthCounts): SummaryLine[] {
 			href: '#requests',
 			text: `${stuck} ${plural(stuck, 'request has', 'requests have')} not reached the TRK board and ${plural(stuck, 'is', 'are')} no longer being retried.`
 		});
+	}
+	if (dropdowns) {
+		lines.push({ href: '#dropdowns', text: 'TRK’s teacher dropdowns need changing by hand.' });
 	}
 	return lines;
 }

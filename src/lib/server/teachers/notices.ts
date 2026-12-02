@@ -236,7 +236,7 @@ export function dropdownNotice(drift: TeacherDropdownDrift): Notice | null {
 		tone: 'warning',
 		title: "TRK's teacher dropdowns need updating",
 		summary:
-			"The teacher roster changed, and TRK's Teacher or RE Instructor dropdown no longer matches it. Jira can't be edited automatically for this project, so please make these changes by hand on the Student Enrollment issue type. The /teachers page shows the same list.",
+			"The teacher roster changed, and TRK's Teacher or RE Instructor dropdown no longer matches it. Jira can't be edited automatically for this project, so please make these changes by hand on the Student Enrollment issue type. Health shows the same list.",
 		fields
 	};
 }
