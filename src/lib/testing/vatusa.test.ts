@@ -1,11 +1,17 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TrainingRecord } from '$lib/ctrs';
-import { fetchCtrsRecords, submitTrainingRecord, VatusaError } from '$lib/server/vatusa';
+import {
+	deleteTrainingRecord,
+	fileTrainingRecord,
+	listTrainingRecords,
+	updateTrainingRecord
+} from '$lib/server/vatusa-records';
 import { routeFetch } from './fetch';
-import { fakeVatusaRecords, VATUSA_URL } from './vatusa';
+import { fakeVatusaRecords } from './vatusa';
 
 const KEY = 'made-up-key';
-const ENV = { VATUSA_API_KEY: KEY };
+const LIVE = { VATUSA_API_KEY: KEY, CTRS_SUBMIT: 'live' };
+const TEST = { VATUSA_API_KEY: KEY, CTRS_SUBMIT: 'test' };
 
 const SESSION: TrainingRecord = {
 	sessionDate: '2026-10-25 19:00',
@@ -23,22 +29,22 @@ function vatusa(...args: Parameters<typeof fakeVatusaRecords>) {
 	return fake;
 }
 
-/** A raw call, for the verbs the app has no function for yet. */
-const call = (path: string, init: RequestInit) => fetch(`${VATUSA_URL}${path}?apikey=${KEY}`, init);
-const form = (fields: Record<string, string>) => ({
-	headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-	body: new URLSearchParams(fields)
+beforeEach(() => {
+	vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 });
 
+// Through `$lib/server/vatusa-records`, the only code that calls these addresses.
 describe('fakeVatusaRecords', () => {
 	it('lists a student’s records, filling what a seed leaves out', async () => {
 		vatusa({ '1000001': [{ id: 501, instructor_id: 1000900, ots_status: 1 }] });
 
-		const [found] = await fetchCtrsRecords(ENV, '1000001');
+		const [found] = await listTrainingRecords(LIVE, '1000001');
 
 		expect(found).toEqual({
 			id: 501,
@@ -47,17 +53,21 @@ describe('fakeVatusaRecords', () => {
 			sessionDate: '2026-10-01 19:00:00',
 			facility: 'ZID',
 			position: 'XXX_TWR',
-			otsStatus: 1
+			otsStatus: 1,
+			duration: '01:00:00',
+			notes: null,
+			score: null,
+			location: 1
 		});
-		expect(await fetchCtrsRecords(ENV, '1000002')).toEqual([]);
+		expect(await listTrainingRecords(LIVE, '1000002')).toEqual([]);
 	});
 
 	it('files a record, which the list then holds, and records what was sent', async () => {
 		const fake = vatusa();
 
-		const filed = await submitTrainingRecord(KEY, '1000001', '1000900', SESSION, { test: false });
+		const filed = await fileTrainingRecord(LIVE, '1000001', '1000900', SESSION);
 
-		expect(filed).toEqual({ id: 90000 });
+		expect(filed).toEqual({ outcome: 'filed', id: 90000 });
 		expect(fake.records('1000001')).toMatchObject([
 			{
 				id: 90000,
@@ -82,9 +92,9 @@ describe('fakeVatusaRecords', () => {
 	it('files with test=1 as VATUSA does: OK, a null id, nothing saved', async () => {
 		const fake = vatusa();
 
-		const filed = await submitTrainingRecord(KEY, '1000001', '1000900', SESSION, { test: true });
-
-		expect(filed).toEqual({ id: null });
+		expect(await fileTrainingRecord(TEST, '1000001', '1000900', SESSION)).toEqual({
+			outcome: 'test'
+		});
 		expect(fake.records('1000001')).toEqual([]);
 		expect(fake.sent('file')).toEqual([expect.objectContaining({ test: true, saved: false })]);
 	});
@@ -93,32 +103,31 @@ describe('fakeVatusaRecords', () => {
 		const fake = vatusa();
 		fake.answer('file', { error: 'Invalid duration' });
 
-		const response = await call('/v2/user/1000001/training/record', {
-			method: 'POST',
-			...form({ duration: '99:99' })
+		expect(await fileTrainingRecord(LIVE, '1000001', '1000900', SESSION)).toEqual({
+			outcome: 'refused',
+			status: 200,
+			message: 'Invalid duration'
 		});
-
-		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ data: { status: 'error', msg: 'Invalid duration' } });
 		expect(fake.records('1000001')).toEqual([]);
 	});
 
 	it('answers a filing OK with no id when told to', async () => {
-		vatusa().answer('file', 'no-id');
+		const fake = vatusa();
+		fake.answer('file', 'no-id');
 
-		const filed = await submitTrainingRecord(KEY, '1000001', '1000900', SESSION, { test: false });
-
-		expect(filed).toEqual({ id: null });
+		expect(await fileTrainingRecord(LIVE, '1000001', '1000900', SESSION)).toEqual({
+			outcome: 'refused',
+			status: 200,
+			message: null
+		});
+		expect(fake.records('1000001')).toEqual([]);
 	});
 
 	it('refuses with a message, 403 unless told otherwise', async () => {
-		const fake = vatusa();
-		fake.answer('file', { refuse: 'Student already has a passing exam' });
+		vatusa().answer('file', { refuse: 'Student already has a passing exam' });
 
-		const filing = submitTrainingRecord(KEY, '1000001', '1000900', SESSION, { test: false });
-
-		await expect(filing).rejects.toBeInstanceOf(VatusaError);
-		await expect(filing).rejects.toMatchObject({
+		expect(await fileTrainingRecord(LIVE, '1000001', '1000900', SESSION)).toEqual({
+			outcome: 'refused',
 			status: 403,
 			message: 'Student already has a passing exam'
 		});
@@ -129,50 +138,48 @@ describe('fakeVatusaRecords', () => {
 		fake.answer('list', 500, '1000001');
 		fake.answer('list', 'down', '1000002');
 
-		await expect(fetchCtrsRecords(ENV, '1000001')).rejects.toMatchObject({
+		await expect(listTrainingRecords(LIVE, '1000001')).rejects.toMatchObject({
 			status: 500,
 			message: 'VATUSA training records: Internal error'
 		});
-		await expect(fetchCtrsRecords(ENV, '1000002')).rejects.toThrow('fetch failed');
-		expect(await fetchCtrsRecords(ENV, '1000003')).toHaveLength(1);
+		await expect(listTrainingRecords(LIVE, '1000002')).rejects.toThrow(
+			'VATUSA training records: no answer (network failure or timeout)'
+		);
+		expect(await listTrainingRecords(LIVE, '1000003')).toHaveLength(1);
 	});
 
 	it('hangs until the request is aborted', async () => {
+		vi.useFakeTimers();
 		vatusa().answer('list', 'hang');
-		const timeout = new AbortController();
 
-		const listing = call('/v2/user/1000001/training/records', { signal: timeout.signal });
-		timeout.abort(new DOMException('timed out', 'TimeoutError'));
+		const listing = listTrainingRecords(LIVE, '1000001');
+		const settled = expect(listing).rejects.toThrow('no answer');
+		await vi.advanceTimersByTimeAsync(10_000);
 
-		await expect(listing).rejects.toThrow('timed out');
+		await settled;
 	});
 
-	it('updates a record from a form, test=1 or not', async () => {
+	it('updates a record from a form', async () => {
 		const fake = vatusa({ '1000001': [{ id: 501, notes: 'Old notes' }] });
+		const [record] = await listTrainingRecords(LIVE, '1000001');
 
-		const response = await fetch(`${VATUSA_URL}/v2/training/record/501?apikey=${KEY}&test=1`, {
-			method: 'PUT',
-			...form({ session_date: '2026-10-25 19:00', notes: 'New notes' })
-		});
-
-		expect(await response.json()).toEqual({ data: { status: 'OK' }, testing: false });
+		expect(
+			await updateTrainingRecord(LIVE, record, {
+				sessionDate: '2026-10-25 19:00',
+				notes: 'New notes'
+			})
+		).toEqual({ outcome: 'updated', unsupported: [] });
 		expect(fake.records('1000001')[0]).toMatchObject({
 			notes: 'New notes',
 			session_date: '2026-10-25 19:00:00'
 		});
-		expect(fake.sent('update')).toEqual([
-			expect.objectContaining({ id: 501, test: true, saved: true })
-		]);
+		expect(fake.sent('update')).toEqual([expect.objectContaining({ id: 501, saved: true })]);
 	});
 
-	it('deletes a record, ignoring test=1 as VATUSA does', async () => {
+	it('deletes a record', async () => {
 		const fake = vatusa({ '1000001': [{ id: 501 }, { id: 502 }] });
 
-		const response = await fetch(`${VATUSA_URL}/v2/training/record/501?apikey=${KEY}&test=1`, {
-			method: 'DELETE'
-		});
-
-		expect(response.status).toBe(200);
+		expect(await deleteTrainingRecord(LIVE, 501)).toEqual({ outcome: 'deleted' });
 		expect(fake.records('1000001').map((r) => r.id)).toEqual([502]);
 	});
 
@@ -180,12 +187,16 @@ describe('fakeVatusaRecords', () => {
 		const fake = vatusa({ '1000001': [{ id: 501 }] });
 		fake.answer('delete', { refuse: 'Cannot delete an exam record' }, 501);
 
-		const missing = await call('/v2/training/record/999', { method: 'DELETE' });
-		const refused = await call('/v2/training/record/501', { method: 'DELETE' });
-
-		expect(missing.status).toBe(404);
-		expect(refused.status).toBe(403);
-		expect(await refused.json()).toEqual({ data: { msg: 'Cannot delete an exam record' } });
+		expect(await deleteTrainingRecord(LIVE, 999)).toEqual({
+			outcome: 'refused',
+			status: 404,
+			message: 'Record not found'
+		});
+		expect(await deleteTrainingRecord(LIVE, 501)).toEqual({
+			outcome: 'refused',
+			status: 403,
+			message: 'Cannot delete an exam record'
+		});
 		expect(fake.records('1000001')).toHaveLength(1);
 	});
 });

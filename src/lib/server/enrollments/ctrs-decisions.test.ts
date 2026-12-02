@@ -27,6 +27,10 @@ const record = (overrides: Partial<CtrsRecord> = {}): CtrsRecord => ({
 	facility: 'ZID',
 	position: 'XXX_TWR',
 	otsStatus: 1,
+	duration: null,
+	notes: null,
+	score: null,
+	location: null,
 	...overrides
 });
 

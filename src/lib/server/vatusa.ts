@@ -1,7 +1,5 @@
 import { FACILITY_ID } from '$lib/config';
 import type { VatusaRosterMember, VatusaRosterResponse } from '$lib/types/vatusa';
-import type { TrainingRecord } from '$lib/ctrs';
-import { parseCtrsRecords, type CtrsRecord } from './ctrs-records';
 import type { AcademyExam, AcademyTranscript } from '$lib/vatusa-academy';
 
 const VATUSA_API_BASE_URL = 'https://api.vatusa.net';
@@ -127,82 +125,4 @@ export async function fetchAcademyTranscript(
 	}
 	const body = (await response.json()) as { data?: AcademyTranscript };
 	return body.data ?? {};
-}
-
-/**
- * Every CTRS training record a controller has, across facilities. Throws
- * VatusaError on a refusal, a body that is not JSON, or no API key.
- *
- * Run against a real key on 2026-10-31; the shape is in research/vatusa-roster.md.
- */
-export async function fetchCtrsRecords(
-	env: Partial<Pick<Env, 'VATUSA_API_KEY'>> | undefined,
-	cid: string | number
-): Promise<CtrsRecord[]> {
-	const apiKey = env?.VATUSA_API_KEY?.trim();
-	if (!apiKey) throw new VatusaError(0, 'VATUSA training records: VATUSA_API_KEY is not set');
-
-	const response = await fetch(
-		`${VATUSA_API_BASE_URL}/v2/user/${encodeURIComponent(String(cid))}/training/records?apikey=${encodeURIComponent(apiKey)}`
-	);
-	if (!response.ok) {
-		throw new VatusaError(
-			response.status,
-			`VATUSA training records: ${await vatusaMessage(response)}`
-		);
-	}
-	try {
-		return parseCtrsRecords(await response.json());
-	} catch (error) {
-		throw new VatusaError(
-			response.status,
-			`VATUSA training records: unreadable body (${error instanceof Error ? error.message : error})`
-		);
-	}
-}
-
-/**
- * File a training session in VATUSA's CTRS, in `instructorCid`'s name. The key
- * must belong to the student's home facility, or one they visit.
- *
- * With `test`, VATUSA checks the record and answers as it would, but saves
- * nothing — and the id comes back null. Throws VatusaError if refused.
- *
- * Written from VATUSA's public source (`TrainingController::postNewRecord`),
- * read on 2026-10-06. **Not yet exercised with a real key** when this was written.
- */
-export async function submitTrainingRecord(
-	apiKey: string,
-	studentCid: string,
-	instructorCid: string,
-	record: TrainingRecord,
-	options: { test: boolean }
-): Promise<{ id: number | null }> {
-	const query = new URLSearchParams({ apikey: apiKey });
-	if (options.test) query.set('test', '1');
-
-	const body = new URLSearchParams({
-		instructor_id: instructorCid,
-		session_date: record.sessionDate,
-		position: record.position,
-		duration: record.duration,
-		location: String(record.location),
-		ots_status: String(record.otsStatus),
-		notes: record.notes
-	});
-	if (record.score !== null) body.set('score', String(record.score));
-
-	const response = await fetch(
-		`${VATUSA_API_BASE_URL}/v2/user/${encodeURIComponent(studentCid)}/training/record?${query}`,
-		{
-			method: 'POST',
-			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-			body
-		}
-	);
-	if (!response.ok) {
-		throw new VatusaError(response.status, await vatusaMessage(response));
-	}
-	const answer = (await response.json()) as { data?: { id?: number | null } };
-	return { id: answer.data?.id ?? null };
 }

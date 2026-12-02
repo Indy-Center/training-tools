@@ -64,10 +64,9 @@ const ok = (data: Record<string, unknown>, testing = false) =>
 
 /**
  * VATUSA's training records for `records` (by student CID), as the app calls
- * them: list (`GET /v2/user/{cid}/training/records`), file (`POST
- * /v2/user/{cid}/training/record`, a form), update (`PUT
- * /v2/training/record/{id}`, a form) and delete (`DELETE
- * /v2/training/record/{id}`).
+ * them: list (a GET by student), file (a POST by student, a form), update (a
+ * PUT by record id, a form) and delete (a DELETE by record id), at the
+ * addresses `$lib/server/vatusa-records.ts` calls.
  *
  * Filing with `test=1` answers OK with a null id and saves nothing, as VATUSA
  * does. Update and delete **ignore `test=1`** and change the record anyway:

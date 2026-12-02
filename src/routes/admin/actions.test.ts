@@ -10,7 +10,10 @@ import { fetchRoster } from '$lib/server/vatusa';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { actions, load } from './+page.server';
 
-vi.mock('$lib/server/vatusa', () => ({ fetchRoster: vi.fn() }));
+vi.mock('$lib/server/vatusa', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$lib/server/vatusa')>()),
+	fetchRoster: vi.fn()
+}));
 
 describeNamedActions('/admin', actions, ['retry', 'applyRosterHold']);
 

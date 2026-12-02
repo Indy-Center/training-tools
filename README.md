@@ -441,7 +441,8 @@ src/
 │   ├── server/
 │   │   ├── identity.ts        signing in through identity, and who is signed in
 │   │   ├── guards.ts          requireSession / requireRole, for every load and action
-│   │   ├── vatusa.ts          VATUSA roster fetch (no API key needed)
+│   │   ├── vatusa.ts          VATUSA roster fetch (no API key needed) and the academy
+│   │   ├── vatusa-records.ts  VATUSA's training records (CTRS): the only code that calls them
 │   │   ├── vatsim.ts          VATSIM v2 controlling history (no API key needed)
 │   │   ├── roster/            roster lookup, search, the reconciling sync, and the RPC's roster read
 │   │   ├── groups.ts          the RPC's groups read: the group plan's inputs, from D1 and identity
@@ -984,7 +985,7 @@ where it took place, an optional progress rating (1–5) and movement count, a l
 number (put in front of the notes as `[A-GC-2]`, since VATUSA has no field for it),
 and notes (sent as HTML paragraphs, `notesHtml`, because VATUSA shows notes as HTML and
 plain line breaks would be lost); the report is filed in VATUSA's training records in their name
-(`POST /v2/user/{cid}/training/record`, `submitTrainingRecord`).
+(`POST /v2/user/{cid}/training/record`, `fileTrainingRecord`).
 
 - **Who may file one** is `canReport` in `$lib/ctrs.ts`: the teacher or the
   examiner on an open card, never on their own enrollment. Checked in the load
@@ -1013,6 +1014,30 @@ plain line breaks would be lost); the report is filed in VATUSA's training recor
 `CTRS_SUBMIT` is `live`: reports are filed with VATUSA. Set it to `test` and
 VATUSA checks the report and answers as it would, but saves nothing and moves
 no card, and the page says so.
+
+Every call to VATUSA's training records goes through
+`$lib/server/vatusa-records.ts`: list a student's (`listTrainingRecords`), file
+one (`fileTrainingRecord`), find one by a link in its notes
+(`findRecordByLink`), update (`updateTrainingRecord`) and delete
+(`deleteTrainingRecord`). It owns the API key and test mode, and decides what
+counts as filed:
+
+- **Filed** is a 2xx with `data.status` "OK" and an id. Anything else is
+  refused, with VATUSA's message where it gave one. In test mode, filing is
+  sent with `test=1` and an OK, id or not, counts as checked; update and
+  delete are not called at all (VATUSA's delete ignores `test=1`).
+- **No answer within 10 seconds** is a network failure, as is the network
+  failing. The training report then keeps the form filled in and says
+  "VATUSA may have this report. Check its records before sending it again."
+  (502), and moves no card. A 200 that isn't OK or has no id is a refusal:
+  "VATUSA refused the report: …", or, with no message, "VATUSA didn't say it
+  kept the report. Check its records before sending it again."
+- **An update** always sends the date and the notes (from the record as listed
+  when not changed), with no newlines in the notes. VATUSA can't set the
+  location to classroom or clear a score or the notes: those changes are named
+  back to the caller and the rest are sent.
+- **Find by link** lists the student's records and returns this facility's one
+  whose notes hold the link, or none; a list that fails is an error, not none.
 
 ### The end of a course
 

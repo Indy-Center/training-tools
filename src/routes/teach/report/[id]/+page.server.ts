@@ -3,7 +3,6 @@ import {
 	blankReport,
 	canReport,
 	checkReport,
-	ctrsMode,
 	finishChoices,
 	isExaminerFor,
 	otsChoices,
@@ -20,7 +19,7 @@ import {
 import { requireSession } from '$lib/server/guards';
 import { getPeople } from '$lib/server/roster';
 import { INITIALS_UNAVAILABLE, readActiveTeacher, requestReads } from '$lib/server/teachers';
-import { submitTrainingRecord, VatusaError } from '$lib/server/vatusa';
+import { fileTrainingRecord, recordsSettings } from '$lib/server/vatusa-records';
 import { displayName } from '$lib/user';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
@@ -38,15 +37,9 @@ import type { Actions, PageServerLoad, RequestEvent } from './$types';
  * to audit (`completeExam`), not passed to Needs CATP (`failExam`).
  *
  * `CTRS_SUBMIT` in wrangler.jsonc switches it: `live` files the record;
- * anything else asks VATUSA to check it and save nothing.
+ * anything else asks VATUSA to check it and save nothing
+ * (`$lib/server/vatusa-records`).
  */
-function settings(env: Partial<Env> | undefined) {
-	const vars = env as { CTRS_SUBMIT?: string } | undefined;
-	return {
-		apiKey: env?.VATUSA_API_KEY?.trim() || null,
-		mode: ctrsMode(vars?.CTRS_SUBMIT)
-	};
-}
 
 /**
  * Who is reporting, and on whom. Run by the load and again by the action,
@@ -87,7 +80,7 @@ export const load: PageServerLoad = async (event) => {
 	if (!who) error(503, INITIALS_UNAVAILABLE);
 	const { session, teacher, enrollment, allowed } = who;
 	const people = await getPeople(event.locals.db);
-	const { apiKey, mode } = settings(event.platform?.env);
+	const { keySet, mode } = recordsSettings(event.platform?.env);
 
 	return {
 		student: {
@@ -101,7 +94,7 @@ export const load: PageServerLoad = async (event) => {
 		otsChoices: otsChoices(allowed.examiner),
 		finishChoices: allowed.finish,
 		blank: blankReport(new Date()),
-		keySet: apiKey !== null,
+		keySet,
 		mode
 	};
 };
@@ -118,35 +111,39 @@ export const actions: Actions = {
 		const checked = checkReport(values, allowed);
 		if (!checked.ok) return fail(400, { values, errors: checked.errors });
 
-		const { apiKey, mode } = settings(event.platform?.env);
-		if (!apiKey) {
-			return fail(503, {
-				values,
-				errors: ['No VATUSA API key is set, so the report cannot be filed from here.']
-			});
-		}
-
-		let recordId: number | null;
-		try {
-			const { id } = await submitTrainingRecord(
-				apiKey,
-				enrollment.cid,
-				teacher.cid,
-				checked.record,
-				{
-					test: mode === 'test'
-				}
-			);
-			if (mode === 'test') {
+		const filing = await fileTrainingRecord(
+			event.platform?.env,
+			enrollment.cid,
+			teacher.cid,
+			checked.record
+		);
+		switch (filing.outcome) {
+			case 'no-key':
+				return fail(503, {
+					values,
+					errors: ['No VATUSA API key is set, so the report cannot be filed from here.']
+				});
+			case 'test':
 				// Kept on screen: nothing was saved, so they may want to file it again for real.
 				return { values, tested: true };
-			}
-			recordId = id;
-		} catch (cause) {
-			if (!(cause instanceof VatusaError)) throw cause;
-			console.error('CTRS report refused', { status: cause.status, message: cause.message });
-			return fail(502, { values, errors: [`VATUSA refused the report: ${cause.message}`] });
+			case 'unreachable':
+				// Kept on screen too, but VATUSA may have it: sending it again could file it twice.
+				return fail(502, {
+					values,
+					errors: ['VATUSA may have this report. Check its records before sending it again.']
+				});
+			case 'refused':
+				console.error('CTRS report refused', { status: filing.status, message: filing.message });
+				return fail(502, {
+					values,
+					errors: [
+						filing.message === null
+							? "VATUSA didn't say it kept the report. Check its records before sending it again."
+							: `VATUSA refused the report: ${filing.message}`
+					]
+				});
 		}
+		const recordId = filing.id;
 
 		// The report is with VATUSA now, so nothing below sends them back to the
 		// form: filing it twice would be worse than a card left for a training admin.
