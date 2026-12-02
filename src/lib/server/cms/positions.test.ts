@@ -42,7 +42,9 @@ describe('parseCataloguePositions', () => {
 	});
 
 	it('refuses a catalogue with no list of positions, or with one position that breaks the contract', () => {
-		expect(() => parseCataloguePositions({ credentials: [] })).toThrow();
+		expect(() => parseCataloguePositions({ credentials: [] })).toThrow(
+			'Catalogue: no list of positions'
+		);
 		for (const broken of [
 			{ callsign: undefined },
 			{ id: 7 },
