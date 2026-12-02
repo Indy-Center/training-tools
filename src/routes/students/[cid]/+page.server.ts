@@ -2,7 +2,9 @@ import { error, fail } from '@sveltejs/kit';
 import { canEditCertifications } from '$lib/utils/permissions';
 import { requireRole, requireSession } from '$lib/server/guards';
 import { setCertification, toggleEndorsement } from '$lib/server/certifications';
-import { readStudentPage } from '$lib/server/student-page';
+import { toastFromServer } from '@indy-center/centerline-svelte';
+import { addComment, maySeeComments } from '$lib/server/comments';
+import { mayOpenStudentPage, readStudentPage } from '$lib/server/student-page';
 import { requestReads } from '$lib/server/teachers';
 import { findCredential, isCertificationCode, requirementText } from '$lib/certifications';
 import type { Actions, PageServerLoad } from './$types';
@@ -34,6 +36,29 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
 };
 
 export const actions: Actions = {
+	/**
+	 * A comment on this controller's timeline, for anyone who may open the page
+	 * (a 404 as the load gives, for anyone else) except the controller
+	 * themselves. The save is `addComment()`, which `/teachers/[cid]` calls too.
+	 */
+	comment: async ({ locals, params, cookies, request }) => {
+		const session = requireSession(locals);
+		if (!(await mayOpenStudentPage(locals.db, session, params.cid))) error(404, 'Not found');
+		if (!maySeeComments(session.user.cid, params.cid)) error(403, 'Forbidden');
+
+		const data = await request.formData();
+		const result = await addComment(locals.db, {
+			cid: params.cid,
+			authorCid: session.user.cid,
+			text: String(data.get('comment') ?? ''),
+			now: new Date()
+		});
+		if ('error' in result) return fail(400, { commentError: result.error });
+
+		toastFromServer(cookies, 'success', 'Comment added.');
+		return { success: true };
+	},
+
 	/**
 	 * Both actions are **named**. SvelteKit throws
 	 * "When using named actions, the default action cannot be used" the moment a

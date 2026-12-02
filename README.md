@@ -85,7 +85,7 @@ part works, written for whoever maintains it.
 | `GET /enroll`, `/dashboard` | required      | Redirect to `/`, which replaced both                                                                               |
 | `GET /students`             | staff         | Find a controller: the roster and anyone with a request, by CID or name; `?open=1` keeps those with an open one    |
 | `GET /students/{cid}`       | staff/teacher | One controller: their timeline, every request, and (staff) their email and credentials                             |
-| `POST /students/{cid}`      | staff         | `?/setCertification`, `?/toggleEndorsement`                                                                        |
+| `POST /students/{cid}`      | staff/teacher | `?/setCertification`, `?/toggleEndorsement` (staff); `?/comment` (whoever may open the page)                       |
 | `GET /certifications`       | required      | Redirects (308) to `/students`, keeping `q`                                                                        |
 | `GET /certifications/{cid}` | required      | Redirects (308) to `/students/{cid}`                                                                               |
 | `POST /waitlist`            | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/withdrawStudent`, `?/removeStudent` |
@@ -448,7 +448,7 @@ src/
 │   ├── format.ts              date formatting, pinned to one locale
 │   ├── job-health.ts          the cron's interval (client-safe)
 │   ├── health.ts              /admin's summary: a line per panel that shows, linking to it
-│   ├── db/schema/             drizzle tables (roster, enrollments, certifications, teachers, activity_log, job_health, cms_copies)
+│   ├── db/schema/             drizzle tables (roster, enrollments, certifications, teachers, activity_log, comments, job_health, cms_copies)
 │   ├── types/vatusa.ts        VATUSA API shapes
 │   ├── types/vatsim.ts        VATSIM v2 API shapes
 │   ├── server/
@@ -464,6 +464,7 @@ src/
 │   │   ├── notify/            Discord notices, queued through Larry
 │   │   ├── timeline.ts        one controller's history, merged from every source
 │   │   ├── student-page.ts    /students/{cid}: who may see it, and what each viewer gets
+│   │   ├── comments.ts        comments on a timeline: who may see them, and the save
 │   │   ├── activity.ts        activity_log writes
 │   │   ├── enrollments/       submit, withdraw, waitlist position and stats, and the Jira passes
 │   │   ├── scheduled.ts       the cron's job list, in order, and the runner that guards each
@@ -675,6 +676,15 @@ changes, qualification changes and certification grants and revocations. Roster
 and teacher events are in `activity_log`; the rest is read from each table's own
 history. `$lib/server/timeline.ts` is the only reader, because all of this is
 meant to move to a **central log on identity** — that is the file to repoint.
+
+**Comments** are notes staff and teachers leave about a controller (`comments`
+table, `$lib/server/comments.ts`), shown in the timeline. They are never shown to
+the controller they are about, on any page, and go to neither Jira nor Discord;
+they cannot be edited or deleted. `maySeeComments()` is the one rule for who
+reads and posts them (anyone who may open the page except the controller
+themselves), and `addComment()` is the one save, called by every page's
+`?/comment`. `getTimeline()` leaves comments out unless `{ comments: true }` is
+passed, so a page that never asks can never show them.
 
 ### Notifications
 

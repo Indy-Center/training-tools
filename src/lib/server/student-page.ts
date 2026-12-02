@@ -22,6 +22,7 @@ import {
 	type IdentityReads
 } from '$lib/server/teachers';
 import { getTimeline } from '$lib/server/timeline';
+import { maySeeComments } from '$lib/server/comments';
 
 type Session = NonNullable<App.Locals['session']>;
 
@@ -75,6 +76,27 @@ async function viewerOf(db: Database, session: Session, cid: string, requests: E
 	return requests.some(mayOpen) ? { kind: 'teacher' as const, mayOpen } : null;
 }
 
+/** The student's rows and the viewer's kind, or null where the page is a 404 for them. */
+async function openStudent(db: Database, session: Session, cid: string) {
+	const [member, requests] = await Promise.all([
+		getRosterMember(db, cid),
+		getStudentRequests(db, cid)
+	]);
+	if (!member && requests.length === 0) return null;
+
+	const viewer = await viewerOf(db, session, cid, requests);
+	return viewer ? { member, requests, viewer } : null;
+}
+
+/** Whether this viewer may open the page: what its load and its actions both ask. */
+export async function mayOpenStudentPage(
+	db: Database,
+	session: Session,
+	cid: string
+): Promise<boolean> {
+	return (await openStudent(db, session, cid)) !== null;
+}
+
 /**
  * Everything `/students/[cid]` shows to this viewer, or null where it is a 404:
  * nobody by that CID on the roster or with a request, or a viewer who may not
@@ -88,19 +110,16 @@ export async function readStudentPage(
 	session: Session,
 	cid: string
 ) {
-	const [member, requests] = await Promise.all([
-		getRosterMember(db, cid),
-		getStudentRequests(db, cid)
-	]);
-	if (!member && requests.length === 0) return null;
-
-	const viewer = await viewerOf(db, session, cid, requests);
-	if (!viewer) return null;
+	const opened = await openStudent(db, session, cid);
+	if (!opened) return null;
+	const { member, requests, viewer } = opened;
 	const staff = viewer.kind === 'staff';
+	// The comments' own rule: not for the controller they are about.
+	const comments = maySeeComments(session.user.cid, cid);
 
 	const [held, timeline, people, teachers, teacherRow] = await Promise.all([
 		getHeldCredentials(db, cid),
-		getTimeline(db, cid),
+		getTimeline(db, cid, { comments }),
 		getPeople(db),
 		// Identity is asked only when a card names a teacher.
 		requests.some((request) => request.teacher)
@@ -159,6 +178,8 @@ export async function readStudentPage(
 		enrollments,
 		// Certifications, roster moves and teaching history, in one list.
 		timeline,
+		// Whether the timeline takes comments; the entries are already in it.
+		comments,
 		names: namesFor(
 			timeline.map((entry) => entry.actor),
 			people
