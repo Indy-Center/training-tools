@@ -15,6 +15,8 @@ import {
 	syncRoster,
 	writeRosterRelease
 } from '$lib/server/roster';
+import { getStoredDropdownDrift } from '$lib/server/teachers';
+import { describeDrift } from '$lib/server/teachers/notices';
 import { displayName } from '$lib/user';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -36,10 +38,20 @@ import type { Actions, PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ locals }) => {
 	requireRole(locals, isTrainingAdmin);
 
-	const [unfiled, hold] = await Promise.all([
+	const [unfiled, hold, storedDrift] = await Promise.all([
 		getUnfiledEnrollments(locals.db),
-		readRosterHold(locals.db)
+		readRosterHold(locals.db),
+		getStoredDropdownDrift(locals.db)
 	]);
+
+	// TRK's dropdowns, as the lines to change by hand; null when they match or
+	// have never been checked.
+	const driftLines = storedDrift
+		? [
+				...describeDrift(storedDrift.drift.teacher).map((line) => `Teacher — ${line}`),
+				...describeDrift(storedDrift.drift.reInstructor).map((line) => `RE Instructor — ${line}`)
+			]
+		: [];
 
 	// Names for the held CIDs: the whole mirror, matched here, never
 	// `IN (...)` over the list (D1 binds at most 100 parameters).
@@ -67,7 +79,11 @@ export const load: PageServerLoad = async ({ locals }) => {
 				createdAt: enrollment.createdAt,
 				error: enrollment.jiraSyncError
 			})),
-		maxAttempts: MAX_JIRA_SYNC_ATTEMPTS
+		maxAttempts: MAX_JIRA_SYNC_ATTEMPTS,
+		dropdowns:
+			storedDrift && driftLines.length > 0
+				? { lines: driftLines, checkedAt: storedDrift.checkedAt }
+				: null
 	};
 };
 

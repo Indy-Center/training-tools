@@ -11,6 +11,7 @@ import type { Database } from '$lib/server/db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { syncStateTable } from '$lib/db/schema/sync-state';
 import { syncRoster } from '$lib/server/roster';
+import { DROPDOWN_STATE_KEY } from '$lib/server/teachers/dropdowns';
 import { fetchRoster } from '$lib/server/vatusa';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { actions, load } from './+page.server';
@@ -136,7 +137,48 @@ describe('/admin requests not on the board', () => {
 	});
 
 	it('returns nothing for either panel when there is no hold and nothing stuck', async () => {
-		expect(await load(loadEvent())).toEqual({ rosterHold: null, stuck: [], maxAttempts: 5 });
+		expect(await load(loadEvent())).toEqual({
+			rosterHold: null,
+			stuck: [],
+			maxAttempts: 5,
+			dropdowns: null
+		});
+	});
+
+	describe('TRK dropdowns', () => {
+		const CHECKED = new Date('2026-11-21T09:30:00Z');
+		const none = { add: [], remove: [], rename: [] };
+
+		async function store(drift: object) {
+			await db
+				.insert(syncStateTable)
+				.values({ key: DROPDOWN_STATE_KEY, cursorAt: CHECKED, value: JSON.stringify(drift) });
+		}
+
+		it('returns the lines to change by hand, per dropdown, with when they were checked', async () => {
+			await store({
+				teacher: { add: ['AB'], remove: ['CD'], rename: [] },
+				reInstructor: { add: [], remove: ['EF'], rename: [] }
+			});
+			const data = (await load(loadEvent())) as { dropdowns: unknown };
+			expect(data.dropdowns).toEqual({
+				lines: [
+					'Teacher — Add: AB',
+					'Teacher — Remove or disable: CD',
+					'RE Instructor — Remove or disable: EF'
+				],
+				checkedAt: CHECKED
+			});
+		});
+
+		it('returns nothing when the dropdowns match', async () => {
+			await store({ teacher: none, reInstructor: none });
+			expect(((await load(loadEvent())) as { dropdowns: unknown }).dropdowns).toBeNull();
+		});
+
+		it('returns nothing when they have never been checked', async () => {
+			expect(((await load(loadEvent())) as { dropdowns: unknown }).dropdowns).toBeNull();
+		});
 	});
 
 	it('returns a request the cron has stopped retrying, with its error', async () => {
@@ -156,7 +198,12 @@ describe('/admin requests not on the board', () => {
 
 	it('leaves out a request still inside its tries', async () => {
 		await unfiled(4);
-		expect(await load(loadEvent())).toEqual({ rosterHold: null, stuck: [], maxAttempts: 5 });
+		expect(await load(loadEvent())).toEqual({
+			rosterHold: null,
+			stuck: [],
+			maxAttempts: 5,
+			dropdowns: null
+		});
 	});
 
 	it('files a stuck request and says so in a toast', async () => {
