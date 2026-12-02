@@ -3,7 +3,8 @@ import type { Database } from '$lib/server/db';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
-import { teachersTable } from '$lib/db/schema/teachers';
+import { teacherQualificationsTable, teachersTable } from '$lib/db/schema/teachers';
+import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import { routeFetch } from '$lib/testing/fetch';
 import {
 	IDENTITY_ENV,
@@ -283,5 +284,105 @@ describe.each([
 
 		expect(await run('1000002')).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
 		expect(trk.calls).toEqual([]);
+	});
+});
+
+describe('/teach stamps the card with today', () => {
+	// 03:00 Zulu on the 22nd is still the 21st at the facility.
+	beforeEach(() => {
+		vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-22T03:00:00Z') });
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it('dates Training Completed today when the teacher marks training complete', async () => {
+		await addRequest();
+		const trk = fakeTrk();
+
+		await actions.completeTraining(post('1000001', { id: 'req-1' }));
+
+		expect(trk.writes('TRK-1')[0]).toEqual({ [JIRA_FIELDS.trainingCompleted]: '2026-11-21' });
+	});
+
+	it('dates RE Completed today when the examiner marks it passed', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+		const trk = fakeTrk('Rating Exam');
+
+		await actions.completeExam(post('1000002', { id: 'req-1' }));
+
+		expect(trk.writes('TRK-1')[0]).toEqual({ [JIRA_FIELDS.reCompleted]: '2026-11-21' });
+	});
+});
+
+describe('/teach ?/claimExam', () => {
+	const run = (cid: string) => actions.claimExam(post(cid, { id: 'req-1' }));
+
+	beforeEach(async () => {
+		await db.insert(teachersTable).values({ cid: '1000003', roles: ['INS'] });
+		// OT and ST examine S-GC; XX only teaches it.
+		await db.insert(teacherQualificationsTable).values([
+			{ id: 'q-ot', cid: '1000002', code: 'S-GC', level: 'evaluator', basis: 'manual' },
+			{ id: 'q-st', cid: '1000001', code: 'S-GC', level: 'evaluator', basis: 'manual' },
+			{ id: 'q-xx', cid: '1000003', code: 'S-GC', level: 'teacher', basis: 'manual' }
+		]);
+	});
+
+	/** TRK at Rating Exam, its RE Instructor offering OT, ST and XX. */
+	function examBoard(fields: Record<string, unknown> = {}) {
+		const trk = fakeBoard(
+			{ 'TRK-1': { status: 'Rating Exam', fields } },
+			{ options: { [RE_INSTRUCTOR_FIELD]: ['OT', 'ST', 'XX'] } }
+		);
+		vi.stubGlobal('fetch', identityBeside(routeFetch(trk), { users }).fetch);
+		return trk;
+	}
+
+	it('puts an evaluator on the card as its examiner', async () => {
+		await addRequest({ status: 'rating-exam' });
+		const trk = examBoard();
+
+		const result = await run('1000002');
+
+		expect(result).toEqual({ flowDone: 'Exam claimed for Jo Rivera.' });
+		expect(trk.writes('TRK-1')[0]).toEqual({ [RE_INSTRUCTOR_FIELD]: { id: '100' } });
+		expect(trk.comments()).toEqual([
+			'Rating exam claimed by Sam Teacher. (through training.flyindycenter.com)'
+		]);
+	});
+
+	it("refuses the student's own teacher, though they examine the course", async () => {
+		await addRequest({ status: 'rating-exam' });
+		const trk = examBoard();
+
+		expect(await run('1000001')).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
+		expect(trk.calls).toEqual([]);
+	});
+
+	it('refuses a teacher who does not examine the course', async () => {
+		await addRequest({ status: 'rating-exam' });
+		const trk = examBoard();
+
+		expect(await run('1000003')).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
+		expect(trk.calls).toEqual([]);
+	});
+
+	it('refuses a card not at Rating Exam', async () => {
+		await addRequest({ status: 'in-training' });
+		const trk = examBoard();
+
+		expect(await run('1000002')).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
+		expect(trk.calls).toEqual([]);
+	});
+
+	it('says who has it when the card is already claimed, before saying it is not theirs', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'XX' });
+		const trk = examBoard({ [RE_INSTRUCTOR_FIELD]: { value: 'XX' } });
+
+		expect(await run('1000002')).toMatchObject({
+			status: 502,
+			data: { flowError: 'This exam has already been claimed by XX.' }
+		});
+		expect(trk.writes()).toEqual([]);
 	});
 });

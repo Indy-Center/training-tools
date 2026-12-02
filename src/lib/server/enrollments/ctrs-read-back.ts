@@ -12,7 +12,7 @@ import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import { recordFacilityDay, type CtrsRecord } from '$lib/server/ctrs-records';
 import { listTrainingRecords } from '$lib/server/vatusa-records';
 import { notify, type Notice } from '$lib/server/notify';
-import { completeExam, completeTraining, failExam } from './completion';
+import { completeExam, completeTraining, failExam, type Actor } from './completion';
 import {
 	decideRatingExam,
 	decideRecommend,
@@ -81,8 +81,11 @@ const COURSES_WITH_AN_EXAM = COURSES.map((course) => course.code).filter((code) 
 	afterTrainingOptions(code).includes('rating-exam')
 );
 
-/** Who a step taken from the read-back is by. The comment replaces the note that names them. */
-const BY = "VATUSA's CTRS records";
+/**
+ * Who a step taken from the read-back is by: a record, already judged by
+ * `./ctrs-decisions.ts`. The comment replaces the note that names them.
+ */
+const BY: Actor = { kind: 'ctrs-record', name: "VATUSA's CTRS records" };
 
 /** Statuses at which a card is open for the Custom Training rule (0038). */
 const OPEN_FOR_CUSTOM = ['in-training', 'rating-exam'] as const;
@@ -195,7 +198,7 @@ async function actOnExam(
 	card: Enrollment,
 	decision: Extract<RatingExamDecision, { action: 'act' }>
 ): Promise<'passed' | 'failed' | 'errors'> {
-	const { db, env, config, now } = run;
+	const { db, env, config } = run;
 	const { record, examiner, instructorCid, examinedOn } = decision;
 	const issueKey = card.jiraIssueKey!;
 	let line: string | null = null;
@@ -226,15 +229,14 @@ async function actOnExam(
 	if (decision.result === 'passed') {
 		const step = await completeExam(db, env, card, BY, {
 			comment: comment(`Rating exam passed: ${found}`),
-			completedOn: examinedOn,
-			now,
+			on: examinedOn,
 			reads: run.reads
 		});
 		return step.ok ? 'passed' : 'errors';
 	}
 	const step = await failExam(db, env, card, BY, {
 		comment: comment(`Rating exam not passed: ${found}`),
-		completedOn: examinedOn,
+		on: examinedOn,
 		reads: run.reads
 	});
 	return step.ok ? 'failed' : 'errors';
@@ -279,10 +281,10 @@ async function readBackRecommends(run: Run): Promise<CtrsInTrainingResult> {
 			} else if (decision.action === 'act') {
 				const { record, instructorCid, completedOn } = decision;
 				const found = await foundIn(run.db, record, completedOn, instructorCid);
-				const step = await completeTraining(run.db, run.env, card, BY, 'rating-exam', {
+				const step = await completeTraining(run.db, run.env, card, BY, {
+					to: 'rating-exam',
+					on: completedOn,
 					comment: `Recommended for a rating exam: ${found}`,
-					completedOn,
-					now: run.now,
 					reads: run.reads
 				});
 				if (step.ok) result.moved += 1;

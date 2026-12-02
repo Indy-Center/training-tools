@@ -998,13 +998,19 @@ plain line breaks would be lost); the report is filed in VATUSA's training recor
   does not, and both for Custom Training. Ticked, the report is filed first —
   flagged on VATUSA as a recommendation (`ots_status` 3) in the first case —
   and then the card is moved (`completeTraining`). If the card cannot be moved
-  the report still stands, and `/teach` says to ask a training admin to move
-  it. A teacher who filed the report on VATUSA's own site instead uses **Mark
-  training complete** on `/teach` (below).
+  (or the step finds it isn't theirs after all) the report still stands, and
+  `/teach` says to ask a training admin to move it. A teacher who filed the
+  report on VATUSA's own site instead uses **Mark training complete** on
+  `/teach` (below).
 - **A rating exam result** (passed / not passed) is offered only to the
   examiner on the card, at the exam stage, and never to the student's own
   teacher. Filing one **moves the card**: passed to Audit (`completeExam`), not
   passed to Needs CATP (`failExam`).
+- **The card is dated with the session's facility day**, worked out from the
+  report's Zulu date and start, not the day it was filed: a session at 02:30
+  Zulu is dated the day before. That is `Training Completed` for a ticked
+  report, `RE Completed` for a pass, and `RE Failed` for a fail, written before
+  the move.
 - **The form is checked against VATUSA's rules first** (`checkReport`), so the
   teacher hears everything wrong at once.
 - **Nothing is stored here**: the record is VATUSA's.
@@ -1046,7 +1052,16 @@ counts as filed:
 
 How a course finishes, and who moves it. The rules are pure functions in
 `$lib/course-completion.ts`; the Jira writes are in
-`$lib/server/enrollments/completion.ts`.
+`$lib/server/enrollments/completion.ts`. Each step there that ends training or
+an exam (`completeTraining`, `claimExam`, `completeExam`, `failExam`) is told
+who acts: a teacher, whom it holds to the rules itself, refusing with "That is
+not yours to do, or it has already been done. Reload the page." (a 403 on
+`/teach`), or a CTRS record the read-back has already judged. The pages ask the
+same rules only to decide what to show. A claim is checked on everything but
+whether the exam is taken, then reads the card for that: "This exam has already
+been claimed by …" is the answer for a claimed exam, not the refusal. The step is also given the day to
+date the card: a training report's session day, today for `/teach`'s buttons,
+a CTRS record's own day for the read-back.
 
 | Step                        | Who                                                                  | What happens on the card                                                                    |
 | --------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
