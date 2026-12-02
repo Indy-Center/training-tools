@@ -1,5 +1,6 @@
 /** Route ids already moved to Centerline; each page's own change adds its route, and the set goes once every page has moved. */
 export const CENTERLINE_ROUTES: ReadonlySet<string> = new Set([
+	'/',
 	'/students',
 	'/students/[cid]',
 	'/students/[cid]/enrollments/[key]',

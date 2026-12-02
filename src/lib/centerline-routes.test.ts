@@ -10,6 +10,7 @@ describe('keepsDarkBackdrop', () => {
 		expect(keepsDarkBackdrop('/teach/report/[id]')).toBe(false);
 		expect(keepsDarkBackdrop('/teachers')).toBe(false);
 		expect(keepsDarkBackdrop('/teachers/[cid]')).toBe(false);
+		expect(keepsDarkBackdrop('/')).toBe(false);
 	});
 
 	it('keeps it for a page not yet moved, and for no route', () => {

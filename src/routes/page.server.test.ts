@@ -187,3 +187,26 @@ describe('/ as a returning student whose request is being restored', () => {
 		});
 	});
 });
+
+describe('/ extra courses', () => {
+	it('lists none yet for a member on the roster, and serves only their membership', async () => {
+		await member({ membership: 'visit', facility: 'ZXX' });
+		await db.delete(enrollmentsTable);
+
+		const data = (await visit()) as Exclude<Awaited<ReturnType<typeof visit>>, void>;
+
+		expect(data.flow).toBe('visiting-controller');
+		expect(data.extraCourses).toEqual([]);
+		expect(data.rosterMember).toEqual({ membership: 'visit' });
+	});
+
+	it('lists none signed out', async () => {
+		const data = (await load({
+			locals: { db, session: null },
+			url: new URL('https://training.test/')
+		} as unknown as LoadEvent)) as Exclude<Awaited<ReturnType<typeof visit>>, void>;
+
+		expect(data.flow).toBeNull();
+		expect(data.extraCourses).toEqual([]);
+	});
+});

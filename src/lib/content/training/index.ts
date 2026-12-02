@@ -27,7 +27,6 @@ import becomeController from './become-controller.md';
 import certificationUpdate from './certification-update.md';
 import consolidating from './consolidating.md';
 import consolidationUnknown from './consolidation-unknown.md';
-import extraCourses from './extra-courses.md';
 import inTraining from './in-training.md';
 import leftHomeRoster from './left-home-roster.md';
 import needsCatp from './needs-catp.md';
@@ -111,9 +110,10 @@ export const TRAINING_COPY = {
 			}
 		]
 	},
+	// No copy: the panel lists the optional courses this member may take.
 	'extra-courses': {
 		title: 'Extra courses',
-		body: extraCourses
+		body: ''
 	},
 	consolidating: {
 		title: 'Consolidation hours',
@@ -178,7 +178,7 @@ export const SHARED_COPY = {
 		title: 'Consolidation hours',
 		body: consolidationUnknown
 	},
-	/** Offered beneath the extra-courses and visitor copy to anyone due Tier 2. */
+	/** Leads `/` for anyone due Tier 2 on the extra-courses and visitor views. */
 	tier2: {
 		title: 'Next up: Tier 2 Center',
 		body: tier2,
