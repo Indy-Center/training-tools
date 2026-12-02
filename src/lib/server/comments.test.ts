@@ -12,6 +12,7 @@ import { getTimeline } from './timeline';
 
 const SUBJECT = '1000100';
 const AUTHOR = '1000001';
+const NOW = new Date('2026-06-01T00:00:00Z');
 
 describe('maySeeComments', () => {
 	it('is for everyone but the controller the comments are about', () => {
@@ -77,7 +78,7 @@ describe('addComment and the timeline', () => {
 
 	it('leaves comments out of a timeline unless asked', async () => {
 		const db = testDb();
-		await addComment(db, { cid: SUBJECT, authorCid: AUTHOR, text: 'Private', now: new Date() });
+		await addComment(db, { cid: SUBJECT, authorCid: AUTHOR, text: 'Private', now: NOW });
 
 		expect(await getTimeline(db, SUBJECT)).toEqual([]);
 		expect(await getTimeline(db, SUBJECT, { comments: true })).toHaveLength(1);
@@ -85,7 +86,7 @@ describe('addComment and the timeline', () => {
 
 	it('saves nothing for an empty or too-long text', async () => {
 		const db = testDb();
-		const now = new Date();
+		const now = NOW;
 		expect(await addComment(db, { cid: SUBJECT, authorCid: AUTHOR, text: '  ', now })).toEqual({
 			error: 'Write a comment first.'
 		});
