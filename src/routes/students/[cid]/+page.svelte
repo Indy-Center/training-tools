@@ -140,7 +140,12 @@
 
 	<div class="grid items-start gap-6 lg:grid-cols-3">
 		<div class="flex min-w-0 flex-col gap-6 lg:col-span-2">
-			<Timeline entries={data.timeline} names={data.names} />
+			<Timeline
+				entries={data.timeline}
+				names={data.names}
+				commentAction={data.comments ? '?/comment' : undefined}
+				commentError={form?.commentError}
+			/>
 
 			<Panel title="Enrollments" level={2} flush>
 				{#snippet icon()}<Icon path={mdiSchool} />{/snippet}

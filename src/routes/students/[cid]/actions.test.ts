@@ -6,7 +6,11 @@ import { TEACHER, seedStudent, STUDENT } from '$lib/testing/seed';
 import { getHeldCredentials } from '$lib/server/certifications';
 import { actions } from './+page.server';
 
-describeNamedActions('/students/[cid]', actions, ['setCertification', 'toggleEndorsement']);
+describeNamedActions('/students/[cid]', actions, [
+	'comment',
+	'setCertification',
+	'toggleEndorsement'
+]);
 
 type Action = keyof typeof actions;
 
