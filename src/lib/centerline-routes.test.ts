@@ -16,4 +16,9 @@ describe('keepsDarkBackdrop', () => {
 		expect(keepsDarkBackdrop('/waitlist')).toBe(true);
 		expect(keepsDarkBackdrop(null)).toBe(true);
 	});
+
+	it('never keeps it under the error page, with or without a route', () => {
+		expect(keepsDarkBackdrop(null, true)).toBe(false);
+		expect(keepsDarkBackdrop('/waitlist', true)).toBe(false);
+	});
 });

@@ -448,6 +448,7 @@ src/
 │   │   ├── PersonHeader       a person's page header: name, CID, rating, what they are here
 │   │   ├── Timeline           a person's timeline on Centerline, five to a page
 │   │   └── TrainingRecords    the Training records panel: VATUSA's records, ten to a page, each in a popup
+│   ├── error-page.ts          the error page's tab title by status, and its links (a 404, signed in)
 │   ├── format.ts              date formatting, pinned to one locale
 │   ├── job-health.ts          the cron's interval (client-safe)
 │   ├── health.ts              /admin's summary: a line per panel that shows, linking to it

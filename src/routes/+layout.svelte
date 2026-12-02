@@ -54,7 +54,10 @@
 	<!-- Page bodies keep today's dark backdrop until each is restyled. -->
 	<main
 		id="main"
-		class={['flex w-full flex-1 flex-col', keepsDarkBackdrop(page.route.id) && 'bg-gray-900']}
+		class={[
+			'flex w-full flex-1 flex-col',
+			keepsDarkBackdrop(page.route.id, page.error !== null) && 'bg-gray-900'
+		]}
 	>
 		{#if isHomePage}
 			{@render children?.()}
