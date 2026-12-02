@@ -1,7 +1,7 @@
 /**
  * Reading back what is filed on VATUSA's CTRS: the shape of a record and the
  * rule for which one counts. Pure; the read is `listTrainingRecords()` in
- * `$lib/server/vatusa-records.ts`. See decisions/0038.
+ * `$lib/server/vatusa-records.ts`.
  */
 import { FACILITY_ID } from '$lib/config';
 import type { CourseCode } from '$lib/courses';
