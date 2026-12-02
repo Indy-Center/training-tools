@@ -186,11 +186,7 @@
 									{:else}
 										<span>{student.courseName}</span>
 									{/if}
-									<Badge
-										size="sm"
-										pill
-										variant={(REQUEST_STATUS[student.status]?.[1] ?? 'gray') as BadgeVariant}
-									>
+									<Badge size="sm" pill variant={REQUEST_STATUS[student.status]?.[1] ?? 'gray'}>
 										{REQUEST_STATUS[student.status]?.[0] ?? student.status}
 									</Badge>
 								</span>

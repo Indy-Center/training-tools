@@ -8,8 +8,7 @@
 		Link,
 		PageHeader,
 		Panel,
-		Time,
-		type BadgeVariant
+		Time
 	} from '@indy-center/centerline-svelte';
 	import { mdiOpenInNew, mdiPencilOutline } from '@mdi/js';
 	import TrainingRecords from '$lib/components/TrainingRecords.svelte';
@@ -21,7 +20,7 @@
 
 	const person = $derived(data.person);
 	const request = $derived(data.request);
-	const status = $derived(REQUEST_STATUS[request.status] ?? [request.status, 'gray']);
+	const status = $derived(REQUEST_STATUS[request.status] ?? [request.status, 'gray' as const]);
 	const crumbs = $derived([
 		{ href: '/students', label: 'Students' },
 		{ href: `/students/${person.cid}`, label: person.name },
@@ -42,7 +41,7 @@
 		<span class="flex flex-wrap items-center gap-x-2 gap-y-1">
 			<Link href="/students/{person.cid}">{person.name}</Link><span aria-hidden="true">·</span>
 			<Badge size="sm">{request.course}</Badge>
-			<Badge size="sm" pill variant={status[1] as BadgeVariant}>{status[0]}</Badge>
+			<Badge size="sm" pill variant={status[1]}>{status[0]}</Badge>
 			{#if data.jiraUrl}
 				<span aria-hidden="true">·</span>
 				<Link

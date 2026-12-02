@@ -16,8 +16,7 @@
 		Table,
 		Text,
 		Th,
-		Time,
-		type BadgeVariant
+		Time
 	} from '@indy-center/centerline-svelte';
 	import { mdiCertificate, mdiOpenInNew, mdiSchool, mdiSeal } from '@mdi/js';
 	import PersonHeader from '$lib/components/PersonHeader.svelte';
@@ -75,11 +74,7 @@
 	</span>
 {/snippet}
 {#snippet status(enrollment: StudentEnrollment)}
-	<Badge
-		size="sm"
-		pill
-		variant={(REQUEST_STATUS[enrollment.status]?.[1] ?? 'gray') as BadgeVariant}
-	>
+	<Badge size="sm" pill variant={REQUEST_STATUS[enrollment.status]?.[1] ?? 'gray'}>
 		{REQUEST_STATUS[enrollment.status]?.[0] ?? enrollment.status}
 	</Badge>
 {/snippet}

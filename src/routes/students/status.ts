@@ -1,5 +1,7 @@
+import type { BadgeVariant } from '@indy-center/centerline-svelte';
+
 /** How an open request's status reads in a list of students, and its badge colour. */
-export const REQUEST_STATUS: Record<string, [label: string, variant: string]> = {
+export const REQUEST_STATUS: Record<string, [label: string, variant: BadgeVariant]> = {
 	waitlist: ['Waitlist', 'gray'],
 	'in-training': ['In training', 'blue'],
 	'rating-exam': ['Rating exam', 'purple'],

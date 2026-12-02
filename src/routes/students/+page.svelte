@@ -12,8 +12,7 @@
 		SearchInput,
 		Table,
 		Text,
-		Th,
-		type BadgeVariant
+		Th
 	} from '@indy-center/centerline-svelte';
 	import { findCredential } from '$lib/certifications';
 	import type { Student } from '$lib/server/students';
@@ -72,11 +71,7 @@
 	{#if student.open}
 		<span class="flex flex-wrap items-center gap-2">
 			<Badge size="sm">{student.open.course}</Badge>
-			<Badge
-				size="sm"
-				pill
-				variant={(REQUEST_STATUS[student.open.status]?.[1] ?? 'gray') as BadgeVariant}
-			>
+			<Badge size="sm" pill variant={REQUEST_STATUS[student.open.status]?.[1] ?? 'gray'}>
 				{REQUEST_STATUS[student.open.status]?.[0] ?? student.open.status}
 			</Badge>
 		</span>

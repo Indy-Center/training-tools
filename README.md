@@ -459,21 +459,20 @@ src/
 │   ├── training-flow.ts       pure request+roster+rating → view logic
 │   ├── home-panels.ts         pure: which panels `/` shows with no open request, and in which column
 │   ├── request-timeline.ts    pure open request → timeline steps, with the dates we hold
-│   ├── enrollment-status.ts   status and contact-method labels, shared by every page
+│   ├── enrollment-status.ts   status and contact-method labels for `/waitlist`, `/teach` and the notices; `/students` and `/teachers/{cid}` use the shorter set in `routes/students/status.ts`
 │   ├── consolidation.ts       pure hours-on-position check that gates enrollment
 │   ├── user.ts                the session's shape, with display name + rating helpers
 │   ├── components/            shared components, by what they are for; at the top, Centerline student-page parts:
 │   │   ├── CopyPanel.svelte   a copy block as a Centerline Panel: icon, Prose body, the page's data, buttons
 │   │   ├── PageColumns.svelte a page's body under its PageHeader: main and side columns, or one
 │   │   ├── NewTabMark.svelte  the new-tab icon and its screen-reader words, last in a link or button
-│   │   ├── ui/                Panel, Button, Alert, Badge, ChoiceCard, FilterChip, PageHero — no knowledge of training
+│   │   ├── ui/                Panel, Button, Alert, Badge, ChoiceCard, FilterChip — no knowledge of training
 │   │   ├── forms/             ActionForm (a button that posts to a named action), ActionResult
 │   │   ├── content/           the old CopyPanel, for pages not yet on Centerline
 │   │   ├── enrollment/        a request's status badge and its TRK card link
 │   │   ├── teachers/          a teacher's status badge, and the teacher dropdown
 │   │   ├── lessons/           TeacherNote: a note only teachers see (callers pass it only to them; empty draws nothing);
 │   │   │                      TaskRows: a lesson's tasks in areas that fold, with the page's controls under each task
-│   │   ├── controller/        Timeline, one controller's history, on pages not yet on Centerline
 │   │   ├── PersonHeader       a person's page header: name, CID, rating, what they are here
 │   │   ├── Timeline           a person's timeline on Centerline, five to a page
 │   │   └── TrainingRecords    the Training records panel: VATUSA's records, ten to a page, each in a popup
