@@ -1,0 +1,36 @@
+# Test stand-ins
+
+Shared by the tests; nothing in the app imports them. Each stands in at a seam the app
+already has (`fetch`, the `LARRY` binding, the database): nothing is mocked with `vi.mock`.
+Every id, name and key in them is made up. A new test of an action on a card uses these
+rather than writing its own; an older test moves onto them when its file is next touched.
+
+- `identity.ts`: identity over `fetch` (`fakeIdentity`, `identityBeside`), a signed-in
+  `testSession`, and `cookieJar`.
+- `jira.ts`: TRK, the training board, over `fetch` (`fakeBoard`). Cards by key with their
+  status, fields and `updated` time; issue reads, searches, field writes, transitions,
+  comments, edit metadata and the changelog. A move changes the card's status and
+  `updated`, so a read-back sees it. Any call can be made to fail (`fail`, `refuseMoves`),
+  and every comment, move and write read back. `JIRA_ENV` is the Worker's settings for it.
+- `vatusa.ts`: VATUSA's training records over `fetch` (`fakeVatusaRecords`): list, file,
+  update, delete. Filing with `test=1` saves nothing; update and delete ignore it. Any verb
+  can answer 200 with `data.status: "error"`, answer OK with no id, refuse with a message,
+  fail at the network or never answer (`answer`). Records what was sent.
+- `larry.ts`: larry at the `LARRY` binding (`fakeLarry`). Records channel messages, direct
+  messages, group posts, edits, deletes and `syncMembers`; answers `no-account` and
+  `no-room` / `not-live` when told to; any method can be made to throw (`refuse`).
+- `seed.ts`: `seedStudent`, a student with a request: roster member, teacher, the
+  teacher's qualification and the request, each with overrides.
+- `fetch.ts`: `routeFetch`, putting several `fetch` fakes behind one by origin; wrap it in
+  `identityBeside` for identity.
+- `named-actions.ts`: the guard every route with form actions carries.
+
+Together, for a route action:
+
+```ts
+const trk = fakeBoard({ 'TRK-1': { status: 'In Training' } });
+const ctrs = fakeVatusaRecords();
+const larry = fakeLarry();
+vi.stubGlobal('fetch', identityBeside(routeFetch(trk, ctrs), { users }).fetch);
+const env = { ...JIRA_ENV, ...IDENTITY_ENV, VATUSA_API_KEY: 'made-up-key', LARRY: larry.binding };
+```
