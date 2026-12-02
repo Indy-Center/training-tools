@@ -10,7 +10,7 @@ import { issueUrl, resolveJiraConfig, type JiraConfig } from '$lib/server/jira/c
 import { findSelectOption, updateIssueFields } from '$lib/server/jira/progress';
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import { recordFacilityDay, type CtrsRecord } from '$lib/server/ctrs-records';
-import { fetchCtrsRecords } from '$lib/server/vatusa';
+import { listTrainingRecords } from '$lib/server/vatusa-records';
 import { notify, type Notice } from '$lib/server/notify';
 import { completeExam, completeTraining, failExam } from './completion';
 import {
@@ -314,7 +314,7 @@ async function readBackRecommends(run: Run): Promise<CtrsInTrainingResult> {
 /** The student's records. Throws on a VATUSA error, which the caller counts for this card. */
 async function readRecords(run: Run, card: Enrollment): Promise<CtrsRecord[]> {
 	try {
-		return await fetchCtrsRecords(run.env, card.cid);
+		return await listTrainingRecords(run.env, card.cid);
 	} catch (err) {
 		throw new Error(`could not read the CTRS records for ${card.jiraIssueKey}`, { cause: err });
 	}

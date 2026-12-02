@@ -1,7 +1,7 @@
 /**
  * Reading back what is filed on VATUSA's CTRS: the shape of a record and the
- * rule for which one counts. Pure; the fetch is `fetchCtrsRecords()` in
- * `$lib/server/vatusa.ts`. See decisions/0038.
+ * rule for which one counts. Pure; the read is `listTrainingRecords()` in
+ * `$lib/server/vatusa-records.ts`.
  */
 import { FACILITY_ID } from '$lib/config';
 import type { CourseCode } from '$lib/courses';
@@ -29,7 +29,7 @@ export function positionTypeFor(course: string): string | null | undefined {
 	return (CTRS_POSITION_TYPE as Partial<Record<string, string>>)[course];
 }
 
-/** One training record, as much of it as the read-back needs. */
+/** One training record, as VATUSA's list gives it. */
 export type CtrsRecord = {
 	id: number;
 	studentId: number;
@@ -42,6 +42,14 @@ export type CtrsRecord = {
 	/** `{airport}_{type}`, e.g. `XXX_TWR`. */
 	position: string;
 	otsStatus: OtsStatus;
+	/** As VATUSA returns it, `HH:MM:SS`; null when it sends none. */
+	duration: string | null;
+	/** HTML; null when VATUSA sends none. */
+	notes: string | null;
+	/** The student's progress, 1 to 5; null when VATUSA sends none. */
+	score: number | null;
+	/** 0 classroom, 1 live, 2 sweatbox; null when VATUSA sends none. */
+	location: 0 | 1 | 2 | null;
 };
 
 function isOtsStatus(value: unknown): value is OtsStatus {
@@ -49,17 +57,29 @@ function isOtsStatus(value: unknown): value is OtsStatus {
 }
 
 /**
- * Parse the body of `GET /v2/user/{cid}/training/records`. Throws on a body
- * that is not `{ data: [...] }` or a record missing its id, date, facility or
- * position; a missing `ots_status` reads as 0 and a missing `instructor_id` as null.
+ * Parse the body of VATUSA's list of a student's training records. Throws on a
+ * body that is not `{ data: [...] }` or a record missing its id, date, facility
+ * or position; a missing `ots_status` reads as 0, and a missing `instructor_id`,
+ * duration, notes, score or location as null.
  */
 export function parseCtrsRecords(body: unknown): CtrsRecord[] {
 	const data = (body as { data?: unknown } | null)?.data;
 	if (!Array.isArray(data)) throw new Error('VATUSA training records: no data array');
 
 	return data.map((row: Record<string, unknown>) => {
-		const { id, student_id, instructor_id, session_date, facility_id, position, ots_status } =
-			row ?? {};
+		const {
+			id,
+			student_id,
+			instructor_id,
+			session_date,
+			facility_id,
+			position,
+			ots_status,
+			duration,
+			notes,
+			score,
+			location
+		} = row ?? {};
 		if (
 			typeof id !== 'number' ||
 			typeof session_date !== 'string' ||
@@ -77,7 +97,11 @@ export function parseCtrsRecords(body: unknown): CtrsRecord[] {
 			sessionDate: session_date,
 			facility: facility_id,
 			position,
-			otsStatus: isOtsStatus(ots_status) ? ots_status : 0
+			otsStatus: isOtsStatus(ots_status) ? ots_status : 0,
+			duration: typeof duration === 'string' ? duration : null,
+			notes: typeof notes === 'string' ? notes : null,
+			score: typeof score === 'number' ? score : null,
+			location: location === 0 || location === 1 || location === 2 ? location : null
 		};
 	});
 }
