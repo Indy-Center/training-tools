@@ -66,9 +66,7 @@
 			};
 		};
 
-	/** Set by the report form when it sends someone back here: VATUSA's record number. */
-	const reported = $derived(page.url.searchParams.get('reported'));
-	/** Whether that report was also meant to move the card, and did. */
+	/** Set by the report form when it sends someone back here: `stuck` when the card didn't move. */
 	const card = $derived(page.url.searchParams.get('card'));
 	/** The student an examiner has just reported on: their VATUSA evaluation form comes next. */
 	const evaluate = $derived.by(() => {
@@ -105,13 +103,8 @@
 	</Alert>
 {/if}
 
-{#if reported !== null && !form}
-	<p class="mb-6 flex items-center gap-2 text-sm text-green-400">
-		<IconCheck class="h-4 w-4" />
-		Training report filed with VATUSA{reported ? ` (record ${reported})` : ''}{card === 'moved'
-			? ", and the student's enrollment was updated"
-			: ''}.
-	</p>
+<!-- After a training report: filed is the report's toast; these stay until read. -->
+{#if !form}
 	{#if card === 'stuck'}
 		<Alert tone="warning" class="mb-6">
 			The report is filed, but the student's enrollment was not updated. Report this to the training

@@ -3,7 +3,7 @@ import type { Database } from '$lib/server/db';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { testDb } from '$lib/server/test-db';
 import { routeFetch } from '$lib/testing/fetch';
-import { IDENTITY_ENV, identityBeside, testSession } from '$lib/testing/identity';
+import { cookieJar, IDENTITY_ENV, identityBeside, testSession } from '$lib/testing/identity';
 import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
@@ -16,8 +16,7 @@ let db: Database;
 
 /** The report as typed: a training session, no tick. */
 const REPORT = {
-	date: '2026-11-21',
-	time: '18:00',
+	start: '2026-11-21T18:00:00.000Z',
 	duration: '1:30',
 	position: 'xxx_gnd',
 	location: '1',
@@ -27,8 +26,7 @@ const REPORT = {
 };
 
 const VALUES = {
-	date: '2026-11-21',
-	time: '18:00',
+	start: '2026-11-21T18:00:00.000Z',
 	duration: '1:30',
 	position: 'XXX_GND',
 	location: '1',
@@ -53,12 +51,12 @@ afterEach(() => {
 });
 
 /** The student and their teacher, TRK and VATUSA beside identity, in `CTRS_SUBMIT` mode. */
-async function setUp(mode: 'live' | 'test') {
+async function setUp(
+	mode: 'live' | 'test',
+	transitions = [{ id: '1', name: 'To Rating Exam', to: { id: '1', name: 'Rating Exam' } }]
+) {
 	const { users } = await seedStudent(db);
-	const trk = fakeBoard(
-		{ 'TRK-1': { status: 'In Training' } },
-		{ transitions: [{ id: '1', name: 'To Rating Exam', to: { id: '1', name: 'Rating Exam' } }] }
-	);
+	const trk = fakeBoard({ 'TRK-1': { status: 'In Training' } }, { transitions });
 	const ctrs = fakeVatusaRecords({}, { nextId: 7101 });
 	vi.stubGlobal('fetch', identityBeside(routeFetch(trk, ctrs), { users }).fetch);
 	const env = {
@@ -70,10 +68,23 @@ async function setUp(mode: 'live' | 'test') {
 	return { trk, ctrs, env };
 }
 
+const TOAST_COOKIE = 'centerline-toasts';
+
+/** The cookies of the last `submit`, for the toast it raised. */
+let jar: ReturnType<typeof cookieJar>;
+
+/** The toasts the last `submit` raised, as `<Toaster>` reads them from the cookie. */
+function toasts() {
+	const last = jar.set.filter((cookie) => cookie.name === TOAST_COOKIE).at(-1);
+	return last ? JSON.parse(last.value) : [];
+}
+
 async function submit(env: Partial<Env>, fields: Record<string, string> = REPORT) {
 	const body = new FormData();
 	for (const [name, value] of Object.entries(fields)) body.set(name, value);
+	jar = cookieJar();
 	return actions.submit({
+		cookies: jar.cookies,
 		locals: { db, session: testSession({ cid: TEACHER.cid, name: 'Sam Teacher' }) },
 		params: { id: 'req-1' },
 		request: new Request('https://training.test/teach/report/req-1?/submit', {
@@ -85,12 +96,18 @@ async function submit(env: Partial<Env>, fields: Record<string, string> = REPORT
 }
 
 describe('/teach/report/[id] ?/submit', () => {
-	it('files the report in the teacher’s name and goes back to /teach with its id', async () => {
+	it('files the report in the teacher’s name and goes back to /teach, saying so with its id', async () => {
 		const { ctrs, env } = await setUp('live');
 
 		const answer = await submit(env).catch((thrown: unknown) => thrown);
 
-		expect(answer).toMatchObject({ status: 303, location: '/teach?reported=7101' });
+		expect(answer).toMatchObject({ status: 303, location: '/teach' });
+		expect(toasts()).toEqual([
+			expect.objectContaining({
+				level: 'success',
+				message: 'Training report filed with VATUSA (record 7101).'
+			})
+		]);
 		expect(ctrs.sent('file')).toEqual([
 			expect.objectContaining({
 				cid: STUDENT.cid,
@@ -117,8 +134,61 @@ describe('/teach/report/[id] ?/submit', () => {
 			(thrown: unknown) => thrown
 		);
 
-		expect(answer).toMatchObject({ status: 303, location: '/teach?reported=7101&card=moved' });
+		expect(answer).toMatchObject({ status: 303, location: '/teach' });
 		expect(trk.moves()).toEqual([{ issue: 'TRK-1', id: '1', to: 'Rating Exam' }]);
+		expect(toasts()).toEqual([
+			expect.objectContaining({
+				level: 'success',
+				message:
+					"Training report filed with VATUSA (record 7101), and the student's enrollment was updated."
+			})
+		]);
+	});
+
+	it('keeps card=stuck when the report is filed but the card cannot move', async () => {
+		// A board with no way out of In Training.
+		const { env } = await setUp('live', []);
+
+		const answer = await submit(env, { ...REPORT, finish: 'rating-exam' }).catch(
+			(thrown: unknown) => thrown
+		);
+
+		expect(answer).toMatchObject({ status: 303, location: '/teach?card=stuck' });
+		expect(toasts()).toEqual([
+			expect.objectContaining({ message: 'Training report filed with VATUSA (record 7101).' })
+		]);
+	});
+
+	it('answers each problem with its field, and sends nothing', async () => {
+		const { ctrs, env } = await setUp('live');
+
+		const answer = await submit(env, { ...REPORT, start: 'not a date', lesson: '' });
+
+		expect(answer).toMatchObject({
+			status: 400,
+			data: {
+				values: { ...VALUES, start: 'not a date', lesson: '' },
+				problems: [
+					{ field: 'start', message: 'Give the date and time it started.' },
+					{ field: 'lesson', message: 'Give the lesson number, like A-GC-2.' }
+				]
+			}
+		});
+		expect(ctrs.sent('file')).toEqual([]);
+	});
+
+	it('refuses the whole report with no API key set', async () => {
+		const { env } = await setUp('live');
+
+		const answer = await submit({ ...env, VATUSA_API_KEY: undefined });
+
+		expect(answer).toMatchObject({
+			status: 503,
+			data: {
+				values: VALUES,
+				errors: ['No VATUSA API key is set, so the report cannot be filed from here.']
+			}
+		});
 	});
 
 	it('shows VATUSA’s refusal, keeping the form and moving no card', async () => {
@@ -216,18 +286,22 @@ describe('/teach/report/[id] ?/submit dates the card with the session’s facili
 
 		const answer = await submit(env, {
 			...REPORT,
-			date: '2026-11-22',
-			time: '02:30',
+			start: '2026-11-22T02:30:00.000Z',
 			finish: 'rating-exam'
 		}).catch((thrown: unknown) => thrown);
 
-		expect(answer).toMatchObject({ status: 303, location: '/teach?reported=7101&card=moved' });
+		expect(answer).toMatchObject({ status: 303, location: '/teach' });
 		expect(trk.writes('TRK-1')[0]).toEqual({ [JIRA_FIELDS.trainingCompleted]: '2026-11-21' });
 		expect(trk.card('TRK-1')!.fields[JIRA_FIELDS.trainingCompleted]).toBe('2026-11-21');
 	});
 
 	/** The reporting teacher examines: the card is at Rating Exam, taught by someone else. */
-	async function setUpExam() {
+	async function setUpExam(
+		transitions = [
+			{ id: '2', name: 'To Audit', to: { id: '2', name: 'Audit' } },
+			{ id: '3', name: 'To Needs CATP', to: { id: '3', name: 'Needs CATP' } }
+		]
+	) {
 		const { users } = await seedStudent(db, {
 			request: { status: 'rating-exam', teacher: 'OT', reInstructor: TEACHER.initials }
 		});
@@ -238,12 +312,7 @@ describe('/teach/report/[id] ?/submit dates the card with the session’s facili
 					fields: { [JIRA_FIELDS.trainingCompleted]: '2026-11-10' }
 				}
 			},
-			{
-				transitions: [
-					{ id: '2', name: 'To Audit', to: { id: '2', name: 'Audit' } },
-					{ id: '3', name: 'To Needs CATP', to: { id: '3', name: 'Needs CATP' } }
-				]
-			}
+			{ transitions }
 		);
 		const ctrs = fakeVatusaRecords({}, { nextId: 7101 });
 		vi.stubGlobal('fetch', identityBeside(routeFetch(trk, ctrs), { users }).fetch);
@@ -256,7 +325,7 @@ describe('/teach/report/[id] ?/submit dates the card with the session’s facili
 		return { trk, env };
 	}
 
-	const LATE_EXAM = { ...REPORT, date: '2026-11-22', time: '02:30' };
+	const LATE_EXAM = { ...REPORT, start: '2026-11-22T02:30:00.000Z' };
 
 	it('dates RE Completed with the session’s day on a pass', async () => {
 		const { trk, env } = await setUpExam();
@@ -265,7 +334,7 @@ describe('/teach/report/[id] ?/submit dates the card with the session’s facili
 			(thrown: unknown) => thrown
 		);
 
-		expect(answer).toMatchObject({ status: 303, location: expect.stringContaining('card=moved') });
+		expect(answer).toMatchObject({ status: 303, location: `/teach?evaluate=${STUDENT.cid}` });
 		expect(trk.writes('TRK-1')[0]).toEqual({ [JIRA_FIELDS.reCompleted]: '2026-11-21' });
 		expect(trk.moves()).toEqual([{ issue: 'TRK-1', id: '2', to: 'Audit' }]);
 	});
@@ -277,9 +346,25 @@ describe('/teach/report/[id] ?/submit dates the card with the session’s facili
 			(thrown: unknown) => thrown
 		);
 
-		expect(answer).toMatchObject({ status: 303, location: expect.stringContaining('card=moved') });
+		expect(answer).toMatchObject({ status: 303, location: `/teach?evaluate=${STUDENT.cid}` });
 		expect(trk.writes('TRK-1')[0]).toEqual({ [JIRA_FIELDS.reFailed]: '2026-11-21' });
 		expect(trk.moves()).toEqual([{ issue: 'TRK-1', id: '3', to: 'Needs CATP' }]);
 		expect(trk.card('TRK-1')!.fields[JIRA_FIELDS.reFailed]).toBe('2026-11-21');
+	});
+
+	it('keeps card=stuck beside the evaluation form when an exam result cannot move the card', async () => {
+		const { env } = await setUpExam([]);
+
+		const answer = await submit(env, { ...LATE_EXAM, otsStatus: '1' }).catch(
+			(thrown: unknown) => thrown
+		);
+
+		expect(answer).toMatchObject({
+			status: 303,
+			location: `/teach?card=stuck&evaluate=${STUDENT.cid}`
+		});
+		expect(toasts()).toEqual([
+			expect.objectContaining({ message: 'Training report filed with VATUSA (record 7101).' })
+		]);
 	});
 });

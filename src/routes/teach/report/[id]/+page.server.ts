@@ -1,4 +1,5 @@
 import { error, fail, redirect } from '@sveltejs/kit';
+import { toastFromServer } from '@indy-center/centerline-svelte';
 import {
 	blankReport,
 	canReport,
@@ -8,7 +9,7 @@ import {
 	otsChoices,
 	readReport
 } from '$lib/ctrs';
-import { findCourse } from '$lib/courses';
+import { getCataloguePositions } from '$lib/server/cms/positions';
 import {
 	completeExam,
 	completeTraining,
@@ -77,29 +78,31 @@ async function reporting(event: Pick<RequestEvent, 'locals' | 'params' | 'platfo
 	};
 }
 
-/** The facility day of a session that started at `sessionDate`, `YYYY-MM-DD HH:MM` Zulu. */
-function facilityDayOf(sessionDate: string): string {
-	return toFacilityDate(new Date(`${sessionDate.replace(' ', 'T')}:00Z`));
-}
-
 export const load: PageServerLoad = async (event) => {
 	const who = await reporting(event);
 	if (!who) error(503, INITIALS_UNAVAILABLE);
 	const { session, teacher, enrollment, allowed } = who;
 	const people = await getPeople(event.locals.db);
 	const { keySet, mode } = recordsSettings(event.platform?.env);
+	// The positions offered for the session. Without them, only a callsign typed
+	// the way VATUSA takes it is offered: the report can still be filed.
+	const positions = await getCataloguePositions(event.platform?.env, event.locals.db).catch(
+		(err) => {
+			console.error('The CMS catalogue could not be read for the training report:', err);
+			return [];
+		}
+	);
 
 	return {
 		student: {
 			cid: enrollment.cid,
 			name: people.get(enrollment.cid)?.name ?? enrollment.submittedName,
-			course: enrollment.course,
-			courseName: findCourse(enrollment.course)?.name ?? enrollment.course,
-			status: enrollment.status
+			course: enrollment.course
 		},
 		instructor: { cid: teacher.cid, name: displayName(session.user) },
 		otsChoices: otsChoices(allowed.examiner),
 		finishChoices: allowed.finish,
+		positions,
 		blank: blankReport(new Date()),
 		keySet,
 		mode
@@ -115,8 +118,10 @@ export const actions: Actions = {
 		if (!who) return fail(503, { values, errors: [INITIALS_UNAVAILABLE] });
 		const { session, teacher, enrollment, allowed } = who;
 
+		// Each problem with the control it belongs to; `errors` is kept for a
+		// refusal of the whole report.
 		const checked = checkReport(values, allowed);
-		if (!checked.ok) return fail(400, { values, errors: checked.errors });
+		if (!checked.ok) return fail(400, { values, problems: checked.problems });
 
 		const filing = await fileTrainingRecord(
 			event.platform?.env,
@@ -163,7 +168,7 @@ export const actions: Actions = {
 			name: displayName(session.user)
 		};
 		// The card is dated with the session's day, not the day it was filed.
-		const on = facilityDayOf(checked.record.sessionDate);
+		const on = toFacilityDate(checked.start);
 
 		// A step refused here (not theirs after all) leaves the card as one that
 		// didn't move: the report is filed either way.
@@ -176,14 +181,19 @@ export const actions: Actions = {
 			result = await failExam(db, env, enrollment, actor, { on });
 		}
 
-		let card = '';
-		if (result) {
-			if (!result.ok) console.error('CTRS report filed, card not moved', result.message);
-			card = result.ok ? '&card=moved' : '&card=stuck';
-		}
-		// An exam's report is followed by VATUSA's evaluation form, which `/teach`
-		// offers next.
-		const evaluation = allowed.examiner ? `&evaluate=${enrollment.cid}` : '';
-		redirect(303, `/teach?reported=${recordId ?? ''}${card}${evaluation}`);
+		if (result && !result.ok) console.error('CTRS report filed, card not moved', result.message);
+		const moved = result?.ok === true;
+		toastFromServer(
+			event.cookies,
+			'success',
+			`Training report filed with VATUSA (record ${recordId})${moved ? ", and the student's enrollment was updated" : ''}.`
+		);
+
+		// `/teach` keeps an Alert for a card left behind, and offers an exam's
+		// VATUSA evaluation form next.
+		const next = new URLSearchParams();
+		if (result && !result.ok) next.set('card', 'stuck');
+		if (allowed.examiner) next.set('evaluate', enrollment.cid);
+		redirect(303, next.size > 0 ? `/teach?${next}` : '/teach');
 	}
 };

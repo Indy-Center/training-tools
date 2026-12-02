@@ -982,8 +982,9 @@ key** when this was written.
 
 **File training report**, beside each student on `/teach`, opens
 `/teach/report/{enrollment id}` with the student and the instructor already
-filled in. The teacher gives the date and Zulu start, duration, position,
-where it took place, an optional progress rating (1–5) and movement count, a lesson
+filled in. The teacher gives when it started (one date and time box in their
+own zone, read back in Zulu, sent as UTC in `start`), duration, position,
+where it took place, an optional progress rating (1–5), a lesson
 number (put in front of the notes as `[A-GC-2]`, since VATUSA has no field for it),
 and notes (sent as HTML paragraphs, `notesHtml`, because VATUSA shows notes as HTML and
 plain line breaks would be lost); the report is filed in VATUSA's training records in their name
@@ -1007,17 +1008,37 @@ plain line breaks would be lost); the report is filed in VATUSA's training recor
   teacher. Filing one **moves the card**: passed to Audit (`completeExam`), not
   passed to Needs CATP (`failExam`).
 - **The card is dated with the session's facility day**, worked out from the
-  report's Zulu date and start, not the day it was filed: a session at 02:30
-  Zulu is dated the day before. That is `Training Completed` for a ticked
-  report, `RE Completed` for a pass, and `RE Failed` for a fail, written before
-  the move.
+  report's `start`, not the day it was filed: a session at 02:30 Zulu is dated
+  the day before. That is `Training Completed` for a ticked report,
+  `RE Completed` for a pass, and `RE Failed` for a fail, written before the
+  move.
+- **The position is picked from the CMS catalogue's positions** (retired ones
+  left out), read once by the page's load (`getCataloguePositions`, see
+  Teacher resources for the read), each shown as its short name and callsign;
+  search matches either. A callsign typed the way VATUSA takes it
+  (`POSITION_PATTERN`) that the catalogue doesn't list is offered "as typed",
+  so a relief login or another facility's position is never refused. With the
+  catalogue unreadable the list is empty and only typed callsigns are offered;
+  the failure is logged. The callsign is what's sent.
 - **The form is checked against VATUSA's rules first** (`checkReport`), so the
-  teacher hears everything wrong at once.
+  teacher hears everything wrong at once: each problem names its field, the
+  page lists them above the form as links to their fields, shows each at its
+  field and focuses the first. A refusal of the whole report (no key, initials
+  unavailable, VATUSA's answers below) is one alert, focused, with the form
+  kept as typed.
+- **Before a report that moves the card**, in live mode, the page asks for
+  confirmation (`reportConfirmation`).
+- **Filed**, the action raises a toast ("Training report filed with VATUSA
+  (record …)", and that the enrollment was updated when the card moved) and
+  goes back to `/teach`, adding `card=stuck` when the card didn't move and
+  `evaluate={cid}` after an exam, for `/teach`'s alerts.
 - **Nothing is stored here**: the record is VATUSA's.
 - **An unsent report is kept as a draft in the teacher's browser**
   (`localStorage`, one per request), so the form can stay open through a
   session and survive a refresh. It is cleared when the report is filed. The
-  last-session tick and the exam result are not kept.
+  last-session tick and the exam result are not kept. A draft saved before the
+  form took one start (`date` and `time`) gets its start from them when both
+  are valid; else they are dropped and the rest kept (`reportDraft`).
 
 `CTRS_SUBMIT` is `live`: reports are filed with VATUSA. Set it to `test` and
 VATUSA checks the report and answers as it would, but saves nothing and moves
@@ -1292,6 +1313,12 @@ icon means adding it there and to payload's options.
 token. The document is checked before use: one row without a title, without an
 `https` link, without its new-tab setting or with a description that is not
 text rejects the whole list.
+
+The training report reads the courseware catalogue's positions the same way,
+`GET {CMS_URL}/api/courseware/catalogue` (`getCataloguePositions`), keeping
+only the fields Centerline's `Position` is drawn from; one position missing
+one of them rejects the whole list. Payload has to accept `TRAINING_API_TOKEN`
+on that path; until it does, the report offers only typed callsigns.
 
 Reads go through a copy in D1 (`cms_copies`, one row per path). A copy under
 five minutes old is used without asking payload; an older one is refetched, and
