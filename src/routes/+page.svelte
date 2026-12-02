@@ -38,6 +38,7 @@
 		consolidationHoursText,
 		homePanels,
 		isNoRequestFlow,
+		keepsOldParts,
 		type HomePanel
 	} from '$lib/home-panels';
 	import IconAccountClock from '~icons/mdi/account-clock';
@@ -61,13 +62,11 @@
 
 	// What the enrol form offers; with none, the view says there is no next course.
 	let enrollCourses = $derived(data.courseOptions.flatMap((code) => findCourse(code) ?? []));
-	let showsEnrollForm = $derived(
-		panels?.main === 'enroll' && enrollCourses.length > 0 && !!data.enroll
-	);
+	let offersCourse = $derived(enrollCourses.length > 0 && !!data.enroll);
+	let showsEnrollForm = $derived(panels?.main === 'enroll' && offersCourse);
 
-	// An open request's views and the enrol form are still in the old, dark-only parts: they keep
-	// the dark backdrop, and the Centerline parts around them take the dark scheme to match.
-	let keepsOldParts = $derived(!panels || showsEnrollForm);
+	// The old, dark-only parts still showing keep the whole signed-in body dark, in both schemes.
+	let oldParts = $derived(data.flow ? keepsOldParts({ flow: data.flow, offersCourse }) : false);
 
 	/** "Jo Rivera (JR)", or just what the board holds when it is not one of our teachers. */
 	function assigneeLabel(assignee: { value: string; name: string | null } | null): string {
@@ -107,8 +106,8 @@
 	</PageHero>
 {:else}
 	<div
-		data-theme={keepsOldParts ? 'dark' : undefined}
-		class={['flex w-full flex-1 flex-col', keepsOldParts && 'bg-gray-900']}
+		data-theme={oldParts ? 'dark' : undefined}
+		class={['flex w-full flex-1 flex-col', oldParts && 'bg-gray-900']}
 	>
 		<div class="mx-auto w-full max-w-7xl px-4 pt-8 pb-16">
 			<PageHeader title="Your training" class="mb-6" />

@@ -165,8 +165,10 @@ and a visitor's own panel moves beside it. Extra courses alone (the top of the
 ladder, Tier 2 held) is the main panel, one column. Off the roster: one column.
 One column is `max-w-3xl`, at the header's left edge. Extra courses lists the
 load's `extraCourses`, none yet, so it shows "No extra courses right now." The
-open-request views and the enrol form keep the old parts until they move, and
-while one shows, the page keeps the dark backdrop in the dark scheme. For a
+open-request views and the enrol form keep the old, dark-only parts until they
+move; while one shows, the whole signed-in body is dark in both schemes, its
+Centerline parts too (`keepsOldParts()` in `src/lib/home-panels.ts`). The enrol
+view with no course to offer follows the scheme. For a
 **teacher** with nothing left to take — the highest certification, Tier 2, and
 no open request — the site opens on `/teach`: the bare `/` redirects there. The
 student view is still on their menu, linked as `/?view=student`, which is what

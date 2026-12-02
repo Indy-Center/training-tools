@@ -1,28 +1,37 @@
 import type { TrainingFlow } from '$lib/training-flow';
 
-/** The views `/` draws for a member with no open request. */
-export type NoRequestFlow = Extract<
-	TrainingFlow,
-	| 'enroll'
-	| 'consolidating'
-	| 'extra-courses'
-	| 'visiting-controller'
-	| 'transfer-or-visit'
-	| 'become-controller'
->;
-
-const NO_REQUEST_FLOWS: readonly string[] = [
+/** The views `/` draws for a member with no open request: the one list, the type taken from it. */
+const NO_REQUEST_FLOWS = [
 	'enroll',
 	'consolidating',
 	'extra-courses',
 	'visiting-controller',
 	'transfer-or-visit',
 	'become-controller'
-] satisfies NoRequestFlow[];
+] as const satisfies readonly TrainingFlow[];
+
+/** A view `/` draws for a member with no open request. */
+export type NoRequestFlow = (typeof NO_REQUEST_FLOWS)[number];
 
 /** A view for a member with no open request, rather than one of a request's. */
 export function isNoRequestFlow(flow: TrainingFlow): flow is NoRequestFlow {
-	return NO_REQUEST_FLOWS.includes(flow);
+	return (NO_REQUEST_FLOWS as readonly TrainingFlow[]).includes(flow);
+}
+
+/**
+ * Whether `/` still draws old, dark-only parts: an open request's views (or one
+ * in its restore window), or the enrol form. While it does, the signed-in body
+ * stays dark in both schemes, Centerline parts and all, so the page is one scheme.
+ */
+export function keepsOldParts({
+	flow,
+	offersCourse
+}: {
+	flow: TrainingFlow;
+	/** The enrol form has a course to offer and the member's details to fill it. */
+	offersCourse: boolean;
+}): boolean {
+	return !isNoRequestFlow(flow) || (flow === 'enroll' && offersCourse);
 }
 
 /** An optional course in the Extra courses panel: its title links to it, in a new tab. */

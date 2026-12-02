@@ -1,5 +1,43 @@
 import { describe, expect, it } from 'vitest';
-import { consolidationHoursText, homePanels, isNoRequestFlow } from './home-panels';
+import { consolidationHoursText, homePanels, isNoRequestFlow, keepsOldParts } from './home-panels';
+
+describe('keepsOldParts', () => {
+	it.each([
+		'waitlist',
+		'in-training',
+		'rating-exam',
+		'needs-catp',
+		'certification-update'
+	] as const)('keeps them for an open request at %s', (flow) => {
+		expect(keepsOldParts({ flow, offersCourse: false })).toBe(true);
+	});
+
+	it.each(['left-home-roster', 'back-on-home-roster'] as const)(
+		'keeps them for a request in its restore window (%s)',
+		(flow) => {
+			expect(keepsOldParts({ flow, offersCourse: false })).toBe(true);
+		}
+	);
+
+	it('keeps them for the enrol form', () => {
+		expect(keepsOldParts({ flow: 'enroll', offersCourse: true })).toBe(true);
+	});
+
+	it('drops them for the enrol view with no course to offer: its alert follows the scheme', () => {
+		expect(keepsOldParts({ flow: 'enroll', offersCourse: false })).toBe(false);
+	});
+
+	it.each([
+		'consolidating',
+		'extra-courses',
+		'visiting-controller',
+		'transfer-or-visit',
+		'become-controller'
+	] as const)('drops them for %s, whatever the enrol form would offer', (flow) => {
+		expect(keepsOldParts({ flow, offersCourse: true })).toBe(false);
+		expect(keepsOldParts({ flow, offersCourse: false })).toBe(false);
+	});
+});
 
 describe('homePanels', () => {
 	describe('a home controller', () => {
@@ -16,6 +54,16 @@ describe('homePanels', () => {
 				side: ['extra-courses']
 			});
 		});
+
+		it.each(['consolidating', 'enroll'] as const)(
+			'%s and due Tier 2: their own panel still leads, the offer only follows the top of the ladder',
+			(flow) => {
+				expect(homePanels({ flow, tier2Due: true })).toEqual({
+					main: flow,
+					side: ['extra-courses']
+				});
+			}
+		);
 
 		it('at the top of the ladder with Tier 2 held: extra courses alone, as the main panel', () => {
 			expect(homePanels({ flow: 'extra-courses', tier2Due: false })).toEqual({
