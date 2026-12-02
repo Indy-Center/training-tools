@@ -403,7 +403,7 @@ exist.
 ```
 src/
 ├── worker.ts                  worker entry: SvelteKit fetch, the cron, and the TrainingRpc entrypoint
-├── hooks.server.ts            db client + session load + the route gate
+├── hooks.server.ts            colour scheme + db client + session load + the route gate
 ├── app.d.ts                   App.Locals / App.Platform, and the secrets
 ├── lib/
 │   ├── config.ts              facility id, rating thresholds, consolidation hours

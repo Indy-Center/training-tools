@@ -227,3 +227,31 @@ describe('handle, on a public path', () => {
 		await expect(handle({ event, resolve: ok() })).rejects.toMatchObject({ status: 302 });
 	});
 });
+
+describe('handle, on the colour scheme', () => {
+	const TEMPLATE =
+		'<!doctype html><html lang="en"><head>' +
+		'<script>/* @indy-center/centerline-svelte color scheme */</script>' +
+		'</head><body></body></html>';
+
+	/** Renders the page through whatever `transformPageChunk` the chain asks for. */
+	async function render(cookies: Record<string, string>) {
+		const { event } = requestTo('/', { cookies });
+		const response = await handle({
+			event,
+			resolve: async (_event, opts) =>
+				new Response((await opts?.transformPageChunk?.({ html: TEMPLATE, done: true })) ?? TEMPLATE)
+		});
+		return response.text();
+	}
+
+	it('serves dark to a visitor with no cookie', async () => {
+		expect(await render({})).toContain('<html data-theme="dark" lang="en">');
+	});
+
+	it('serves light to a visitor whose cookie chose it', async () => {
+		expect(await render({ 'indy-color-scheme': 'light' })).toContain(
+			'<html data-theme="light" lang="en">'
+		);
+	});
+});

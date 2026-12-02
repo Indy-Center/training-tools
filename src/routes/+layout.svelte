@@ -1,12 +1,15 @@
 <script lang="ts">
 	import '../app.css';
-	import { Footer, Header, INDY_CENTER_APPS } from '@indy-center/centerline-svelte';
+	import { Footer, Header, INDY_CENTER_APPS, setColorScheme } from '@indy-center/centerline-svelte';
 	import { page } from '$app/state';
 	import { LOGOUT_URL, loginUrl } from '$lib/identity-links';
 	import { currentNavPath, navigation } from '$lib/navigation';
 	import { displayName } from '$lib/user';
 
 	let { children, data } = $props();
+
+	// The same fallback as the hook's in src/hooks.server.ts.
+	setColorScheme({ fallback: 'dark' });
 
 	const app = INDY_CENTER_APPS.find((app) => app.label === 'Training');
 
