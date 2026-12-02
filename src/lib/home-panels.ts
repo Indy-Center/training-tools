@@ -20,18 +20,11 @@ export function isNoRequestFlow(flow: TrainingFlow): flow is NoRequestFlow {
 
 /**
  * Whether `/` still draws old, dark-only parts: an open request's views (or one
- * in its restore window), or the enrol form. While it does, the signed-in body
- * stays dark in both schemes, Centerline parts and all, so the page is one scheme.
+ * in its restore window). While it does, the signed-in body stays dark in both
+ * schemes, Centerline parts and all, so the page is one scheme.
  */
-export function keepsOldParts({
-	flow,
-	offersCourse
-}: {
-	flow: TrainingFlow;
-	/** The enrol form has a course to offer and the member's details to fill it. */
-	offersCourse: boolean;
-}): boolean {
-	return !isNoRequestFlow(flow) || (flow === 'enroll' && offersCourse);
+export function keepsOldParts(flow: TrainingFlow): boolean {
+	return !isNoRequestFlow(flow);
 }
 
 /** An optional course in the Extra courses panel: its title links to it, in a new tab. */

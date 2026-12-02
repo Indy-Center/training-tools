@@ -9,33 +9,25 @@ describe('keepsOldParts', () => {
 		'needs-catp',
 		'certification-update'
 	] as const)('keeps them for an open request at %s', (flow) => {
-		expect(keepsOldParts({ flow, offersCourse: false })).toBe(true);
+		expect(keepsOldParts(flow)).toBe(true);
 	});
 
 	it.each(['left-home-roster', 'back-on-home-roster'] as const)(
 		'keeps them for a request in its restore window (%s)',
 		(flow) => {
-			expect(keepsOldParts({ flow, offersCourse: false })).toBe(true);
+			expect(keepsOldParts(flow)).toBe(true);
 		}
 	);
 
-	it('keeps them for the enrol form', () => {
-		expect(keepsOldParts({ flow: 'enroll', offersCourse: true })).toBe(true);
-	});
-
-	it('drops them for the enrol view with no course to offer: its alert follows the scheme', () => {
-		expect(keepsOldParts({ flow: 'enroll', offersCourse: false })).toBe(false);
-	});
-
 	it.each([
+		'enroll',
 		'consolidating',
 		'extra-courses',
 		'visiting-controller',
 		'transfer-or-visit',
 		'become-controller'
-	] as const)('drops them for %s, whatever the enrol form would offer', (flow) => {
-		expect(keepsOldParts({ flow, offersCourse: true })).toBe(false);
-		expect(keepsOldParts({ flow, offersCourse: false })).toBe(false);
+	] as const)('drops them for %s: the view follows the scheme', (flow) => {
+		expect(keepsOldParts(flow)).toBe(false);
 	});
 });
 

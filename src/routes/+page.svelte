@@ -66,7 +66,7 @@
 	let showsEnrollForm = $derived(panels?.main === 'enroll' && offersCourse);
 
 	// The old, dark-only parts still showing keep the whole signed-in body dark, in both schemes.
-	let oldParts = $derived(data.flow ? keepsOldParts({ flow: data.flow, offersCourse }) : false);
+	let oldParts = $derived(data.flow ? keepsOldParts(data.flow) : false);
 
 	/** "Jo Rivera (JR)", or just what the board holds when it is not one of our teachers. */
 	function assigneeLabel(assignee: { value: string; name: string | null } | null): string {

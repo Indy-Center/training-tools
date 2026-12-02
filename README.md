@@ -175,10 +175,19 @@ and a visitor's own panel moves beside it. Extra courses alone (the top of the
 ladder, Tier 2 held) is the main panel, one column. Off the roster: one column.
 One column is `max-w-3xl`, at the header's left edge. Extra courses lists the
 load's `extraCourses`, none yet, so it shows "No extra courses right now." The
-open-request views and the enrol form keep the old, dark-only parts until they
-move; while one shows, the whole signed-in body is dark in both schemes, its
-Centerline parts too (`keepsOldParts()` in `src/lib/home-panels.ts`). The enrol
-view with no course to offer follows the scheme. For a
+open-request views keep the old, dark-only parts until they move; while one
+shows, the whole signed-in body is dark in both schemes, its Centerline parts
+too (`keepsOldParts()` in `src/lib/home-panels.ts`). Every view with no open
+request, the enrol form included, follows the scheme.
+
+The enrol form (`src/routes/EnrollmentForm.svelte`) is "Before you enroll",
+then one panel, "Your training request": your details, the course (one card,
+or two side by side), the VATUSA Academy note when the chosen course has one,
+availability, contact, the agreement and submit. It is `novalidate`: the
+`?/enroll` action's answers replace the browser's. Field errors show under
+their controls and in a summary above the panel, each linking to its control,
+with focus on the first; a refusal of the whole form is an alert alone,
+focused (`src/lib/enrollment-form.ts`). For a
 **teacher** with nothing left to take — the highest certification, Tier 2, and
 no open request — the site opens on `/teach`: the bare `/` redirects there. The
 student view is still on their menu, linked as `/?view=student`, which is what
