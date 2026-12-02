@@ -11,9 +11,10 @@
 		Time,
 		type BadgeVariant
 	} from '@indy-center/centerline-svelte';
-	import { mdiOpenInNew } from '@mdi/js';
+	import { mdiOpenInNew, mdiPencilOutline } from '@mdi/js';
 	import TrainingRecords from '$lib/components/TrainingRecords.svelte';
 	import { REQUEST_STATUS } from '../../../status';
+	import EnrollmentDetails from './EnrollmentDetails.svelte';
 	import RequestActions from './RequestActions.svelte';
 
 	let { data, form } = $props();
@@ -77,6 +78,25 @@
 
 	<div class="grid items-start gap-6 md:grid-cols-3">
 		<div class="flex min-w-0 flex-col gap-6 md:col-span-2">
+			<Panel title="Enrollment details" level={2}>
+				{#snippet icon()}<Icon path={mdiPencilOutline} />{/snippet}
+				{#if data.jiraError}
+					<Alert level="danger">{data.jiraError}</Alert>
+				{:else if data.card}
+					<!-- Started again from the card each time it is read back. -->
+					{#key data.card}
+						<EnrollmentDetails
+							issueKey={request.key}
+							course={request.course}
+							card={data.card}
+							stages={data.stages}
+							examiners={data.examiners}
+							removalReasons={data.removalReasons}
+							error={form?.editError}
+						/>
+					{/key}
+				{/if}
+			</Panel>
 			<TrainingRecords
 				records={data.records}
 				lead={data.lead}

@@ -13,11 +13,10 @@ import { Role } from '$lib/utils/permissions';
 import { actions, load } from './+page.server';
 
 /**
- * Edit card on `/admin/cards/{key}`: the `edit` action, and the choices the
- * load gives its form. In-memory D1, Jira stubbed at `fetch`.
+ * Enrollment details on `/students/[cid]/enrollments/[key]`: the `edit`
+ * action, and the choices the load gives its form. In-memory D1, Jira stubbed
+ * at `fetch`.
  */
-
-describeNamedActions('/admin/cards/{key}', actions, ['edit']);
 
 const env = {
 	JIRA_BASE_URL: 'https://jira.test',
@@ -37,6 +36,7 @@ beforeEach(async () => {
 	vi.spyOn(console, 'error').mockImplementation(() => {});
 	vi.spyOn(console, 'log').mockImplementation(() => {});
 	vi.spyOn(console, 'warn').mockImplementation(() => {});
+	vi.spyOn(console, 'info').mockImplementation(() => {});
 	await db.insert(rosterMembersTable).values({
 		cid: '1000001',
 		firstName: 'Jo',
@@ -76,7 +76,11 @@ type Call = { method: string; path: string; body: any };
  */
 function fakeJira({
 	moveFails = false,
+	/** Every Jira call answers 500. */
+	down = false,
 	fields = {} as Record<string, unknown>,
+	/** Where the card's moves lead, by status name; the five below unless given. */
+	offers = undefined as string[] | undefined,
 	/** Identity's answers by CID. The seeded teachers have never signed in unless given. */
 	users = {} as Record<string, Reply>
 } = {}) {
@@ -97,7 +101,7 @@ function fakeJira({
 		{ id: '13', name: 'Remove', to: { id: '2', name: 'Removed' } },
 		{ id: '14', name: 'Done', to: { id: '3', name: 'Completed' } },
 		{ id: '15', name: 'To Audit', to: { id: '4', name: 'Audit' } }
-	];
+	].filter((transition) => !offers || offers.includes(transition.to.name));
 
 	vi.stubGlobal(
 		'fetch',
@@ -107,6 +111,7 @@ function fakeJira({
 				const path = new URL(String(input)).pathname.replace('/rest/api/3', '');
 				const body = init.body ? JSON.parse(init.body) : null;
 				calls.push({ method: init.method, path, body });
+				if (down) return new Response('Internal error', { status: 500 });
 
 				if (path.endsWith('/comment')) {
 					return init.method === 'GET'
@@ -162,13 +167,18 @@ function fakeJira({
 
 type EditEvent = Parameters<typeof actions.edit>[0];
 
-function post(fields: Record<string, string>, session: unknown = admin, withEnv = env) {
+function post(
+	fields: Record<string, string>,
+	session: unknown = admin,
+	withEnv = env,
+	cid = '1000001'
+) {
 	const body = new FormData();
 	for (const [name, value] of Object.entries(fields)) body.set(name, value);
 	return {
 		locals: { db, session },
-		params: { issueKey: 'TRK-9001' },
-		request: new Request('https://training.test/admin/cards/TRK-9001?/edit', {
+		params: { cid, key: 'TRK-9001' },
+		request: new Request(`https://training.test/students/${cid}/enrollments/TRK-9001?/edit`, {
 			method: 'POST',
 			body
 		}),
@@ -178,7 +188,7 @@ function post(fields: Record<string, string>, session: unknown = admin, withEnv 
 
 const refused = (status: number, editError: string) => ({ status, data: { editError } });
 
-describe('/admin/cards/{key} ?/edit access', () => {
+describe('/students/[cid]/enrollments/[key] ?/edit access', () => {
 	it('sends someone who manages students but is not a training admin home, before Jira', async () => {
 		await addRow();
 		const jira = fakeJira();
@@ -188,9 +198,19 @@ describe('/admin/cards/{key} ?/edit access', () => {
 		).rejects.toMatchObject({ status: 303, location: '/' });
 		expect(jira.calls).toEqual([]);
 	});
+
+	it("refuses another controller's request, writing nothing", async () => {
+		await addRow();
+		const jira = fakeJira();
+
+		const result = await actions.edit(post({ stage: 'In Training' }, admin, env, '1000999'));
+
+		expect(result).toMatchObject(refused(404, 'No enrollment in the app for TRK-9001.'));
+		expect(jira.writes()).toEqual([]);
+	});
 });
 
-describe('/admin/cards/{key} ?/edit refusals', () => {
+describe('/students/[cid]/enrollments/[key] ?/edit refusals', () => {
 	it('refuses a request the student withdrew here, before Jira', async () => {
 		await addRow({ withdrawnAt: new Date('2026-10-10T00:00:00Z'), status: 'withdrawn' });
 		const jira = fakeJira();
@@ -362,7 +382,7 @@ describe('/admin/cards/{key} ?/edit refusals', () => {
 	});
 });
 
-describe('/admin/cards/{key} ?/edit saves', () => {
+describe('/students/[cid]/enrollments/[key] ?/edit saves', () => {
 	it('writes only the changed dates, in one call, with no move', async () => {
 		await addRow();
 		const jira = fakeJira();
@@ -516,12 +536,12 @@ describe('/admin/cards/{key} ?/edit saves', () => {
 	});
 });
 
-describe('/admin/cards/{key} Edit card choices', () => {
+describe('/students/[cid]/enrollments/[key] Enrollment details choices', () => {
 	type LoadEvent = Parameters<typeof load>[0];
 	const loaded = async () =>
 		(await load({
 			locals: { db, session: admin },
-			params: { issueKey: 'TRK-9001' },
+			params: { cid: '1000001', key: 'TRK-9001' },
 			platform: { env }
 		} as unknown as LoadEvent)) as Exclude<Awaited<ReturnType<typeof load>>, void>;
 
@@ -542,8 +562,27 @@ describe('/admin/cards/{key} Edit card choices', () => {
 			{ id: '202', value: 'SW' },
 			{ id: '203', value: 'VATUSA' }
 		]);
-		// 04's list is passed on as Jira gave it, Completed included.
-		expect(data.transitions.map((t: { to: string }) => t.to)).toContain('Completed');
+	});
+
+	it('offers only the card’s own stage at Audit, where only the audit moves it on', async () => {
+		await addRow({ status: 'certification-update' });
+		fakeJira({ fields: { status: { name: 'Audit' } }, offers: ['Completed'] });
+
+		const data = await loaded();
+
+		expect(data.stages).toEqual([{ name: 'Audit', audit: true, removal: false }]);
+	});
+
+	it('gives no choices when Jira is down', async () => {
+		await addRow();
+		fakeJira({ down: true });
+
+		const data = await loaded();
+
+		expect(data.card).toBeNull();
+		expect(data.stages).toEqual([]);
+		expect(data.examiners).toEqual([]);
+		expect(data.jiraError).toMatch(/^Couldn't read TRK-9001 from Jira: /);
 	});
 
 	it('does not mark a card already in Removed as a removal', async () => {

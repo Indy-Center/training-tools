@@ -5,10 +5,8 @@
 	import Panel from '$lib/components/ui/Panel.svelte';
 	import { CARD_DATE_FIELDS } from '$lib/card-page';
 	import { findCourse } from '$lib/courses';
-	import { formatDateTime } from '$lib/format';
 	import IconArrowLeft from '~icons/mdi/arrow-left';
 	import IconCardText from '~icons/mdi/card-text-outline';
-	import IconComment from '~icons/mdi/comment-text-multiple-outline';
 	import IconOpen from '~icons/mdi/open-in-new';
 	import IconCheck from '~icons/mdi/check-circle';
 	import IconPencil from '~icons/mdi/pencil-outline';
@@ -86,26 +84,6 @@
 				<dt class="text-gray-400">Removal Reason</dt>
 				<dd class="text-white">{data.card.removalReason ?? '—'}</dd>
 			</dl>
-		</Panel>
-
-		<Panel title="Latest comments" icon={IconComment}>
-			{#if data.comments.length === 0}
-				<p class="px-4 py-5 text-sm text-gray-400">No comments on the card.</p>
-			{:else}
-				<ul class="divide-y divide-slate-700/60">
-					{#each data.comments as comment (comment.id)}
-						<li class="px-4 py-3">
-							<p class="text-xs text-gray-500">
-								{comment.author ?? 'Unknown'}
-								{#if comment.created}
-									· {formatDateTime(comment.created)}
-								{/if}
-							</p>
-							<p class="mt-1 text-sm whitespace-pre-line text-gray-300">{comment.text}</p>
-						</li>
-					{/each}
-				</ul>
-			{/if}
 		</Panel>
 	</div>
 

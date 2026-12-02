@@ -64,12 +64,17 @@ async function setUp(request: Partial<InsertEnrollment> = {}) {
 
 async function run(
 	db: ReturnType<typeof testDb>,
-	{ roles = ADMIN, cid = STUDENT.cid as string, key = 'TRK-1' } = {}
+	{
+		roles = ADMIN,
+		cid = STUDENT.cid as string,
+		key = 'TRK-1',
+		env = ENV as Record<string, string>
+	} = {}
 ) {
 	return (await load({
 		locals: { db, session: testSession({ cid: VIEWER }, roles) },
 		params: { cid, key },
-		platform: { env: ENV }
+		platform: { env }
 	} as unknown as Parameters<typeof load>[0])) as any;
 }
 
@@ -105,6 +110,49 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 		expect(data).not.toHaveProperty('comments');
 	});
 
+	it("gives Enrollment details the card's fields and the reasons an admin may choose, reading no comments", async () => {
+		const { db, trk } = await setUp();
+		trk.card('TRK-1')!.fields[JIRA_FIELDS.trainingCompleted] = '2026-10-04';
+
+		const data = await run(db);
+
+		expect(data.card).toMatchObject({
+			status: 'In Training',
+			dates: { trainingCompleted: '2026-10-04', reCompleted: null }
+		});
+		expect(data.stages[0]).toEqual({ name: 'In Training', audit: false, removal: false });
+		expect(data.stages.map((stage: { name: string }) => stage.name)).not.toContain('Completed');
+		expect(data.removalReasons).toEqual([
+			{ name: 'no-response', label: 'No response' },
+			{ name: 'not-eligible', label: 'Not eligible' },
+			{ name: 'duplicate', label: 'Duplicate or mistake' },
+			{ name: 'other', label: 'Other' }
+		]);
+		expect(trk.calls.filter((call) => call.rest === '/comment')).toEqual([]);
+	});
+
+	it('says Jira isn’t set up, with no form, without Jira', async () => {
+		const { db, trk } = await setUp();
+		const { JIRA_USER_EMAIL: _email, JIRA_API_TOKEN: _token, ...env } = ENV;
+
+		const data = await run(db, { env });
+		expect(data.card).toBeNull();
+		expect(data.stages).toEqual([]);
+		expect(data.jiraError).toBe(
+			"Couldn't read TRK-1 from Jira: Jira isn't configured for this app."
+		);
+		expect(trk.calls).toEqual([]);
+	});
+
+	it('lists what a held card is missing', async () => {
+		const { db } = await setUp({
+			status: 'certification-update',
+			certificationHold: 're-instructor,re-completed'
+		});
+
+		expect((await run(db)).hold).toEqual(['RE Instructor', 'RE Completed']);
+	});
+
 	it('narrows the records to the request: its days, its positions, Indy Center', async () => {
 		const { db } = await setUp();
 		const data = await run(db);
@@ -122,12 +170,13 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 		expect(data.request.key).toBe('TRK-1');
 	});
 
-	it('loads without the card when Jira is down', async () => {
+	it('loads without the card, and so no form, when Jira is down', async () => {
 		const { db, trk } = await setUp();
 		trk.fail(() => true, 500, 'Internal error');
 
 		const data = await run(db);
 		expect(data.card).toBeNull();
+		expect(data.stages).toEqual([]);
 		expect(data.jiraError).toMatch(/^Couldn't read TRK-1 from Jira: /);
 		expect(data.request.key).toBe('TRK-1');
 	});
@@ -183,5 +232,6 @@ describeNamedActions('/students/[cid]/enrollments/[key]', actions, [
 	'removeStudent',
 	'withdrawStudent',
 	'keepInLine',
-	'stopKeepingInLine'
+	'stopKeepingInLine',
+	'edit'
 ]);

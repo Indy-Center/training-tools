@@ -66,6 +66,25 @@ export type CardEditInput = {
 	removalReason?: string;
 };
 
+/** The form's fields as posted. One left out of the POST is left as the card has it. */
+export function cardEditInput(form: FormData): CardEditInput {
+	const text = (name: string) => {
+		const value = form.get(name);
+		return typeof value === 'string' ? value : undefined;
+	};
+	const dates: Partial<Record<CardDateKey, string>> = {};
+	for (const { key } of CARD_DATE_FIELDS) {
+		const value = text(key);
+		if (value !== undefined) dates[key] = value;
+	}
+	return {
+		stage: text('stage'),
+		examiner: text('examiner'),
+		dates,
+		removalReason: text('removalReason')
+	};
+}
+
 export type CardEditPlan = {
 	/** Every changed field, for one `updateIssueFields`. */
 	fields: Record<string, unknown>;

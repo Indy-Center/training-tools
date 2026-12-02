@@ -4,6 +4,7 @@ import { findCourse } from '$lib/courses';
 import { notificationLabel } from '$lib/enrollment-status';
 import { findTeacher } from '$lib/teachers';
 import { getEnrollmentByIssueKey, loadCardPage } from '$lib/server/enrollments/card-page';
+import { stageChoices } from '$lib/server/enrollments/edit-card';
 import { getWaitlistSheet } from '$lib/server/enrollments/waitlist';
 import { getPeople } from '$lib/server/roster';
 import { readTeachers, type IdentityReads } from '$lib/server/teachers';
@@ -70,6 +71,10 @@ export async function readEnrollmentPage(
 		/** The card as Jira has it now; null when it couldn't be read (`jiraError`). */
 		card: card.card,
 		jiraError: card.jiraError,
+		// Enrollment details' choices: the card's stage and each move but
+		// Completed, and RE Instructor's options.
+		stages: card.card ? stageChoices(card.card.status, card.transitions) : [],
+		examiners: card.examiners,
 		/**
 		 * The request as `/waitlist`'s sheet has it, for its actions; null when it
 		 * is closed or at Audit (decisions/0050), where there are none.

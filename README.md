@@ -87,7 +87,7 @@ part works, written for whoever maintains it.
 | `GET /students/{cid}`                    | staff/teacher | One controller: timeline, every request, VATUSA training records, (staff) email and credentials                    |
 | `POST /students/{cid}`                   | staff/teacher | `?/setCertification`, `?/toggleEndorsement` (staff); `?/comment` (whoever may open the page)                       |
 | `GET /students/{cid}/enrollments/{key}`  | admin         | One request by its TRK key: the card read live, its training records narrowed to it, its actions while open        |
-| `POST /students/{cid}/enrollments/{key}` | staff         | `/waitlist`'s actions on the request, as `POST /waitlist` takes them                                               |
+| `POST /students/{cid}/enrollments/{key}` | staff         | `/waitlist`'s actions on the request, as `POST /waitlist` takes them; `?/edit` (admin), as Edit card              |
 | `GET /certifications`                    | required      | Redirects (308) to `/students`, keeping `q`                                                                        |
 | `GET /certifications/{cid}`              | required      | Redirects (308) to `/students/{cid}`                                                                               |
 | `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/withdrawStudent`, `?/removeStudent` |
@@ -102,7 +102,7 @@ part works, written for whoever maintains it.
 | `POST /admin`                            | admin         | `?/retry` files a stuck request again; `?/applyRosterHold` applies a held roster removal now                       |
 | `GET /admin/audit`                       | admin         | Finished courses waiting on the TA                                                                                 |
 | `POST /admin/audit`                      | admin         | `?/complete` moves the card to Completed                                                                           |
-| `GET /admin/cards/{key}`                 | admin         | One TRK card, read live: its fields and latest comments                                                            |
+| `GET /admin/cards/{key}`                 | admin         | One TRK card, read live: its fields                                                                                |
 | `POST /admin/cards/{key}`                | admin         | `?/edit` sets the card's stage, dates and examiner, then reads it back                                             |
 
 `?/enroll` and `/enroll/tier-2` are open only to members `/` offers them to —
@@ -1281,12 +1281,14 @@ in larry's role-sync logs and its `getGroupStatus('training')`.
 
 **The card page**, `/admin/cards/{key}` (`TRK-14`), shows one request's TRK
 card read live from Jira: its stage, Teacher, RE Instructor, dates and
-`RE Attempts`, its `Removal Reason` (shown, set only with a move to Removed), its five latest comments, and what a held certification lacks. If Jira can't be read it
+`RE Attempts`, its `Removal Reason` (shown, set only with a move to Removed), and what a held certification lacks. If Jira can't be read it
 shows the request and Jira's error. It isn't in the nav: for a training admin,
 the TRK key on each `/waitlist` and `/admin/audit` row links there, and so do
 the notices about a held certification or a CTRS record the app didn't act on.
 
-**Edit card**, on that page, lets a training admin change the card without
+**Edit card**, on that page and as Enrollment details on
+`/students/{cid}/enrollments/{key}` (one form, refused with a 404 for another
+controller's key), lets a training admin change the card without
 opening the board: its stage (the moves Jira offers it now, never Completed,
 which stays with the audit), its dates (`Recommended for RE` and `RE Failed`
 among them), and RE Instructor. A save writes the
