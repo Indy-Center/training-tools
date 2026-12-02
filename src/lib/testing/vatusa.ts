@@ -1,7 +1,7 @@
 /**
  * VATUSA's training records (CTRS), faked over `fetch`. Test-only: nothing in
- * the app imports it. Records and people are made up. Facts it follows:
- * training-app research `vatusa-ctrs-api.md` and `vatusa-roster.md`.
+ * the app imports it. Records and people are made up; the answers follow
+ * VATUSA's API as the app meets it.
  */
 import { failWith, type Failure, type FakeService } from './fetch';
 
