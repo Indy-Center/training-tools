@@ -432,8 +432,7 @@ src/
 │   │   ├── enrollment/        a request's status badge and its TRK card link
 │   │   ├── teachers/          a teacher's status badge, and the teacher dropdown
 │   │   ├── controller/        Timeline, one controller's history
-│   │   ├── admin/             GroupsPanel, the groups served to larry
-│   │   └── header/            the site header, navigation and logo
+│   │   └── admin/             GroupsPanel, the groups served to larry
 │   ├── format.ts              date formatting, pinned to one locale
 │   ├── job-health.ts          pure "is this job healthy" rules for /admin
 │   ├── db/schema/             drizzle tables (roster, enrollments, certifications, teachers, activity_log, job_health, cms_copies)
