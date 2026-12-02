@@ -1243,6 +1243,7 @@ notes to editors.
   in training, rating exam, visitor, consolidation, …). To change wording, edit
   the file; to change a panel's title or buttons, edit its entry in
   `content/training/index.ts`. Each file's opening comment says who sees it.
+  Extra courses has a title and no copy: its panel lists the courses.
 - `content/enrollment/` — the form's own blocks: what happens after you enroll,
   the written exam, the agreement.
 
