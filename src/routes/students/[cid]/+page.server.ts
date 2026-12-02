@@ -12,8 +12,7 @@ import type { Actions, PageServerLoad } from './$types';
 
 /**
  * The actions are staff-only, checked in each one: a form action runs before
- * any load, and `hooks.server.ts` proves only that a session exists. See
- * decisions/0004-gate-in-handle-not-layout.md
+ * any load, and `hooks.server.ts` proves only that a session exists.
  */
 const requireCertificationEditor = (locals: App.Locals) =>
 	requireRole(locals, canEditCertifications);
