@@ -118,6 +118,30 @@ describe('/admin/audit load', () => {
 			]
 		});
 	});
+
+	it('names what a held card lacks, with nothing applied and nothing held', async () => {
+		await waiting({
+			certificationAppliedAt: null,
+			certificationHold: 'training-completed,re-instructor'
+		});
+
+		const data = await load({ locals: { session: admin, db } } as unknown as Parameters<
+			typeof load
+		>[0]);
+
+		expect(data).toEqual({
+			requests: [
+				expect.objectContaining({
+					id: 'req-7',
+					issueKey: 'TRK-70',
+					certification: null,
+					endorsements: [],
+					appliedAt: null,
+					missing: ['Training Completed', 'RE Instructor']
+				})
+			]
+		});
+	});
 });
 
 describe('/admin/audit ?/complete', () => {

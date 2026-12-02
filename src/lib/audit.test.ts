@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { auditConfirmation, auditWarning, mayComplete, nowHolds } from './audit';
+import { auditConfirmation, auditRowView, auditWarning, mayComplete, nowHolds } from './audit';
 
 const applied = { id: 'a', missing: [], appliedAt: new Date('2026-11-30T18:00:00Z') };
 const notApplied = { id: 'b', missing: [], appliedAt: null };
@@ -33,6 +33,11 @@ describe('mayComplete', () => {
 	it('waits while another row is posting', () => {
 		expect(mayComplete(applied, 'other')).toBe(false);
 	});
+
+	// Its own posting shows as busy (which ignores presses), not as disabled.
+	it('leaves the posting row enabled, to show as busy', () => {
+		expect(mayComplete(applied, 'a')).toBe(true);
+	});
 });
 
 describe('auditConfirmation', () => {
@@ -42,6 +47,72 @@ describe('auditConfirmation', () => {
 			message: 'This moves the card to Completed and closes the request.',
 			confirmLabel: 'Complete audit'
 		});
+	});
+});
+
+describe('auditRowView', () => {
+	const base = {
+		cid: '1000300',
+		issueKey: 'TRK-81',
+		course: 'T-RC',
+		teacher: 'QX',
+		examiner: 'EV',
+		certification: 'A-GC',
+		endorsements: ['S-LC']
+	};
+
+	it('shows an applied row in full', () => {
+		expect(auditRowView({ ...base, ...applied })).toEqual({
+			cardKey: 'TRK-81',
+			cardHref: '/students/1000300/enrollments/TRK-81',
+			courseName: 'Terminal Radar Control',
+			taughtBy: 'QX',
+			examinedBy: 'EV',
+			holds: [
+				{ code: 'A-GC', name: 'Advanced Ground Control', kind: 'certification' },
+				{ code: 'S-LC', name: 'Simple Local Control', kind: 'endorsement' }
+			],
+			noCertification: false,
+			appliedAt: applied.appliedAt,
+			warning: null
+		});
+	});
+
+	it('gives a held row its warning and no applied time', () => {
+		const view = auditRowView({ ...base, ...held });
+		expect(view.appliedAt).toBeNull();
+		expect(view.warning).toMatch(/^On hold: the card is missing Training Completed, RE Completed/);
+	});
+
+	it('gives a not-applied row with no card, no teacher, no examiner and nothing held', () => {
+		expect(
+			auditRowView({
+				...base,
+				...notApplied,
+				issueKey: null,
+				teacher: null,
+				examiner: null,
+				certification: null,
+				endorsements: []
+			})
+		).toMatchObject({
+			cardKey: null,
+			cardHref: null,
+			taughtBy: '—',
+			examinedBy: null,
+			holds: [],
+			noCertification: true,
+			appliedAt: null,
+			warning: expect.stringMatching(/^The certification for this course has not been applied yet/)
+		});
+	});
+
+	it('says no certification beside endorsements alone', () => {
+		const view = auditRowView({ ...base, ...applied, certification: null });
+		expect(view.noCertification).toBe(true);
+		expect(view.holds).toEqual([
+			{ code: 'S-LC', name: 'Simple Local Control', kind: 'endorsement' }
+		]);
 	});
 });
 

@@ -20,13 +20,13 @@
 		confirmAction
 	} from '@indy-center/centerline-svelte';
 	import { mdiAlertOutline, mdiClipboardCheckOutline } from '@mdi/js';
-	import { auditConfirmation, auditWarning, mayComplete, nowHolds } from '$lib/audit';
-	import { enrollmentPagePath } from '$lib/card-page';
-	import { findCourse } from '$lib/courses';
+	import { auditConfirmation, auditRowView, mayComplete } from '$lib/audit';
 
 	let { data, form } = $props();
 
-	type Request = (typeof data.requests)[number];
+	/** Each request with what the table and the list show for it. */
+	const rows = $derived(data.requests.map((request) => ({ request, view: auditRowView(request) })));
+	type Row = (typeof rows)[number];
 
 	/** The request being closed, so only its button shows as busy and the rest wait. */
 	let busyId = $state<string | null>(null);
@@ -40,43 +40,39 @@
 <PageHeader title="Training audit" class="mb-6" />
 
 {#if form?.auditError}
+	<!-- Focused by the page, not reached by Tab, so it draws no focus ring. -->
 	<div bind:this={refusal} tabindex="-1" class="mb-6 outline-none">
 		<Alert level="danger">{form.auditError}</Alert>
 	</div>
 {/if}
 
-{#snippet student(request: Request)}
+{#snippet student({ request }: Row)}
 	<Member name={request.name} cid={request.cid} href="/students/{request.cid}" />
 {/snippet}
 
-{#snippet card(request: Request)}
-	{#if request.issueKey}
-		<Link href={enrollmentPagePath(request.cid, request.issueKey)} class="font-mono">
-			{request.issueKey}
-		</Link>
+{#snippet card({ view }: Row)}
+	{#if view.cardHref}
+		<Link href={view.cardHref} class="font-mono">{view.cardKey}</Link>
 	{/if}
 {/snippet}
 
-{#snippet holds(request: Request)}
-	{#if !request.certification}
+{#snippet holds({ view }: Row)}
+	{#if view.noCertification}
 		<span class="text-muted-foreground">no certification</span>
 	{/if}
-	{#each nowHolds(request.certification, request.endorsements) as credential (credential.code)}
+	{#each view.holds as credential (credential.code)}
 		<Credential code={credential.code} name={credential.name} kind={credential.kind} />
 	{/each}
 {/snippet}
 
-{#snippet warning(request: Request)}
-	{@const words = auditWarning(request)}
-	{#if words}
-		<Text size="small" class="flex gap-2 text-foreground-soft">
-			<Icon path={mdiAlertOutline} class="mt-0.5 shrink-0 text-warning" />
-			<span>{words}</span>
-		</Text>
-	{/if}
+{#snippet warning(words: string)}
+	<Text size="small" class="flex gap-2 text-foreground-soft">
+		<Icon path={mdiAlertOutline} class="mt-0.5 shrink-0 text-warning" />
+		<span>{words}</span>
+	</Text>
 {/snippet}
 
-{#snippet complete(request: Request)}
+{#snippet complete({ request }: Row)}
 	<form
 		method="POST"
 		action="?/complete"
@@ -110,7 +106,7 @@
 
 {#snippet panelIcon()}<Icon path={mdiClipboardCheckOutline} />{/snippet}
 
-{#if data.requests.length === 0}
+{#if rows.length === 0}
 	<Panel title="Waiting for audit" level={2} icon={panelIcon}>
 		<EmptyState size="inline">Nothing is waiting for an audit.</EmptyState>
 	</Panel>
@@ -118,35 +114,36 @@
 	<!-- Below 1024, a list. -->
 	<Panel title="Waiting for audit" level={2} icon={panelIcon} flush class="lg:hidden">
 		<ul class="divide-y divide-border">
-			{#each data.requests as request (request.id)}
+			{#each rows as row (row.request.id)}
+				{@const { request, view } = row}
 				<li class="flex flex-col items-start gap-3 px-4 py-3 sm:flex-row sm:justify-between">
 					<div class="min-w-0 flex-1">
 						<div class="flex flex-wrap items-center gap-2">
-							{@render student(request)}
-							{@render card(request)}
+							{@render student(row)}
+							{@render card(row)}
 							<Badge size="sm">{request.course}</Badge>
 						</div>
 						<Text size="small" class="mt-1 text-muted-foreground">
-							{findCourse(request.course)?.name ?? request.course} · taught by
-							<span class="font-mono">{request.teacher ?? '—'}</span>
-							{#if request.examiner}
-								· examined by <span class="font-mono">{request.examiner}</span>
+							{view.courseName} · taught by
+							<span class="font-mono">{view.taughtBy}</span>
+							{#if view.examinedBy}
+								· examined by <span class="font-mono">{view.examinedBy}</span>
 							{/if}
 						</Text>
 						<div class="mt-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
 							<span>Now holds</span>
-							{@render holds(request)}
+							{@render holds(row)}
 						</div>
-						{#if request.appliedAt}
+						{#if view.appliedAt}
 							<Text size="small" class="mt-1 text-muted-foreground">
-								Applied <Time value={request.appliedAt} show="datetime" />
+								Applied <Time value={view.appliedAt} show="datetime" />
 							</Text>
 						{/if}
-						{#if auditWarning(request)}
-							<div class="mt-2">{@render warning(request)}</div>
+						{#if view.warning}
+							<div class="mt-2">{@render warning(view.warning)}</div>
 						{/if}
 					</div>
-					{@render complete(request)}
+					{@render complete(row)}
 				</li>
 			{/each}
 		</ul>
@@ -169,30 +166,31 @@
 				</tr>
 			</thead>
 			<tbody>
-				{#each data.requests as request (request.id)}
+				{#each rows as row (row.request.id)}
+					{@const { request, view } = row}
 					<tr>
-						<Th scope="row">{@render student(request)}</Th>
-						<td>{@render card(request)}</td>
+						<Th scope="row">{@render student(row)}</Th>
+						<td>{@render card(row)}</td>
 						<td><Badge size="sm">{request.course}</Badge></td>
-						<td class="font-mono">{request.teacher ?? '—'}</td>
-						<td class="font-mono">{request.examiner ?? '—'}</td>
+						<td class="font-mono">{view.taughtBy}</td>
+						<td class="font-mono">{view.examinedBy ?? '—'}</td>
 						<td>
 							<span class="inline-flex flex-wrap items-center gap-1.5">
-								{@render holds(request)}
+								{@render holds(row)}
 							</span>
 						</td>
 						<td class="whitespace-nowrap">
-							{#if request.appliedAt}
-								<Time value={request.appliedAt} show="datetime" />
+							{#if view.appliedAt}
+								<Time value={view.appliedAt} show="datetime" />
 							{:else}
 								<span class="text-muted-foreground">Not yet</span>
 							{/if}
 						</td>
-						<td class="text-right">{@render complete(request)}</td>
+						<td class="text-right">{@render complete(row)}</td>
 					</tr>
-					{#if auditWarning(request)}
+					{#if view.warning}
 						<tr data-continues>
-							<td colspan="8">{@render warning(request)}</td>
+							<td colspan="8">{@render warning(view.warning)}</td>
 						</tr>
 					{/if}
 				{/each}
