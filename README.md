@@ -444,6 +444,7 @@ src/
 │   │   ├── content/           CopyPanel, for the markdown site copy
 │   │   ├── enrollment/        a request's status badge and its TRK card link
 │   │   ├── teachers/          a teacher's status badge, and the teacher dropdown
+│   │   ├── lessons/           TeacherNote: a note only teachers see (callers pass it only to them; empty draws nothing)
 │   │   ├── controller/        Timeline, one controller's history, on pages not yet on Centerline
 │   │   ├── PersonHeader       a person's page header: name, CID, rating, what they are here
 │   │   ├── Timeline           a person's timeline on Centerline, five to a page
