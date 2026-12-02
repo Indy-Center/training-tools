@@ -19,6 +19,8 @@ rather than writing its own; an older test moves onto them when its file is next
 - `larry.ts`: larry at the `LARRY` binding (`fakeLarry`). Records channel messages, direct
   messages, group posts, edits, deletes and `syncMembers`; answers `no-account` and
   `no-room` / `not-live` when told to; any method can be made to throw (`refuse`).
+- `cache.ts`: the Workers Cache API in memory (`fakeCache`), for a read through
+  `vatusa-cache.ts`: pass its `cache`, or stub `caches` with `{ default: cache }`.
 - `seed.ts`: `seedStudent`, a student with a request: roster member, teacher, the
   teacher's qualification and the request, each with overrides.
 - `fetch.ts`: `routeFetch`, putting several `fetch` fakes behind one by origin; wrap it in

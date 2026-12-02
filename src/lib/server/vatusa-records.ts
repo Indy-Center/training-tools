@@ -1,12 +1,14 @@
 /**
  * VATUSA's training records (CTRS): the only code that calls them. List a
- * student's, file one, find one by a link in its notes, update and delete. It
- * owns the API key, test mode (`CTRS_SUBMIT`) and what counts as filed.
- * Roster and academy calls stay in `vatusa.ts`.
+ * student's (fresh, or through the shared cache for a page), file one, find
+ * one by a link in its notes, update and delete. It owns the API key, test
+ * mode (`CTRS_SUBMIT`) and what counts as filed. Roster and academy calls stay
+ * in `vatusa.ts`.
  */
 import { FACILITY_ID } from '$lib/config';
 import { ctrsMode, type OtsStatus, type TrainingRecord } from '$lib/ctrs';
 import { parseCtrsRecords, type CtrsRecord } from './ctrs-records';
+import { readThroughCache, type CacheOptions } from './vatusa-cache';
 import { VatusaError } from './vatusa';
 
 const VATUSA_API_BASE_URL = 'https://api.vatusa.net';
@@ -105,6 +107,25 @@ export async function listTrainingRecords(
 			`VATUSA training records: unreadable body (${error instanceof Error ? error.message : error})`
 		);
 	}
+}
+
+/**
+ * Every training record a controller has, as `listTrainingRecords` gives
+ * them, for showing on a page: through the shared cache, so viewers within 15
+ * minutes of each other share one request, and a refusal gives the copy kept
+ * where there is one (`readThroughCache`). Throws as `listTrainingRecords`
+ * does when there is no copy.
+ */
+export function readTrainingRecords(
+	env: RecordsEnv,
+	cid: string | number,
+	options: CacheOptions
+): Promise<CtrsRecord[]> {
+	return readThroughCache(
+		`/v2/user/${encodeURIComponent(String(cid))}/training/records`,
+		() => listTrainingRecords(env, cid),
+		options
+	);
 }
 
 /**
