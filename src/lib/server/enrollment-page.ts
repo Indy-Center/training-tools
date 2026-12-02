@@ -77,7 +77,7 @@ export async function readEnrollmentPage(
 		examiners: card.examiners,
 		/**
 		 * The request as `/waitlist`'s sheet has it, for its actions; null when it
-		 * is closed or at Audit (decisions/0050), where there are none.
+		 * is closed or at Audit, where the page offers no actions.
 		 */
 		row: sheet.find((row) => row.id === enrollment.id) ?? null,
 		vatusaKeySet: Boolean(env?.VATUSA_API_KEY?.trim()),

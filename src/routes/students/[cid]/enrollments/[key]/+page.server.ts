@@ -14,8 +14,9 @@ import type { Actions, PageServerLoad } from './$types';
  * One request for training, by its TRK key, under the controller who made it:
  * the request, its card read live from Jira, and its training records.
  *
- * Training admins only, checked here and in every action (decisions/0004). A
- * key that isn't this controller's request is a 404.
+ * Training admins only, checked here and in every action: `handle` only checks
+ * for a session, and a form action runs before any load. A key that isn't this
+ * controller's request is a 404.
  */
 export const load: PageServerLoad = async ({ locals, params, platform }) => {
 	requireRole(locals, isTrainingAdmin);
