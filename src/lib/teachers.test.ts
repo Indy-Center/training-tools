@@ -13,6 +13,7 @@ import {
 	QUALIFICATION_CREDENTIALS,
 	slotSummary,
 	slotsTone,
+	teachRefusal,
 	teacherRolesFrom,
 	validateTeacherProfile
 } from './teachers';
@@ -285,6 +286,40 @@ describe('isAssignedTo', () => {
 		expect(isAssignedTo('SW', teacher)).toBe(false);
 		expect(isAssignedTo(null, teacher)).toBe(false);
 		expect(isAssignedTo('1530662', { cid: '1', initials: null })).toBe(false);
+	});
+});
+
+describe('teachRefusal', () => {
+	// Made-up people.
+	const student = { cid: '2000100', course: 'T-RC' };
+	const teacher = { cid: '2000001', status: 'active', removedAt: null };
+	const teaches = (level: string) => new Map([['T-RC', level]]);
+
+	it('lets an active teacher on the roster teach a course they teach or evaluate', () => {
+		expect(teachRefusal(student, teacher, teaches('teacher'))).toBeNull();
+		expect(teachRefusal(student, teacher, teaches('evaluator'))).toBeNull();
+	});
+
+	it('says why not, one reason each', () => {
+		expect(teachRefusal(student, { ...teacher, status: 'loa' }, teaches('teacher'))).toBe(
+			'unavailable'
+		);
+		expect(
+			teachRefusal(
+				student,
+				{ ...teacher, removedAt: new Date('2026-10-01T00:00:00Z') },
+				teaches('teacher')
+			)
+		).toBe('unavailable');
+		expect(teachRefusal({ ...student, cid: teacher.cid }, teacher, teaches('teacher'))).toBe(
+			'self'
+		);
+		expect(teachRefusal(student, teacher, teaches('observer'))).toBe('not-qualified');
+		expect(teachRefusal(student, teacher, new Map([['S-GC', 'teacher']]))).toBe('not-qualified');
+	});
+
+	it('lets any teacher take Custom Training', () => {
+		expect(teachRefusal({ ...student, course: 'CUSTOM' }, teacher, new Map())).toBeNull();
 	});
 });
 

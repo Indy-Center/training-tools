@@ -40,17 +40,16 @@ afterEach(() => {
 const setRequest = (values: Partial<InsertEnrollment>) =>
 	db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, 'req-1'));
 
-type Row = {
-	cid: string;
-	lesson: { teach: boolean; resume: { id: string; code: string | null } | null };
-};
+type Lesson = { teach: boolean; resume: { id: string; code: string | null } | null };
+type Row = { cid: string; offer: Lesson };
 
-async function rowFor(cid = STUDENT.cid): Promise<Row['lesson'] | undefined> {
+async function rowFor(cid = STUDENT.cid): Promise<Lesson | undefined> {
 	const data = (await load({
 		locals: { db, session: testSession({ cid: TEACHER.cid }) },
 		platform: { env: ENV }
-	} as unknown as Parameters<typeof load>[0])) as { students: Row[] };
-	return data.students.find((row) => row.cid === cid)?.lesson;
+	} as unknown as Parameters<typeof load>[0])) as unknown as { students: Row[] };
+	const offer = data.students.find((row) => row.cid === cid)?.offer;
+	return offer && { teach: offer.teach, resume: offer.resume };
 }
 
 function start(code: string | null) {
@@ -191,5 +190,54 @@ describe('/teach: a lesson from a student’s row', () => {
 			NOW
 		);
 		expect(await rowFor()).toEqual({ teach: true, resume: null });
+	});
+});
+
+describe('/teach: lessons open for other teachers', () => {
+	async function coversFor(cid: string) {
+		const data = (await load({
+			locals: { db, session: testSession({ cid }) },
+			platform: { env: ENV }
+		} as unknown as Parameters<typeof load>[0])) as unknown as { covers: unknown[] };
+		return data.covers;
+	}
+
+	async function coverDraft(planCode: string | null) {
+		const cover = await seedStudent(db, {
+			member: null,
+			request: null,
+			teacher: { cid: '1000002', initials: 'OT' },
+			teacherMember: { firstName: 'Kim', lastName: 'Cover' }
+		});
+		vi.stubGlobal(
+			'fetch',
+			identityBeside(routeFetch(fakeCms()), { users: { ...users, ...cover.users } }).fetch
+		);
+		return startDraft(
+			db,
+			{
+				enrollmentId: 'req-1',
+				teacherCid: '1000002',
+				setup: { planId: 'plan-x-gc-2', location: 'classroom', scenarioId: null, difficulty: null },
+				editionUpdatedAt: '2026-11-01T00:00:00.000Z',
+				planAsStarted: planCode
+					? { plan: { code: planCode } as never, scale: null, defaultMinimum: null }
+					: null
+			},
+			NOW
+		);
+	}
+
+	it('lists the lesson a teacher covering has open, with whose student it is', async () => {
+		const { draft } = await coverDraft('X-GC-2');
+		expect(await coversFor('1000002')).toEqual([
+			{ draftId: draft.id, plan: 'X-GC-2', cid: STUDENT.cid, name: 'Jo Rivera', taughtBy: 'ST' }
+		]);
+	});
+
+	it('lists none for a lesson open with their own student, or none open', async () => {
+		expect(await coversFor(TEACHER.cid)).toEqual([]);
+		await start('X-GC-2');
+		expect(await coversFor(TEACHER.cid)).toEqual([]);
 	});
 });

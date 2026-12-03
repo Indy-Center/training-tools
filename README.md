@@ -91,8 +91,10 @@ part works, written for whoever maintains it.
 | `GET /certifications`                    | required      | Redirects (308) to `/students`, keeping `q`                                                                                                           |
 | `GET /certifications/{cid}`              | required      | Redirects (308) to `/students/{cid}`                                                                                                                  |
 | `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/withdrawStudent`, `?/editAvailability`, `?/removeStudent`              |
-| `GET /teach`                             | teacher       | A teacher's assigned students (Teach, Resume a lesson), slots, qualifications and the teacher resources                                               |
-| `POST /teach`                            | teacher       | `?/completeTraining`, `?/claimExam`, `?/completeExam`                                                                                                 |
+| `GET /teach`                             | teacher       | Lessons open for other teachers, a teacher's own students (next and last lesson, their actions), rating exams, slots, qualifications, resources       |
+| `POST /teach`                            | teacher       | `?/changeNext`, `?/completeTraining`, `?/claimExam`, `?/completeExam`, `?/failExam`                                                                   |
+| `GET /teach/students`                    | teacher       | Teach another student: gradesheet students they may teach who are not theirs, each with its actions; searched by name or CID on the page              |
+| `POST /teach/students`                   | teacher       | `/teach`'s actions, for the rows here                                                                                                                 |
 | `GET /teach/report/{id}`                 | teacher       | A training report form for one of their students                                                                                                      |
 | `POST /teach/report/{id}`                | teacher       | `?/submit` files the report in VATUSA's CTRS                                                                                                          |
 | `GET /teach/lesson/new?student={cid}`    | teacher       | Set up a lesson for a gradesheet student; to their open draft if there is one; 404 for anyone else                                                    |
@@ -1626,7 +1628,11 @@ filed; a pass once kept is not taken away by a later filing), and
 
 On `/teach`, a student's row offers **Teach** (to setup) when the teacher may
 teach them a lesson, and **Resume** with the plan's code when the teacher has a
-draft open for them.
+draft open for them. Its Last line says whether that lesson passed, as the
+gradesheet kept it when filed. **Teach another student** (`/teach/students`)
+lists every gradesheet student at In Training or Rating Exam whom the teacher
+may teach a lesson and who is not their own (`teachesAnother()`), with the same
+controls, searched by name or CID on the page.
 
 A request's drafts, every teacher's, are deleted when it closes for good
 (`deleteClosedDrafts()`): completed or withdrawn, or removed and not
@@ -1660,6 +1666,27 @@ been claimed by …" is the answer for a claimed card, not the refusal; a card
 naming nobody is refused while our copy still names an examiner. The step is also given the day to
 date the card: a training report's session day, today for `/teach`'s buttons,
 a CTRS record's own day for the read-back.
+
+**What a person may do to a student's request** is one module,
+`$lib/server/enrollments/student-actions.ts`, which every page that offers
+actions on a student asks. For a teacher, `teacherOffers()` says which actions a
+row shows (Teach or Resume, Change next lesson, File training report, VATUSA
+evaluation form, Mark training complete, Claim, Passed and Not passed),
+`examListed()` whether `/teach`'s Rating exams lists the student, and
+`teachesAnother()` whether a gradesheet student who is not theirs is one they may
+teach; `teacherActions` carries the actions out. Mark training complete and
+Change next lesson wait on `courseStanding()`: the course's end rule
+(`courseEndRefusal()`, so Mark training complete is offered only once it is met)
+and the student's next lesson plan as they see it. Change next lesson is the
+assigned teacher's, at In Training, while the next is not the exam; it sets any
+lesson plan of the kept edition that is not an exam, the last save winning, and
+moves nothing on the card. `$lib/components/teachers/StudentControls.svelte`
+draws one row's set, for any page that spreads `teacherActions`. For staff,
+`staffActions` are `/waitlist`'s, shared with a request's page. Who may teach a
+student is one rule, `teachRefusal()` in `$lib/teachers.ts` (active on the
+teacher roster, not the student, Teacher or Teacher and Evaluator on the course,
+any teacher for Custom Training), asked when staff give a student a teacher and
+whenever a teacher reaches a student (`mayOpenRequest()`).
 
 | Step                        | Who                                                                  | What happens on the card                                                                    |
 | --------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |

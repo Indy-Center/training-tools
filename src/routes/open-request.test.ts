@@ -162,7 +162,8 @@ describe('/ in training on gradesheets', () => {
 			title: 'Made-up lesson X-GC-2',
 			on: new Date('2026-11-10T15:00:00Z'),
 			teacher: 'Sam Teacher',
-			comments: 'Crossings need practice.'
+			comments: 'Crossings need practice.',
+			result: 'not-passed'
 		});
 		expect(lessons.next).toEqual({
 			code: 'X-GC-2',

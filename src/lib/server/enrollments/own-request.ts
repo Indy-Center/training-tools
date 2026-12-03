@@ -251,7 +251,8 @@ async function readLast(db: Database, enrollmentId: string): Promise<LastLesson 
 		title: lesson.planTitle,
 		on: lesson.startedAt,
 		teacher: people.get(lesson.teacherCid)?.name ?? null,
-		comments: lesson.generalComments.trim() || null
+		comments: lesson.generalComments.trim() || null,
+		result: lesson.result
 	};
 }
 
