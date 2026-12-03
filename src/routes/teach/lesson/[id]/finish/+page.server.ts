@@ -18,6 +18,7 @@ import { requireSession } from '$lib/server/guards';
 import { fileDraft } from '$lib/server/lessons/drafts';
 import { filedLessons, getGradesheet } from '$lib/server/lessons/gradesheets';
 import { openDraft, readLesson } from '$lib/server/lessons/open';
+import { sendGradesheet } from '$lib/server/lessons/vatusa-filing';
 import { presetPosition } from '$lib/server/lessons/position';
 import { getPeople } from '$lib/server/roster';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
@@ -25,7 +26,8 @@ import type { Actions, PageServerLoad, RequestEvent } from './$types';
 /**
  * Finishing a lesson: what is left to fix, its result, the next lesson plan,
  * its start, duration, position and general comments, then File, which saves
- * the gradesheet and deletes the draft in one step (`fileDraft`). The rules
+ * the gradesheet and deletes the draft in one step (`fileDraft`), then sends
+ * the gradesheet to VATUSA (`sendGradesheet`). The rules
  * are `$lib/lesson-finish`'s and `$lib/passing`'s.
  *
  * Opened, like the lesson, only by the teacher who started it while they are
@@ -236,7 +238,14 @@ export const actions: Actions = {
 			},
 			now
 		);
-		if (result.filed) redirect(303, filedAt(draft.id));
+		if (result.filed) {
+			// Sent to VATUSA at once. Whatever comes of it, the gradesheet is saved
+			// and the teacher goes on: the 10-minute job tries again.
+			await sendGradesheet(db, event.platform?.env, draft.id, now).catch((err) =>
+				console.error('[training-tools] sending a gradesheet to VATUSA failed', err)
+			);
+			redirect(303, filedAt(draft.id));
+		}
 		if (result.stale) return fail(409, { error: STALE_DRAFT });
 		error(404, 'Not found');
 	}

@@ -1,7 +1,7 @@
 /**
  * Gradesheets: the lessons filed for a request (`gradesheets`), as they are
  * read. One is written only by `fileDraft()` in `./drafts`, in the step that
- * deletes its draft.
+ * deletes its draft; where it stands with VATUSA is `./vatusa-filing`'s.
  */
 import { asc, eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';

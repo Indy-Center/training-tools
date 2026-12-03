@@ -239,6 +239,7 @@ Every 10 minutes (`*/10 * * * *`), in this order:
 | owed editions             | Keeps the course's current edition for requests owed one since the CMS could not be read; asks the CMS nothing when none is owed (`fillOwedEditions`)                                       |
 | roster removals           | Removes requests whose student left the home roster, restores them on return (`processRosterRemovals`)                                                                                      |
 | lesson drafts             | Deletes the lesson drafts of requests closed for good, such as a restore window that ran out (`deleteClosedDrafts`)                                                                         |
+| gradesheet filing         | Sends the gradesheets not on VATUSA yet, oldest first, ten a run, after looking for each among the student's records (`sendUnfiledGradesheets`)                                             |
 | examiner cleanup          | Removes RE Instructor from cards back in training (`clearReturnedExaminers`)                                                                                                                |
 | ctrs records              | Moves a Rating Exam card on a pass or fail, and an In Training card on a Recommend, filed on VATUSA's own form (`checkCtrsRecords`)                                                         |
 | certification updates     | Applies what a finished course earns (`applyPendingCertificationUpdates`)                                                                                                                   |
@@ -428,7 +429,7 @@ set to ignore scripts, and would then publish nothing but `package.json`.
 | `IDENTITY_API_CLIENT_ID` | `training-api` — the registered client that reads teachers         |
 | `JIRA_BASE_URL`          | `https://zidartcc.atlassian.net`                                   |
 | `JIRA_PROJECT_KEY`       | `TRK` — the Student Tracking waitlist                              |
-| `CTRS_SUBMIT`            | `live` files training reports; anything else only checks them      |
+| `CTRS_SUBMIT`            | `live` files reports and gradesheets; anything else only checks    |
 | `CMS_URL`                | `https://cms.flyindycenter.com` — payload; see Teacher resources   |
 
 | Secret                       | What it is                                                       |
@@ -520,7 +521,8 @@ src/
 │   │   ├── courses/           the gradesheets switch: which courses are on, and switching one
 │   │   ├── lessons/           lesson drafts: starting, finding, saving (by revision), discarding and filing one;
 │   │   │                      opening one for its teacher; the position Finish offers first; reading the
-│   │   │                      gradesheets filed for a request, and who may read one
+│   │   │                      gradesheets filed for a request, and who may read one; sending a gradesheet
+│   │   │                      to VATUSA, and the job that tries again
 │   │   ├── scheduled.ts       the cron's job list, in order, and the runner that guards each
 │   │   ├── job-health.ts      records each job's last run, and alerts the tech team on a change
 │   │   ├── training-flow.ts   loadTrainingContext(): the one gate for / and /enroll/tier-2
@@ -1362,7 +1364,8 @@ answers 503 while the edition or the catalogue can't be read.
   opened at; otherwise "This lesson was changed in another tab. Reload to carry
   on." (409). The gradesheet takes the draft's id, so filing twice makes one,
   and the second goes where the first did: `/teach?filed={id}`, which says what
-  was filed, its result and next, with a link to `/gradesheets/{id}`.
+  was filed, its result and next, with a link to `/gradesheets/{id}`. Once
+  saved, the gradesheet is sent to VATUSA (see "Sending it to VATUSA" below).
 - **Too long for VATUSA:** File counts the bytes of the notes VATUSA would be
   sent (`gradesheetRecord()`, below) and, over 65,535, files nothing: "This is
   too long for VATUSA by about {n} characters. Shorten the comments." (400).
@@ -1401,6 +1404,29 @@ teacher as instructor, and the record `fileTrainingRecord()` takes.
 - **Size:** `bytes` is the notes' length in UTF-8, and `tooLongBy` how far that
   is over 65,535, which VATUSA's column holds and past which it cuts without
   saying so. The notes are never trimmed: over the limit the record isn't sent.
+
+**Sending it to VATUSA** is `$lib/server/lessons/vatusa-filing.ts`, the only
+code that writes a gradesheet's `vatusa_…` columns; every call to VATUSA stays
+in `vatusa-records.ts`.
+
+- **Straight after File saves it** (`sendGradesheet()`), once, with no search
+  first. Filed, VATUSA's record id is kept (`vatusa_record_id`). Whatever
+  VATUSA answers, the gradesheet is saved and the teacher goes on to `/teach`.
+- **Not filed** (refused, a 200 that says error or gives no id, no answer, no
+  key): it waits, with why in `vatusa_message` (VATUSA's words where it gave
+  any) and when it was first and last tried.
+- **The `gradesheet filing` job** (`sendUnfiledGradesheets()`) tries those
+  waiting, oldest saved first, at most ten a run, with no end. Before sending
+  it looks for the gradesheet's link among the student's records at Indy
+  Center: found, that record's id is kept and nothing is sent, so a filing
+  VATUSA took without answering makes one record; while the search fails, that
+  gradesheet waits. One whose try began under a minute ago is left, since that
+  try may still be under way.
+- **Too long** (over 65,535 bytes): never sent, and it takes none of the run's
+  ten tries.
+- **Test mode** (`CTRS_SUBMIT` other than `live`): VATUSA checks it and files
+  nothing, and the gradesheet is marked as a test (`vatusa_test_at`). A test is
+  never sent later, even once `CTRS_SUBMIT` is `live`.
 
 **A gradesheet's page** is `/gradesheets/{id}`. `gradesheetReader()` in
 `$lib/server/lessons/gradesheets.ts` is the one place that says who may read

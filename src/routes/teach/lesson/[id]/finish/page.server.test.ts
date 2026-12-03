@@ -16,6 +16,7 @@ import { testSession } from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { fakeVatsim } from '$lib/testing/vatsim';
+import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { actions, load } from './+page.server';
 
 /**
@@ -77,6 +78,8 @@ const grades = (marks: Grades['marks'], rest: Partial<Grades> = {}): Grades => (
 
 let db: Database;
 let cms: ReturnType<typeof fakeCms>;
+let vatusa: ReturnType<typeof fakeVatusaRecords>;
+let env: Partial<Env>;
 
 /** Start a lesson on a plan, give it grades, and answer its draft's id. */
 async function teach(
@@ -123,7 +126,10 @@ beforeEach(async () => {
 	vi.spyOn(console, 'error').mockImplementation(() => {});
 	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	cms = fakeCms({ editions: [edition()] });
-	vi.stubGlobal('fetch', routeFetch(cms));
+	// No VATUSA key unless a test sets one: nothing is sent.
+	env = ENV;
+	vatusa = fakeVatusaRecords({}, { nextId: 70_001 });
+	vi.stubGlobal('fetch', routeFetch(cms, vatusa));
 	await seedStudent(db, {
 		request: { status: 'in-training', editionId: 'x-gc-v1', editionNumber: 1 }
 	});
@@ -143,7 +149,7 @@ function event(cid: string, id: string, form?: Record<string, string>) {
 		locals: { db, session: testSession({ cid }) },
 		url,
 		params: { id },
-		platform: { env: ENV },
+		platform: { env },
 		request: new Request(url, { method: 'POST', body })
 	};
 }
@@ -333,10 +339,76 @@ describe('/teach/lesson/[id]/finish file', () => {
 				nextLessonPlanId: 'plan-x-gc-1',
 				nextPlanCode: 'X-GC-1',
 				nextPlanTitle: 'Made-up lesson X-GC-1',
-				filedAt: NOW
+				filedAt: NOW,
+				// Tried at once; there is no VATUSA key here.
+				vatusaRecordId: null,
+				vatusaTestAt: null,
+				vatusaFirstTriedAt: NOW,
+				vatusaLastTriedAt: NOW,
+				vatusaMessage: 'VATUSA_API_KEY is not set.'
 			}
 		]);
 		expect(await request()).toMatchObject({ lessonPasses: {}, nextLessonPlanId: 'plan-x-gc-1' });
+	});
+
+	describe('sends the gradesheet to VATUSA straight after saving it', () => {
+		const KEY = { VATUSA_API_KEY: 'made-up-key' };
+
+		it('keeps VATUSA’s id for the record it filed', async () => {
+			env = { ...ENV, ...KEY, CTRS_SUBMIT: 'live' } as Partial<Env>;
+			const id = await teach('X-GC-1', PASSING);
+
+			expect(await filing(TEACHER.cid, id)).toMatchObject({ status: 303 });
+
+			const [call] = vatusa.sent('file');
+			expect(vatusa.calls).toHaveLength(1);
+			expect(call.cid).toBe(STUDENT.cid);
+			expect(call.form).toMatchObject({
+				instructor_id: TEACHER.cid,
+				session_date: '2026-11-20 15:00',
+				position: 'XXX_GND',
+				duration: '01:05',
+				location: '2',
+				ots_status: '0'
+			});
+			expect(call.form.notes).toContain(`https://training.flyindycenter.com/gradesheets/${id}`);
+			expect((await sheets())[0]).toMatchObject({ vatusaRecordId: 70_001, vatusaMessage: null });
+		});
+
+		it('sends it once when the same draft is filed twice', async () => {
+			env = { ...ENV, ...KEY, CTRS_SUBMIT: 'live' } as Partial<Env>;
+			const id = await teach('X-GC-1', PASSING);
+			await filing(TEACHER.cid, id);
+			await filing(TEACHER.cid, id);
+			expect(vatusa.sent('file')).toHaveLength(1);
+		});
+
+		it.each([
+			['refuses it', { refuse: 'Made-up refusal' }, 'Made-up refusal'],
+			['can’t be reached', 'down', 'VATUSA did not answer.']
+		] as const)('saves it and sends the teacher on when VATUSA %s', async (_, answer, message) => {
+			env = { ...ENV, ...KEY, CTRS_SUBMIT: 'live' } as Partial<Env>;
+			vatusa.answer('file', answer);
+			const id = await teach('X-GC-1', PASSING);
+
+			expect(await filing(TEACHER.cid, id)).toMatchObject({
+				status: 303,
+				location: `/teach?filed=${id}`
+			});
+			expect(await drafts()).toEqual([]);
+			expect((await sheets())[0]).toMatchObject({ vatusaRecordId: null, vatusaMessage: message });
+		});
+
+		it('in test mode has VATUSA check it and marks it as a test', async () => {
+			env = { ...ENV, ...KEY, CTRS_SUBMIT: 'test' } as unknown as Partial<Env>;
+			const id = await teach('X-GC-1', PASSING);
+
+			expect(await filing(TEACHER.cid, id)).toMatchObject({ status: 303 });
+
+			expect(vatusa.sent('file').map((call) => call.test)).toEqual([true]);
+			expect(vatusa.records(STUDENT.cid)).toEqual([]);
+			expect((await sheets())[0]).toMatchObject({ vatusaRecordId: null, vatusaTestAt: NOW });
+		});
 	});
 
 	it('records a pass on the request and keeps the next chosen', async () => {

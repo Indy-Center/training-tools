@@ -25,6 +25,7 @@ describe('scheduledJobs', () => {
 			'owed editions',
 			'roster removals',
 			'lesson drafts',
+			'gradesheet filing',
 			'examiner cleanup',
 			'ctrs records',
 			'certification updates',
