@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
 	blankReport,
-	canReport,
 	checkReport,
 	finishChoices,
 	ctrsMode,
@@ -36,28 +35,6 @@ const good: ReportValues = {
 	lesson: 'A-GC-2',
 	notes: 'Worked ground through a busy push.'
 };
-
-describe('canReport', () => {
-	it('lets the assigned teacher report', () => {
-		expect(canReport(enrollment, teacher)).toBe(true);
-	});
-
-	it('lets the examiner on the card report', () => {
-		expect(
-			canReport(
-				{ ...enrollment, status: 'rating-exam', teacher: 'ZZ', reInstructor: 'AB' },
-				teacher
-			)
-		).toBe(true);
-	});
-
-	it('refuses another teacher, a closed card, and their own enrollment', () => {
-		expect(canReport({ ...enrollment, teacher: 'ZZ' }, teacher)).toBe(false);
-		expect(canReport({ ...enrollment, status: 'waitlist' }, teacher)).toBe(false);
-		expect(canReport({ ...enrollment, status: 'certification-update' }, teacher)).toBe(false);
-		expect(canReport({ ...enrollment, cid: teacher.cid }, teacher)).toBe(false);
-	});
-});
 
 describe('otsChoices', () => {
 	it('offers an exam result only to the examiner', () => {

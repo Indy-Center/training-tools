@@ -1183,9 +1183,18 @@ and notes (sent as HTML paragraphs, `notesHtml`, because VATUSA shows notes as H
 plain line breaks would be lost); the report is filed in VATUSA's training records in their name
 (`POST /v2/user/{cid}/training/record`, `fileTrainingRecord`).
 
-- **Who may file one** is `canReport` in `$lib/ctrs.ts`: the teacher or the
-  examiner on an open card, never on their own enrollment. Checked in the load
-  and again in the action.
+- **Who may file one** is `reportRole` in the student-actions module
+  (`$lib/server/enrollments/student-actions.ts`), for a student at In Training,
+  Rating Exam or Needs CATP, never on their own request: the assigned teacher,
+  the examiner on the card, or a cover, any active teacher qualified on the
+  course (any teacher for Custom Training). Offered wherever the module offers
+  it (`teacherOffers().report`), and checked in the load and again in the
+  action. A cover's report can't end the training or give an exam result: those
+  are not offered, and `checkReport` refuses them.
+- **A cover's report tells the assigned teacher** by private Discord message
+  (`tellCoverReport`): who covered, the student, when, the position, and a link
+  to VATUSA's records for the student. Sent once VATUSA has the report; none
+  when the student has no assigned teacher, and none in test mode.
 - **A report can end the training.** The teacher whose training it is gets a
   tick box worded for the course (`finishChoices`): **Recommend for a rating
   exam** where the course ends in one, **Mark the course complete** where it

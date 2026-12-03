@@ -10,11 +10,15 @@ import {
 	canCompleteTraining,
 	type AfterTraining
 } from '$lib/course-completion';
-import { canReport } from '$lib/ctrs';
 import { examResultNote } from '$lib/exam-result';
 import { mayTeachLesson } from '$lib/lesson-setup';
 import { trainingCompleteNote } from '$lib/mark-training-complete';
-import { isAssignedTo, type QualificationLevel } from '$lib/teachers';
+import {
+	ASSIGNED_STATUSES,
+	isAssignedTo,
+	mayOpenRequest,
+	type QualificationLevel
+} from '$lib/teachers';
 import { displayName } from '$lib/user';
 import type { Enrollment } from '$lib/db/schema/enrollments';
 import { requireSession } from '$lib/server/guards';
@@ -106,7 +110,7 @@ export type TeacherOffers = {
 	resume: { id: string; code: string | null } | null;
 	/** Change next lesson: the assigned teacher, at In Training, while the next is not the exam. */
 	changeNext: boolean;
-	/** File training report (`/teach/report/[id]`), today's rule. */
+	/** File training report (`/teach/report/[id]`): `reportRole()` is not null. */
 	report: boolean;
 	/** Mark training complete, and where it may lead; null when not offered. */
 	completeTraining: AfterTraining[] | null;
@@ -172,6 +176,30 @@ export async function courseStanding(
 	};
 }
 
+/** In what capacity a teacher files a training report on a student. */
+export type ReportRole = 'teacher' | 'examiner' | 'cover';
+
+/**
+ * Whether, and as whom, this teacher may file a training report on a student's
+ * request: for a student at In Training, Rating Exam or Needs CATP, never
+ * themselves, as the assigned teacher or the examiner on the card, or as a
+ * cover (`mayOpenRequest`: any active teacher qualified on the course, any
+ * teacher for Custom Training). Null when they may not. A cover's report ends
+ * nothing and gives no exam result: the form is the same, and `checkReport`
+ * refuses what the page didn't offer them.
+ */
+export function reportRole(
+	request: StudentRequest,
+	teacher: Pick<ActingTeacher, 'cid' | 'initials' | 'status' | 'removedAt'>,
+	levels: Levels
+): ReportRole | null {
+	if (request.cid === teacher.cid) return null;
+	if (!(ASSIGNED_STATUSES as readonly string[]).includes(request.status)) return null;
+	if (isAssignedTo(request.teacher, teacher)) return 'teacher';
+	if (isAssignedTo(request.reInstructor, teacher)) return 'examiner';
+	return mayOpenRequest(request, teacher, levels) ? 'cover' : null;
+}
+
 /**
  * The actions a teacher is offered on a student's request. Resume whenever
  * they have a lesson open for the student, whatever has changed since it was
@@ -192,7 +220,7 @@ export async function teacherOffers(
 		teach: !draft && mayTeachLesson(request, teacher, levels),
 		resume: draft ? { id: draft.id, code: draft.planCode } : null,
 		changeNext: mayChangeNext(request, teacher, standing),
-		report: canReport(request, teacher),
+		report: reportRole(request, teacher, levels) !== null,
 		completeTraining:
 			canCompleteTraining(request, teacher) && standing.courseEnds
 				? afterTrainingOptions(request.course)

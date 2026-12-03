@@ -1,13 +1,6 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { toastFromServer } from '@indy-center/centerline-svelte';
-import {
-	blankReport,
-	canReport,
-	checkReport,
-	finishChoices,
-	otsChoices,
-	readReport
-} from '$lib/ctrs';
+import { blankReport, checkReport, finishChoices, otsChoices, readReport } from '$lib/ctrs';
 import { getCataloguePositions } from '$lib/server/cms/positions';
 import {
 	completeExam,
@@ -18,11 +11,18 @@ import {
 	type FlowResult,
 	type TeacherActor
 } from '$lib/server/enrollments';
+import { tellCoverReport } from '$lib/server/enrollments/cover-report';
 import { mayRecordExam } from '$lib/server/enrollments/examiners';
+import { reportRole } from '$lib/server/enrollments/student-actions';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import { requireSession } from '$lib/server/guards';
 import { getPeople } from '$lib/server/roster';
-import { INITIALS_UNAVAILABLE, readActiveTeacher, requestReads } from '$lib/server/teachers';
+import {
+	getCurrentQualifications,
+	INITIALS_UNAVAILABLE,
+	readActiveTeacher,
+	requestReads
+} from '$lib/server/teachers';
 import { fileTrainingRecord, recordsSettings } from '$lib/server/vatusa-records';
 import { displayName } from '$lib/user';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
@@ -64,7 +64,14 @@ async function reporting(event: Pick<RequestEvent, 'locals' | 'params' | 'platfo
 	if (unavailable) return null;
 
 	const enrollment = await getEnrollment(event.locals.db, event.params.id);
-	if (!enrollment || !canReport(enrollment, teacher)) {
+	const levels = new Map(
+		(await getCurrentQualifications(event.locals.db, teacher.cid)).map((row) => [
+			row.code,
+			row.level
+		])
+	);
+	const role = enrollment ? reportRole(enrollment, teacher, levels) : null;
+	if (!enrollment || !role) {
 		error(404, 'That student is not yours to report on, or their request has closed.');
 	}
 
@@ -80,6 +87,7 @@ async function reporting(event: Pick<RequestEvent, 'locals' | 'params' | 'platfo
 		session,
 		teacher,
 		enrollment,
+		role,
 		notYet,
 		allowed: {
 			examiner: await mayRecordExam(enrollment, teacher),
@@ -127,7 +135,7 @@ export const actions: Actions = {
 		const values = readReport(await event.request.formData());
 		// Before anything goes to VATUSA or the card.
 		if (!who) return fail(503, { values, errors: [INITIALS_UNAVAILABLE] });
-		const { session, teacher, enrollment, allowed, notYet } = who;
+		const { session, teacher, enrollment, role, allowed, notYet } = who;
 		// A tick sent while the course can't end yet is refused whole, before VATUSA.
 		if (notYet && values.finish !== '') {
 			return fail(notYet.status, { values, errors: [notYet.message] });
@@ -171,6 +179,16 @@ export const actions: Actions = {
 				});
 		}
 		const recordId = filing.id;
+
+		// A cover's report tells the student's assigned teacher: only once VATUSA
+		// has it (a test files nothing), and without waiting on what it settles.
+		if (role === 'cover') {
+			await tellCoverReport(event.locals.db, event.platform?.env, requestReads(event), enrollment, {
+				coverName: displayName(session.user),
+				start: checked.start,
+				position: values.position
+			});
+		}
 
 		// The report is with VATUSA now, so nothing below sends them back to the
 		// form: filing it twice would be worse than a card left for a training admin.
