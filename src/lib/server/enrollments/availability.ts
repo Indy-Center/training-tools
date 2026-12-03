@@ -1,12 +1,17 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
-import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
+import {
+	enrollmentsTable,
+	NOTIFICATION_PREFERENCES,
+	type Enrollment,
+	type NotificationPreference
+} from '$lib/db/schema/enrollments';
 import { mayEditAvailability, validateAvailability } from '$lib/enrollment';
 import { isInRestoreWindow } from '$lib/roster-removal';
 import { findTeacher } from '$lib/teachers';
 import { SITE_URL } from '$lib/config';
 import { adf } from '$lib/server/jira/enrollment';
-import { JIRA_FIELDS } from '$lib/server/jira/fields';
+import { JIRA_FIELDS, JIRA_NOTIFICATION_OPTIONS } from '$lib/server/jira/fields';
 import { updateIssueFields } from '$lib/server/jira/progress';
 import { notifyDirect, type DirectNotice } from '$lib/server/notify';
 import { getPeople } from '$lib/server/roster';
@@ -28,8 +33,16 @@ import { note, onCard } from './completion';
 /** What an action says of a request that is paused, closed, or past training. */
 export const AVAILABILITY_CLOSED = 'That request is no longer open. Reload the page.';
 
-/** Who is saving: the student themselves, or a training admin (named on the card). */
-export type AvailabilityActor = { kind: 'student' } | { kind: 'admin'; name: string };
+/**
+ * Who is saving: the student themselves, or a training admin or the request's
+ * teacher (named on the card). `cid` lets a teacher who is also an admin be
+ * recognised as the one who would be told.
+ */
+export type AvailabilityActor =
+	{ kind: 'student' } | { kind: 'admin' | 'teacher'; name: string; cid?: string };
+
+/** Contact's refusal. */
+export const CONTACT_CHOICES = 'Choose Discord or Email.';
 
 export type AvailabilityResult =
 	| {
@@ -58,7 +71,7 @@ export function availabilityMessage(input: {
 	return {
 		title: `${student}’s availability changed`,
 		summary:
-			actor.kind === 'admin'
+			actor.kind !== 'student'
 				? `${actor.name} changed when ${student} can train. You are their teacher.`
 				: `${student} changed when they can train. You are their teacher.`,
 		link,
@@ -72,7 +85,9 @@ export async function saveAvailability(
 	enrollment: Enrollment,
 	input: unknown,
 	actor: AvailabilityActor,
-	reads: IdentityReads
+	reads: IdentityReads,
+	/** How they are contacted, when it is being edited too: `discord` or `email`; empty or left out, as it is. */
+	contactInput?: unknown
 ): Promise<AvailabilityResult> {
 	if (enrollment.withdrawnAt || isInRestoreWindow(enrollment) || !mayEditAvailability(enrollment)) {
 		return { ok: false, status: 404, message: AVAILABILITY_CLOSED };
@@ -82,20 +97,40 @@ export async function saveAvailability(
 	if (!typed.ok) return { ok: false, status: 400, message: typed.error };
 	const availability = typed.value;
 
-	if (availability === (enrollment.availability?.trim() ?? null)) {
+	let contact: NotificationPreference | null = null;
+	if (contactInput !== undefined && contactInput !== null && contactInput !== '') {
+		if (!(NOTIFICATION_PREFERENCES as readonly unknown[]).includes(contactInput)) {
+			return { ok: false, status: 400, message: CONTACT_CHOICES };
+		}
+		contact = contactInput as NotificationPreference;
+	}
+
+	const availabilityChanged = availability !== (enrollment.availability?.trim() ?? null);
+	const contactChanged = contact !== null && contact !== enrollment.notificationPreference;
+	if (!availabilityChanged && !contactChanged) {
 		return { ok: true, changed: false, told: null };
 	}
 
 	if (enrollment.jiraIssueKey) {
+		const what =
+			availabilityChanged && contactChanged
+				? 'Availability and contact'
+				: contactChanged
+					? 'Contact'
+					: 'Availability';
 		const result = await onCard(
 			db,
 			env,
 			enrollment,
 			'edit availability',
 			async (config, key) => {
-				await updateIssueFields(config, key, { [JIRA_FIELDS.availability]: adf(availability) });
-				if (actor.kind === 'admin')
-					await note(config, key, `Availability edited by ${actor.name}.`);
+				await updateIssueFields(config, key, {
+					...(availabilityChanged ? { [JIRA_FIELDS.availability]: adf(availability) } : {}),
+					...(contactChanged
+						? { [JIRA_FIELDS.notificationPreference]: { id: JIRA_NOTIFICATION_OPTIONS[contact!] } }
+						: {})
+				});
+				if (actor.kind !== 'student') await note(config, key, `${what} edited by ${actor.name}.`);
 			},
 			reads
 		);
@@ -103,14 +138,20 @@ export async function saveAvailability(
 	} else {
 		await db
 			.update(enrollmentsTable)
-			.set({ availability })
+			.set({
+				...(availabilityChanged ? { availability } : {}),
+				...(contactChanged ? { notificationPreference: contact! } : {})
+			})
 			.where(and(eq(enrollmentsTable.id, enrollment.id), isNull(enrollmentsTable.withdrawnAt)));
 	}
 
 	return {
 		ok: true,
 		changed: true,
-		told: await tellTeacher(db, env, reads, enrollment, availability, actor)
+		// The message is of the availability: a change of contact alone tells nobody.
+		told: availabilityChanged
+			? await tellTeacher(db, env, reads, enrollment, availability, actor)
+			: null
 	};
 }
 
@@ -131,6 +172,10 @@ async function tellTeacher(
 			console.warn(
 				`[training-tools] availability: nobody to tell for the card's teacher "${enrollment.teacher}"`
 			);
+			return null;
+		}
+		// Not told of their own change, as a teacher or as an admin who is the teacher.
+		if (actor.kind === 'teacher' || (actor.kind !== 'student' && actor.cid === teacher.cid)) {
 			return null;
 		}
 		const outcome = await notifyDirect(

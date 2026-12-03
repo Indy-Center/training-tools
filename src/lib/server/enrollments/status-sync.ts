@@ -126,6 +126,7 @@ export async function applyIssueMove(
 
 	const { status, teacher, reInstructor, vatusaAssignedOn, vatusaCompletedOn } = resolution.update;
 	const cardAvailability = resolution.update.availability;
+	const cardContact = resolution.update.notificationPreference;
 	const read = { status, teacher };
 	const today = toFacilityDate(now);
 
@@ -147,6 +148,8 @@ export async function applyIssueMove(
 		// and never came through our form, so the card is the only place it is.
 		// An empty card never erases what a student told us here.
 		const availability = cardAvailability ?? row.availability;
+		// Likewise the card's contact option, when it holds one we know.
+		const notificationPreference = cardContact ?? row.notificationPreference;
 
 		const teacherAssignedOn = teacherAssignedOnAfter(
 			row,
@@ -165,6 +168,7 @@ export async function applyIssueMove(
 			row.teacherAssignedOn !== teacherAssignedOn ||
 			row.gradesheetsEndedOn !== gradesheetsEndedOn ||
 			row.availability !== availability ||
+			row.notificationPreference !== notificationPreference ||
 			row.status !== status ||
 			row.teacher !== teacher ||
 			row.reInstructor !== reInstructor ||
@@ -181,6 +185,7 @@ export async function applyIssueMove(
 							teacher,
 							reInstructor,
 							availability,
+							notificationPreference,
 							vatusaAssignedOn,
 							vatusaCompletedOn,
 							teacherAssignedOn,

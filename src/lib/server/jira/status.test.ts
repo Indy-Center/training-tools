@@ -10,6 +10,7 @@ import {
 	TEACHER_FIELD
 } from './status';
 import { ENROLLMENT_STATUSES } from '$lib/db/schema/enrollments';
+import { JIRA_FIELDS, JIRA_NOTIFICATION_OPTIONS } from './fields';
 
 describe('mapJiraStatus', () => {
 	it('maps every TRK status by name', () => {
@@ -69,6 +70,7 @@ describe('resolveStatusUpdate', () => {
 				teacher: 'CT',
 				reInstructor: null,
 				availability: null,
+				notificationPreference: null,
 				vatusaAssignedOn: null,
 				vatusaCompletedOn: null,
 				teacherAssignedOn: null
@@ -89,6 +91,7 @@ describe('resolveStatusUpdate', () => {
 				teacher: null,
 				reInstructor: null,
 				availability: null,
+				notificationPreference: null,
 				vatusaAssignedOn: null,
 				vatusaCompletedOn: null,
 				teacherAssignedOn: null
@@ -114,11 +117,29 @@ describe('resolveStatusUpdate', () => {
 				teacher: 'CT',
 				reInstructor: 'VATUSA',
 				availability: null,
+				notificationPreference: null,
 				vatusaAssignedOn: null,
 				vatusaCompletedOn: null,
 				teacherAssignedOn: null
 			}
 		});
+	});
+
+	it('reads the contact option, and nothing for an option it does not know', () => {
+		const read = (id?: string) => {
+			const result = resolveStatusUpdate({
+				key: 'TRK-12',
+				fields: {
+					status: { name: 'Waitlist' },
+					...(id ? { [JIRA_FIELDS.notificationPreference]: { id } } : {})
+				}
+			});
+			return result.action === 'update' ? result.update.notificationPreference : 'unknown-status';
+		};
+		expect(read(JIRA_NOTIFICATION_OPTIONS.email)).toBe('email');
+		expect(read(JIRA_NOTIFICATION_OPTIONS.discord)).toBe('discord');
+		expect(read('99999')).toBeNull();
+		expect(read()).toBeNull();
 	});
 
 	it('reports an unknown status rather than guessing', () => {
