@@ -5,6 +5,7 @@ import { rosterMembersTable } from '$lib/db/schema/roster';
 import { isInRestoreWindow } from '$lib/roster-removal';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import { notify } from '$lib/server/notify';
+import { deleteClosedDrafts } from '$lib/server/lessons/drafts';
 import { memberName } from '$lib/server/roster';
 import {
 	INITIALS_UNAVAILABLE,
@@ -130,6 +131,8 @@ export async function closeRequestForGood(
 		)
 		.returning();
 	if (!closed) return { ok: false, status: 409, message: NOT_IN_WINDOW };
+	// Closed for good: its lesson drafts go with it.
+	await deleteClosedDrafts(db, closed.id);
 
 	const name = await studentName(db, closed);
 	await notify(

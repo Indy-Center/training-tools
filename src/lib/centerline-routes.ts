@@ -8,6 +8,8 @@ export const CENTERLINE_ROUTES: ReadonlySet<string> = new Set([
 	'/admin/audit',
 	'/stats/courses/[code]',
 	'/teach/report/[id]',
+	'/teach/lesson/new',
+	'/teach/lesson/[id]',
 	'/teachers',
 	'/teachers/[cid]',
 	'/enroll/tier-2'

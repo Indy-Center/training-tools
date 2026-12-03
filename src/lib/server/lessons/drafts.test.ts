@@ -1,0 +1,187 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
+import type { Database } from '$lib/server/db';
+import { testDb } from '$lib/server/test-db';
+import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import { lessonDraftsTable } from '$lib/db/schema/lessons';
+import { rosterMembersTable } from '$lib/db/schema/roster';
+import { TEACHER_FIELD, type JiraStatusIssue } from '$lib/server/jira/status';
+import { applyIssueMove } from '$lib/server/enrollments/status-sync';
+import { withdrawEnrollment } from '$lib/server/enrollments';
+import { closeRequestForGood } from '$lib/server/enrollments/roster-admin';
+import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { deleteClosedDrafts, startDraft, teacherDrafts } from './drafts';
+
+/**
+ * A draft goes when its request closes for good (completed, withdrawn, removed
+ * and not restorable), and stays through everything else: a roster removal in
+ * its restore window, Needs CATP, another teacher on the card. On the
+ * in-memory D1; every person is made up.
+ */
+
+const NOW = new Date('2026-11-20T15:00:00Z');
+const LEFT_HOME = new Date('2026-11-10T00:00:00Z');
+
+let db: Database;
+
+beforeEach(async () => {
+	db = testDb();
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+	vi.spyOn(console, 'warn').mockImplementation(() => {});
+	await seedStudent(db, {
+		request: { status: 'in-training', editionId: 'x-gc-v1', editionNumber: 1 }
+	});
+	// Another student of the same teacher, whose draft is never touched.
+	await seedStudent(db, {
+		member: { cid: '1000200', firstName: 'Lee', lastName: 'Other' },
+		request: { id: 'req-2', jiraIssueKey: 'TRK-2', editionId: 'x-gc-v1', editionNumber: 1 }
+	});
+	await start('req-1');
+	await start('req-2');
+});
+
+function start(enrollmentId: string, teacherCid = TEACHER.cid) {
+	return startDraft(
+		db,
+		{
+			enrollmentId,
+			teacherCid,
+			setup: { planId: 'plan-x-gc-1', location: 'classroom', scenarioId: null, difficulty: null },
+			editionUpdatedAt: '2026-11-01T00:00:00.000Z',
+			planAsStarted: null
+		},
+		NOW
+	);
+}
+
+const draftsOf = async () =>
+	(await db.select().from(lessonDraftsTable)).map((draft) => draft.enrollmentId).sort();
+
+const setRequest = (values: Partial<InsertEnrollment>) =>
+	db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, 'req-1'));
+
+const card = (status: string, teacher: string | null = TEACHER.initials): JiraStatusIssue => ({
+	key: 'TRK-1',
+	fields: { status: { name: status }, [TEACHER_FIELD]: teacher ? { value: teacher } : null }
+});
+
+/** The student off the home roster, as a roster removal finds them. */
+const leaveHome = () =>
+	db
+		.update(rosterMembersTable)
+		.set({ leftHomeAt: LEFT_HOME })
+		.where(eq(rosterMembersTable.cid, STUDENT.cid));
+
+/** A roster removal as the job makes it: the card read back as Removed, then the window opened. */
+async function rosterRemoval() {
+	await leaveHome();
+	await applyIssueMove(db, card('Removed'), null, NOW);
+	await setRequest({
+		rosterRemovedAt: NOW,
+		rosterRemovedFrom: 'in-training',
+		leftHomeAt: LEFT_HOME,
+		restoreBy: new Date('2026-12-10T00:00:00Z')
+	});
+}
+
+describe('a draft goes with its request', () => {
+	it('when the card is read back as Completed', async () => {
+		await applyIssueMove(db, card('Completed'), null, NOW);
+		expect(await draftsOf()).toEqual(['req-2']);
+	});
+
+	it('when the student withdraws', async () => {
+		expect(await withdrawEnrollment(db, undefined, 'req-1', STUDENT.cid)).toBe(true);
+		expect(await draftsOf()).toEqual(['req-2']);
+	});
+
+	it('when the card is read back as Withdrawn', async () => {
+		await applyIssueMove(db, card('Withdrawn'), null, NOW);
+		expect(await draftsOf()).toEqual(['req-2']);
+	});
+
+	it('when staff remove a student who is on the home roster', async () => {
+		await applyIssueMove(db, card('Removed'), null, NOW);
+		expect(await draftsOf()).toEqual(['req-2']);
+	});
+
+	it('when an admin closes a roster removal for good', async () => {
+		await rosterRemoval();
+		const closed = await closeRequestForGood(db, undefined, 'req-1', { name: 'Ada Admin' }, NOW);
+		expect(closed.ok).toBe(true);
+		expect(await draftsOf()).toEqual(['req-2']);
+	});
+
+	it('when the restore window runs out, at the next sweep', async () => {
+		await rosterRemoval();
+		await setRequest({ restoreClosedAt: NOW, restoreClosedReason: 'expired' });
+		expect(await deleteClosedDrafts(db)).toBe(1);
+		expect(await draftsOf()).toEqual(['req-2']);
+	});
+
+	it('every draft on the request, whichever teacher started it', async () => {
+		await seedStudent(db, {
+			member: null,
+			request: null,
+			teacher: { cid: '1000002', initials: 'OT' },
+			teacherMember: { firstName: 'Kim', lastName: 'Cover' }
+		});
+		await start('req-1', '1000002');
+		await applyIssueMove(db, card('Completed'), null, NOW);
+		expect(await draftsOf()).toEqual(['req-2']);
+	});
+});
+
+describe('a draft stays', () => {
+	it('through a roster removal in its restore window, the sweep included', async () => {
+		await rosterRemoval();
+		expect(await deleteClosedDrafts(db)).toBe(0);
+		expect(await draftsOf()).toEqual(['req-1', 'req-2']);
+	});
+
+	it('while a roster removal is being made: read back as Removed, its window not yet opened', async () => {
+		await leaveHome();
+		await applyIssueMove(db, card('Removed'), null, NOW);
+		expect(await deleteClosedDrafts(db)).toBe(0);
+		expect(await draftsOf()).toEqual(['req-1', 'req-2']);
+	});
+
+	it('through a restore', async () => {
+		await rosterRemoval();
+		await applyIssueMove(db, card('In Training'), null, new Date('2026-11-21T00:00:00Z'));
+		await setRequest({ rosterRemovedAt: null, restoreBy: null });
+		expect(await deleteClosedDrafts(db)).toBe(0);
+		expect(await draftsOf()).toEqual(['req-1', 'req-2']);
+	});
+
+	it('at Needs CATP, and with another teacher on the card', async () => {
+		await applyIssueMove(db, card('Needs CATP', 'OT'), null, NOW);
+		expect(await deleteClosedDrafts(db)).toBe(0);
+		expect(await draftsOf()).toEqual(['req-1', 'req-2']);
+	});
+});
+
+describe('teacherDrafts', () => {
+	it("lists a teacher's open drafts with the code of the plan they started", async () => {
+		await db
+			.update(lessonDraftsTable)
+			.set({
+				planAsStarted: {
+					plan: { code: 'X-GC-1' } as never,
+					scale: null,
+					defaultMinimum: null
+				}
+			})
+			.where(eq(lessonDraftsTable.enrollmentId, 'req-1'));
+
+		const drafts = await teacherDrafts(db, TEACHER.cid);
+		expect(drafts.map(({ enrollmentId, planCode }) => ({ enrollmentId, planCode }))).toEqual(
+			expect.arrayContaining([
+				{ enrollmentId: 'req-1', planCode: 'X-GC-1' },
+				{ enrollmentId: 'req-2', planCode: null }
+			])
+		);
+		expect(drafts).toHaveLength(2);
+		expect(await teacherDrafts(db, '1000002')).toEqual([]);
+	});
+});

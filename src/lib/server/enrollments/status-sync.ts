@@ -16,6 +16,7 @@ import {
 	type JiraStatusIssue
 } from '$lib/server/jira/status';
 import { isGradesheetsOn } from '$lib/server/courses/gradesheets';
+import { deleteClosedDrafts } from '$lib/server/lessons/drafts';
 import {
 	gradesheetsEndedOnAfter,
 	isFirstAssignment,
@@ -203,6 +204,9 @@ export async function applyIssueMove(
 			.returning({ id: enrollmentsTable.id });
 
 		if (written.length > 0) {
+			// A card read back as closed for good takes its lesson drafts with it;
+			// a roster removal in the making keeps them (see `deleteClosedDrafts()`).
+			if (row.status !== status) await deleteClosedDrafts(db, row.id);
 			return {
 				outcome: changed ? 'updated' : 'unchanged',
 				moved: row.status !== status ? { from: row.status, to: status } : null,

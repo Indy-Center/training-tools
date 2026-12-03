@@ -91,10 +91,14 @@ part works, written for whoever maintains it.
 | `GET /certifications`                    | required      | Redirects (308) to `/students`, keeping `q`                                                                        |
 | `GET /certifications/{cid}`              | required      | Redirects (308) to `/students/{cid}`                                                                               |
 | `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/withdrawStudent`, `?/removeStudent` |
-| `GET /teach`                             | teacher       | A teacher's assigned students, slots, qualifications and the teacher resources                                     |
+| `GET /teach`                             | teacher       | A teacher's assigned students (Teach, Resume a lesson), slots, qualifications and the teacher resources            |
 | `POST /teach`                            | teacher       | `?/completeTraining`, `?/claimExam`, `?/completeExam`                                                              |
 | `GET /teach/report/{id}`                 | teacher       | A training report form for one of their students                                                                   |
 | `POST /teach/report/{id}`                | teacher       | `?/submit` files the report in VATUSA's CTRS                                                                       |
+| `GET /teach/lesson/new?student={cid}`    | teacher       | Set up a lesson for a gradesheet student; to their open draft if there is one; 404 for anyone else                 |
+| `POST /teach/lesson/new?student={cid}`   | teacher       | `?/start` makes the lesson's draft and opens it                                                                    |
+| `GET /teach/lesson/{id}`                 | teacher       | Teach from a lesson's draft; only its own teacher, on the roster; 404 for anyone else                              |
+| `POST /teach/lesson/{id}`                | teacher       | `?/save` saves the outline's ticks (409 from an older revision); `?/discard` deletes the draft                     |
 | `GET /teachers`                          | admin         | The teacher roster, open slots                                                                                     |
 | `GET /teachers/{cid}`                    | admin/self    | One teacher's profile, students and timeline                                                                       |
 | `POST /teachers/{cid}`                   | admin/self    | `?/updateProfile` (self too), `?/updateAdmin`, `?/setQualifications`, `?/comment` (admin, never on their own page) |
@@ -231,6 +235,7 @@ Every 10 minutes (`*/10 * * * *`), in this order:
 | enrollment status sweep   | Reads TRK status, Teacher and RE Instructor back (`sweepEnrollmentStatuses`), then dates up to 20 open rows from the changelog (`backfillStatusSince`)                                      |
 | owed editions             | Keeps the course's current edition for requests owed one since the CMS could not be read; asks the CMS nothing when none is owed (`fillOwedEditions`)                                       |
 | roster removals           | Removes requests whose student left the home roster, restores them on return (`processRosterRemovals`)                                                                                      |
+| lesson drafts             | Deletes the lesson drafts of requests closed for good, such as a restore window that ran out (`deleteClosedDrafts`)                                                                         |
 | examiner cleanup          | Removes RE Instructor from cards back in training (`clearReturnedExaminers`)                                                                                                                |
 | ctrs records              | Moves a Rating Exam card on a pass or fail, and an In Training card on a Recommend, filed on VATUSA's own form (`checkCtrsRecords`)                                                         |
 | certification updates     | Applies what a finished course earns (`applyPendingCertificationUpdates`)                                                                                                                   |
@@ -510,6 +515,7 @@ src/
 │   │   ├── activity.ts        activity_log writes
 │   │   ├── enrollments/       submit, withdraw, waitlist position and stats, the Jira passes, and keeping a student's edition
 │   │   ├── courses/           the gradesheets switch: which courses are on, and switching one
+│   │   ├── lessons/           lesson drafts: starting, finding, saving (by revision) and discarding one
 │   │   ├── scheduled.ts       the cron's job list, in order, and the runner that guards each
 │   │   ├── job-health.ts      records each job's last run, and alerts the tech team on a change
 │   │   ├── training-flow.ts   loadTrainingContext(): the one gate for / and /enroll/tier-2
@@ -1202,6 +1208,76 @@ facility's one list (`readFacilityRecords`, `GET /v2/facility/ZID/training/recor
 unpaged), through the same cache, so every viewer of every teacher's page shares
 one request per 15 minutes; a record filed or changed shows up to 15 minutes
 late. A former teacher's page has it too.
+
+### Lessons
+
+A teacher teaches a gradesheet student's lesson from a **draft**. Setting one up
+is `/teach/lesson/new?student={cid}`. It opens to a teacher on the roster and
+active (not on LOA), qualified as teacher or evaluator on the course
+(`mayOpenRequest()`), for a student who is not them, whose request is at In
+Training or Rating Exam, has kept an edition and whose gradesheets have not
+ended (`mayTeachLesson()` in `$lib/lesson-setup.ts`). Anyone else gets a 404. A
+teacher who isn't the one on the card is **covering**, and the page says so;
+while identity can't be asked for teachers' initials, which say whose student
+it is, it answers 503.
+
+- **Lesson:** any lesson plan of the student's kept edition (`getKeptEdition()`)
+  but an exam. Their next is chosen: the first that isn't passed or credited
+  (none is, until filing). The form says when the plan is ahead of or earlier
+  than their next, practice at Rating Exam, or a repeat.
+- **Where:** asked only when the plan names several places; one that names none
+  may be taught in all three.
+- **Scenario:** in the sweatbox, when the plan has scenarios (retired ones are
+  not offered), one is required, and a difficulty when its events have more
+  than one.
+- **Start** makes the draft and opens `/teach/lesson/{id}`; nothing is saved
+  before it. A teacher with a draft open for the request goes to it instead,
+  from the page or from Start.
+- With the CMS down and no copy of the edition kept, the page says "Lessons
+  can't be started right now: the course can't be read." and Start refuses.
+
+`lesson_drafts` holds the drafts, one per teacher and request (a unique index);
+two teachers may each have one for the same student. Each row is the plan, where,
+the scenario and difficulty, when Start was pressed, the edition's `updatedAt`
+then, the plan and scale as they were then (`plan_as_started`), what has been
+done so far (`content`: the outline's ticks), and a `revision` that counts saves.
+`$lib/server/lessons/drafts.ts` is the only code that writes it.
+
+The lesson itself is `/teach/lesson/{id}`, opened only by the teacher who
+started it while they are on the teacher roster (anyone else, a removed teacher
+included, gets a 404). A teacher taken off the student, or the student reaching
+Needs CATP, doesn't close it.
+
+- **The bar:** the lesson plan, the student, a timer from Start against the
+  plan's time, and the Grading Scale. On a wide screen the plan (the scenario,
+  then Outline, Scenario and Resources) sits beside the tasks, read-only until
+  grading; below `md` they are four tabs, Tasks first.
+- **Saving:** each change goes to the server within half a second through
+  `?/save`, with the revision the page last had; a copy waits in the browser's
+  `localStorage` until the server has it, and a failed save is tried again every
+  five seconds (`$lib/lesson-draft-saver.ts`). A save from an older revision, as
+  from a second tab, is refused with "This lesson was changed in another tab.
+  Reload to carry on." Opening the page with a copy made from the latest
+  revision that says something else restores it and says so.
+- **Edition changes:** the plan is read from the kept edition as it is now, and
+  the page lists what changed since Start (`planChanges()` in
+  `$lib/lesson-draft.ts`). A retired scenario stays chosen. With the edition
+  unreadable, or the plan gone from it, the plan as it was at Start is shown.
+- **Discard this lesson** asks first, then deletes the draft and goes to
+  `/teach`.
+
+On `/teach`, a student's row offers **Teach** (to setup) when the teacher may
+teach them a lesson, and **Resume** with the plan's code when the teacher has a
+draft open for them.
+
+A request's drafts, every teacher's, are deleted when it closes for good
+(`deleteClosedDrafts()`): completed or withdrawn, or removed and not
+restorable. A roster removal in its restore window keeps them, and so does a
+card read back as Removed before the window is stamped while the student is off
+the home roster, since a roster removal looks like that in between. They go as
+the close is seen (the Jira read-back in `applyIssueMove()`, a withdrawal,
+Close for good), and the `lesson drafts` job catches the rest, a window that
+ran out among them.
 
 ### The end of a course
 

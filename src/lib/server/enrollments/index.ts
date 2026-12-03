@@ -18,6 +18,7 @@ import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { toFacilityDate, updateIssueFields } from '$lib/server/jira/progress';
 import { notify } from '$lib/server/notify';
 import { syncMembers } from '$lib/server/discord/larry';
+import { deleteClosedDrafts } from '$lib/server/lessons/drafts';
 import { stuckRequestNotice, withdrawnNotice } from './notices';
 import { inRestoreWindow } from './restore-window';
 
@@ -430,6 +431,9 @@ export async function withdrawEnrollment(
 		.returning();
 
 	if (!withdrawn) return false;
+
+	// Withdrawn is closed for good: its lesson drafts go with it.
+	await deleteClosedDrafts(db, withdrawn.id);
 
 	// Out of their teacher's group now, not when Jira's card follows.
 	await syncMembers(env, [cid]);

@@ -22,6 +22,7 @@ import {
 	sendVatusaReminders,
 	sweepEnrollmentStatuses
 } from '$lib/server/enrollments';
+import { deleteClosedDrafts } from '$lib/server/lessons/drafts';
 import type { JobRun } from '$lib/server/job-health';
 import { checkSettings } from '$lib/server/settings-check';
 
@@ -52,7 +53,7 @@ export type ScheduledJob = {
  * refreshing, and VATSIM being down must not stop either. They share a
  * schedule, not a fate.
  *
- * Order matters in eleven places, each noted below.
+ * Order matters in twelve places, each noted below.
  *
  * The jobs that match or write teachers by their initials share one set of
  * reads of identity, `reads`, so each teacher is asked about once in a run. A
@@ -187,6 +188,16 @@ export function scheduledJobs(
 					result.expired +
 					result.keptInLineCleared;
 				return acted > 0 ? result : null;
+			}
+		},
+		{
+			// After the roster removals, so a restore window that has just run out
+			// takes its drafts in the same run, and one just opened keeps them.
+			name: 'lesson drafts',
+			description: 'Deletes the lesson drafts of requests closed for good.',
+			run: async () => {
+				const deleted = await deleteClosedDrafts(db);
+				return deleted > 0 ? { deleted } : null;
 			}
 		},
 		{

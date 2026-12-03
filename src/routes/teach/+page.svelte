@@ -215,6 +215,14 @@
 								</p>
 							{/if}
 							<div class="mt-3 flex flex-wrap items-center gap-2">
+								<!-- A gradesheet student's lesson: their open draft, or a new one. -->
+								{#if student.lesson.resume}
+									<Button href="/teach/lesson/{student.lesson.resume.id}" size="sm">
+										Resume{student.lesson.resume.code ? ` ${student.lesson.resume.code}` : ''}
+									</Button>
+								{:else if student.lesson.teach}
+									<Button href="/teach/lesson/new?student={student.cid}" size="sm">Teach</Button>
+								{/if}
 								{@render report(student.enrollmentId, '')}
 								{#if student.canComplete}
 									{@const id = student.enrollmentId}

@@ -22,6 +22,9 @@ vi.mock('$lib/server/teachers', async (importOriginal) => ({
 	getCurrentQualifications: vi.fn(async () => [{ code: 'S1', level: 'instructor' }])
 }));
 
+// Teach and Resume have their own tests, on a real database, in `lessons.test.ts`.
+vi.mock('$lib/server/lessons/drafts', () => ({ teacherDrafts: vi.fn(async () => []) }));
+
 vi.mock('$lib/server/roster', () => ({
 	getPeople: vi.fn(async () => new Map()),
 	getRosterEmails: vi.fn(async () => new Map())

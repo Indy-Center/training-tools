@@ -69,7 +69,7 @@ export function currentNavPath(url: URL): string {
 	if (path.startsWith('/enroll/')) return '/';
 	// So a teacher's Training link, which names the view, marks.
 	if (path === '/' && asksForStudentView(url)) return STUDENT_VIEW_HREF;
-	// A student and a training report are reached from Teach.
-	if (path.startsWith('/students/') || path.startsWith('/teach/report/')) return '/teach';
+	// A student, a training report and a lesson are reached from Teach.
+	if (path.startsWith('/students/') || path.startsWith('/teach/')) return '/teach';
 	return path;
 }

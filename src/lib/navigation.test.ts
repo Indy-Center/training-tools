@@ -119,8 +119,9 @@ describe('currentNavPath', () => {
 		expect(at('/?view=student')).toBe('/?view=student');
 	});
 
-	it('marks Teach from a training report and a student', () => {
+	it('marks Teach from a training report, a lesson and a student', () => {
 		expect(at('/teach/report/1')).toBe('/teach');
+		expect(at('/teach/lesson/new')).toBe('/teach');
 		expect(at('/students/1700123')).toBe('/teach');
 	});
 });
