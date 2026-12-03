@@ -5,7 +5,7 @@ import { getOwnStanding } from '$lib/server/enrollments/own-standing';
 import { getLeftTheRoster, getWaitlistSheet } from '$lib/server/enrollments/waitlist';
 import { closeRequestForGood, restoreRequestNow } from '$lib/server/enrollments/roster-admin';
 import { acting, answer } from '$lib/server/enrollments/request-actions';
-import { staffActions } from '$lib/server/enrollments/student-actions';
+import { staffActions, staffLessons } from '$lib/server/enrollments/student-actions';
 import { ADMIN_REMOVAL_REASON_CHOICES } from '$lib/server/jira/fields';
 import { requestReads } from '$lib/server/teachers';
 import type { Actions, PageServerLoad } from './$types';
@@ -31,6 +31,7 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 	const session = requireSession(locals);
 	const env: Partial<Env> | undefined = platform?.env;
 	const reads = requestReads({ locals, platform });
+	const now = new Date();
 
 	const [courses, { open: enrollment }] = await Promise.all([
 		getWaitlistStats(locals.db),
@@ -49,7 +50,10 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 				: null,
 		sheet: canManageStudents(session.roles)
 			? {
-					rows: await getWaitlistSheet(locals.db, reads),
+					// A gradesheet student in training shows their lesson, from the module.
+					rows: await getWaitlistSheet(locals.db, reads, (enrollment) =>
+						staffLessons(env, locals.db, enrollment, now)
+					),
 					leftTheRoster: await getLeftTheRoster(locals.db, reads),
 					// Whether VATUSA can be asked to assign a course, or only the card dated.
 					vatusaKeySet: Boolean(env?.VATUSA_API_KEY?.trim()),
@@ -66,8 +70,8 @@ export const actions: Actions = {
 	 * breaks every POST to the route. `actions.test.ts` pins it.
 	 *
 	 * Each row's actions, from the student-actions module and shared with a
-	 * request's own page: the VATUSA course, the teacher, withdrawing, removing
-	 * and keeping in line.
+	 * request's own page: the VATUSA course, the teacher, the next lesson,
+	 * withdrawing, removing and keeping in line. Each refuses at Audit.
 	 */
 	...staffActions,
 

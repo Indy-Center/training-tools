@@ -19,13 +19,18 @@ import {
 import { availabilitySaved, saveAvailability } from '$lib/server/enrollments/availability';
 import { adminRemovalReason } from '$lib/server/jira/fields';
 import { INITIALS_UNAVAILABLE, readTeachers, requestReads } from '$lib/server/teachers';
-import { SHEET_STATUSES } from '$lib/waitlist';
+import type { Enrollment } from '$lib/db/schema/enrollments';
+import { isAtAudit } from '$lib/own-standing';
+import { AT_AUDIT, staffRefusal, type StaffAction } from '$lib/staff-actions';
 import { displayName } from '$lib/user';
 
 /**
  * Staff's actions on one open request, as `/waitlist` offers them on each row
  * and a request's own page in its header. Each posts the request's `id`, and
  * checks `training:students:manage` itself: a form action runs before any load.
+ * Then the request's stage, by `staffRefusal()` (`$lib/staff-actions`): at
+ * Audit every one is refused with a 409 (decisions/0050). Spread into
+ * `staffActions` in `student-actions.ts`, which pages use.
  * Answers are `{ sheetDone }`, or a failure with `{ sheetError }`.
  */
 
@@ -47,19 +52,29 @@ export async function acting(event: Pick<RequestEvent, 'locals' | 'request'>) {
 	};
 }
 
-/** `acting()`, and the request it names, while the sheet still lists it. */
-async function actingOnSheet(event: Pick<RequestEvent, 'locals' | 'request'>) {
+export type ActingOnSheet =
+	| { refused: { status: 404 | 409; message: string } }
+	| { refused: null; by: string; form: FormData; enrollment: Enrollment };
+
+/**
+ * `acting()`, and the request it names, while its stage allows `action`
+ * (`staffRefusal()`): at Audit, closed, or at a stage the action isn't for,
+ * `refused` says why, before anything is written.
+ */
+export async function actingOnSheet(
+	event: Pick<RequestEvent, 'locals' | 'request'>,
+	action: StaffAction
+): Promise<ActingOnSheet> {
 	const { admin, form, id } = await acting(event);
-	const enrollment = id ? await getEnrollment(event.locals.db, id) : null;
-	return {
-		by: admin.name,
-		form,
-		enrollment:
-			enrollment && (SHEET_STATUSES as readonly string[]).includes(enrollment.status)
-				? enrollment
-				: null
-	};
+	const enrollment = id ? ((await getEnrollment(event.locals.db, id)) ?? null) : null;
+	const refused = staffRefusal(action, enrollment);
+	if (refused || !enrollment) return { refused: refused ?? { status: 404, message: GONE } };
+	return { refused: null, by: admin.name, form, enrollment };
 }
+
+/** A refusal in the sheet's banner. */
+const refuse = (refused: { status: number; message: string }) =>
+	fail(refused.status, { sheetError: refused.message });
 
 /** A Left the roster action's answer, in the sheet's banners. */
 export function answer(result: AdminActionResult) {
@@ -81,11 +96,21 @@ async function initialsUnread(event: Pick<RequestEvent, 'locals' | 'platform'>) 
 
 const unreadable = () => fail(503, { sheetError: INITIALS_UNAVAILABLE });
 
+/**
+ * Whether the request is at Audit, where keeping it in line is refused like
+ * every other action. Anything else about it is roster-admin's to judge.
+ */
+async function atAudit(event: Pick<RequestEvent, 'locals'>, id: string) {
+	const request = id ? await getEnrollment(event.locals.db, id) : null;
+	return request ? isAtAudit(request) : false;
+}
+
 export const requestActions = {
 	/** Assign the VATUSA written course, and date the card. */
 	assignVatusa: async (event: Event) => {
-		const { by, enrollment } = await actingOnSheet(event);
-		if (!enrollment) return fail(404, { sheetError: GONE });
+		const acted = await actingOnSheet(event, 'assignVatusa');
+		if (acted.refused) return refuse(acted.refused);
+		const { by, enrollment } = acted;
 
 		const result = await assignVatusaCourse(event.locals.db, event.platform?.env, enrollment, by);
 		if (!result.ok) return fail(502, { sheetError: result.message });
@@ -105,8 +130,9 @@ export const requestActions = {
 
 	/** Date the card as having passed it, when the transcript check has not. */
 	completeVatusa: async (event: Event) => {
-		const { by, enrollment } = await actingOnSheet(event);
-		if (!enrollment) return fail(404, { sheetError: GONE });
+		const acted = await actingOnSheet(event, 'completeVatusa');
+		if (acted.refused) return refuse(acted.refused);
+		const { by, enrollment } = acted;
 
 		const result = await completeVatusaCourse(event.locals.db, event.platform?.env, enrollment, by);
 		if (!result.ok) return fail(502, { sheetError: result.message });
@@ -116,9 +142,10 @@ export const requestActions = {
 
 	/** Give them a teacher: the card moves to In Training. */
 	assignTeacher: async (event: Event) => {
-		const { by, form, enrollment } = await actingOnSheet(event);
+		const acted = await actingOnSheet(event, 'assignTeacher');
 		if (await initialsUnread(event)) return unreadable();
-		if (!enrollment) return fail(404, { sheetError: GONE });
+		if (acted.refused) return refuse(acted.refused);
+		const { by, form, enrollment } = acted;
 
 		const teacher = form.get('teacher');
 		if (typeof teacher !== 'string' || !teacher) {
@@ -140,9 +167,10 @@ export const requestActions = {
 
 	/** Move someone who is already in training to a different teacher. */
 	changeTeacher: async (event: Event) => {
-		const { by, form, enrollment } = await actingOnSheet(event);
+		const acted = await actingOnSheet(event, 'changeTeacher');
 		if (await initialsUnread(event)) return unreadable();
-		if (!enrollment) return fail(404, { sheetError: GONE });
+		if (acted.refused) return refuse(acted.refused);
+		const { by, form, enrollment } = acted;
 
 		const teacher = form.get('teacher');
 		if (typeof teacher !== 'string' || !teacher) {
@@ -167,8 +195,9 @@ export const requestActions = {
 	 * removal is the roster-removal pass's alone, so it is refused here.
 	 */
 	removeStudent: async (event: Event) => {
-		const { by, form, enrollment } = await actingOnSheet(event);
-		if (!enrollment) return fail(404, { sheetError: GONE });
+		const acted = await actingOnSheet(event, 'removeStudent');
+		if (acted.refused) return refuse(acted.refused);
+		const { by, form, enrollment } = acted;
 
 		const reason = adminRemovalReason(form.get('reason'));
 		if (!reason) {
@@ -191,8 +220,9 @@ export const requestActions = {
 
 	/** The student is giving it up, recorded by staff: the card moves to Withdrawn. */
 	withdrawStudent: async (event: Event) => {
-		const { by, enrollment } = await actingOnSheet(event);
-		if (!enrollment) return fail(404, { sheetError: GONE });
+		const acted = await actingOnSheet(event, 'withdrawStudent');
+		if (acted.refused) return refuse(acted.refused);
+		const { by, enrollment } = acted;
 
 		const result = await withdrawStudent(event.locals.db, event.platform?.env, enrollment, by);
 		if (!result.ok) return fail(502, { sheetError: result.message });
@@ -202,8 +232,11 @@ export const requestActions = {
 
 	/** Change when the student can train; the card is written first and the teacher told. */
 	editAvailability: async (event: Event) => {
-		const { by, form, enrollment } = await actingOnSheet(event);
-		if (!enrollment) return fail(404, { availabilityError: GONE });
+		const acted = await actingOnSheet(event, 'editAvailability');
+		if (acted.refused) {
+			return fail(acted.refused.status, { availabilityError: acted.refused.message });
+		}
+		const { by, form, enrollment } = acted;
 
 		const result = await saveAvailability(
 			event.locals.db,
@@ -223,12 +256,14 @@ export const requestActions = {
 	/** Exempt it from roster removal while the student is away. */
 	keepInLine: async (event: Event) => {
 		const { admin, id } = await acting(event);
+		if (await atAudit(event, id)) return refuse({ status: 409, message: AT_AUDIT });
 		return answer(await keepRequestInLine(event.locals.db, id, admin, new Date()));
 	},
 
 	/** Lift the exemption: the next pass removes it if the 24 hours have passed. */
 	stopKeepingInLine: async (event: Event) => {
 		const { id } = await acting(event);
+		if (await atAudit(event, id)) return refuse({ status: 409, message: AT_AUDIT });
 		return answer(await stopKeepingRequestInLine(event.locals.db, id, new Date()));
 	}
 };

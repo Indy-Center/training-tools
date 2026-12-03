@@ -5,6 +5,7 @@ import type { OwnLessons } from '$lib/own-request';
 import { mayBeNext } from '$lib/passing';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import type { Database } from '$lib/server/db';
+import type { CourseEdition } from '$lib/server/cms/courseware';
 import {
 	afterTrainingOptions,
 	canCompleteTraining,
@@ -33,7 +34,8 @@ import {
 } from './completion';
 import { mayClaimExam, mayExamine, mayRecordExam } from './examiners';
 import { ownEdition, ownLessons } from './own-request';
-import { requestActions } from './request-actions';
+import { actingOnSheet, requestActions } from './request-actions';
+import { staffOffers } from '$lib/staff-actions';
 
 /**
  * What a person may do to a student's request, and the doing of it: the one
@@ -46,8 +48,12 @@ import { requestActions } from './request-actions';
  *   which students a list holds. `teacherActions` carries the actions out, each asking the
  *   step's own rule again (`completion.ts`), since a form action runs before
  *   any load. A route spreads them into its `actions`.
- * - **Staff:** `staffActions`, `/waitlist`'s actions on an open request
- *   (`request-actions.ts`), shared by the waitlist and a request's page.
+ * - **Staff:** `staffOffers()` says which of staff's actions a request's
+ *   stage allows (`$lib/staff-actions`, pure; none at Audit), and
+ *   `staffLessons()` what a sheet row shows of a gradesheet student's lessons.
+ *   `staffActions` carries them out (`request-actions.ts`, and Change next
+ *   lesson here), each refusing by `staffRefusal()` first; shared by the
+ *   waitlist and a request's page.
  *
  * Who may teach a course is `teachRefusal()` in `$lib/teachers`, shared with
  * giving a student a teacher; who may examine is `examiners.ts`.
@@ -160,14 +166,11 @@ export async function courseStanding(
 		courseEndRefusal(env, db, enrollment, now),
 		ownLessons(db, enrollment, read)
 	]);
-	const plans = read.edition?.modules.flatMap((module) => module.lessonPlans) ?? [];
 	return {
 		courseEnds: refusal === null,
 		next: lessons.next?.code ?? null,
 		lessons,
-		choices: plans
-			.filter((plan) => mayBeNext(plans, plan.id))
-			.map(({ id, code, title }) => ({ id, code, title })),
+		choices: planChoices(read.edition?.modules.flatMap((module) => module.lessonPlans) ?? []),
 		unreadable: lessons.unreadable
 	};
 }
@@ -387,9 +390,82 @@ export const teacherActions = {
 	}
 };
 
+export { AT_AUDIT, staffOffers, staffRefusal, type StaffOffers } from '$lib/staff-actions';
+
+/** What a row of the staff sheet shows of a gradesheet student's lessons. */
+export type StaffLessons = {
+	/** The next lesson plan as the student sees it, and whether it is a repeat; null shows the status. */
+	lesson: { code: string; repeat: boolean } | null;
+	/** Change next lesson's choices: every lesson plan of the kept edition that is not an exam. */
+	choices: PlanChoice[];
+};
+
+const NO_STAFF_LESSONS: StaffLessons = { lesson: null, choices: [] };
+
 /**
- * Staff's actions on an open request: the VATUSA course, the teacher,
- * withdrawing, removing and keeping in line. Each checks
- * `training:students:manage` itself.
+ * The lesson a student is on, for the staff sheet, and the lesson plans staff
+ * may set as next. Read only where Change next lesson is offered
+ * (`staffOffers()`): a gradesheet student in training. Nothing while the
+ * edition can't be read; the row shows the status instead.
  */
-export const staffActions = requestActions;
+export async function staffLessons(
+	env: Partial<Env> | undefined,
+	db: Database,
+	enrollment: Enrollment,
+	now: Date
+): Promise<StaffLessons> {
+	if (!staffOffers(enrollment).changeNextLesson) return NO_STAFF_LESSONS;
+	const read = await ownEdition(env, db, enrollment, now);
+	if (!read.edition) return NO_STAFF_LESSONS;
+	const lessons = await ownLessons(db, enrollment, read);
+	return {
+		lesson: lessons.next ? { code: lessons.next.code, repeat: lessons.next.repeat } : null,
+		choices: planChoices(read.edition.modules.flatMap((module) => module.lessonPlans))
+	};
+}
+
+/** The lesson plans that may be set as next (`mayBeNext()`), as a menu offers them. */
+function planChoices(
+	plans: readonly CourseEdition['modules'][number]['lessonPlans'][number][]
+): PlanChoice[] {
+	return plans
+		.filter((plan) => mayBeNext(plans, plan.id))
+		.map(({ id, code, title }) => ({ id, code, title }));
+}
+
+/**
+ * Staff's actions on an open request: the VATUSA course, the teacher, the
+ * next lesson, withdrawing, removing and keeping in line. Each checks
+ * `training:students:manage` itself, then the request's stage
+ * (`staffRefusal()`); at Audit every one is refused.
+ */
+export const staffActions = {
+	...requestActions,
+
+	/**
+	 * Staff set a gradesheet student's next lesson plan: any of the kept
+	 * edition's that is not an exam, even once every plan is passed. The
+	 * student sees it; neither they nor their teacher is messaged, and the card
+	 * is not touched.
+	 */
+	changeNextLesson: async (event: Event) => {
+		const acted = await actingOnSheet(event, 'changeNextLesson');
+		if (acted.refused) return fail(acted.refused.status, { sheetError: acted.refused.message });
+		const { form, enrollment } = acted;
+
+		const read = await ownEdition(event.platform?.env, event.locals.db, enrollment, new Date());
+		if (!read.edition) return fail(503, { sheetError: CMS_UNREADABLE });
+
+		const plans = read.edition.modules.flatMap((module) => module.lessonPlans);
+		const plan = planChoices(plans).find((choice) => choice.id === form.get('plan'));
+		if (!plan) return fail(400, { sheetError: 'Choose a lesson plan that is not the exam.' });
+
+		await event.locals.db
+			.update(enrollmentsTable)
+			.set({ nextLessonPlanId: plan.id })
+			.where(eq(enrollmentsTable.id, enrollment.id));
+		return {
+			sheetDone: `${enrollment.submittedName}’s next lesson is ${plan.code} ${plan.title}. They see it on their page.`
+		};
+	}
+};

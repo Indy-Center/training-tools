@@ -265,6 +265,7 @@ describeNamedActions('/students/[cid]/enrollments/[key]', actions, [
 	'completeVatusa',
 	'assignTeacher',
 	'changeTeacher',
+	'changeNextLesson',
 	'removeStudent',
 	'withdrawStudent',
 	'editAvailability',

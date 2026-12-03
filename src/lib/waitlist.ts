@@ -1,3 +1,4 @@
+import type { StaffOffers } from './staff-actions';
 import type { SlotSummary } from './teachers';
 import type { TeacherGate } from './vatusa-academy';
 
@@ -67,6 +68,15 @@ export type WaitlistRow = {
 	mayKeepInLine: boolean;
 	/** Who keeps it in line, by name, or "the board"; null when it is not kept. */
 	keptInLineBy: string | null;
+	/** Staff's actions its stage allows (`staffOffers()`); none at Audit. */
+	offers: StaffOffers;
+	/**
+	 * A gradesheet student in training: the lesson they are on, shown in place
+	 * of the status, and whether it is a repeat. Null shows the status.
+	 */
+	lesson: { code: string; repeat: boolean } | null;
+	/** Change next lesson's choices: the kept edition's lesson plans that are not exams. */
+	choices: { id: string; code: string; title: string }[];
 };
 
 /**
