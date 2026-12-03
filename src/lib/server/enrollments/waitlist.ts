@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
@@ -651,6 +651,8 @@ export async function changeCourse(
 			placedBy: null,
 			placedAt: null,
 			creditedPlanIds: null,
+			// A placing read before the change is stale.
+			revision: sql`${enrollmentsTable.revision} + 1`,
 			updatedAt: now
 		})
 		.where(eq(enrollmentsTable.id, enrollment.id));

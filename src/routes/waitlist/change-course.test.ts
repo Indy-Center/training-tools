@@ -168,7 +168,8 @@ describe('/waitlist ?/changeCourse', () => {
 			placedBy: '3000001',
 			placedAt: new Date('2026-11-01T00:00:00Z'),
 			creditedPlanIds: ['plan-x-gc-1'],
-			nextLessonPlanId: 'plan-x-gc-2'
+			nextLessonPlanId: 'plan-x-gc-2',
+			revision: 4
 		});
 		await post({ id: 'req-1', course: 'T-RC' });
 		expect(await onFile()).toMatchObject({
@@ -177,7 +178,9 @@ describe('/waitlist ?/changeCourse', () => {
 			placedBy: null,
 			placedAt: null,
 			creditedPlanIds: null,
-			nextLessonPlanId: null
+			nextLessonPlanId: null,
+			// A Place dialog opened before the change is refused as stale.
+			revision: 5
 		});
 	});
 
