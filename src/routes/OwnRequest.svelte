@@ -26,7 +26,13 @@
 	import type { TrainingFlow } from '$lib/training-flow';
 
 	/** A teacher or examiner as the student sees them: never a CID. */
-	type Person = { name: string | null; initials: string | null; pronouns: string | null };
+	type Person = {
+		name: string | null;
+		initials: string | null;
+		pronouns: string | null;
+		/** The teacher's, from community-website. */
+		bio?: string | null;
+	};
 
 	type Props = {
 		flow: TrainingFlow;
@@ -269,6 +275,10 @@
 					</p>
 					{#if teacher.pronouns}
 						<p class="text-sm text-muted-foreground">{teacher.pronouns}</p>
+					{/if}
+					<!-- Plain text, as they wrote it: line breaks kept, never markup. -->
+					{#if teacher.bio}
+						<p class="mt-3 text-sm whitespace-pre-line">{teacher.bio}</p>
 					{/if}
 				</Panel>
 			{/if}
