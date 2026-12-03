@@ -1,0 +1,423 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
+import type { Database } from '$lib/server/db';
+import { testDb } from '$lib/server/test-db';
+import { enrollmentsTable } from '$lib/db/schema/enrollments';
+import { gradesheetsTable, type InsertGradesheet } from '$lib/db/schema/gradesheets';
+import { CORRECTION_CLOSED, CORRECTION_LATER_FILED } from '$lib/server/lessons/corrections';
+import { CMS_ENV, fakeCms } from '$lib/testing/cms';
+import { routeFetch } from '$lib/testing/fetch';
+import { testSession } from '$lib/testing/identity';
+import { fakeLarry } from '$lib/testing/larry';
+import { describeNamedActions } from '$lib/testing/named-actions';
+import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { fakeVatusaRecords } from '$lib/testing/vatusa';
+import { actions, load } from './+page.server';
+
+/**
+ * `/gradesheets/[id]/correct` as each who, on the in-memory D1, with the CMS,
+ * VATUSA and larry faked. Every person and lesson is made up.
+ */
+
+describeNamedActions('/gradesheets/[id]/correct', actions, ['save']);
+
+const ADMIN = '1000900';
+const OTHER = '1000002';
+const NOW = new Date('2026-11-12T12:00:00Z');
+const RECORD = 70_001;
+const STALE = 'This gradesheet was changed since you opened it. Reload to see it.';
+const point = (position: number) => ({
+	position,
+	number: position,
+	label: ['Not yet', 'Nearly', 'Steady', 'Sharp'][position - 1]
+});
+const scale = [1, 2, 3, 4].map((p) => ({ ...point(p), description: '' }));
+const line = (n: number, mark: number | 'not-observed') => ({
+	taskId: `t${n}`,
+	number: `1.${n}`,
+	name: `Made-up task ${n}`,
+	required: true,
+	mark: mark === 'not-observed' ? mark : point(mark),
+	reason: null,
+	comment: ''
+});
+
+let db: Database;
+let vatusa: ReturnType<typeof fakeVatusaRecords>;
+let larry: ReturnType<typeof fakeLarry>;
+let env: Partial<Env>;
+
+/** X-GC-1, first lesson of day 10: both tasks at the minimum, so passed. */
+const sheetOne = (over: Partial<InsertGradesheet> = {}) =>
+	seedGradesheet(db, {
+		scale,
+		lines: [line(1, 3), line(2, 3)],
+		result: 'passed',
+		...over
+	});
+
+const FIELDS = {
+	revision: '0',
+	start: '2026-11-10T15:00:00.000Z',
+	duration: '1:00',
+	position: 'ZID_GND',
+	generalComments: '',
+	'mark-t1': '3',
+	'mark-t2': '3'
+};
+
+function event(cid: string, roles: string[], form?: Record<string, string>, id = 'sheet-1') {
+	const url = new URL(`https://training.example.com/gradesheets/${id}/correct`);
+	const body = new FormData();
+	for (const [key, value] of Object.entries(form ?? {})) body.set(key, value);
+	return {
+		locals: { db, session: testSession({ cid }, roles) },
+		url,
+		params: { id },
+		platform: { env },
+		request: new Request(url, { method: 'POST', body })
+	};
+}
+
+/** What a call answered: a redirect's place, a failure's status and data, or data. */
+async function answer(call: () => unknown) {
+	try {
+		const result = (await call()) as { status?: number; data?: unknown };
+		return result?.status !== undefined && result.data
+			? { status: result.status, ...(result.data as object) }
+			: result;
+	} catch (thrown) {
+		return thrown as { status: number; location?: string };
+	}
+}
+
+const save = (
+	cid: string,
+	form: Record<string, string> = FIELDS,
+	roles: string[] = [],
+	id = 'sheet-1'
+) =>
+	answer(() =>
+		actions.save(event(cid, roles, form, id) as unknown as Parameters<typeof actions.save>[0])
+	);
+const open = (cid: string, roles: string[] = [], id = 'sheet-1') =>
+	answer(() => load(event(cid, roles, undefined, id) as unknown as Parameters<typeof load>[0]));
+
+const stored = async (id = 'sheet-1') =>
+	(await db.query.gradesheetsTable.findFirst({ where: eq(gradesheetsTable.id, id) }))!;
+const request = async () => (await db.select().from(enrollmentsTable))[0];
+
+beforeEach(async () => {
+	vi.useFakeTimers({ toFake: ['Date'] });
+	vi.setSystemTime(NOW);
+	db = testDb();
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+	vi.spyOn(console, 'warn').mockImplementation(() => {});
+	larry = fakeLarry();
+	vatusa = fakeVatusaRecords(
+		{ [STUDENT.cid]: [{ id: RECORD, location: 2, score: 2, notes: 'old', position: 'ZID_GND' }] },
+		{ nextId: 80_000 }
+	);
+	vi.stubGlobal('fetch', routeFetch(fakeCms(), vatusa));
+	// No VATUSA key unless a test sets one: nothing is sent.
+	env = { ...CMS_ENV, LARRY: larry.binding } as unknown as Partial<Env>;
+	await seedStudent(db, {
+		request: { status: 'in-training', lessonPasses: { 'plan-x-gc-1': 'sheet-1' } }
+	});
+});
+
+afterEach(() => {
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
+
+const LIVE = { VATUSA_API_KEY: 'made-up-key', CTRS_SUBMIT: 'live' };
+const live = () => {
+	env = { ...env, ...LIVE } as Partial<Env>;
+};
+
+describe('/gradesheets/[id]/correct load', () => {
+	it('opens for its teacher and an admin with the gradesheet’s own tasks, scale and minimum', async () => {
+		await sheetOne({ minimum: { ...point(3), description: '' } });
+		for (const [cid, roles] of [
+			[TEACHER.cid, []],
+			[ADMIN, ['training:admin']]
+		] as const) {
+			const data = (await open(cid, [...roles])) as {
+				sheet: {
+					id: string;
+					revision: number;
+					duration: string;
+					scale: unknown[];
+					lines: unknown[];
+				};
+				student: { name: string };
+				positions: string[];
+			};
+			expect(data.sheet).toMatchObject({ id: 'sheet-1', revision: 0, duration: '1:00' });
+			expect(data.sheet.scale).toHaveLength(4);
+			expect(data.sheet.lines).toHaveLength(2);
+			expect(data.student.name).toBe('Jo Rivera');
+			expect(data.positions).toContain('ZID_GND');
+		}
+	});
+
+	it('is a 404 for the student, another teacher and staff who are not admins', async () => {
+		await sheetOne();
+		for (const [cid, roles] of [
+			[STUDENT.cid, []],
+			[OTHER, []],
+			['1000800', ['training:students:manage']]
+		] as const) {
+			expect(await open(cid, [...roles])).toMatchObject({ status: 404 });
+		}
+		expect(await open(ADMIN, ['training:admin'], 'no-such-sheet')).toMatchObject({ status: 404 });
+	});
+
+	it('sends its teacher back to the gradesheet once a later one is filed, but not an admin', async () => {
+		await sheetOne();
+		await sheetOne({
+			id: 'sheet-2',
+			lessonPlanId: 'plan-x-gc-2',
+			filedAt: new Date('2026-11-11T15:00:00Z')
+		});
+		expect(await open(TEACHER.cid)).toMatchObject({
+			status: 303,
+			location: '/gradesheets/sheet-1'
+		});
+		expect(await open(ADMIN, ['training:admin'])).toHaveProperty('sheet');
+	});
+});
+
+describe('/gradesheets/[id]/correct save', () => {
+	it('saves any field but the student and plan, recalculating nothing it need not, and goes to the gradesheet', async () => {
+		await sheetOne();
+
+		const result = await save(TEACHER.cid, {
+			...FIELDS,
+			start: '2026-11-10T16:30:00.000Z',
+			duration: '0:45',
+			position: 'ZID_TWR',
+			generalComments: ' Changed. ',
+			'comment-t1': 'Fine.'
+		});
+
+		expect(result).toMatchObject({ status: 303, location: '/gradesheets/sheet-1?corrected' });
+		expect(await stored()).toMatchObject({
+			revision: 1,
+			correctedByCid: TEACHER.cid,
+			correctedAt: NOW,
+			startedAt: new Date('2026-11-10T16:30:00Z'),
+			durationMinutes: 45,
+			position: 'ZID_TWR',
+			generalComments: 'Changed.',
+			result: 'passed',
+			cid: STUDENT.cid,
+			lessonPlanId: 'plan-x-gc-1',
+			nextLessonPlanId: 'plan-x-gc-2'
+		});
+		expect((await stored()).lines[0].comment).toBe('Fine.');
+		expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
+	});
+
+	it('loses a pass that only this gradesheet earned, and leaves next and the card alone', async () => {
+		await sheetOne({ endsCourse: 'rating-exam' });
+		await db.update(enrollmentsTable).set({ nextLessonPlanId: 'plan-x-gc-2' });
+
+		const result = await save(
+			ADMIN,
+			{
+				...FIELDS,
+				'mark-t2': '1',
+				'reason-t2': 'skill',
+				'comment-t2': 'Missed the made-up readback.'
+			},
+			['training:admin']
+		);
+
+		expect(result).toMatchObject({ status: 303 });
+		expect(await stored()).toMatchObject({
+			result: 'not-passed',
+			endsCourse: 'rating-exam',
+			cardMovedAt: null,
+			cardTestAt: null
+		});
+		const after = await request();
+		expect(after.lessonPasses).toEqual({});
+		expect(after.nextLessonPlanId).toBe('plan-x-gc-2');
+	});
+
+	it('gains a pass, and moves a later repeat’s result with it', async () => {
+		await sheetOne({ result: 'not-passed', lines: [line(1, 3), line(2, 1)] });
+		await sheetOne({
+			id: 'sheet-2',
+			result: 'not-passed',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z'),
+			lines: [line(1, 3), line(2, 2)]
+		});
+		await db.update(enrollmentsTable).set({ lessonPasses: {} });
+
+		const result = await save(ADMIN, { ...FIELDS, 'mark-t2': '4' }, ['training:admin']);
+
+		expect(result).toMatchObject({ status: 303 });
+		expect((await stored()).result).toBe('passed');
+		expect((await stored('sheet-2')).result).toBe('neutral');
+		expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
+	});
+
+	it('refuses what Finish refuses, with what is left to fix, and saves nothing', async () => {
+		await sheetOne();
+
+		const result = (await save(TEACHER.cid, {
+			...FIELDS,
+			duration: '',
+			position: 'NOPE',
+			'mark-t2': '1'
+		})) as { status: number; toFix: { message: string }[]; problems: Record<string, string> };
+
+		expect(result.status).toBe(400);
+		expect(result.problems.duration).toBe('Write it as hours and minutes, such as 1:30.');
+		expect(result.toFix.map((f) => f.message)).toEqual([
+			'is below the minimum, so it needs a reason and a comment',
+			'Pick the position the lesson was worked on.'
+		]);
+		expect((await stored()).revision).toBe(0);
+	});
+
+	it('refuses notes too long for VATUSA, without trimming them', async () => {
+		await sheetOne();
+		const result = (await save(TEACHER.cid, {
+			...FIELDS,
+			generalComments: 'a'.repeat(66_000)
+		})) as { status: number; error: string };
+		expect(result.status).toBe(400);
+		expect(result.error).toMatch(/^This is too long for VATUSA by about [\d,]+ characters\./);
+		expect((await stored()).revision).toBe(0);
+	});
+
+	it('refuses a correction made from an older revision, naming who changed it', async () => {
+		await sheetOne({ revision: 1, correctedByCid: ADMIN, correctedAt: NOW });
+
+		const result = await save(TEACHER.cid, { ...FIELDS, revision: '0', generalComments: 'Mine.' });
+
+		expect(result).toMatchObject({ status: 409, error: STALE });
+		expect((await stored()).generalComments).toBe('');
+	});
+
+	it('is a 404 for anyone who may not, and says why to a teacher who no longer may', async () => {
+		await sheetOne();
+		expect(await save(OTHER)).toMatchObject({ status: 404 });
+		expect(await save(STUDENT.cid)).toMatchObject({ status: 404 });
+
+		await sheetOne({
+			id: 'sheet-2',
+			lessonPlanId: 'plan-x-gc-2',
+			filedAt: new Date('2026-11-11T15:00:00Z')
+		});
+		expect(await save(TEACHER.cid)).toMatchObject({ status: 403, error: CORRECTION_LATER_FILED });
+		expect(await save(ADMIN, FIELDS, ['training:admin'])).toMatchObject({ status: 303 });
+
+		await db.update(enrollmentsTable).set({ status: 'completed' });
+		expect(await save(TEACHER.cid, FIELDS, [], 'sheet-2')).toMatchObject({
+			status: 403,
+			error: CORRECTION_CLOSED
+		});
+		expect(await save(ADMIN, FIELDS, ['training:admin'], 'sheet-2')).toMatchObject({ status: 303 });
+	});
+
+	it('tells the student who chose Discord that it was corrected, and nobody who did not', async () => {
+		await sheetOne();
+		await db.update(enrollmentsTable).set({ notificationPreference: 'discord' });
+		await save(ADMIN, FIELDS, ['training:admin']);
+
+		expect(larry.direct).toHaveLength(1);
+		expect(larry.direct[0]).toMatchObject({ cid: STUDENT.cid });
+		expect(JSON.stringify(larry.direct[0])).toContain('Your gradesheet for X-GC-1 was corrected');
+
+		await db.update(enrollmentsTable).set({ notificationPreference: 'email' });
+		await save(ADMIN, { ...FIELDS, revision: '1' }, ['training:admin']);
+		expect(larry.direct).toHaveLength(1);
+	});
+});
+
+describe('/gradesheets/[id]/correct and VATUSA', () => {
+	it('updates the record at once with the whole body and date', async () => {
+		live();
+		await sheetOne({ vatusaRecordId: RECORD, location: 'sweatbox' });
+
+		await save(TEACHER.cid, {
+			...FIELDS,
+			start: '2026-11-10T16:30:00.000Z',
+			duration: '0:45',
+			position: 'ZID_TWR'
+		});
+
+		const [call] = vatusa.sent('update');
+		expect(call.id).toBe(RECORD);
+		expect(call.form).toMatchObject({
+			session_date: '2026-11-10 16:30',
+			position: 'ZID_TWR',
+			duration: '00:45'
+		});
+		expect((await stored()).vatusaUpdateSince).toBeNull();
+	});
+
+	it('keeps the correction owed when VATUSA refuses, to be sent again by the job', async () => {
+		live();
+		await sheetOne({ vatusaRecordId: RECORD, location: 'sweatbox' });
+		vatusa.answer('update', { refuse: 'Made-up refusal' });
+
+		const result = await save(TEACHER.cid);
+
+		expect(result).toMatchObject({ status: 303 });
+		expect(await stored()).toMatchObject({
+			vatusaUpdateSince: NOW,
+			vatusaMessage: 'Made-up refusal',
+			generalComments: ''
+		});
+	});
+
+	it('saves what VATUSA can’t take and says what it still shows', async () => {
+		live();
+		await sheetOne({ vatusaRecordId: RECORD, location: 'classroom' });
+
+		await save(TEACHER.cid);
+
+		expect((await stored()).vatusaStill).toEqual([{ field: 'location', shows: 'sweatbox' }]);
+	});
+
+	it('tells the training admins when VATUSA no longer holds the record, and files nothing', async () => {
+		live();
+		await sheetOne({ vatusaRecordId: 79_999 });
+
+		await save(TEACHER.cid);
+
+		expect(larry.notices()[0]).toMatchObject({
+			title: 'Gradesheet record missing on VATUSA: Jo Rivera, X-GC-1'
+		});
+		expect(vatusa.sent('file')).toEqual([]);
+		expect((await stored()).vatusaMissingAt).toEqual(NOW);
+	});
+
+	it('just saves one not filed yet: it is sent as it now is by the filing job', async () => {
+		live();
+		await sheetOne();
+
+		await save(TEACHER.cid, { ...FIELDS, position: 'ZID_TWR' });
+
+		expect(vatusa.calls).toEqual([]);
+		expect(await stored()).toMatchObject({ position: 'ZID_TWR', vatusaUpdateSince: null });
+	});
+
+	it('is ours only in test mode: VATUSA is not called and nothing is owed', async () => {
+		env = { ...env, VATUSA_API_KEY: 'made-up-key', CTRS_SUBMIT: 'test' } as unknown as Partial<Env>;
+		await sheetOne({ vatusaRecordId: RECORD });
+
+		await save(TEACHER.cid, { ...FIELDS, position: 'ZID_TWR' });
+
+		expect(vatusa.calls).toEqual([]);
+		expect(await stored()).toMatchObject({ position: 'ZID_TWR', vatusaUpdateSince: null });
+	});
+});

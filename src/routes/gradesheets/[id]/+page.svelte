@@ -83,14 +83,47 @@
 <div class="mx-auto w-full max-w-7xl px-4 py-8">
 	<Breadcrumbs items={crumbs} class="mb-4" />
 	<PageHeader title="{sheet.planCode} {sheet.planTitle}" class="mb-6">
+		<!-- Teacher and admin actions: each is a field of `data.actions` (`gradesheetActions`). -->
 		{#snippet actions()}
 			{#if sheet.scale.length > 0}
 				<Button variant="secondary" aria-haspopup="dialog" onclick={() => (scaleOpen = true)}
 					>Grading Scale</Button
 				>
 			{/if}
+			{#if data.actions.correct}
+				<Button variant="secondary" href={data.actions.correct}>Correct</Button>
+			{/if}
 		{/snippet}
 	</PageHeader>
+
+	{#if data.justCorrected || data.actions.note}
+		<div class="mb-6 flex flex-col gap-3">
+			{#if data.justCorrected}
+				<Alert level="success">
+					Saved, and {data.student.name} has been told if they asked for Discord messages. The next lesson
+					and the card don’t change here.
+				</Alert>
+			{/if}
+			{#if data.actions.note}<Alert level="info">{data.actions.note}</Alert>{/if}
+		</div>
+	{/if}
+	{#if data.correction && (data.correction.state !== 'current' || data.correction.still.length > 0)}
+		<div class="mb-6 flex flex-col gap-3">
+			{#if data.correction.state === 'pending'}
+				<Alert level="caution">
+					VATUSA hasn’t taken the correction yet. It is sent again every 10 minutes.{data.correction
+						.message
+						? ` VATUSA said: ${data.correction.message}`
+						: ''}
+				</Alert>
+			{:else if data.correction.state === 'missing'}
+				<Alert level="danger">
+					VATUSA no longer has this gradesheet’s record. It wasn’t filed again.
+				</Alert>
+			{/if}
+			{#each data.correction.still as line (line)}<Alert level="info">{line}</Alert>{/each}
+		</div>
+	{/if}
 
 	<div class="grid items-start gap-6 md:grid-cols-3">
 		<div class="flex min-w-0 flex-col gap-6 md:order-2">
@@ -145,6 +178,14 @@
 						<dt>Position</dt>
 						<dd class="font-mono">{sheet.position}</dd>
 					</div>
+					{#if data.corrected}
+						<div>
+							<dt>Corrected</dt>
+							<dd>
+								{data.corrected.by}, <Time value={data.corrected.at} show="datetime" zone="both" />
+							</dd>
+						</div>
+					{/if}
 					{#if sheet.scenarioName}
 						<div>
 							<dt>Scenario</dt>

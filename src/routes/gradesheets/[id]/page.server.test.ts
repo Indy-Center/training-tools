@@ -7,6 +7,8 @@ import {
 	teachersTable,
 	type TeacherQualification
 } from '$lib/db/schema/teachers';
+import { enrollmentsTable } from '$lib/db/schema/enrollments';
+import { gradesheetsTable } from '$lib/db/schema/gradesheets';
 import { NOTES_LIMIT_BYTES } from '$lib/gradesheet-ctrs';
 import { testSession } from '$lib/testing/identity';
 import { rosterMember, seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
@@ -27,15 +29,20 @@ type Loaded = {
 	student: { cid: string; name: string; href: string | null };
 	teacher: string;
 	vatusa: { state: string; recordId?: number } | null;
+	actions: { correct: string | null; note: string | null };
+	justCorrected: boolean;
+	corrected: { by: string; at: Date } | null;
+	correction: { state: string; still: string[]; message?: string | null } | null;
 	sheet: Record<string, unknown> & { lines: Record<string, unknown>[] };
 };
 
 let db: Database;
 
-const loadAs = async (cid: string, roles: string[] = [], id = 'sheet-1') =>
+const loadAs = async (cid: string, roles: string[] = [], id = 'sheet-1', query = '') =>
 	(await load({
 		locals: { db, session: testSession({ cid }, roles) },
-		params: { id }
+		params: { id },
+		url: new URL(`https://training.example.com/gradesheets/${id}${query}`)
 	} as unknown as Parameters<typeof load>[0])) as Loaded;
 
 /** Another teacher on the roster, with this level on S-GC (none when null). */
@@ -307,6 +314,76 @@ describe('/gradesheets/[id]', () => {
 			expect(await stand('sheet-1', STUDENT.cid, [])).toBeNull();
 			expect(await stand('sheet-filed', STUDENT.cid, [])).toBeNull();
 			expect(JSON.stringify(await loadAs(STUDENT.cid, [], 'sheet-filed'))).not.toContain('70123');
+		});
+	});
+
+	describe('what the reader may do, and what staff see of a correction', () => {
+		const corrected = async () => {
+			await db
+				.update(gradesheetsTable)
+				.set({
+					revision: 1,
+					correctedByCid: ADMIN,
+					correctedAt: new Date('2026-11-12T12:00:00Z'),
+					vatusaUpdateSince: new Date('2026-11-12T12:00:00Z'),
+					vatusaMessage: 'Made-up refusal',
+					vatusaStill: [{ field: 'location', shows: 'live' }]
+				})
+				.where(eq(gradesheetsTable.id, 'sheet-1'));
+		};
+
+		it('offers Correct to its teacher and an admin, and nothing to its student', async () => {
+			const href = '/gradesheets/sheet-1/correct';
+			expect((await loadAs(TEACHER.cid)).actions).toEqual({ correct: href, note: null });
+			expect((await loadAs(ADMIN, ['training:admin'])).actions).toEqual({
+				correct: href,
+				note: null
+			});
+			expect((await loadAs(STUDENT.cid)).actions).toEqual({ correct: null, note: null });
+		});
+
+		it('tells its teacher, but not an admin, that a later gradesheet is filed', async () => {
+			await seedGradesheet(db, { id: 'sheet-2', filedAt: new Date('2026-11-11T15:00:00Z') });
+			expect((await loadAs(TEACHER.cid)).actions).toEqual({
+				correct: null,
+				note: 'A later gradesheet is filed, so only a training admin can correct this one.'
+			});
+			expect((await loadAs(ADMIN, ['training:admin'])).actions.correct).toBe(
+				'/gradesheets/sheet-1/correct'
+			);
+		});
+
+		it('offers a teacher nothing on a closed request, and an admin still Correct', async () => {
+			await db.update(enrollmentsTable).set({ status: 'completed' });
+			expect((await loadAs(TEACHER.cid)).actions).toEqual({ correct: null, note: null });
+			expect((await loadAs(ADMIN, ['training:admin'])).actions.correct).not.toBeNull();
+		});
+
+		it('shows staff who corrected it, when, and where VATUSA stands, and no one else', async () => {
+			await corrected();
+			const staff = await loadAs(ADMIN, ['training:admin']);
+			expect(staff.corrected).toEqual({
+				// Not on the roster: named by CID.
+				by: ADMIN,
+				at: new Date('2026-11-12T12:00:00Z')
+			});
+			expect(staff.correction).toEqual({
+				state: 'pending',
+				still: ['VATUSA still shows Live network.'],
+				message: 'Made-up refusal'
+			});
+			for (const data of [await loadAs(STUDENT.cid), await loadAs(TEACHER.cid)]) {
+				expect(data.corrected).toBeNull();
+				expect(data.correction).toBeNull();
+				expect(JSON.stringify(data)).not.toContain('Made-up refusal');
+			}
+		});
+
+		it('says it was just corrected only when sent from Correct', async () => {
+			expect((await loadAs(ADMIN, ['training:admin'])).justCorrected).toBe(false);
+			expect((await loadAs(ADMIN, ['training:admin'], 'sheet-1', '?corrected')).justCorrected).toBe(
+				true
+			);
 		});
 	});
 
