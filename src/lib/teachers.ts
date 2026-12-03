@@ -255,15 +255,6 @@ export function slotSummary(input: {
  */
 export type SlotsTone = 'room' | 'full' | 'over' | 'closed' | 'unset';
 
-/** One colour per tone, so every view that shows slots agrees. */
-export const SLOTS_TONE_CLASSES: Record<SlotsTone, string> = {
-	room: 'text-yellow-400',
-	full: 'text-green-400',
-	over: 'text-red-400',
-	closed: 'text-gray-400',
-	unset: 'text-gray-400'
-};
-
 /** How full a teacher is. LOA comes first: their slots are not open, whatever the count. */
 export function slotsTone(
 	slots: Pick<SlotSummary, 'total' | 'used'>,
