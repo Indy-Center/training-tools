@@ -16,7 +16,7 @@ export type SendResult = { revision: number } | 'stale' | 'failed';
 /** Where the browser's copy is kept: `localStorage` on the page. */
 export type CopyStore = { write(copy: BrowserCopy): void; clear(): void };
 
-/** Within the ticket's two seconds. */
+/** A change reaches the server within two seconds. */
 export const SAVE_DELAY_MS = 500;
 export const RETRY_MS = 5000;
 

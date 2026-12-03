@@ -118,6 +118,33 @@
 	const wide = new MediaQuery('min-width: 48rem', true);
 	let selected = $state('tasks');
 	let barHeight = $state(0);
+
+	// Each phone tab keeps its scroll place. ContentTabs keeps places too, but
+	// here it put them back while the tab left was still the one laid out, so a
+	// long tab came back stopped at a short one's end. So the place is read
+	// before the switch and put back once the next frame has the new panel.
+	let tabsStart = $state<HTMLElement>();
+	const places = new Map<string, number>();
+	let onScreen: string | undefined;
+	$effect.pre(() => {
+		const next = selected;
+		untrack(() => {
+			const from = onScreen;
+			onScreen = next;
+			if (wide.current || !tabsStart || from === undefined || from === next) return;
+			const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+			// Where the page is scrolled when the tab row reaches its stop under the bar.
+			const stop = tabsStart.getBoundingClientRect().top + scrollY - (4 * rem + barHeight);
+			const past = scrollY - stop;
+			places.set(from, past);
+			const place = places.get(next) ?? 0;
+			// The row still below its stop, and nowhere further down to go back to: stay.
+			if (past <= 0 && place <= 0) return;
+			requestAnimationFrame(() =>
+				scrollTo({ top: stop + Math.max(place, 0), behavior: 'instant' })
+			);
+		});
+	});
 	let grades = $state(false);
 
 	const events = $derived(data.scenario?.events ?? []);
@@ -300,7 +327,7 @@
 	<div class="mx-auto flex max-w-7xl items-center gap-2 px-4 py-2 sm:gap-4">
 		<div class="min-w-0 flex-1">
 			<Heading level={1} look={4} class="truncate"
-				>{data.plan.code}<span class="max-sm:hidden"> {data.plan.title}</span></Heading
+				>{data.plan.code}<span class="max-sm:hidden">{' '}{data.plan.title}</span></Heading
 			>
 			<p class="truncate text-sm text-muted-foreground">
 				<span class="max-sm:hidden"
@@ -319,7 +346,7 @@
 		{#if data.scale.length > 0}
 			<!-- In the bar, so it is on screen at every task. -->
 			<Button variant="secondary" aria-haspopup="dialog" onclick={() => (grades = true)}
-				><span><span class="max-sm:sr-only">Grading </span>Scale</span></Button
+				><span><span class="max-sm:sr-only">Grading{' '}</span>Scale</span></Button
 			>
 		{/if}
 	</div>
@@ -381,6 +408,8 @@
 		{@render tasksPane()}
 	</div>
 {:else}
+	<!-- Where the tabs start, for their scroll places. -->
+	<div bind:this={tabsStart}></div>
 	<ContentTabs
 		label="Lesson"
 		items={phoneTabs}
