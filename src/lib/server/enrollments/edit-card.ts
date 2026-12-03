@@ -32,18 +32,24 @@ import { examinerIsAssignedTeacher } from './examiners';
 
 const fold = (value: string | null | undefined) => value?.trim().toLowerCase() ?? '';
 
+const isAtAudit = (stage: string | null) => mapJiraStatus(stage) === 'certification-update';
+
+/** Edit card's refusal of any stage change at Audit (decisions/0050). */
+export const AT_AUDIT = 'This request is at Audit, so it can only be completed.';
+
 /**
  * The form's stage choices: the card's current stage, then each move
  * `fetchTransitions()` lists (already one per target status) that leads
  * somewhere else, **except Completed**, which only the audit makes (0040).
+ * At Audit, none: a request there only moves to Completed (decisions/0050).
  */
 export function stageChoices(
 	current: string | null,
 	transitions: readonly CardTransition[]
 ): StageChoice[] {
-	const elsewhere = transitions
-		.map((transition) => transition.to)
-		.filter((name) => fold(name) !== fold(current));
+	const elsewhere = isAtAudit(current)
+		? []
+		: transitions.map((transition) => transition.to).filter((name) => fold(name) !== fold(current));
 
 	return [...(current ? [current] : []), ...elsewhere]
 		.filter((name) => mapJiraStatus(name) !== 'completed')
@@ -125,6 +131,11 @@ export function planCardEdit(input: {
 	// A move to Removed needs a reason an admin may give. A card already there
 	// (a drag on the board leaves none) is not asked for one.
 	const stage = edit.stage?.trim() || card.status;
+	// At Audit only the audit moves it on. Its dates and examiner stay editable:
+	// filling them in is what releases a held certification (decisions/0024).
+	if (isAtAudit(card.status) && fold(stage) !== fold(card.status)) {
+		return { refused: AT_AUDIT, status: 409 };
+	}
 	const removing = mapJiraStatus(stage) === 'removed' && mapJiraStatus(card.status) !== 'removed';
 	const reason = removing ? adminRemovalReason(edit.removalReason?.trim()) : null;
 	if (removing && !reason) {
