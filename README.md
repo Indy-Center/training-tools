@@ -1431,6 +1431,20 @@ only the fields Centerline's `Position` is drawn from; one position missing
 one of them rejects the whole list. Payload has to accept `TRAINING_API_TOKEN`
 on that path; until it does, the report offers only typed callsigns.
 
+Gradesheets read payload's courseware there too (`courseware.ts`), with the
+same token: the course list (`GET {CMS_URL}/api/courseware/courses`,
+`getCourses`), a course's current edition (`/api/courseware/courses/:code/current`,
+`getCurrentEdition`), any published edition by its id
+(`/api/courseware/versions/:id`, `getEdition`) and the whole catalogue
+(`getCatalogue`). The two edition reads are null when payload answers 404 and no
+copy is kept. There is no shared package: `courseware-schema.ts` is this app's
+own zod schema of those documents, copied by hand from the types in payload's
+`src/courseware/document.ts`, and a change there is copied here. It drops the
+fields it doesn't name, so an addition in payload breaks nothing; a field that
+is missing or of another type rejects the whole document. Unlike the teacher
+resources, an unset `CMS_URL` or `TRAINING_API_TOKEN` is an error for these
+reads (`CmsNotConfiguredError`), even when a copy is kept.
+
 Reads go through a copy in D1 (`cms_copies`, one row per path). A copy under
 five minutes old is used without asking payload; an older one is refetched, and
 a good document replaces it. When payload is down, slow (5 s) or answers with a
