@@ -64,8 +64,7 @@
 			<Link
 				href="https://discord.com/users/{row.contactDiscordId}"
 				target="_blank"
-				rel="noopener noreferrer"
-				>Discord profile<span class="sr-only"> (opens in a new tab)</span></Link
+				rel="noopener noreferrer">Discord<span class="sr-only"> (opens in a new tab)</span></Link
 			>
 		{:else}
 			{notificationLabel(row.notificationPreference)}
