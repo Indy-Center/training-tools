@@ -261,16 +261,18 @@ export async function teacherOffers(
 
 /**
  * Whether a training report offers this teacher the exam's result: the
- * examiner on the card, as `teacherOffers()`'s `result`, by the saved shares.
+ * examiner on the card, as `teacherOffers()`'s `result`, by the saved shares;
+ * and, when the 40% rule alone keeps them from it, why (`examRefusal()`).
  * Giving it reads them live again (`completeExam()`, `failExam()`).
  */
-export async function reportGivesResult(
+export async function reportResult(
 	db: Database,
 	request: StudentRequest,
 	teacher: Pick<ActingTeacher, 'cid' | 'initials'>
-): Promise<boolean> {
+): Promise<{ gives: boolean; refused: string | null }> {
 	const { shares } = await readSavedShares(db, request);
-	return (await mayRecordExam(request, teacher, shares)).ok;
+	const answer = await mayRecordExam(request, teacher, shares);
+	return { gives: answer.ok, refused: examRefusal(answer) };
 }
 
 /**

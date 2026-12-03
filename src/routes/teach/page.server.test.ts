@@ -381,4 +381,40 @@ describe('/teach load: exams', () => {
 			offer: { claim: true, claimRefused: null }
 		});
 	});
+
+	it('tells the assigned teacher who gave more than 40% why, on their row and in the exams', async () => {
+		const teachers = await import('$lib/server/teachers');
+		vi.mocked(teachers.getAssignedEnrollments).mockResolvedValueOnce([
+			{ ...waiting, teacher: 'TT', editionId: null }
+		] as never);
+		vi.mocked(teachers.getCurrentQualifications).mockResolvedValueOnce([
+			{ code: 'S-GC', level: 'evaluator' }
+		] as never);
+		saved.shares = new Map([
+			[
+				'e1',
+				{
+					known: true,
+					totalSeconds: 10_000,
+					byTeacher: new Map([
+						['1000001', 6_000],
+						['1000777', 4_000]
+					])
+				}
+			]
+		]);
+
+		const data = (await loaded(event())) as unknown as {
+			students: Record<string, unknown>[];
+			exams: Record<string, unknown>[];
+		};
+		saved.shares = new Map();
+
+		const refused = {
+			claim: false,
+			claimRefused: "You gave 60% of their training, so you can't examine."
+		};
+		expect(data.students[0]).toMatchObject({ enrollmentId: 'e1', offer: refused });
+		expect(data.exams[0]).toMatchObject({ enrollmentId: 'e1', offer: refused });
+	});
 });

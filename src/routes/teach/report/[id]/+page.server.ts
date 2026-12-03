@@ -12,7 +12,7 @@ import {
 	type TeacherActor
 } from '$lib/server/enrollments';
 import { tellCoverReport } from '$lib/server/enrollments/cover-report';
-import { reportGivesResult, reportRole } from '$lib/server/enrollments/student-actions';
+import { reportResult, reportRole } from '$lib/server/enrollments/student-actions';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import { requireSession } from '$lib/server/guards';
 import { getPeople } from '$lib/server/roster';
@@ -82,23 +82,23 @@ async function reporting(event: Pick<RequestEvent, 'locals' | 'params' | 'platfo
 			? await courseEndRefusal(event.platform?.env, event.locals.db, enrollment, now)
 			: null;
 
+	const result = await reportResult(event.locals.db, enrollment, teacher);
 	return {
 		session,
 		teacher,
 		enrollment,
 		role,
 		notYet,
-		allowed: {
-			examiner: await reportGivesResult(event.locals.db, enrollment, teacher),
-			finish: notYet ? [] : finish
-		}
+		allowed: { examiner: result.gives, finish: notYet ? [] : finish },
+		// Why the examiner on the card has no result to give, when it is the 40% rule.
+		resultRefused: result.refused
 	};
 }
 
 export const load: PageServerLoad = async (event) => {
 	const who = await reporting(event, new Date());
 	if (!who) error(503, INITIALS_UNAVAILABLE);
-	const { session, teacher, enrollment, allowed } = who;
+	const { session, teacher, enrollment, allowed, resultRefused } = who;
 	const people = await getPeople(event.locals.db);
 	const { keySet, mode } = recordsSettings(event.platform?.env);
 	// The positions offered for the session. Without them, only a callsign typed
@@ -118,6 +118,7 @@ export const load: PageServerLoad = async (event) => {
 		},
 		instructor: { cid: teacher.cid, name: displayName(session.user) },
 		otsChoices: otsChoices(allowed.examiner),
+		resultRefused,
 		finishChoices: allowed.finish,
 		positions,
 		blank: blankReport(new Date()),

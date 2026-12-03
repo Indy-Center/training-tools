@@ -1804,9 +1804,10 @@ student's teacher." where the shares can't be told. `/teach`'s Rating exams
 lists an unclaimed exam an evaluator may not claim by the 40% rule alone, and
 its row, like a request's page, says the claim's refusal instead of a Claim
 button. The assigned teacher is judged the same way: at 40% or less their own
-student's exam is listed there as well as under Your students. A pass or fail
-filed on VATUSA by someone over 40% moves nothing and
-tells the training admins once.
+student's exam is listed there as well as under Your students. The training
+report's form gives the examiner on the card over 40% the result's refusal in
+place of the result. A pass or fail filed on VATUSA by someone over 40% moves
+nothing and tells the training admins once.
 
 **What a person may do to a student's request** is one module,
 `$lib/server/enrollments/student-actions.ts`, which every page that offers

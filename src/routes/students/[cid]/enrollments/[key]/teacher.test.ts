@@ -171,6 +171,24 @@ describe('who may open a request’s page, as a teacher', () => {
 		expect((await run(COVER.cid)).offer).toMatchObject({ claim: true, claimRefused: null });
 	});
 
+	it('says why the assigned teacher who gave more than 40% can’t claim, as for anyone', async () => {
+		await setRequest({ status: 'rating-exam' });
+		await db
+			.update(teacherQualificationsTable)
+			.set({ level: 'evaluator' })
+			.where(eq(teacherQualificationsTable.cid, TEACHER.cid));
+		const byTeacher = new Map([
+			[TEACHER.cid, 6_000],
+			[COVER.cid, 4_000]
+		]);
+		await saveShares(db, { id: 'req-1' }, { known: true, totalSeconds: 10_000, byTeacher }, NOW);
+
+		expect((await run()).offer).toMatchObject({
+			claim: false,
+			claimRefused: "You gave 60% of their training, so you can't examine."
+		});
+	});
+
 	it.each<[string, Partial<InsertEnrollment>]>([
 		['the waitlist', { status: 'waitlist' }],
 		['Audit', { status: 'certification-update' }],

@@ -88,16 +88,28 @@ describe('/teach/report/[id] load: the exam result, by the saved shares', () => 
 			{ known: true, totalSeconds: 10_000, byTeacher },
 			new Date()
 		);
-		const data = (await loaded()) as unknown as { otsChoices: { value: number }[] };
-		return data.otsChoices.map((choice) => choice.value);
+		const data = (await loaded()) as unknown as {
+			otsChoices: { value: number }[];
+			resultRefused: string | null;
+		};
+		return {
+			choices: data.otsChoices.map((choice) => choice.value),
+			refused: data.resultRefused
+		};
 	}
 
 	it('offers the result to the examiner on the card who gave 40%', async () => {
-		expect(await examinerWith(4_000)).toEqual([0, 1, 2]);
+		expect(await examinerWith(4_000)).toEqual({ choices: [0, 1, 2], refused: null });
 	});
 
-	it('offers only a lesson to the examiner on the card who gave more', async () => {
-		expect(await examinerWith(4_001)).toEqual([0]);
+	it('offers only a lesson to the examiner on the card who gave more, and says why', async () => {
+		expect(await examinerWith(6_000)).toEqual({
+			choices: [0],
+			refused: "You gave 60% of their training, so you can't examine."
+		});
+		expect((await examinerWith(4_040)).refused).toBe(
+			"You gave more than 40% of their training, so you can't examine."
+		);
 	});
 });
 
