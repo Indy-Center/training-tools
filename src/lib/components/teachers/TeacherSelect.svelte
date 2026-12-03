@@ -35,7 +35,7 @@
 	{name}
 	required
 	bind:value={chosen}
-	class="rounded-lg border border-slate-600 bg-slate-800 px-2 py-1 text-sm text-white"
+	class="w-60 max-w-full rounded-lg border border-slate-600 bg-slate-800 px-2 py-1 text-sm text-white"
 >
 	{#if !known}
 		<option value="">{currentLabel ?? 'Choose a teacher'}</option>

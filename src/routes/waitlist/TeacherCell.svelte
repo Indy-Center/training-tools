@@ -67,15 +67,18 @@
 	</div>
 {:else}
 	<!-- Nobody to choose yet: say why, and keep the other actions within reach. -->
-	<div class="flex flex-wrap items-center gap-3">
+	<!-- The reason takes the dropdown's width, so the actions line up with every other row's. -->
+	<div class="flex flex-wrap items-center gap-2">
 		{#if !row.gate.open}
-			<span class="text-gray-500">
+			<span class="w-60 max-w-full text-gray-500">
 				{row.gate.reason === 'not-assigned'
 					? 'After the VATUSA course'
 					: 'Once the VATUSA course is passed'}
 			</span>
 		{:else}
-			<span class="text-orange-300">No active teacher is qualified for this course</span>
+			<span class="w-60 max-w-full text-orange-300"
+				>No active teacher is qualified for this course</span
+			>
 		{/if}
 		<RowMenu {row} {courseName} {removalReasons} bind:busy />
 	</div>

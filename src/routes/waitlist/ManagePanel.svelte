@@ -72,7 +72,8 @@
 			{all.length === 0 ? 'Nobody has an open request.' : 'Nothing matches these filters.'}
 		</p>
 	{:else}
-		<div class="overflow-x-auto">
+		<!-- `relative`, so screen-reader-only text in a row scrolls with it, not out of the page. -->
+		<div class="relative overflow-x-auto">
 			<table class="w-full text-left text-sm">
 				<thead class="border-b border-slate-700/60 text-xs text-gray-400 uppercase">
 					<tr>
