@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import {
+		Alert,
 		Button,
 		DropdownMenu,
 		DropdownMenuItem,
@@ -11,6 +12,8 @@
 	} from '@indy-center/centerline-svelte';
 	import AvailabilityDialog from '$lib/components/AvailabilityDialog.svelte';
 	import type { RemovalReasonChoice } from '$lib/card-page';
+	import { COURSES } from '$lib/courses';
+	import { writtenCourseLost } from '$lib/course-change';
 	import type { WaitlistRow } from '$lib/waitlist';
 	import { posting } from './posting';
 	import type { MenuAction } from './row-actions';
@@ -49,12 +52,26 @@
 	let reason = $state('');
 	let changing = $state(false);
 	let plan = $state('');
+	let changingCourse = $state(false);
+	let newCourse = $state('');
+	const losesDates = $derived(
+		newCourse !== '' &&
+			writtenCourseLost(
+				{
+					course: row.course,
+					vatusaAssignedOn: row.vatusaAssignedOn,
+					vatusaCompletedOn: row.vatusaCompletedOn
+				},
+				newCourse
+			)
+	);
 
 	const setBusy = (on: boolean) => (busy = on);
 	const closing = posting(setBusy, {
 		after: () => {
 			removing = false;
 			changing = false;
+			changingCourse = false;
 		}
 	});
 
@@ -107,6 +124,13 @@
 				>
 			{:else if action === 'keepInLine'}
 				<DropdownMenuItem onclick={() => post('keepInLine')}>Keep in line</DropdownMenuItem>
+			{:else if action === 'changeCourse'}
+				<DropdownMenuItem
+					onclick={() => {
+						newCourse = '';
+						changingCourse = true;
+					}}>Change course</DropdownMenuItem
+				>
 			{:else if action === 'changeNextLesson'}
 				<DropdownMenuItem onclick={changeNext}>Change next lesson</DropdownMenuItem>
 			{:else if action === 'editAvailability'}
@@ -142,6 +166,45 @@
 		action="?/editAvailability"
 		fields={{ id: row.id }}
 	/>
+{/if}
+
+{#if menu.includes('changeCourse')}
+	<Modal bind:open={changingCourse} title="Change course: {row.name}" size="sm">
+		<form
+			id="course-{uid}"
+			method="POST"
+			action="?/changeCourse"
+			use:enhance={closing}
+			class="flex flex-col gap-6"
+		>
+			<input type="hidden" name="id" value={row.id} />
+			<Field
+				label="New course"
+				hint="{row.name} keeps their date joined and their place in line."
+				required
+			>
+				{#snippet children(control)}
+					<Select {...control} name="course" bind:value={newCourse}>
+						<option value="" disabled>Choose a course</option>
+						{#each COURSES.filter((course) => course.code !== row.course) as course (course.code)}
+							<option value={course.code}>{course.name} ({course.code})</option>
+						{/each}
+					</Select>
+				{/snippet}
+			</Field>
+			{#if losesDates}
+				<Alert level="caution"
+					>Their written-course dates are cleared: it has a different exam.</Alert
+				>
+			{/if}
+		</form>
+		{#snippet actions()}
+			<Button variant="secondary" onclick={() => (changingCourse = false)}>Cancel</Button>
+			<Button type="submit" form="course-{uid}" {busy} busyLabel="Saving" disabled={!newCourse}
+				>Change course</Button
+			>
+		{/snippet}
+	</Modal>
 {/if}
 
 {#if menu.includes('changeNextLesson')}

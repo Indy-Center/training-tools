@@ -1074,6 +1074,18 @@ What staff do from a row:
   The student sees it on `/`; neither they nor their teacher is messaged, and
   the card is not touched. Their row shows that lesson in place of "In
   training", with "Repeat" when it has been taught before.
+- **Change course**, on the waitlist alone (`Only a student on the waitlist can
+change course.` at any other stage): any other course. The date joined and
+  place stay. The card is written first, the `Course of Training` and, unless
+  both courses need the same VATUSA exam (`keepsWrittenCourse()`), the cleared
+  written-course dates together, with a comment naming who; our row follows once
+  Jira has accepted (a card read doesn't apply the course), and Jira refusing
+  changes nothing. A request not filed yet changes its row alone. The dates and
+  reminders sent clear, and so do a kept edition, its passes and the next
+  lesson; an open lesson draft is deleted. The dialog warns when dates will be
+  lost. Refused when they already have an open request for the course
+  (`They already have an open request for <course>.`, by `isOpenToStudent()`).
+  The student isn't messaged and requirements aren't checked.
 
 **Which actions a stage allows is one rule**, `staffOffers()` in
 `$lib/staff-actions.ts`, re-exported by the student-actions module

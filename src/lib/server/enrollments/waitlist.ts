@@ -2,6 +2,9 @@ import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
+import { lessonDraftsTable } from '$lib/db/schema/lessons';
+import { keepsWrittenCourse } from '$lib/course-change';
+import { isOpenToStudent } from '$lib/own-standing';
 import { FACILITY_ID } from '$lib/config';
 import { COURSES, findCourse } from '$lib/courses';
 import { CLOSED_ENROLLMENT_STATUSES } from '$lib/db/schema/enrollments';
@@ -574,6 +577,82 @@ export async function changeTeacher(
 	};
 	return onCard(db, env, enrollment, 'change teacher', write, reads);
 }
+
+/**
+ * Move a request on the waitlist to another course. The date joined, and so
+ * the place in line, stay. The card is written first, the course and the
+ * cleared written-course dates together (they stay when both courses need the
+ * same exam, `keepsWrittenCourse()`), then noted; our row follows once Jira
+ * has accepted, since a card read doesn't apply the course. Jira refusing
+ * changes nothing. A request not filed yet has no card: the row alone.
+ *
+ * The kept edition and what it earned go with the old course, and so does a
+ * lesson draft left from training. The student isn't messaged, and
+ * requirements aren't checked.
+ *
+ * Refused (409) while the student has another open request for the course
+ * (`isOpenToStudent()`, the one place that decides it).
+ */
+export async function changeCourse(
+	db: Database,
+	env: Partial<Env> | undefined,
+	enrollment: Enrollment,
+	to: string,
+	by: string,
+	now = new Date()
+): Promise<FlowResult> {
+	const target = findCourse(to);
+	if (!target || to === enrollment.course)
+		return { ok: false, message: CHOOSE_COURSE, status: 400 };
+
+	const theirs = await db
+		.select()
+		.from(enrollmentsTable)
+		.where(eq(enrollmentsTable.cid, enrollment.cid));
+	if (
+		theirs.some(
+			(other) => other.id !== enrollment.id && other.course === to && isOpenToStudent(other)
+		)
+	) {
+		return {
+			ok: false,
+			message: `They already have an open request for ${target.name}.`,
+			status: 409
+		};
+	}
+
+	const clears = !keepsWrittenCourse(enrollment.course, to);
+	if (enrollment.jiraIssueKey) {
+		const written = await onCard(db, env, enrollment, 'change course', async (config, issueKey) => {
+			await updateIssueFields(config, issueKey, {
+				[JIRA_FIELDS.course]: { id: target.jiraOptionId },
+				...(clears
+					? { [JIRA_FIELDS.vatusaAssigned]: null, [JIRA_FIELDS.vatusaCompleted]: null }
+					: {})
+			});
+			await note(config, issueKey, `Course changed from ${enrollment.course} to ${to} by ${by}.`);
+		});
+		if (!written.ok) return written;
+	}
+
+	await db
+		.update(enrollmentsTable)
+		.set({
+			course: target.code as Enrollment['course'],
+			...(clears ? { vatusaAssignedOn: null, vatusaCompletedOn: null, vatusaReminder: null } : {}),
+			editionId: null,
+			editionNumber: null,
+			editionOwedAt: null,
+			lessonPasses: null,
+			nextLessonPlanId: null,
+			updatedAt: now
+		})
+		.where(eq(enrollmentsTable.id, enrollment.id));
+	await db.delete(lessonDraftsTable).where(eq(lessonDraftsTable.enrollmentId, enrollment.id));
+	return { ok: true };
+}
+
+export const CHOOSE_COURSE = 'Choose another course.';
 
 /**
  * Staff take someone off the list: the card moves to Removed. For a request
