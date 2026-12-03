@@ -162,8 +162,8 @@ export async function ownLessons(
  * VATUSA's records fill in training with no lesson plan; when VATUSA can't be
  * read those lines are left out and nothing else.
  *
- * Nothing voids or places yet: each lesson's `voided` is null and no plan is
- * credited until those keep their marks.
+ * Each lesson carries whether it was voided (`voided`); no plan is credited
+ * until placing keeps its mark.
  */
 export async function ownTimelineSteps(
 	env: Partial<Env> | undefined,
@@ -208,8 +208,7 @@ export async function ownTimelineSteps(
 			...lesson,
 			code: lesson.planCode,
 			title: lesson.planTitle,
-			day: toFacilityDate(lesson.startedAt),
-			voided: null
+			day: toFacilityDate(lesson.startedAt)
 		})),
 		credited: [],
 		nextPlanId: plans?.find((plan) => plan.code === shown.next?.code)?.id ?? null,

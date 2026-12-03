@@ -13,6 +13,9 @@
  * The training admins are alerted once per gradesheet: at once to one too
  * long, and to one still unfiled an hour after it was saved. Health (`/admin`)
  * lists the same gradesheets.
+ *
+ * A voided gradesheet is none of these: it is never filed, retried or listed,
+ * and its record is deleted instead (`./vatusa-delete`).
  */
 import { and, asc, eq, isNull, lte, or, sql } from 'drizzle-orm';
 import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
@@ -23,16 +26,16 @@ import { fileTrainingRecord, findRecordByLink, type RecordsEnv } from '../vatusa
 import { alertCardMovesRefused, moveOwedCards, type CardMovesRun } from './card-moves';
 import { getGradesheet, gradesheetStudentNames } from './gradesheets';
 import { notOnVatusaNotice, type NotOnVatusaReason } from './notices';
+import {
+	alertDeletesNotDone,
+	deleteOwedRecords,
+	TRY_UNDER_WAY_MS,
+	type DeletesRun
+} from './vatusa-delete';
 import { alertUpdatesNotOnVatusa, sendOwedUpdates, type UpdatesRun } from './vatusa-update';
 
 /** How many gradesheets one run of the job tries. */
 const TRIES_A_RUN = 10;
-
-/**
- * A try that began under this long ago may still be under way (a call to
- * VATUSA is given ten seconds), so nothing else tries that gradesheet.
- */
-const TRY_UNDER_WAY_MS = 60_000;
 
 /** How sending a gradesheet came out. */
 export type SendResult =
@@ -190,7 +193,9 @@ export async function alertGradesheetsNotOnVatusa(
  * (`sendUnfiledGradesheets`), then alert the training admins to those that
  * need them, so one this run filed alerts nobody; then try the card moves
  * gradesheets owe (`./card-moves`), and alert the training admins to those
- * Jira has refused for an hour, likewise after. Null when it did nothing.
+ * Jira has refused for an hour, likewise after; and last delete the records
+ * voided gradesheets owe VATUSA (`./vatusa-delete`), alerting likewise. Null
+ * when it did nothing.
  */
 export async function runGradesheetFiling(
 	db: Database,
@@ -201,6 +206,7 @@ export async function runGradesheetFiling(
 			alerted: number;
 			updates?: UpdatesRun & { alerted: number };
 			cards?: CardMovesRun & { alerted: number };
+			deletes?: DeletesRun & { alerted: number };
 	  })
 	| null
 > {
@@ -220,18 +226,28 @@ export async function runGradesheetFiling(
 		moves || cardsAlerted > 0
 			? { ...(moves ?? { moved: 0, settled: 0, refused: 0 }), alerted: cardsAlerted }
 			: null;
-	if (!run && alerted === 0 && !updates && !cards) return null;
+	// The records voided gradesheets owe VATUSA a delete of.
+	const removed = await deleteOwedRecords(db, env, now);
+	const deletesAlerted = await alertDeletesNotDone(db, env, now);
+	const deletes =
+		removed || deletesAlerted > 0
+			? { ...(removed ?? { deleted: 0, gone: 0, waiting: 0 }), alerted: deletesAlerted }
+			: null;
+	if (!run && alerted === 0 && !updates && !cards && !deletes) return null;
 	return {
 		...(run ?? { filed: 0, found: 0, tests: 0, waiting: 0 }),
 		alerted,
 		...(updates ? { updates } : {}),
-		...(cards ? { cards } : {})
+		...(cards ? { cards } : {}),
+		...(deletes ? { deletes } : {})
 	};
 }
 
+/** Not on VATUSA, and not voided: a voided gradesheet is never filed, retried or counted here. */
 const notOnVatusa = and(
 	isNull(gradesheetsTable.vatusaRecordId),
-	isNull(gradesheetsTable.vatusaTestAt)
+	isNull(gradesheetsTable.vatusaTestAt),
+	isNull(gradesheetsTable.voidedAt)
 )!;
 
 const notUnderWay = (now: Date) =>
@@ -251,6 +267,7 @@ async function attempt(
 	now: Date,
 	search: boolean
 ): Promise<{ tried: boolean; found?: boolean; result: SendResult }> {
+	if (sheet.voidedAt !== null) return { tried: false, result: { outcome: 'none' } };
 	if (sheet.vatusaRecordId !== null) {
 		return { tried: false, result: { outcome: 'filed', id: sheet.vatusaRecordId } };
 	}

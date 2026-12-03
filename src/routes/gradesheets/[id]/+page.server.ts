@@ -1,13 +1,21 @@
-import { error } from '@sveltejs/kit';
+import { error, fail } from '@sveltejs/kit';
 import { getEnrollment } from '$lib/server/enrollments';
 import { requireSession } from '$lib/server/guards';
-import { gradesheetActions } from '$lib/server/lessons/corrections';
-import { filedLessons, getGradesheet, gradesheetReader } from '$lib/server/lessons/gradesheets';
+import { CORRECTION_STALE, gradesheetActions } from '$lib/server/lessons/corrections';
+import {
+	filedLessons,
+	getGradesheet,
+	gradesheetReader,
+	storedResults
+} from '$lib/server/lessons/gradesheets';
+import { tellGradesheetVoided } from '$lib/server/lessons/told';
+import { deleteVoidedRecord, vatusaDeleteState } from '$lib/server/lessons/vatusa-delete';
 import { vatusaStanding } from '$lib/server/lessons/vatusa-filing';
 import { vatusaCorrectionState } from '$lib/server/lessons/vatusa-update';
+import { checkVoid, recalculatedWithout, saveVoid, voidAccess } from '$lib/server/lessons/voiding';
 import { getPeople } from '$lib/server/roster';
 import { mayOpenStudentPage } from '$lib/server/student-page';
-import type { PageServerLoad } from './$types';
+import type { Actions, PageServerLoad } from './$types';
 
 /**
  * One gradesheet, as it was filed: for its student, a teacher who may teach
@@ -16,8 +24,13 @@ import type { PageServerLoad } from './$types';
  * nothing is read from the CMS.
  *
  * Staff (`reader.staff`: whoever manages students) also get the VATUSA row:
- * where the gradesheet stands there (`vatusaStanding`), which neither its
- * student nor a teacher who isn't staff is sent.
+ * where the gradesheet stands there (`vatusaStanding`, or for a voided one
+ * `vatusaDeleteState`), which neither its student nor a teacher who isn't
+ * staff is sent.
+ *
+ * A voided gradesheet stays readable: staff are told who voided it, when, what
+ * was wrong and why; everyone else only that it doesn't count. One filed for
+ * the wrong student is a 404 to its student (`gradesheetReader`).
  */
 export const load: PageServerLoad = async ({ locals, params, url }) => {
 	const session = requireSession(locals);
@@ -38,6 +51,28 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		own: reader.own,
 		/** What this reader may do here: each button of the page's header is one of these. */
 		actions,
+		/** The revision a void is made from; only an admin who may void is sent it. */
+		revision: actions.void ? sheet.revision : null,
+		/**
+		 * Voided: staff are told who, when, what was wrong and why; anyone else
+		 * only that it doesn't count. Null when it isn't voided.
+		 */
+		voided: !sheet.voidedAt
+			? null
+			: reader.staff
+				? {
+						staff: true as const,
+						by: people.get(sheet.voidedByCid ?? '')?.name ?? sheet.voidedByCid,
+						at: sheet.voidedAt,
+						reason: sheet.voidReason,
+						/** Filed for the wrong student, unless its reason already says so. */
+						wrongStudent:
+							sheet.voidWrongStudent === true &&
+							!sheet.voidReason?.toLowerCase().includes('filed for the wrong student'),
+						/** Whether it ended the course, so an admin moves the card. */
+						endedCourse: sheet.endsCourse !== null
+					}
+				: { staff: false as const },
 		/** Just saved from Correct. */
 		justCorrected: url.searchParams.has('corrected'),
 		/** Who last corrected it and when: staff alone. */
@@ -57,8 +92,14 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 			href: studentPage ? `/students/${sheet.cid}` : null
 		},
 		teacher: people.get(sheet.teacherCid)?.name ?? sheet.teacherCid,
+		/** Whether VATUSA holds a record of it, which a void deletes. */
+		onVatusa: sheet.vatusaRecordId !== null,
 		/** Where it stands with VATUSA: for staff alone. */
-		vatusa: reader.staff ? vatusaStanding(sheet) : null,
+		vatusa: !reader.staff
+			? null
+			: sheet.voidedAt
+				? vatusaDeleteState(sheet)
+				: vatusaStanding(sheet),
 		sheet: {
 			id: sheet.id,
 			planCode: sheet.planCode,
@@ -96,4 +137,78 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 			scale: sheet.scale
 		}
 	};
+};
+
+export const actions: Actions = {
+	/**
+	 * Void the gradesheet (a training admin; anyone else is refused with a 403),
+	 * from the revision the page was opened at: a 400 when what was wrong or
+	 * why is missing, a 409 with the stale message when it was corrected or
+	 * voided since. Saving marks it, recalculates what the request has passed
+	 * and each lesson's result, and leaves the next lesson and the card alone;
+	 * its record on VATUSA is then deleted at once (the 10-minute job tries
+	 * again while that fails, never in test mode), and its student (unless
+	 * filed for the wrong student) and its teacher are told.
+	 */
+	void: async ({ locals, params, request, platform }) => {
+		const session = requireSession(locals);
+		const { db } = locals;
+		const access = voidAccess(session);
+		if (!access.ok) return fail(access.status, { error: access.message });
+
+		const sheet = await getGradesheet(db, params.id);
+		if (!sheet) error(404, 'Not found');
+		const enrollment = await getEnrollment(db, sheet.enrollmentId);
+		if (!enrollment) error(404, 'Not found');
+
+		const form = await request.formData();
+		const text = (name: string) => {
+			const value = form.get(name);
+			return typeof value === 'string' ? value : '';
+		};
+		if (sheet.voidedAt || Number(text('revision')) !== sheet.revision) {
+			return fail(409, { error: CORRECTION_STALE });
+		}
+		const answers = { what: text('what'), why: text('why') };
+		const checked = checkVoid(answers);
+		if (!checked.ok) return fail(400, { errors: checked.errors, values: answers });
+
+		const now = new Date();
+		const passes = enrollment.lessonPasses ?? {};
+		const filed = await filedLessons(db, sheet.enrollmentId);
+		const next = recalculatedWithout(filed, sheet.id, passes);
+		const stored = await storedResults(db, sheet.enrollmentId);
+		const results = Object.fromEntries(
+			Object.entries(next.results).filter(([id, result]) => stored.get(id) !== result)
+		);
+
+		const saved = await saveVoid(
+			db,
+			{
+				id: sheet.id,
+				revision: sheet.revision,
+				byCid: session.user.cid,
+				wrongStudent: checked.wrongStudent,
+				reason: checked.reason,
+				lessonPasses: next.passes,
+				results
+			},
+			now
+		);
+		if (!saved.saved) return fail(409, { error: CORRECTION_STALE });
+
+		const voided = (await getGradesheet(db, sheet.id)) ?? sheet;
+		await deleteVoidedRecord(db, platform?.env, sheet.id, now).catch((err) =>
+			console.error('[training-tools] deleting a voided gradesheet’s record failed', err)
+		);
+		await tellGradesheetVoided(db, platform?.env, voided, enrollment, session.user.cid);
+
+		return {
+			voided: {
+				planCode: sheet.planCode,
+				noLongerPassed: sheet.lessonPlanId in passes && !(sheet.lessonPlanId in next.passes),
+				endedCourse: sheet.endsCourse !== null
+			}
+		};
+	}
 };

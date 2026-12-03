@@ -1,6 +1,5 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
-import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
+import type { Gradesheet } from '$lib/db/schema/gradesheets';
 import {
 	correctionGrades,
 	correctedLines,
@@ -12,7 +11,6 @@ import { hm } from '$lib/lesson-draft';
 import { positionChoices } from '$lib/lesson-finish';
 import { CmsError } from '$lib/server/cms';
 import { getCatalogue } from '$lib/server/cms/courseware';
-import type { Database } from '$lib/server/db';
 import { getEnrollment } from '$lib/server/enrollments';
 import { requireSession } from '$lib/server/guards';
 import {
@@ -21,7 +19,7 @@ import {
 	recalculated,
 	saveCorrection
 } from '$lib/server/lessons/corrections';
-import { filedLessons, getGradesheet } from '$lib/server/lessons/gradesheets';
+import { filedLessons, getGradesheet, storedResults } from '$lib/server/lessons/gradesheets';
 import { tellGradesheetCorrected } from '$lib/server/lessons/told';
 import { sendCorrection } from '$lib/server/lessons/vatusa-update';
 import { getPeople } from '$lib/server/roster';
@@ -110,15 +108,6 @@ export const load: PageServerLoad = async (event) => {
 		}
 	};
 };
-
-/** What saving a correction needs of the gradesheet's other lessons: their stored results. */
-async function storedResults(db: Database, enrollmentId: string) {
-	const rows = await db
-		.select({ id: gradesheetsTable.id, result: gradesheetsTable.result })
-		.from(gradesheetsTable)
-		.where(eq(gradesheetsTable.enrollmentId, enrollmentId));
-	return new Map(rows.map((row) => [row.id, row.result]));
-}
 
 export const actions: Actions = {
 	/**

@@ -15,7 +15,13 @@ import { notifyDirect, type DirectOutcome } from '$lib/server/notify';
 import { getPeople } from '$lib/server/roster';
 import { readTeachers, type IdentityReads } from '$lib/server/teachers';
 import { findTeacher } from '$lib/teachers';
-import { coverMessage, gradesheetCorrectedMessage, gradesheetSavedMessage } from './notices';
+import {
+	coverMessage,
+	gradesheetCorrectedMessage,
+	gradesheetSavedMessage,
+	gradesheetVoidedMessage,
+	gradesheetVoidedTeacherMessage
+} from './notices';
 
 /**
  * Tell the student, if they chose Discord, that their gradesheet was
@@ -37,6 +43,46 @@ export async function tellGradesheetCorrected(
 		console.error(`[training-tools] gradesheet ${sheet.id}: telling the student failed`, err);
 		return null;
 	}
+}
+
+/**
+ * Tell those a void concerns that it was made and by whom, never why: the
+ * student, if they chose Discord (and not when it was filed for the wrong
+ * student, who is to see no sign of it), and the teacher who filed it, unless
+ * they voided it. Never throws.
+ */
+export async function tellGradesheetVoided(
+	db: Database,
+	env: Partial<Env> | undefined,
+	sheet: Gradesheet,
+	request: Pick<Enrollment, 'notificationPreference' | 'submittedName'>,
+	voidedByCid: string
+): Promise<{ student: DirectOutcome | null; teacher: DirectOutcome | null }> {
+	const told: { student: DirectOutcome | null; teacher: DirectOutcome | null } = {
+		student: null,
+		teacher: null
+	};
+	try {
+		const people = await getPeople(db);
+		const by = people.get(voidedByCid)?.name ?? voidedByCid;
+		const studentName = people.get(sheet.cid)?.name ?? request.submittedName ?? sheet.cid;
+		if (request.notificationPreference === 'discord' && !sheet.voidWrongStudent) {
+			told.student = await notifyDirect(env, sheet.cid, gradesheetVoidedMessage(sheet, by));
+		}
+		if (sheet.teacherCid !== voidedByCid) {
+			told.teacher = await notifyDirect(
+				env,
+				sheet.teacherCid,
+				gradesheetVoidedTeacherMessage(sheet, studentName, by)
+			);
+		}
+	} catch (err) {
+		console.error(
+			`[training-tools] gradesheet ${sheet.id}: telling people of its void failed`,
+			err
+		);
+	}
+	return told;
 }
 
 /** Who was messaged, and how each message fared; null for one not sent at all. */

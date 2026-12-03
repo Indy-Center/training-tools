@@ -370,7 +370,14 @@ describe('/teach/lesson/[id]/finish file', () => {
 				vatusaUpdateSince: null,
 				vatusaUpdateAlertedAt: null,
 				vatusaMissingAt: null,
-				vatusaStill: null
+				vatusaStill: null,
+				// Never voided.
+				voidedAt: null,
+				voidedByCid: null,
+				voidWrongStudent: null,
+				voidReason: null,
+				vatusaGoneAt: null,
+				vatusaDeleteAlertedAt: null
 			}
 		]);
 		expect(await request()).toMatchObject({ lessonPasses: {}, nextLessonPlanId: 'plan-x-gc-1' });

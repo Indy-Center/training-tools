@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
+import { gradesheetsTable } from '$lib/db/schema/gradesheets';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
@@ -546,6 +548,49 @@ describe('/: your training request', () => {
 			{ label: 'X-GC-2 Made-up lesson X-GC-2', said: 'not passed' }
 		]);
 		expect(r.timeline[5]).toMatchObject({ label: 'X-GC-2 Made-up lesson X-GC-2' });
+	});
+
+	it('shows a voided lesson as voided, and counts it for nothing', async () => {
+		await student({
+			...IN_TRAINING,
+			createdAt: JOINED,
+			nextLessonPlanId: 'plan-x-gc-2',
+			lessonPasses: {}
+		});
+		await lessons();
+		await db
+			.update(gradesheetsTable)
+			.set({ voidedAt: JOINED, voidedByCid: '1000900', voidWrongStudent: false })
+			.where(eq(gradesheetsTable.id, 'sheet-1'));
+		ctrs = fakeVatusaRecords({ [STUDENT.cid]: records() });
+
+		const r = await request();
+
+		expect(r.timeline.find((step: TimelineStep) => step.key === 'lesson:sheet-1')).toMatchObject({
+			state: 'cancelled',
+			said: 'voided',
+			link: { href: '/gradesheets/sheet-1', text: 'Gradesheet' }
+		});
+		// Its record is still VATUSA's own to delete; it is not listed a second time.
+		expect(shape(r)).not.toContain('record:701:note');
+		expect(r.lessons.last).toMatchObject({ id: 'sheet-2' });
+	});
+
+	it('has no line, and no record, for a lesson filed for the wrong student', async () => {
+		await student({ ...IN_TRAINING, createdAt: JOINED, nextLessonPlanId: 'plan-x-gc-2' });
+		await lessons();
+		await db
+			.update(gradesheetsTable)
+			.set({ voidedAt: JOINED, voidedByCid: '1000900', voidWrongStudent: true })
+			.where(eq(gradesheetsTable.id, 'sheet-1'));
+		ctrs = fakeVatusaRecords({ [STUDENT.cid]: records() });
+
+		const r = await request();
+
+		expect(
+			shape(r).filter((key: string) => key.includes('sheet-1') || key.includes('701'))
+		).toEqual([]);
+		expect(shape(r)).toContain('lesson:sheet-2:unmet');
 	});
 
 	it('leaves VATUSA’s lines out, and nothing else, while it can’t be read', async () => {
