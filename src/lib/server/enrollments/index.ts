@@ -53,6 +53,12 @@ export {
 	type SweepResult,
 	type SyncIssueResult
 } from './status-sync';
+export {
+	fillOwedEditions,
+	getKeptEdition,
+	keepOwedEdition,
+	type OwedEditionsResult
+} from './edition';
 export { backfillStatusSince, type BackfillResult } from './status-since';
 export { checkCtrsRecords, type CtrsRecordsResult } from './ctrs-read-back';
 

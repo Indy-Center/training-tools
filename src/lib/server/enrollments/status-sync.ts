@@ -15,6 +15,13 @@ import {
 	type CardMove,
 	type JiraStatusIssue
 } from '$lib/server/jira/status';
+import { isGradesheetsOn } from '$lib/server/courses/gradesheets';
+import {
+	gradesheetsEndedOnAfter,
+	isFirstAssignment,
+	keepOwedEdition,
+	teacherAssignedOnAfter
+} from './edition';
 
 /**
  * Keeps `enrollments.status`, `teacher` and `reInstructor` in step with the TRK board.
@@ -30,6 +37,9 @@ import {
  * Both end in `applyIssueMove()`, which orders every write by when that state
  * was true in Jira, so the two can arrive in any order. See
  * decisions/0014-enrollment-status-from-jira.md
+ *
+ * The same write keeps the day a teacher was assigned and the day gradesheets
+ * ended, and marks a request as owed its course's edition: see `./edition.ts`.
  */
 
 export type ApplyOutcome =
@@ -54,6 +64,11 @@ export type AppliedMove = {
 	moved: CardMove | null;
 	/** The student's CID, when their status or teacher changed. */
 	regrouped: string | null;
+	/**
+	 * The request's id, when this write marked it as owed its course's edition:
+	 * the caller keeps it (`keepOwedEdition()`).
+	 */
+	owesEdition: string | null;
 };
 
 /**
@@ -77,6 +92,12 @@ export type AppliedMove = {
  * `regrouped` is the student's CID when this write changed the status or the
  * teacher, which can change the groups they are in: the caller tells larry
  * (`syncMembers`), once for everything it applied.
+ *
+ * `owesEdition` is the request's id when this write is the first to read the
+ * card as In Training with a teacher (`isFirstAssignment()`) and the course is
+ * switched on for gradesheets now: the write marks the request as owed the
+ * edition, and the caller keeps it (`keepOwedEdition()`), or the `owed
+ * editions` job does.
  */
 export async function applyIssueMove(
 	db: Database,
@@ -84,7 +105,12 @@ export async function applyIssueMove(
 	observedAt: Date | null,
 	now = new Date()
 ): Promise<AppliedMove> {
-	const settled = (outcome: ApplyOutcome) => ({ outcome, moved: null, regrouped: null });
+	const settled = (outcome: ApplyOutcome) => ({
+		outcome,
+		moved: null,
+		regrouped: null,
+		owesEdition: null
+	});
 	const resolution = resolveStatusUpdate(issue);
 
 	if (resolution.action === 'unknown-status') {
@@ -97,6 +123,8 @@ export async function applyIssueMove(
 
 	const { status, teacher, reInstructor, vatusaAssignedOn, vatusaCompletedOn } = resolution.update;
 	const cardAvailability = resolution.update.availability;
+	const read = { status, teacher };
+	const today = toFacilityDate(now);
 
 	// Compare-and-set. Two deliveries handled at once both read the row before
 	// either writes, so each write is conditional on the row still holding the
@@ -117,7 +145,22 @@ export async function applyIssueMove(
 		// An empty card never erases what a student told us here.
 		const availability = cardAvailability ?? row.availability;
 
+		const teacherAssignedOn = teacherAssignedOnAfter(
+			row,
+			read,
+			resolution.update.teacherAssignedOn,
+			today
+		);
+		const gradesheetsEndedOn = gradesheetsEndedOnAfter(row, read, today);
+		// Asked only at the one read that could keep an edition, so the switch is
+		// what it is at that moment.
+		const owes = isFirstAssignment(row, read) && (await isGradesheetsOn(db, row.course));
+		const editionOwedAt = owes ? now : row.editionOwedAt;
+
 		const changed =
+			owes ||
+			row.teacherAssignedOn !== teacherAssignedOn ||
+			row.gradesheetsEndedOn !== gradesheetsEndedOn ||
 			row.availability !== availability ||
 			row.status !== status ||
 			row.teacher !== teacher ||
@@ -137,6 +180,9 @@ export async function applyIssueMove(
 							availability,
 							vatusaAssignedOn,
 							vatusaCompletedOn,
+							teacherAssignedOn,
+							gradesheetsEndedOn,
+							editionOwedAt,
 							jiraUpdatedAt,
 							jiraStatusSyncedAt: now,
 							updatedAt: now,
@@ -160,7 +206,8 @@ export async function applyIssueMove(
 			return {
 				outcome: changed ? 'updated' : 'unchanged',
 				moved: row.status !== status ? { from: row.status, to: status } : null,
-				regrouped: row.status !== status || row.teacher !== teacher ? row.cid : null
+				regrouped: row.status !== status || row.teacher !== teacher ? row.cid : null,
+				owesEdition: owes ? row.id : null
 			};
 		}
 	}
@@ -221,7 +268,8 @@ export type SyncIssueResult =
 export async function syncEnrollmentIssue(
 	db: Database,
 	env: Partial<Env> | undefined,
-	issueKey: string
+	issueKey: string,
+	now = new Date()
 ): Promise<SyncIssueResult> {
 	const config = resolveJiraConfig(env);
 	if (!config) return { ok: false, reason: 'jira-not-configured' };
@@ -229,12 +277,14 @@ export async function syncEnrollmentIssue(
 	const issue = await fetchEnrollmentIssue(config, issueKey);
 	if (!issue) return { ok: true, outcome: 'issue-gone' };
 
-	const { outcome, moved, regrouped } = await applyIssueMove(
+	const { outcome, moved, regrouped, owesEdition } = await applyIssueMove(
 		db,
 		issue,
-		parseJiraTimestamp(issue.fields?.updated)
+		parseJiraTimestamp(issue.fields?.updated),
+		now
 	);
-	await dateCardMove(env, issue, moved);
+	await dateCardMove(env, issue, moved, now);
+	await keepOwedEdition(env, db, owesEdition, now);
 	if (regrouped) await syncMembers(env, [regrouped]);
 
 	return { ok: true, outcome };
@@ -315,6 +365,7 @@ export async function sweepEnrollmentStatuses(
 		if (applied.outcome === 'updated') updated += 1;
 		if (applied.regrouped) regrouped.push(applied.regrouped);
 		await dateCardMove(env, issue, applied.moved, now);
+		await keepOwedEdition(env, db, applied.owesEdition, now);
 	}
 	await syncMembers(env, regrouped);
 

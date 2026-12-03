@@ -22,6 +22,7 @@ describe('scheduledJobs', () => {
 			'jira board import',
 			'enrollment reconcile',
 			'enrollment status sweep',
+			'owed editions',
 			'roster removals',
 			'examiner cleanup',
 			'ctrs records',

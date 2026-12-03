@@ -207,6 +207,8 @@ export type StatusUpdate = {
 	availability: string | null;
 	vatusaAssignedOn: string | null;
 	vatusaCompletedOn: string | null;
+	/** The card's `Teacher Assigned`, or null while it is empty. */
+	teacherAssignedOn: string | null;
 };
 
 type AdfNode = { type?: string; text?: string; content?: AdfNode[] };
@@ -263,7 +265,8 @@ export function resolveStatusUpdate(issue: JiraStatusIssue): StatusResolution {
 			reInstructor: issue.fields?.[RE_INSTRUCTOR_FIELD]?.value?.trim() || null,
 			availability: textareaText(issue.fields?.[JIRA_FIELDS.availability]),
 			vatusaAssignedOn: dateOnly(issue.fields?.[JIRA_FIELDS.vatusaAssigned]),
-			vatusaCompletedOn: dateOnly(issue.fields?.[JIRA_FIELDS.vatusaCompleted])
+			vatusaCompletedOn: dateOnly(issue.fields?.[JIRA_FIELDS.vatusaCompleted]),
+			teacherAssignedOn: dateOnly(issue.fields?.[JIRA_FIELDS.teacherAssigned])
 		}
 	};
 }
