@@ -18,6 +18,7 @@ import { seedGradesheet } from '$lib/testing/seed';
 import { gradesheetLink } from '$lib/gradesheet-ctrs';
 import { InitialsUnavailable } from '$lib/server/teachers';
 import { checkCtrsRecords } from './ctrs-read-back';
+import { readSavedShares, saveShares } from './training-share';
 
 const NOW = new Date('2026-10-28T12:00:00Z');
 const SINCE = new Date('2026-10-20T16:00:00Z');
@@ -820,5 +821,59 @@ describe('the ctrs records job, for a gradesheet student', () => {
 		expect(result.inTraining).toEqual({ checked: 1, moved: 1, told: 0, errors: 0 });
 		expect((await row('1')).status).toBe('rating-exam');
 		expect((await row('1')).ctrsNotice).toBeNull();
+	});
+});
+
+describe('the ctrs records job, saving each teacher’s share', () => {
+	const lesson = (id: number, instructor: number) =>
+		pass({ id, instructor_id: instructor, ots_status: 0, session_date: '2026-10-10 19:00:00' });
+
+	/** The saved seconds by teacher CID, or null when none are saved. */
+	const saved = async (id: string) => {
+		const read = await readSavedShares(db, { id });
+		if (read.from !== 'saved') return null;
+		return read.shares.known ? Object.fromEntries(read.shares.byTeacher) : {};
+	};
+
+	it('saves the shares of every student at Rating Exam, a gradesheet’s lessons included', async () => {
+		await addCard({ id: '1', cid: '1000001' });
+		await seedGradesheet(db, { id: 'sheet-5', cid: '1000001', vatusaRecordId: 602 });
+		fakeServices({ '1000001': [lesson(601, 1000800), lesson(602, 1000900), lesson(603, 1000900)] });
+		const { env } = fakeEnv();
+
+		const result = await checkCtrsRecords(db, env, NOW);
+
+		expect(result.ratingExam).toEqual({ checked: 1, passed: 0, failed: 0, told: 0, errors: 0 });
+		expect(await saved('1')).toEqual({ '1000800': 3600, '1000900': 7200 });
+		expect((await readSavedShares(db, { id: '1' })).readAt).toEqual(NOW);
+	});
+
+	it('leaves the saved shares as they were when VATUSA fails', async () => {
+		await addCard({ id: '1', cid: '1000001' });
+		const before = new Date('2026-10-27T12:00:00Z');
+		await saveShares(
+			db,
+			{ id: '1' },
+			{ known: true, totalSeconds: 60, byTeacher: new Map([['1000800', 60]]) },
+			before
+		);
+		fakeServices({ '1000001': 'down' });
+		const { env } = fakeEnv();
+
+		const result = await checkCtrsRecords(db, env, NOW);
+
+		expect(result.ratingExam).toMatchObject({ errors: 1 });
+		expect(await saved('1')).toEqual({ '1000800': 60 });
+		expect((await readSavedShares(db, { id: '1' })).readAt).toEqual(before);
+	});
+
+	it('saves none for a student In Training', async () => {
+		await addCard({ id: '1', cid: '1000001', status: 'in-training' });
+		fakeServices({ '1000001': [lesson(601, 1000800)] });
+		const { env } = fakeEnv();
+
+		await checkCtrsRecords(db, env, NOW);
+
+		expect(await saved('1')).toBeNull();
 	});
 });
