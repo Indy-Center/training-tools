@@ -1240,7 +1240,8 @@ it is, it answers 503.
 two teachers may each have one for the same student. Each row is the plan, where,
 the scenario and difficulty, when Start was pressed, the edition's `updatedAt`
 then, the plan and scale as they were then (`plan_as_started`), what has been
-done so far (`content`: the outline's ticks), and a `revision` that counts saves.
+done so far (`content`: the outline's ticks and the tasks' grades), and a
+`revision` that counts saves.
 `$lib/server/lessons/drafts.ts` is the only code that writes it.
 
 The lesson itself is `/teach/lesson/{id}`, opened only by the teacher who
@@ -1250,8 +1251,22 @@ Needs CATP, doesn't close it.
 
 - **The bar:** the lesson plan, the student, a timer from Start against the
   plan's time, and the Grading Scale. On a wide screen the plan (the scenario,
-  then Outline, Scenario and Resources) sits beside the tasks, read-only until
-  grading; below `md` they are four tabs, Tasks first.
+  then Outline, Scenario and Resources) sits beside the tasks; below `md` they
+  are four tabs, Tasks first.
+- **Grading** (`$lib/grading.ts`, plain functions): each plan task with a
+  knowledge or skill statement takes one grade, a radio per point of the
+  edition's scale by its label, or Not observed, and an optional comment;
+  others are shown without. A grade is kept by the point's place, with its
+  number and label. Below the plan's minimum (its place on the scale) a Reason
+  (Knowledge, Skill, Situational awareness, Decision making) and the comment are
+  required to file; raising the grade clears the reason and keeps the comment.
+  "Set all to {minimum}" sets every task (on a repeat, only the outstanding
+  items), asking first only when it would change a grade or not observed
+  already given; comments stay, reasons clear. "Mark the rest not observed"
+  marks every task with no mark, leaving tasks already met on a repeat blank.
+  The heading counts the tasks graded, and on a repeat the outstanding items,
+  with an "Already passed" chip that hides the tasks met before and not graded
+  now. Until gradesheets are filed every lesson is a first one.
 - **Saving:** each change goes to the server within half a second through
   `?/save`, with the revision the page last had; a copy waits in the browser's
   `localStorage` until the server has it, and a failed save is tried again every
@@ -1262,7 +1277,10 @@ Needs CATP, doesn't close it.
 - **Edition changes:** the plan is read from the kept edition as it is now, and
   the page lists what changed since Start (`planChanges()` in
   `$lib/lesson-draft.ts`). A retired scenario stays chosen. With the edition
-  unreadable, or the plan gone from it, the plan as it was at Start is shown.
+  unreadable, or the plan gone from it, the plan as it was at Start is shown,
+  and can still be graded. A task taken out of the plan takes its grade with it
+  (the list names it); one added arrives blank; a changed minimum applies at
+  once. While the edition can't be read, no grade is dropped.
 - **Discard this lesson** asks first, then deletes the draft and goes to
   `/teach`.
 

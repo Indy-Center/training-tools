@@ -11,8 +11,10 @@ import {
 	parseDraftContent,
 	planChanges,
 	pointText,
-	taskAreas
+	taskAreas,
+	taskRowId
 } from '$lib/lesson-draft';
+import { FIRST_LESSON, NO_GRADES, tasksStillInPlan } from '$lib/grading';
 import { CmsError } from '$lib/server/cms';
 import { getCatalogue, type Catalogue, type CourseEdition } from '$lib/server/cms/courseware';
 import { getKeptEdition } from '$lib/server/enrollments/edition';
@@ -24,8 +26,8 @@ import type { Actions, PageServerLoad, RequestEvent } from './$types';
 /**
  * A lesson being taught: its draft (`$lib/server/lessons/drafts.ts`), made by
  * Start on `/teach/lesson/new`. The bar, the lesson plan beside its tasks
- * (read-only until grading), the outline's ticks saved as they change, and
- * Discard. The plan is read from the request's kept edition as it is now,
+ * and their grades (`$lib/grading`), the outline's ticks and the grades saved
+ * as they change, and Discard. The plan is read from the request's kept edition as it is now,
  * saying what changed since Start.
  *
  * Opened only by the teacher who started it, while they are on the teacher
@@ -121,11 +123,18 @@ export const load: PageServerLoad = async (event) => {
 	const callsign = (id: string) =>
 		catalogue?.positions.find((position) => position.id === id)?.callsign ?? null;
 
+	// A draft saved before grading has no grades. With the edition read, a task taken out of the
+	// plan takes its grade with it; with it unreadable, nothing is dropped.
+	const saved = parseDraftContent(draft.content) ?? { outline: {}, grades: NO_GRADES };
+	const content = edition
+		? { ...saved, grades: tasksStillInPlan(saved.grades, plan.tasks) }
+		: saved;
+
 	return {
 		draft: {
 			id: draft.id,
 			revision: draft.revision,
-			content: draft.content,
+			content,
 			startedAt: draft.startedAt.toISOString(),
 			location: draft.location
 		},
@@ -144,6 +153,16 @@ export const load: PageServerLoad = async (event) => {
 		scale: scale?.points ?? [],
 		minimumPosition: minimum?.position ?? null,
 		areas: taskAreas(plan, catalogue),
+		tasks: plan.tasks.map((t) => ({
+			id: t.id,
+			rowId: taskRowId(t.id),
+			name: t.task.name,
+			required: t.required,
+			// Whether it takes a grade (`isGraded`).
+			statements: t.statements
+		})),
+		// No gradesheet is filed yet, so every lesson is a first one; filing will say otherwise.
+		earlier: FIRST_LESSON,
 		outline: outlineEntries(plan),
 		resources: plan.resources.map(({ id, title, url, note }) => ({ id, title, url, note })),
 		scenario: scenario && {
@@ -159,7 +178,7 @@ export const load: PageServerLoad = async (event) => {
 
 export const actions: Actions = {
 	/**
-	 * Save the outline's ticks, made from the revision the page last had.
+	 * Save the outline's ticks and the grades, made from the revision the page last had.
 	 * Answers the new revision; a 409 with the stale message when another tab
 	 * saved first.
 	 */
