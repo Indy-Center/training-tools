@@ -95,6 +95,8 @@ part works, written for whoever maintains it.
 | `POST /teach`                            | teacher       | `?/completeTraining`, `?/claimExam`, `?/completeExam`                                                              |
 | `GET /teach/report/{id}`                 | teacher       | A training report form for one of their students                                                                   |
 | `POST /teach/report/{id}`                | teacher       | `?/submit` files the report in VATUSA's CTRS                                                                       |
+| `GET /teach/lesson/new?student={cid}`    | teacher       | Set up a lesson for a gradesheet student; to their open draft if there is one; 404 for anyone else                 |
+| `POST /teach/lesson/new?student={cid}`   | teacher       | `?/start` makes the lesson's draft and opens it                                                                    |
 | `GET /teachers`                          | admin         | The teacher roster, open slots                                                                                     |
 | `GET /teachers/{cid}`                    | admin/self    | One teacher's profile, students and timeline                                                                       |
 | `POST /teachers/{cid}`                   | admin/self    | `?/updateProfile` (self too), `?/updateAdmin`, `?/setQualifications`, `?/comment` (admin, never on their own page) |
@@ -509,6 +511,7 @@ src/
 │   │   ├── activity.ts        activity_log writes
 │   │   ├── enrollments/       submit, withdraw, waitlist position and stats, the Jira passes, and keeping a student's edition
 │   │   ├── courses/           the gradesheets switch: which courses are on, and switching one
+│   │   ├── lessons/           lesson drafts: starting one, and finding a teacher's open draft
 │   │   ├── scheduled.ts       the cron's job list, in order, and the runner that guards each
 │   │   ├── job-health.ts      records each job's last run, and alerts the tech team on a change
 │   │   ├── training-flow.ts   loadTrainingContext(): the one gate for / and /enroll/tier-2
@@ -1201,6 +1204,39 @@ facility's one list (`readFacilityRecords`, `GET /v2/facility/ZID/training/recor
 unpaged), through the same cache, so every viewer of every teacher's page shares
 one request per 15 minutes; a record filed or changed shows up to 15 minutes
 late. A former teacher's page has it too.
+
+### Lessons
+
+A teacher teaches a gradesheet student's lesson from a **draft**. Setting one up
+is `/teach/lesson/new?student={cid}`. It opens to a teacher on the roster and
+active (not on LOA), qualified as teacher or evaluator on the course
+(`mayOpenRequest()`), for a student who is not them, whose request is at In
+Training or Rating Exam, has kept an edition and whose gradesheets have not
+ended (`mayTeachLesson()` in `$lib/lesson-setup.ts`). Anyone else gets a 404. A
+teacher who isn't the one on the card is **covering**, and the page says so;
+while identity can't be asked for teachers' initials, which say whose student
+it is, it answers 503.
+
+- **Lesson:** any lesson plan of the student's kept edition (`getKeptEdition()`)
+  but an exam. Their next is chosen: the first that isn't passed or credited
+  (none is, until filing). The form says when the plan is ahead of or earlier
+  than their next, practice at Rating Exam, or a repeat.
+- **Where:** asked only when the plan names several places; one that names none
+  may be taught in all three.
+- **Scenario:** in the sweatbox, when the plan has scenarios (retired ones are
+  not offered), one is required, and a difficulty when its events have more
+  than one.
+- **Start** makes the draft and opens `/teach/lesson/{id}`; nothing is saved
+  before it. A teacher with a draft open for the request goes to it instead,
+  from the page or from Start.
+- With the CMS down and no copy of the edition kept, the page says "Lessons
+  can't be started right now: the course can't be read." and Start refuses.
+
+`lesson_drafts` holds the drafts, one per teacher and request (a unique index);
+two teachers may each have one for the same student. Each row is the plan, where,
+the scenario and difficulty, when Start was pressed, the edition's `updatedAt`
+then, and a `revision` that counts saves. `$lib/server/lessons/drafts.ts` is the
+only code that writes it.
 
 ### The end of a course
 
