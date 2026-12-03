@@ -24,7 +24,7 @@ const user: User = {
 	operatingInitials: null
 };
 
-const student = { user, roles: [], isTeacher: false, landsOnTeach: false };
+const student = { user, roles: [], isTeacher: false, landsOnTeach: false, hasRecords: true };
 
 const TRAINING = { label: 'Training', href: '/', icon: mdiSchool };
 const RECORDS = { label: 'Training records', href: '/records', icon: mdiFileDocumentMultiple };
@@ -39,9 +39,11 @@ const admin = (...children: object[]) => ({ label: 'Admin', icon: mdiShieldAccou
 
 describe('navigation', () => {
 	it('is empty signed out', () => {
-		expect(
-			navigation({ user: undefined, roles: [], isTeacher: false, landsOnTeach: false })
-		).toEqual([]);
+		expect(navigation({ ...student, user: undefined })).toEqual([]);
+	});
+
+	it('leaves out Training records for someone with no gradesheet and no open request', () => {
+		expect(navigation({ ...student, hasRecords: false })).toEqual([TRAINING, WAITLIST]);
 	});
 
 	it('gives a student their training, records and the waitlist, and no Admin', () => {

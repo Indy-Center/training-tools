@@ -7,7 +7,7 @@ import { gradesheetLink } from '$lib/gradesheet-ctrs';
 import { testDb } from '$lib/server/test-db';
 import { fakeVatusaRecords, type SeededRecord } from '$lib/testing/vatusa';
 import { rosterMember, seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
-import { readOwnRecord, readOwnRecords } from './own-records';
+import { hasRecordsToShow, readOwnRecord, readOwnRecords } from './own-records';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -276,6 +276,37 @@ describe('readOwnRecord', () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		ctrs.answer('list', 'down');
 		expect(await read(db, '501')).toEqual({ state: 'unreadable' });
+	});
+});
+
+describe('hasRecordsToShow', () => {
+	const closed = { status: 'completed' as const };
+
+	it('is false for someone with no gradesheet and no open request', async () => {
+		const { db } = await setup();
+		await db.update(enrollmentsTable).set(closed);
+		expect(await hasRecordsToShow(db, STUDENT.cid)).toBe(false);
+		expect(await hasRecordsToShow(db, OTHER_STUDENT)).toBe(false);
+	});
+
+	it('is true with an open request, and with a gradesheet after it closes', async () => {
+		const { db } = await setup();
+		expect(await hasRecordsToShow(db, STUDENT.cid)).toBe(true);
+		await db.update(enrollmentsTable).set(closed);
+		await seedGradesheet(db, { id: 'past' });
+		expect(await hasRecordsToShow(db, STUDENT.cid)).toBe(true);
+	});
+
+	it('does not count a request at Audit, or a gradesheet filed for the wrong student', async () => {
+		const { db } = await setup();
+		await db.update(enrollmentsTable).set({ status: 'certification-update' });
+		await seedGradesheet(db, {
+			id: 'wrong',
+			voidedAt: new Date('2026-11-13T10:00:00Z'),
+			voidedByCid: TEACHER.cid,
+			voidWrongStudent: true
+		});
+		expect(await hasRecordsToShow(db, STUDENT.cid)).toBe(false);
 	});
 });
 
