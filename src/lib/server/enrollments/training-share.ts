@@ -129,6 +129,17 @@ export function examinerShare(
 	return { may: true, percent };
 }
 
+/** One teacher's part of the training: their time, and their share of everyone's. */
+export type TeacherShare = { cid: string; seconds: number; percent: number };
+
+/** Each teacher's time and share, most first; no one when it can't be told. */
+export function teacherShares(shares: TrainingShares): TeacherShare[] {
+	if (!shares.known) return [];
+	return [...shares.byTeacher]
+		.map(([cid, seconds]) => ({ cid, seconds, percent: (seconds * 100) / shares.totalSeconds }))
+		.sort((a, b) => b.seconds - a.seconds);
+}
+
 /** A share as the refusals say it: rounded, but "more than 40%" where that would read 40. */
 export function shareText(percent: number): string {
 	const rounded = Math.round(percent);

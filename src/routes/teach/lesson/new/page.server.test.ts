@@ -176,6 +176,11 @@ describe('/teach/lesson/new load: earlier lessons', () => {
 		});
 		expect((await loaded()).next).toBe('plan-x-gc-2');
 	});
+
+	it('chooses the first plan neither passed nor credited by placing, with no next kept', async () => {
+		await setRequest({ nextLessonPlanId: null, creditedPlanIds: ['plan-x-gc-1'] });
+		expect((await loaded()).next).toBe('plan-x-gc-2');
+	});
 });
 
 describe('/teach/lesson/new load: who', () => {

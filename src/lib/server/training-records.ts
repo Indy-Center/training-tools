@@ -161,16 +161,18 @@ const COURSE_POSITION_TYPES: Partial<Record<string, string[]>> = {
 };
 
 /**
- * One request's records, for its page: Indy Center's, on the course's
- * position types, from the facility day the request was made to the day it
- * closed, or today. None on the waitlist, and none for a course with no
- * position types listed; `lead` is what the line under the title says, null
- * when there are none to narrow to.
+ * One request's records, for its page: Indy Center's (every facility's with
+ * `otherFacilities`, for training admins), on the course's position types,
+ * from the facility day the request was made to the day it closed, or today.
+ * None on the waitlist, and none for a course with no position types listed;
+ * `lead` is what the line under the title says, null when there are none to
+ * narrow to.
  */
 export function narrowToRequest(
 	records: readonly TrainingRecordRow[],
 	request: Pick<Enrollment, 'course' | 'status' | 'createdAt' | 'statusSince'>,
-	now: Date
+	now: Date,
+	otherFacilities = false
 ): { records: TrainingRecordRow[]; lead: RecordsLead | null } {
 	const types = COURSE_POSITION_TYPES[request.course];
 	if (request.status === 'waitlist' || !types) return { records: [], lead: null };
@@ -183,7 +185,7 @@ export function narrowToRequest(
 	return {
 		records: records.filter(
 			(record) =>
-				record.facility === FACILITY_ID &&
+				(otherFacilities || record.facility === FACILITY_ID) &&
 				types.includes(record.position.split('_').at(-1) ?? '') &&
 				record.day >= from &&
 				record.day <= last

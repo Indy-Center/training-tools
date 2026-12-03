@@ -42,7 +42,7 @@ import { certificationHeldNotice } from './notices';
 import { getKeptEdition } from './edition';
 import { isGradesheetStudent } from '$lib/gradesheet-student';
 import { CMS_UNREADABLE } from '$lib/gradesheets-switch';
-import { plansOutstanding, stillToPass } from '$lib/passing';
+import { plansOutstanding, settledPlans, stillToPass } from '$lib/passing';
 import { CmsError } from '$lib/server/cms';
 import type { CourseEdition } from '$lib/server/cms/courseware';
 
@@ -239,7 +239,8 @@ export async function courseEndRefusal(
 
 /**
  * The lesson plans a gradesheet student still has to pass before their course
- * may end, as `courseEndRefusal()` reads them: empty once every one is.
+ * may end, as `courseEndRefusal()` reads them: empty once every one is passed
+ * or credited by placing (`settledPlans()`).
  * Null when the rule doesn't hold the request; `'unreadable'` while the
  * edition can't be read.
  */
@@ -262,7 +263,7 @@ export async function plansToPass(
 	if (!edition) return 'unreadable';
 
 	const plans = edition.modules.flatMap((module) => module.lessonPlans);
-	return plansOutstanding(plans, Object.keys(enrollment.lessonPasses ?? {}));
+	return plansOutstanding(plans, settledPlans(plans, enrollment));
 }
 
 /** What each step says on the card, and the passes that follow it. */

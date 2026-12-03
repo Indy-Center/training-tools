@@ -23,7 +23,7 @@ import {
 import { displayName } from '$lib/user';
 import { isTrainingAdmin } from '$lib/utils/permissions';
 import type { Enrollment } from '$lib/db/schema/enrollments';
-import { requireSession } from '$lib/server/guards';
+import { requireRole, requireSession } from '$lib/server/guards';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import {
 	INITIALS_UNAVAILABLE,
@@ -33,7 +33,9 @@ import {
 	requestReads,
 	type IdentityReads
 } from '$lib/server/teachers';
-import { teacherDrafts } from '$lib/server/lessons/drafts';
+import { discardOpenDraft, openDraftsOf, teacherDrafts } from '$lib/server/lessons/drafts';
+import { tellLessonDiscarded } from '$lib/server/lessons/told';
+import { getPeople } from '$lib/server/roster';
 import {
 	claimExam,
 	completeExam,
@@ -53,6 +55,8 @@ import {
 	type TrainingShares
 } from './training-share';
 import { ownEdition, ownLessons } from './own-request';
+import { editionToPlaceOn, placeStudent } from './placing';
+import { isPlaceable } from '$lib/placing';
 import { actingOnSheet, requestActions } from './request-actions';
 import { staffOffers } from '$lib/staff-actions';
 
@@ -72,8 +76,9 @@ import { staffOffers } from '$lib/staff-actions';
  *   stage allows (`$lib/staff-actions`, pure; none at Audit), and
  *   `staffLessons()` what a sheet row shows of a gradesheet student's lessons.
  *   `staffActions` carries them out (`request-actions.ts`, and Change next
- *   lesson here), each refusing by `staffRefusal()` first; shared by the
- *   waitlist and a request's page.
+ *   lesson, Place and Discard the open lesson here), each refusing by
+ *   `staffRefusal()` first; shared by the waitlist and a request's page.
+ *   `openLessons()` is what a training admin sees of the lessons open on it.
  *
  * Who may teach a course is `teachRefusal()` in `$lib/teachers`, shared with
  * giving a student a teacher; who may examine is `examiners.ts`.
@@ -584,6 +589,31 @@ export async function staffLessons(
 	};
 }
 
+/** What Place at a lesson plan offers: the plans to place at, and the revision the form carries. */
+export type StaffPlacing = { choices: PlanChoice[]; revision: number };
+
+/**
+ * Place at a lesson plan, where it is offered: the request's stage allows it
+ * (`staffOffers()`), and the edition it would be placed on (kept, else the
+ * course's current one) reads and has a number on every grade point
+ * (`isPlaceable()`). Null otherwise, and while the edition can't be read.
+ * Every lesson plan of that edition but an exam may be chosen.
+ */
+export async function staffPlacing(
+	env: Partial<Env> | undefined,
+	db: Database,
+	enrollment: Enrollment,
+	now: Date
+): Promise<StaffPlacing | null> {
+	if (!staffOffers(enrollment).place) return null;
+	const read = await editionToPlaceOn(env, db, enrollment, now);
+	if (!read?.edition || !isPlaceable(read.edition)) return null;
+	return {
+		choices: planChoices(read.edition.modules.flatMap((module) => module.lessonPlans)),
+		revision: enrollment.revision
+	};
+}
+
 /** The lesson plans that may be set as next (`mayBeNext()`), as a menu offers them. */
 function planChoices(
 	plans: readonly CourseEdition['modules'][number]['lessonPlans'][number][]
@@ -595,8 +625,9 @@ function planChoices(
 
 /**
  * Staff's actions on an open request: the VATUSA course, the teacher, the
- * next lesson, withdrawing, removing and keeping in line. Each checks
- * `training:students:manage` itself, then the request's stage
+ * next lesson, placing, withdrawing, removing and keeping in line, and
+ * discarding an open lesson. Each checks `training:students:manage` itself
+ * (discarding, `training:admin`), then the request's stage
  * (`staffRefusal()`); at Audit every one is refused.
  */
 export const staffActions = {
@@ -627,5 +658,97 @@ export const staffActions = {
 		return {
 			sheetDone: `${enrollment.submittedName}’s next lesson is ${plan.code} ${plan.title}. They see it on their page.`
 		};
+	},
+
+	/**
+	 * Staff place a student at a lesson plan, with a reason (`placeStudent()`):
+	 * the plans before it are credited, and it becomes next. The form carries
+	 * the request's `revision` as the page read it; an older one is refused.
+	 */
+	place: async (event: Event) => {
+		const acted = await actingOnSheet(event, 'place');
+		if (acted.refused) return fail(acted.refused.status, { sheetError: acted.refused.message });
+		const { by, byCid, form, enrollment } = acted;
+
+		const plan = form.get('plan');
+		const why = form.get('why');
+		const revision = Number(form.get('revision') || NaN);
+		const result = await placeStudent(event.platform?.env, event.locals.db, enrollment, {
+			planId: typeof plan === 'string' ? plan : '',
+			reason: typeof why === 'string' ? why : '',
+			revision: Number.isInteger(revision) ? revision : null,
+			by: { cid: byCid, name: by },
+			now: new Date()
+		});
+		if (!result.ok) return fail(result.status, { sheetError: result.message });
+		return {
+			sheetDone: `${enrollment.submittedName} is placed at ${result.plan.code} ${result.plan.title}. The lesson plans before it are credited.`
+		};
+	},
+
+	/**
+	 * A training admin discards a teacher's open lesson on the request
+	 * (`lesson`, the draft's id): deleted, nothing kept, and its teacher told.
+	 * It goes by the lesson, not its revision: the admin sees only its plan and
+	 * teacher, which a save never changes, so nothing they saw can be stale.
+	 * One filed or discarded meanwhile is refused.
+	 */
+	discardLesson: async (event: Event) => {
+		requireRole(event.locals, isTrainingAdmin);
+		const acted = await actingOnSheet(event, 'discardLesson');
+		if (acted.refused) return fail(acted.refused.status, { sheetError: acted.refused.message });
+		const { by, byCid, form, enrollment } = acted;
+
+		const lesson = form.get('lesson');
+		const draft =
+			typeof lesson === 'string' && lesson
+				? await discardOpenDraft(event.locals.db, lesson, enrollment.id)
+				: null;
+		if (!draft) return fail(404, { sheetError: LESSON_GONE });
+
+		const told = await tellLessonDiscarded(
+			event.locals.db,
+			event.platform?.env,
+			draft,
+			enrollment,
+			{
+				cid: byCid,
+				name: by
+			}
+		);
+		const done = `The open lesson for ${enrollment.submittedName} is discarded`;
+		if (told === null) return { sheetDone: `${done}.` };
+		const teacher =
+			(await getPeople(event.locals.db)).get(draft.teacherCid)?.name ?? draft.teacherCid;
+		return {
+			sheetDone:
+				told === 'sent'
+					? `${done}, and ${teacher} has been told.`
+					: `${done}, but ${teacher} couldn’t be told.`
+		};
 	}
 };
+
+/** Discarding an open lesson that is no longer open. */
+export const LESSON_GONE = 'That lesson has been filed or discarded. Reload the page.';
+
+/** An open lesson as a training admin sees it on the request's page: its plan by code, and its teacher. */
+export type OpenLesson = { id: string; code: string | null; teacher: string };
+
+/**
+ * The request's open lessons for a training admin, oldest first: each one's
+ * lesson plan (as started, else by `codeOf` from the kept edition) and
+ * teacher, never its content.
+ */
+export async function openLessons(
+	db: Database,
+	enrollment: Pick<Enrollment, 'id'>,
+	people: ReadonlyMap<string, { name: string }>,
+	codeOf: (planId: string) => string | null
+): Promise<OpenLesson[]> {
+	return (await openDraftsOf(db, enrollment.id)).map((draft) => ({
+		id: draft.id,
+		code: draft.planCode ?? codeOf(draft.planId),
+		teacher: people.get(draft.teacherCid)?.name ?? draft.teacherCid
+	}));
+}

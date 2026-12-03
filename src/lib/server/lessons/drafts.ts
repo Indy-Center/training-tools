@@ -87,6 +87,51 @@ export async function teacherDrafts(
 	}));
 }
 
+/**
+ * A request's open drafts, oldest first: who has each open, and its lesson
+ * plan (by code as it was started, else its id). Never their content, which
+ * only their teacher sees.
+ */
+export async function openDraftsOf(
+	db: Database,
+	enrollmentId: string
+): Promise<{ id: string; teacherCid: string; planId: string; planCode: string | null }[]> {
+	const rows = await db
+		.select({
+			id: lessonDraftsTable.id,
+			teacherCid: lessonDraftsTable.teacherCid,
+			planId: lessonDraftsTable.lessonPlanId,
+			planAsStarted: lessonDraftsTable.planAsStarted
+		})
+		.from(lessonDraftsTable)
+		.where(eq(lessonDraftsTable.enrollmentId, enrollmentId))
+		.orderBy(lessonDraftsTable.startedAt, lessonDraftsTable.id);
+	return rows.map(({ planAsStarted, ...draft }) => ({
+		...draft,
+		planCode: planAsStarted?.plan.code ?? null
+	}));
+}
+
+/**
+ * Discard a request's open draft by its id, whoever's it is and at whatever
+ * revision: a training admin's discard, which never sees its content. One
+ * delete, so a draft is either discarded whole or filed whole (`fileDraft()`
+ * deletes it in the same batch as it saves the gradesheet). The draft as it
+ * was, or null when it is not open on this request: filed or discarded
+ * already, or another request's.
+ */
+export async function discardOpenDraft(
+	db: Database,
+	id: string,
+	enrollmentId: string
+): Promise<LessonDraft | null> {
+	const deleted = await db
+		.delete(lessonDraftsTable)
+		.where(and(eq(lessonDraftsTable.id, id), eq(lessonDraftsTable.enrollmentId, enrollmentId)))
+		.returning();
+	return deleted[0] ?? null;
+}
+
 /** What a save came to: saved at a new revision, refused as stale, or no such draft of theirs. */
 export type SaveResult = { saved: true; revision: number } | { saved: false; stale: boolean };
 

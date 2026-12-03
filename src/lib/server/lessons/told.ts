@@ -1,5 +1,6 @@
 /**
- * Who is told when a gradesheet is saved, by private Discord message through
+ * Who is told when a gradesheet is saved, voided or corrected, or an open
+ * lesson discarded, by private Discord message through
  * larry (`$lib/server/notify`): the student, if they chose Discord (one who
  * chose email, or made no choice, is not messaged), with no result; and on a cover the student's assigned teacher, with the result. What
  * each says is `./notices`.
@@ -10,6 +11,7 @@
  */
 import type { Enrollment } from '$lib/db/schema/enrollments';
 import type { Gradesheet } from '$lib/db/schema/gradesheets';
+import type { LessonDraft } from '$lib/db/schema/lessons';
 import type { Database } from '$lib/server/db';
 import { notifyDirect, type DirectOutcome } from '$lib/server/notify';
 import { getPeople } from '$lib/server/roster';
@@ -20,7 +22,8 @@ import {
 	gradesheetCorrectedMessage,
 	gradesheetSavedMessage,
 	gradesheetVoidedMessage,
-	gradesheetVoidedTeacherMessage
+	gradesheetVoidedTeacherMessage,
+	lessonDiscardedMessage
 } from './notices';
 
 /**
@@ -83,6 +86,41 @@ export async function tellGradesheetVoided(
 		);
 	}
 	return told;
+}
+
+/**
+ * Tell a teacher that a training admin discarded the lesson they had open,
+ * and by whom, unless they discarded it themselves (null). Never throws.
+ */
+export async function tellLessonDiscarded(
+	db: Database,
+	env: Partial<Env> | undefined,
+	draft: Pick<LessonDraft, 'id' | 'teacherCid' | 'planAsStarted'>,
+	request: Pick<Enrollment, 'cid' | 'submittedName' | 'jiraIssueKey'>,
+	by: { cid: string; name: string }
+): Promise<DirectOutcome | null> {
+	if (draft.teacherCid === by.cid) return null;
+	try {
+		const people = await getPeople(db);
+		const student = {
+			name: people.get(request.cid)?.name ?? request.submittedName ?? request.cid,
+			cid: request.cid
+		};
+		const plan = draft.planAsStarted?.plan ?? null;
+		return await notifyDirect(
+			env,
+			draft.teacherCid,
+			lessonDiscardedMessage(
+				student,
+				plan && { code: plan.code, title: plan.title },
+				by.name,
+				request.jiraIssueKey
+			)
+		);
+	} catch (err) {
+		console.error(`[training-tools] lesson draft ${draft.id}: telling its teacher failed`, err);
+		return 'failed';
+	}
 }
 
 /** Who was messaged, and how each message fared; null for one not sent at all. */

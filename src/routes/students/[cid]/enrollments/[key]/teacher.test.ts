@@ -6,6 +6,7 @@ import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollme
 import { teacherQualificationsTable, teachersTable } from '$lib/db/schema/teachers';
 import { saveShares } from '$lib/server/enrollments/training-share';
 import { NOT_YOURS } from '$lib/server/enrollments/completion';
+import { startDraft } from '$lib/server/lessons/drafts';
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
@@ -131,6 +132,39 @@ describe('who may open a request’s page, as a teacher', () => {
 		expect(data.jiraUrl).toBeNull();
 		expect(data.row).toBeNull();
 		expect(data.stages).toEqual([]);
+		expect(data.place).toBeNull();
+	});
+
+	it('shows a teacher no one’s open lessons: those are a training admin’s to see', async () => {
+		await startDraft(
+			db,
+			{
+				enrollmentId: 'req-1',
+				teacherCid: COVER.cid,
+				setup: { planId: 'plan-x-gc-1', location: 'classroom', scenarioId: null, difficulty: null },
+				editionUpdatedAt: '2026-11-01T00:00:00.000Z',
+				planAsStarted: null
+			},
+			NOW
+		);
+		expect((await run()).openLessons).toEqual([]);
+	});
+
+	it('shows the teacher that the student was placed, and where, but not why', async () => {
+		await setRequest({
+			placedPlanId: 'plan-x-gc-2',
+			placedReason: 'Made-up reason for staff.',
+			placedBy: '3000001',
+			placedAt: new Date('2026-11-05T12:00:00Z'),
+			creditedPlanIds: ['plan-x-gc-1']
+		});
+		const data = await run();
+		expect(data.placed).toEqual({
+			code: 'X-GC-2',
+			at: new Date('2026-11-05T12:00:00Z'),
+			reason: null
+		});
+		expect(data.place).toBeNull();
 	});
 
 	it('opens to a teacher covering, with a cover’s actions', async () => {
@@ -235,8 +269,15 @@ describe('who may open a request’s page, as a teacher', () => {
 		expect(thrown.status).toBe(404);
 	});
 
-	it('is a 404 to anyone else: staff who aren’t training admins, and members', async () => {
-		for (const roles of [['training:certifications:edit'], ['training:students:manage'], []]) {
+	it('gives staff who manage students and also teach the staff’s page', async () => {
+		const data = await run(COVER.cid, ['training:students:manage']);
+
+		expect(data.viewer).toBe('staff');
+		expect(data.offer).toBeNull();
+	});
+
+	it('is a 404 to anyone else: other staff, and members', async () => {
+		for (const roles of [['training:certifications:edit'], []]) {
 			const thrown = await refusal(run('1000999', roles));
 			expect(thrown.status).toBe(404);
 			expect(thrown.body?.message).toBe('No enrollment in the app for TRK-1.');

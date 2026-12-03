@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
@@ -586,8 +586,9 @@ export async function changeTeacher(
  * has accepted, since a card read doesn't apply the course. Jira refusing
  * changes nothing. A request not filed yet has no card: the row alone.
  *
- * The kept edition and what it earned go with the old course, and so does a
- * lesson draft left from training. The student isn't messaged, and
+ * The kept edition and what it earned go with the old course (its passes, a
+ * placing and the plans it credited), and so does a lesson draft left from
+ * training. The student isn't messaged, and
  * requirements aren't checked.
  *
  * Refused (409) while the student has another open request for the course
@@ -645,6 +646,13 @@ export async function changeCourse(
 			editionOwedAt: null,
 			lessonPasses: null,
 			nextLessonPlanId: null,
+			placedPlanId: null,
+			placedReason: null,
+			placedBy: null,
+			placedAt: null,
+			creditedPlanIds: null,
+			// A placing read before the change is stale.
+			revision: sql`${enrollmentsTable.revision} + 1`,
 			updatedAt: now
 		})
 		.where(eq(enrollmentsTable.id, enrollment.id));

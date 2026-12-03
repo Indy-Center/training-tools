@@ -298,6 +298,27 @@ export const enrollmentsTable = sqliteTable(
 		 * when none was chosen.
 		 */
 		nextLessonPlanId: text('next_lesson_plan_id'),
+		/**
+		 * **Placing** (`$lib/server/enrollments/placing.ts`): the lesson plan of the
+		 * kept edition staff last placed the student at, why (staff only), who
+		 * placed them (a CID) and when. Null until placed. Placing again replaces
+		 * all four.
+		 */
+		placedPlanId: text('placed_plan_id'),
+		placedReason: text('placed_reason'),
+		placedBy: text('placed_by'),
+		placedAt: integer('placed_at', { mode: 'timestamp' }),
+		/**
+		 * The lesson plans the latest placing credited, by id: every one of the
+		 * edition before the plan placed at that is not an exam. Credited plans
+		 * count as settled beside `lessonPasses`, which placing never touches.
+		 */
+		creditedPlanIds: text('credited_plan_ids', { mode: 'json' }).$type<string[]>(),
+		/**
+		 * The request's revision, moved on by one with each placing. A placing
+		 * carries the revision it was made from and is refused when it has moved.
+		 */
+		revision: integer('revision').notNull().default(0),
 
 		createdAt: integer('created_at', { mode: 'timestamp' })
 			.notNull()

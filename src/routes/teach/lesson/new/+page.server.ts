@@ -11,7 +11,7 @@ import {
 	type SetupPlan
 } from '$lib/lesson-setup';
 import { planAsStarted } from '$lib/lesson-draft';
-import { countingPasses, earlierOn, mayBeNext, outstandingOn } from '$lib/passing';
+import { earlierOn, mayBeNext, outstandingOn, settledPlans } from '$lib/passing';
 import { filedLessons } from '$lib/server/lessons/gradesheets';
 import { CmsError } from '$lib/server/cms';
 import type { CourseEdition } from '$lib/server/cms/courseware';
@@ -143,8 +143,8 @@ export const load: PageServerLoad = async (event) => {
 	]);
 	const plans: SetupPlan[] = edition ? setupPlans(edition) : [];
 	// The next the last filing chose, while the edition still has it; else the first plan not
-	// passed. Credits from placing join the passes when there are any.
-	const settled = countingPasses(plans, Object.keys(request.lessonPasses ?? {}));
+	// passed or credited by placing.
+	const settled = settledPlans(plans, request);
 	const kept = request.nextLessonPlanId;
 	const next =
 		kept !== null && mayBeNext(plans, kept)
