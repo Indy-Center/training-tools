@@ -52,7 +52,8 @@ type Tell<Reason> = {
 export type ExamCard = Pick<
 	Enrollment,
 	'cid' | 'course' | 'teacher' | 'reInstructor' | 'statusSince' | 'ctrsNotice'
->;
+> &
+	Partial<Pick<Enrollment, 'allowedExaminers'>>;
 
 /**
  * `teacher`: filed by the student's teacher, where the shares can't be told.

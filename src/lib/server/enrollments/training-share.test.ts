@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
+import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { testDb } from '$lib/server/test-db';
 import type { CtrsRecord } from '$lib/server/ctrs-records';
 import { gradesheetLink } from '$lib/gradesheet-ctrs';
@@ -460,5 +462,38 @@ describe('saved shares go when the card leaves Rating Exam', () => {
 	it('goes when the student withdraws', async () => {
 		expect(await withdrawEnrollment(db, undefined, 'req-1', SEEDED.cid)).toBe('withdrawn');
 		expect(await saved()).toBe('none');
+	});
+
+	// A training admin's allowance is for this exam alone.
+	describe('and so do the allowed examiners', () => {
+		const allowed = [{ cid: String(AB), by: '3000001', at: NOW.getTime() }];
+		const kept = async () =>
+			(await db.select().from(enrollmentsTable).where(eq(enrollmentsTable.id, 'req-1')))[0]
+				.allowedExaminers;
+
+		beforeEach(async () => {
+			await db
+				.update(enrollmentsTable)
+				.set({ allowedExaminers: allowed })
+				.where(eq(enrollmentsTable.id, 'req-1'));
+		});
+
+		it('stay while the card is read back at Rating Exam', async () => {
+			await applyIssueMove(db, card('Rating Exam'), null, NOW);
+			expect(await kept()).toEqual(allowed);
+		});
+
+		it.each(['Audit', 'Needs CATP', 'In Training', 'Removed'])(
+			'go when the card is read back at %s',
+			async (status) => {
+				await applyIssueMove(db, card(status), null, NOW);
+				expect(await kept()).toBeNull();
+			}
+		);
+
+		it('go when the student withdraws', async () => {
+			await withdrawEnrollment(db, undefined, 'req-1', SEEDED.cid);
+			expect(await kept()).toBeNull();
+		});
 	});
 });

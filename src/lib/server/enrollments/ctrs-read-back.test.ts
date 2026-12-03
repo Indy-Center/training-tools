@@ -919,6 +919,21 @@ describe('the ctrs records job, by the 40% rule', () => {
 		expect((await row('1')).status).toBe('rating-exam');
 	});
 
+	it('moves the card on a pass by an examiner over 40% whom a training admin allowed', async () => {
+		await addCard({
+			id: '1',
+			cid: '1000001',
+			allowedExaminers: [{ cid: '1000900', by: '3000001', at: 1_760_000_000_000 }]
+		});
+		fakeServices({ '1000001': [lesson(601, 1000900, 3), lesson(602, 1000800, 2), pass()] });
+		const { env } = fakeEnv();
+
+		const result = await checkCtrsRecords(db, env, NOW);
+
+		expect(result.ratingExam).toMatchObject({ passed: 1, told: 0, errors: 0 });
+		expect((await row('1')).status).toBe('certification-update');
+	});
+
 	it("moves the card on the student's teacher's pass when they gave 40%", async () => {
 		await addCard({ id: '1', cid: '1000001', teacher: 'CD' });
 		fakeServices({ '1000001': [lesson(601, 1000900, 2), lesson(602, 1000800, 3), pass()] });

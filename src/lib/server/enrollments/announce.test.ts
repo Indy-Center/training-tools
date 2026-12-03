@@ -187,6 +187,24 @@ describe('announceArrivals: the rating exam post, by the 40% rule', () => {
 		expect(sent[0].mentionCids).toEqual([TEACHER, ANOTHER]);
 	});
 
+	it('pings an evaluator over 40% once a training admin allowed them, but not one who left the roster', async () => {
+		await db
+			.update(enrollmentsTable)
+			.set({
+				allowedExaminers: [EVALUATOR, LEFT].map((cid) => ({
+					cid,
+					by: '3000001',
+					at: 1_760_000_000_000
+				}))
+			})
+			.where(eq(enrollmentsTable.id, 'exam'));
+		const { env, sent } = withRecords();
+
+		await announceArrivals(db, env);
+
+		expect(sent[0].mentionCids).toEqual([TEACHER, EVALUATOR, ANOTHER]);
+	});
+
 	it('uses the saved shares while VATUSA is down', async () => {
 		const { env, sent, vatusa } = withRecords();
 		vatusa.answer('list', 'down');

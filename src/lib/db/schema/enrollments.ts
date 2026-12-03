@@ -6,6 +6,12 @@ import { COURSE_CODES } from '$lib/courses';
 export type Enrollment = InferSelectModel<typeof enrollmentsTable>;
 export type InsertEnrollment = InferInsertModel<typeof enrollmentsTable>;
 
+/**
+ * A teacher a training admin allowed to examine this request, over 40% of the
+ * training or not: their CID, who allowed them (a CID) and when (epoch ms).
+ */
+export type AllowedExaminer = { cid: string; by: string; at: number };
+
 /** How the student wants training staff to reach them. */
 export const NOTIFICATION_PREFERENCES = ['discord', 'email'] as const;
 export type NotificationPreference = (typeof NOTIFICATION_PREFERENCES)[number];
@@ -314,6 +320,13 @@ export const enrollmentsTable = sqliteTable(
 		 * count as settled beside `lessonPasses`, which placing never touches.
 		 */
 		creditedPlanIds: text('credited_plan_ids', { mode: 'json' }).$type<string[]>(),
+		/**
+		 * The teachers a training admin allowed to examine at Rating Exam
+		 * (`mayExamine()` in `$lib/server/enrollments/examiners.ts`, decisions/0049),
+		 * each with who and when. Null or empty when none. Cleared when the card
+		 * leaves Rating Exam (`clearAllowedExaminers()`).
+		 */
+		allowedExaminers: text('allowed_examiners', { mode: 'json' }).$type<AllowedExaminer[]>(),
 		/**
 		 * The request's revision, moved on by one with each placing. A placing
 		 * carries the revision it was made from and is refused when it has moved.

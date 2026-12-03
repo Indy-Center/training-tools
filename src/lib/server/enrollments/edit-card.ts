@@ -270,7 +270,8 @@ export async function editCard(
 						id: enrollment.id,
 						cid: enrollment.cid,
 						course: enrollment.course,
-						teacher: card.teacher
+						teacher: card.teacher,
+						allowedExaminers: enrollment.allowedExaminers
 					})
 				: { ok: true },
 			today: toFacilityDate(now),

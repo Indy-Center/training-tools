@@ -599,6 +599,22 @@ describe('/teach, the claim and the result by the 40% rule', () => {
 		expect(trk.calls).toEqual([]);
 	});
 
+	it('lets an allowed evaluator who gave more than 40% claim it, and then record the result', async () => {
+		const allowed = [{ cid: '1000002', by: '3000001', at: 1_760_000_000_000 }];
+		await addRequest({ status: 'rating-exam', allowedExaminers: allowed });
+		const trk = board(lessons());
+
+		expect(await run('claimExam', '1000002')).toEqual({ flowDone: 'Exam claimed for Jo Rivera.' });
+		expect(trk.writes('TRK-1')[0]).toEqual({ [RE_INSTRUCTOR_FIELD]: { id: '100' } });
+
+		await db
+			.update(enrollmentsTable)
+			.set({ reInstructor: 'OT' })
+			.where(eq(enrollmentsTable.id, 'req-1'));
+		expect(await run('completeExam', '1000002')).toHaveProperty('flowDone');
+		expect(trk.moves()).toHaveLength(1);
+	});
+
 	it('lets the assigned teacher who gave 40% claim it', async () => {
 		await addRequest({ status: 'rating-exam' });
 		const trk = board(lessons());

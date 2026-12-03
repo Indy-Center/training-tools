@@ -330,6 +330,13 @@
       "when": 1796316308896,
       "tag": "0047_equal_makkari",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1796317998818,
+      "tag": "0048_modern_black_panther",
+      "breakpoints": true
     }
   ]
 }

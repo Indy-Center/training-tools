@@ -17,6 +17,7 @@ import {
 } from '$lib/server/jira/status';
 import { isGradesheetsOn } from '$lib/server/courses/gradesheets';
 import { deleteClosedDrafts } from '$lib/server/lessons/drafts';
+import { clearAllowedExaminers } from './examiners';
 import { forgetShares } from './training-share';
 import {
 	gradesheetsEndedOnAfter,
@@ -208,9 +209,11 @@ export async function applyIssueMove(
 			// A card read back as closed for good takes its lesson drafts with it;
 			// a roster removal in the making keeps them (see `deleteClosedDrafts()`).
 			if (row.status !== status) await deleteClosedDrafts(db, row.id);
-			// The 40% rule's saved shares are for the exam: they go when the card leaves it.
+			// The 40% rule's saved shares, and a training admin's allowed examiners, are
+			// for the exam: they go when the card leaves it.
 			if (row.status === 'rating-exam' && status !== 'rating-exam') {
 				await forgetShares(db, row.id);
+				await clearAllowedExaminers(db, row.id);
 			}
 			return {
 				outcome: changed ? 'updated' : 'unchanged',
