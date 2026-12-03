@@ -18,6 +18,7 @@ export const CENTERLINE_ROUTES: ReadonlySet<string> = new Set([
 	'/teachers/[cid]',
 	'/enroll/tier-2',
 	'/waitlist',
+	'/waitlist/enroll',
 	'/records',
 	'/records/[id]'
 ]);

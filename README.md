@@ -91,6 +91,8 @@ part works, written for whoever maintains it.
 | `GET /certifications`                    | required      | Redirects (308) to `/students`, keeping `q`                                                                                                                                                                                                                                             |
 | `GET /certifications/{cid}`              | required      | Redirects (308) to `/students/{cid}`                                                                                                                                                                                                                                                    |
 | `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/changeNextLesson`, `?/withdrawStudent`, `?/editAvailability`, `?/removeStudent`; each refused at Audit (409)                                                                                             |
+| `GET /waitlist/enroll`                   | staff         | Enroll a controller: anyone on the roster, in any course a student can enrol in; `?cid=&course=` shows an open request (refused) and the requirements not met (warned)                                                                                                                  |
+| `POST /waitlist/enroll`                  | staff         | `?/enroll` files the request through `enrol()`, as `/`'s `?/enroll` does                                                                                                                                                                                                                |
 | `GET /teach`                             | teacher       | Lessons open for other teachers, a teacher's own students (next and last lesson, their actions), rating exams, slots, qualifications, resources                                                                                                                                         |
 | `POST /teach`                            | teacher       | `?/changeNext`, `?/completeTraining`, `?/claimExam`, `?/completeExam`, `?/failExam`                                                                                                                                                                                                     |
 | `GET /teach/students`                    | teacher       | Teach another student: gradesheet students they may teach who are not theirs, each with its actions; searched by name or CID on the page                                                                                                                                                |
@@ -583,7 +585,7 @@ src/
 │   │   ├── student-page.ts    /students/{cid}: who may see it, and what each viewer gets
 │   │   ├── comments.ts        comments on a timeline: who may see them, and the save
 │   │   ├── activity.ts        activity_log writes
-│   │   ├── enrollments/       submit, withdraw, waitlist position and stats, the Jira passes, keeping a student's edition, and a member's own standing (`getStanding()`, `getOwnStanding()`)
+│   │   ├── enrollments/       submit and `enrol()` (the one way a request is filed, for a student and for staff), withdraw, waitlist position and stats, the Jira passes, keeping a student's edition, and a member's own standing (`getStanding()`, `getOwnStanding()`)
 │   │   ├── courses/           the gradesheets switch: which courses are on, and switching one
 │   │   ├── lessons/           lesson drafts: starting, finding, saving (by revision), discarding and filing one;
 │   │   │                      opening one for its teacher; the position Finish offers first; reading the
@@ -1020,6 +1022,21 @@ themselves.
 **The sheet's rows are loaded only for that role, not hidden from everyone
 else.** The page is open to every member and the rows name people, so the load
 never reads them without the role; `page.server.test.ts` pins that.
+
+**Staff enrol a controller** at `/waitlist/enroll` (Enroll a controller, linked
+from the sheet's header). The controller is anyone on the roster, home or
+visiting; the course any a student can enrol in; contact by Discord or email;
+availability optional, stored empty if left so (the student may fill it on `/`).
+No reason is asked. Saving is `enrol()` (`$lib/server/enrollments/enrol.ts`),
+the same function `/`'s `?/enroll` calls: it reads the student's standing
+(`ownStanding()`) and refuses when a request is open to them (paused counts, Audit
+does not), then files the row, the card, the earlier-VATUSA-pass check and the
+training admins' notice. The row keeps who enrolled them (`enrolled_by`), which the
+card and the notice say, and the terms agreement stays empty. A student who chose
+Discord is messaged. What a student would be held to only warns
+(`$lib/enrol-warnings.ts`): what the course asks for, their next course, and
+consolidation hours; "Their hours can't be checked right now." when VATSIM can't be
+asked.
 
 **The sheet lists every request staff are still working**, grouped by course in
 the order the courses are taken: on the waitlist, in training, at the rating
