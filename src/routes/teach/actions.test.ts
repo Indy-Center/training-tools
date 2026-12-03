@@ -296,6 +296,29 @@ describe('/teach ?/completeTraining for a gradesheet student', () => {
 		expect(trk.moves()).toEqual([{ issue: 'TRK-1', id: '1', to: 'Rating Exam' }]);
 	});
 
+	it('counts the plans placing credited as passed, so the course can end', async () => {
+		await onGradesheets({
+			creditedPlanIds: ['plan-x-gc-1'],
+			lessonPasses: { 'plan-x-gc-2': 'sheet-2' }
+		});
+		const { trk } = fakeServices();
+
+		const result = await actions.completeTraining(post('1000001', { id: 'req-1' }));
+
+		expect(result).toEqual({ flowDone: 'Training marked complete for Jo Rivera.' });
+		expect(trk.moves()).toEqual([{ issue: 'TRK-1', id: '1', to: 'Rating Exam' }]);
+	});
+
+	it('still names a plan neither passed nor credited', async () => {
+		await onGradesheets({ creditedPlanIds: ['plan-x-gc-1'] });
+		const { trk } = fakeServices();
+
+		const result = await actions.completeTraining(post('1000001', { id: 'req-1' }));
+
+		expect(result).toMatchObject({ status: 400, data: { flowError: 'Still to pass: X-GC-2.' } });
+		expect(trk.calls).toEqual([]);
+	});
+
 	it('refuses a cover as not theirs before saying what is still to pass', async () => {
 		await onGradesheets({ lessonPasses: { 'plan-x-gc-1': 'sheet-1' } });
 		const { trk, cms } = fakeServices();

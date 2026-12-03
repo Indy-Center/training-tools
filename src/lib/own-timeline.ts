@@ -72,7 +72,7 @@ export type TimelineInput = {
 	plans: readonly TimelinePlan[] | null;
 	/** Every gradesheet filed for the request, voided ones too. */
 	lessons: readonly TimelineLesson[];
-	/** Plans credited by placing, by id. Nothing places a student yet: the load passes none. */
+	/** Plans credited by the latest placing, by id (`creditedPlanIds`). */
 	credited: readonly string[];
 	/** The next lesson plan, by id, while one is shown. */
 	nextPlanId: string | null;

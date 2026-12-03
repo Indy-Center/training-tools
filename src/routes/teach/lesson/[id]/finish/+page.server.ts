@@ -13,7 +13,7 @@ import {
 	type FinishTask
 } from '$lib/lesson-finish';
 import { setupPlans } from '$lib/lesson-setup';
-import { countingPasses, standing } from '$lib/passing';
+import { settledPlans, standing } from '$lib/passing';
 import { requireSession } from '$lib/server/guards';
 import { fileDraft } from '$lib/server/lessons/drafts';
 import { filedLessons, getGradesheet } from '$lib/server/lessons/gradesheets';
@@ -86,8 +86,8 @@ async function finishing(
 		grades: content.grades,
 		filed,
 		plans,
-		// Credits from placing join these when there are any.
-		settled: [...countingPasses(plans, Object.keys(request.lessonPasses ?? {}))],
+		// The plans passed, and those placing credited.
+		settled: [...settledPlans(plans, request)],
 		positions: positionChoices(catalogue.positions)
 	};
 }

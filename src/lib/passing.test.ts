@@ -12,6 +12,7 @@ import {
 	passChange,
 	planStandings,
 	plansOutstanding,
+	settledPlans,
 	standing,
 	stillToPass,
 	type FiledLesson,
@@ -488,5 +489,55 @@ describe('credit, from placing', () => {
 	it('credits nothing at the first plan, or at a plan not in the edition', () => {
 		expect(creditedBefore(plans, 'p1')).toEqual([]);
 		expect(creditedBefore(plans, 'gone')).toEqual([]);
+	});
+
+	it('settles the credited plans beside the passes that count', () => {
+		const settled = settledPlans(plans, {
+			lessonPasses: { p3: 'l1', gone: 'l2' },
+			creditedPlanIds: ['p1', 'p2']
+		});
+		expect(settled).toEqual(new Set(['p1', 'p2', 'p3']));
+		expect(plansOutstanding(plans, settled)).toEqual([]);
+	});
+
+	it('settles only the passes with none credited, and never an exam or a plan gone', () => {
+		expect(settledPlans(plans, { lessonPasses: { p1: 'l1' }, creditedPlanIds: null })).toEqual(
+			new Set(['p1'])
+		);
+		expect(
+			settledPlans(plans, { lessonPasses: null, creditedPlanIds: ['exam', 'gone', 'p2'] })
+		).toEqual(new Set(['p2']));
+	});
+
+	it('shows a credited plan as credited, a credited plan later graded too, and the rest as before', () => {
+		const filed = [
+			lesson('l1', 1, [line('a', 1)], { planId: 'p2' }),
+			lesson('l2', 2, [line('a', 1)], { planId: 'p3' })
+		];
+		expect(
+			planStandings(plans, filed, [], ['p1', 'p2']).map((row) => [
+				row.plan.id,
+				row.lessons,
+				row.standing
+			])
+		).toEqual([
+			['p1', 0, 'credited'],
+			['p2', 1, 'credited'],
+			['p3', 1, 'not-passed']
+		]);
+	});
+
+	it('makes the next after a pass the first plan neither passed nor credited', () => {
+		expect(
+			nextPreset(
+				plans,
+				'p3',
+				'passed',
+				settledPlans(plans, {
+					lessonPasses: null,
+					creditedPlanIds: ['p1']
+				})
+			)?.id
+		).toBe('p2');
 	});
 });

@@ -229,6 +229,25 @@ export function countingPasses(plans: readonly Plan[], passed: Iterable<string>)
 }
 
 /**
+ * The plans a request has settled: its passes that count (`countingPasses()`)
+ * and the plans its latest placing credited, on the same terms (a plan of the
+ * edition as it is now, not an exam). What every page and job that asks
+ * whether a plan is still to pass reads, so credit counts wherever a pass does.
+ */
+export function settledPlans(
+	plans: readonly Plan[],
+	request: {
+		lessonPasses: Record<string, string> | null;
+		creditedPlanIds: readonly string[] | null;
+	}
+): Set<string> {
+	return countingPasses(plans, [
+		...Object.keys(request.lessonPasses ?? {}),
+		...(request.creditedPlanIds ?? [])
+	]);
+}
+
+/**
  * The lesson plans still to pass, in the course's order: every plan of the
  * edition that is not an exam and not settled (passed, or credited by
  * placing). The course can end when there are none.
@@ -250,22 +269,28 @@ export function stillToPass(outstanding: readonly { code: string }[]): string | 
 	return `Still to pass: ${outstanding.map((p) => p.code).join(', ')}.`;
 }
 
-/** Where a student stands on one lesson plan: passed, else its latest lesson's result, else not started. */
-export type PlanStanding = LessonResult | 'not-started';
+/**
+ * Where a student stands on one lesson plan: credited by placing, else
+ * passed, else its latest lesson's result, else not started.
+ */
+export type PlanStanding = LessonResult | 'credited' | 'not-started';
 
 /**
  * Each lesson plan of the edition that is not an exam, in the course's order,
  * with how many lessons were filed on it and where the student stands on it:
- * passed when a counting pass is `passed` (`countingPasses()`), otherwise the
- * result of its latest lesson by start, otherwise not started. `lessons` are
- * the request's, voided ones left out.
+ * credited when the latest placing credited it, though a lesson was filed on
+ * it too; passed when a counting pass is `passed` (`countingPasses()`);
+ * otherwise the result of its latest lesson by start, otherwise not started.
+ * `lessons` are the request's, voided ones left out.
  */
 export function planStandings<P extends Plan>(
 	plans: readonly P[],
 	lessons: readonly FiledLesson[],
-	passed: Iterable<string>
+	passed: Iterable<string>,
+	credited: Iterable<string> = []
 ): { plan: P; lessons: number; standing: PlanStanding }[] {
 	const counted = countingPasses(plans, passed);
+	const credit = new Set(credited);
 	const { results } = standing(lessons);
 	const ordered = byStart(lessons);
 	return plans
@@ -276,7 +301,13 @@ export function planStandings<P extends Plan>(
 			return {
 				plan,
 				lessons: on.length,
-				standing: counted.has(plan.id) ? 'passed' : latest ? results[latest.id] : 'not-started'
+				standing: credit.has(plan.id)
+					? 'credited'
+					: counted.has(plan.id)
+						? 'passed'
+						: latest
+							? results[latest.id]
+							: 'not-started'
 			};
 		});
 }

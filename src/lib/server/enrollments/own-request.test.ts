@@ -61,3 +61,75 @@ describe('ownTimelineSteps: records no gradesheet filed', () => {
 		expect(steps.map((step) => step.key)).toEqual(['record:501']);
 	});
 });
+
+describe('ownTimelineSteps: placing and voiding', () => {
+	const TWO_PLANS = {
+		unreadable: false,
+		edition: {
+			modules: [
+				{
+					lessonPlans: [
+						{ id: 'plan-x-gc-1', code: 'X-GC-1', title: 'Made-up lesson X-GC-1', isExam: false },
+						{ id: 'plan-x-gc-2', code: 'X-GC-2', title: 'Made-up lesson X-GC-2', isExam: false }
+					]
+				}
+			]
+		}
+	} as unknown as OwnEdition;
+
+	it('gives the plan placing credited as credited, and a voided lesson as voided', async () => {
+		const db = testDb();
+		await seedStudent(db, {
+			request: {
+				createdAt: new Date('2026-11-01T12:00:00Z'),
+				creditedPlanIds: ['plan-x-gc-1'],
+				nextLessonPlanId: 'plan-x-gc-2'
+			}
+		});
+		await seedGradesheet(db, {
+			id: 'sheet-1',
+			lessonPlanId: 'plan-x-gc-2',
+			planCode: 'X-GC-2',
+			planTitle: 'Made-up lesson X-GC-2',
+			voidedAt: new Date('2026-11-12T12:00:00Z'),
+			voidedByCid: '1000900',
+			voidWrongStudent: false,
+			voidReason: 'Made-up reason'
+		});
+		vi.stubGlobal('fetch', fakeVatusaRecords({ [STUDENT.cid]: [] }).fetch);
+		const [request] = await db
+			.select()
+			.from(enrollmentsTable)
+			.where(eq(enrollmentsTable.id, 'req-1'));
+
+		const steps = await ownTimelineSteps(
+			ENV,
+			db,
+			request,
+			TWO_PLANS,
+			{ examiner: null, next: { code: 'X-GC-2' } },
+			NOW
+		);
+		const training = steps.filter(
+			(step) => step.key.startsWith('plan:') || step.key.startsWith('lesson:')
+		);
+
+		expect(training).toEqual([
+			expect.objectContaining({
+				key: 'plan:plan-x-gc-1',
+				label: 'X-GC-1 Made-up lesson X-GC-1',
+				state: 'skipped',
+				said: 'credited',
+				detail: 'Credited'
+			}),
+			expect.objectContaining({
+				key: 'lesson:sheet-1',
+				label: 'X-GC-2 Made-up lesson X-GC-2',
+				state: 'cancelled',
+				said: 'voided',
+				detail: 'Voided'
+			}),
+			expect.objectContaining({ key: 'plan:plan-x-gc-2', state: 'current' })
+		]);
+	});
+});

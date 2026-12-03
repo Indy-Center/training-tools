@@ -1013,6 +1013,21 @@ describe('/teach/lesson/[id]/finish ending the course', () => {
 		expect(trk.moves()).toEqual([expect.objectContaining({ issue: 'TRK-1', to: 'Audit' })]);
 	});
 
+	it('counts the plans placing credited as passed: the last lesson ends the course and moves the card', async () => {
+		vi.setSystemTime(new Date('2026-11-21T03:00:00Z'));
+		await db.update(enrollmentsTable).set({
+			lessonPasses: { 'plan-x-gc-1': 'sheet-a' },
+			creditedPlanIds: ['plan-x-gc-2']
+		});
+		const id = await lastLesson();
+		const data = (await loadAs(TEACHER.cid, id)) as Loaded & { endings: string[] };
+		expect(data.endings).toEqual(['rating-exam']);
+
+		expect(await filing(TEACHER.cid, id, END)).toMatchObject({ status: 303 });
+		expect((await sheets())[0]).toMatchObject({ endsCourse: 'rating-exam' });
+		expect(trk.moves()).toEqual([expect.objectContaining({ issue: 'TRK-1', to: 'Rating Exam' })]);
+	});
+
 	it('refuses an ending while a lesson plan is still to pass, and files and moves nothing', async () => {
 		vi.setSystemTime(new Date('2026-11-21T03:00:00Z'));
 		await db.update(enrollmentsTable).set({ lessonPasses: { 'plan-x-gc-1': 'sheet-a' } });

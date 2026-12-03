@@ -25,7 +25,7 @@ import {
 	type TeacherForStudent
 } from '$lib/server/teachers';
 import { isGradesheetStudent } from '$lib/gradesheet-student';
-import { countingPasses, earlierOn, mayBeNext, plansOutstanding } from '$lib/passing';
+import { earlierOn, mayBeNext, plansOutstanding, settledPlans } from '$lib/passing';
 import {
 	NO_LESSONS,
 	libraryPlanUrl,
@@ -114,7 +114,13 @@ export async function ownLessons(
 	db: Database,
 	request: Pick<
 		Enrollment,
-		'id' | 'status' | 'editionId' | 'gradesheetsEndedOn' | 'lessonPasses' | 'nextLessonPlanId'
+		| 'id'
+		| 'status'
+		| 'editionId'
+		| 'gradesheetsEndedOn'
+		| 'lessonPasses'
+		| 'creditedPlanIds'
+		| 'nextLessonPlanId'
 	>,
 	read: OwnEdition
 ): Promise<OwnLessons> {
@@ -135,9 +141,9 @@ export async function ownLessons(
 		return { ...NO_LESSONS, last, examUrl: exam ? libraryPlanUrl(course, exam.id) : null };
 	}
 
-	// The next the last filing chose, while the edition still has it; else the first not passed.
+	// The next the last filing chose, while the edition still has it; else the first not settled.
 	const kept = request.nextLessonPlanId;
-	const settled = countingPasses(plans, Object.keys(request.lessonPasses ?? {}));
+	const settled = settledPlans(plans, request);
 	const plan =
 		kept !== null && mayBeNext(plans, kept)
 			? plans.find((p) => p.id === kept)!
@@ -165,8 +171,8 @@ export async function ownLessons(
  * VATUSA's records fill in training with no lesson plan; when VATUSA can't be
  * read those lines are left out and nothing else.
  *
- * Each lesson carries whether it was voided (`voided`); no plan is credited
- * until placing keeps its mark.
+ * Each lesson carries whether it was voided (`voided`); the plans the latest
+ * placing credited (`creditedPlanIds`) are given as credited.
  */
 export async function ownTimelineSteps(
 	env: Partial<Env> | undefined,
@@ -181,6 +187,7 @@ export async function ownTimelineSteps(
 		| 'vatusaAssignedOn'
 		| 'vatusaCompletedOn'
 		| 'teacherAssignedOn'
+		| 'creditedPlanIds'
 	>,
 	read: OwnEdition,
 	shown: { examiner: string | null; next: Pick<NextLesson, 'code'> | null },
@@ -215,7 +222,7 @@ export async function ownTimelineSteps(
 			title: lesson.planTitle,
 			day: toFacilityDate(lesson.startedAt)
 		})),
-		credited: [],
+		credited: request.creditedPlanIds ?? [],
 		nextPlanId: plans?.find((plan) => plan.code === shown.next?.code)?.id ?? null,
 		records
 	});
