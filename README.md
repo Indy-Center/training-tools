@@ -226,27 +226,27 @@ never reopened by Jira.
 
 Every 10 minutes (`*/10 * * * *`), in this order:
 
-| Job                       | Does                                                                                                                                                                                                                   |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| settings                  | Checks the Jira credentials, Jira webhook secret, VATUSA API key and `LARRY` binding are set, never their values; fails naming each that is not, so the tech team is told (`checkSettings`)                            |
-| roster sync               | Refreshes the VATUSA roster mirror, and tells larry who changed rating, joined, returned or left so their roles catch up (`syncRoster`)                                                                                |
-| arrival certifications    | Grants arrivals what GCAP entitles them to (`grantArrivalCertifications`)                                                                                                                                              |
-| teacher roster sync       | ZID INS/MTR → teacher roster; qualification rules (`syncTeacherRoster`)                                                                                                                                                |
-| jira teacher dropdowns    | Compares TRK's Teacher/RE Instructor options with it (`checkTeacherDropdowns`)                                                                                                                                         |
-| jira board import         | Creates rows for TRK issues filed by hand on the board (`importBoardIssues`)                                                                                                                                           |
-| enrollment reconcile      | Files enrollments that never reached Jira (`reconcileEnrollments`)                                                                                                                                                     |
-| enrollment status sweep   | Reads TRK status, Teacher and RE Instructor back (`sweepEnrollmentStatuses`), then dates up to 20 open rows from the changelog (`backfillStatusSince`)                                                                 |
-| owed editions             | Keeps the course's current edition for requests owed one since the CMS could not be read; asks the CMS nothing when none is owed (`fillOwedEditions`)                                                                  |
-| roster removals           | Removes requests whose student left the home roster, restores them on return (`processRosterRemovals`)                                                                                                                 |
-| lesson drafts             | Deletes the lesson drafts of requests closed for good, such as a restore window that ran out (`deleteClosedDrafts`)                                                                                                    |
-| gradesheet filing         | Sends the gradesheets not on VATUSA yet, oldest first, ten a run, after looking for each among the student's records, then alerts the training admins to one unfiled after an hour or too long (`runGradesheetFiling`) |
-| examiner cleanup          | Removes RE Instructor from cards back in training (`clearReturnedExaminers`)                                                                                                                                           |
-| ctrs records              | Moves a Rating Exam card on a pass or fail, and an In Training card on a Recommend, filed on VATUSA's own form (`checkCtrsRecords`)                                                                                    |
-| certification updates     | Applies what a finished course earns (`applyPendingCertificationUpdates`)                                                                                                                                              |
-| vatusa course completions | Dates the card when a VATUSA written exam is passed (`completePassedVatusaCourses`)                                                                                                                                    |
-| vatusa course reminders   | Messages students about an assigned VATUSA course (`sendVatusaReminders`)                                                                                                                                              |
-| teacher pairings          | Tells a student and teacher they are paired, in the teacher's room, through larry (`announcePairings`)                                                                                                                 |
-| announcements             | Tells evaluators and training admins what has arrived (`announceArrivals`)                                                                                                                                             |
+| Job                       | Does                                                                                                                                                                                                                                                                |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| settings                  | Checks the Jira credentials, Jira webhook secret, VATUSA API key and `LARRY` binding are set, never their values; fails naming each that is not, so the tech team is told (`checkSettings`)                                                                         |
+| roster sync               | Refreshes the VATUSA roster mirror, and tells larry who changed rating, joined, returned or left so their roles catch up (`syncRoster`)                                                                                                                             |
+| arrival certifications    | Grants arrivals what GCAP entitles them to (`grantArrivalCertifications`)                                                                                                                                                                                           |
+| teacher roster sync       | ZID INS/MTR → teacher roster; qualification rules (`syncTeacherRoster`)                                                                                                                                                                                             |
+| jira teacher dropdowns    | Compares TRK's Teacher/RE Instructor options with it (`checkTeacherDropdowns`)                                                                                                                                                                                      |
+| jira board import         | Creates rows for TRK issues filed by hand on the board (`importBoardIssues`)                                                                                                                                                                                        |
+| enrollment reconcile      | Files enrollments that never reached Jira (`reconcileEnrollments`)                                                                                                                                                                                                  |
+| enrollment status sweep   | Reads TRK status, Teacher and RE Instructor back (`sweepEnrollmentStatuses`), then dates up to 20 open rows from the changelog (`backfillStatusSince`)                                                                                                              |
+| owed editions             | Keeps the course's current edition for requests owed one since the CMS could not be read; asks the CMS nothing when none is owed (`fillOwedEditions`)                                                                                                               |
+| roster removals           | Removes requests whose student left the home roster, restores them on return (`processRosterRemovals`)                                                                                                                                                              |
+| lesson drafts             | Deletes the lesson drafts of requests closed for good, such as a restore window that ran out (`deleteClosedDrafts`)                                                                                                                                                 |
+| gradesheet filing         | Sends the gradesheets not on VATUSA yet, oldest first, ten a run, after looking for each among the student's records, then alerts the training admins to one unfiled after an hour or too long, then retries the card moves gradesheets owe (`runGradesheetFiling`) |
+| examiner cleanup          | Removes RE Instructor from cards back in training (`clearReturnedExaminers`)                                                                                                                                                                                        |
+| ctrs records              | Moves a Rating Exam card on a pass or fail, and an In Training card on a Recommend, filed on VATUSA's own form (`checkCtrsRecords`)                                                                                                                                 |
+| certification updates     | Applies what a finished course earns (`applyPendingCertificationUpdates`)                                                                                                                                                                                           |
+| vatusa course completions | Dates the card when a VATUSA written exam is passed (`completePassedVatusaCourses`)                                                                                                                                                                                 |
+| vatusa course reminders   | Messages students about an assigned VATUSA course (`sendVatusaReminders`)                                                                                                                                                                                           |
+| teacher pairings          | Tells a student and teacher they are paired, in the teacher's room, through larry (`announcePairings`)                                                                                                                                                              |
+| announcements             | Tells evaluators and training admins what has arrived (`announceArrivals`)                                                                                                                                                                                          |
 
 The list lives in `src/lib/server/scheduled.ts`; `src/worker.ts` only runs it.
 Each job records how its run went in `job_health` (one row per job, latest state
@@ -1441,6 +1441,26 @@ in `vatusa-records.ts`.
   said, and links to the gradesheet. If larry doesn't take the notice, the
   gradesheet is left unmarked and the next run tries again.
   `gradesheetsNotOnVatusa()` is the one list of them, which Health shows too.
+
+**Moving the card** for a gradesheet that ended the course is
+`$lib/server/lessons/card-moves.ts`, the only code that writes a gradesheet's
+`card_…` columns (decisions/0053). The move is `completeTraining()`'s, to
+Rating Exam or Audit, dated the lesson's facility day from its Zulu start.
+
+- **Straight after File saves it** (`moveCardForGradesheet()`), after VATUSA is
+  sent it and whatever VATUSA answered.
+- **Refused** (Jira refuses the date or the move, isn't set up, or the course
+  can't end after all): the move is owed, with when Jira first refused
+  (`card_refused_at`) and why the latest try failed, in Jira's words
+  (`card_message`). The teacher goes on to `/teach` all the same.
+- **The `gradesheet filing` job** (`moveOwedCards()`) tries the owed moves,
+  oldest saved first, at most ten a run, until Jira takes one
+  (`card_moved_at`) or the card is read as no longer In Training (an admin
+  moved it, or the request closed), which ends it with nothing moved. It moves
+  it whoever the card's teacher is by then.
+- **Test mode** moves nothing: a gradesheet saved then is marked
+  (`card_test_at`) and never moved later, and the job moves nothing while in
+  test mode.
 
 **Who is told when a gradesheet is saved** is `$lib/server/lessons/told.ts`
 (`tellGradesheetSaved()`), with the words in `lessons/notices.ts`. File calls

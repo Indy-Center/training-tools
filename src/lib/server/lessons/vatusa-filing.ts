@@ -21,6 +21,7 @@ import { getEnrollment } from '$lib/server/enrollments';
 import { notify } from '$lib/server/notify';
 import { getPeople } from '$lib/server/roster';
 import { fileTrainingRecord, findRecordByLink, type RecordsEnv } from '../vatusa-records';
+import { moveOwedCards, type CardMovesRun } from './card-moves';
 import { getGradesheet } from './gradesheets';
 import { notOnVatusaNotice, type NotOnVatusaReason } from './notices';
 
@@ -203,17 +204,24 @@ export async function alertGradesheetsNotOnVatusa(
 /**
  * The `gradesheet filing` job: try the gradesheets not on VATUSA
  * (`sendUnfiledGradesheets`), then alert the training admins to those that
- * need them, so one this run filed alerts nobody. Null when it did nothing.
+ * need them, so one this run filed alerts nobody; then try the card moves
+ * gradesheets owe (`./card-moves`). Null when it did nothing.
  */
 export async function runGradesheetFiling(
 	db: Database,
 	env: Partial<Env> | undefined,
 	now: Date
-): Promise<(FilingRun & { alerted: number }) | null> {
+): Promise<(FilingRun & { alerted: number; cards?: CardMovesRun }) | null> {
 	const run = await sendUnfiledGradesheets(db, env, now);
 	const alerted = await alertGradesheetsNotOnVatusa(db, env, now);
-	if (!run && alerted === 0) return null;
-	return { ...(run ?? { filed: 0, found: 0, tests: 0, waiting: 0 }), alerted };
+	// The card moves gradesheets owe, whether or not VATUSA has them.
+	const cards = await moveOwedCards(db, env, now);
+	if (!run && alerted === 0 && !cards) return null;
+	return {
+		...(run ?? { filed: 0, found: 0, tests: 0, waiting: 0 }),
+		alerted,
+		...(cards ? { cards } : {})
+	};
 }
 
 const notOnVatusa = and(

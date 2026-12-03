@@ -70,10 +70,18 @@ import type { CourseEdition } from '$lib/server/cms/courseware';
 /**
  * `refused`: the step wasn't the actor's to take, so nothing was tried.
  * `status`: the answer a route gives, where the step says (a course that
- * can't end yet, the CMS unreadable, Edit card's refusals).
+ * can't end yet, the CMS unreadable, Edit card's refusals). `detail`: what
+ * Jira said, when it refused a write; `message` is what a person is told.
  */
 export type FlowResult =
-	{ ok: true } | { ok: false; message: string; refused?: boolean; status?: 400 | 409 | 502 | 503 };
+	| { ok: true }
+	| {
+			ok: false;
+			message: string;
+			refused?: boolean;
+			status?: 400 | 409 | 502 | 503;
+			detail?: string;
+	  };
 
 /**
  * How many one pass will attempt. A handful of courses finish in a week, so
@@ -126,7 +134,8 @@ export async function onCard(
 		console.error(`[training-tools] ${step} failed`, issueKey, detail);
 		return {
 			ok: false,
-			message: `Jira would not accept that for ${issueKey}, so nothing has changed. A training admin can see why on the card.`
+			message: `Jira would not accept that for ${issueKey}, so nothing has changed. A training admin can see why on the card.`,
+			detail
 		};
 	}
 
@@ -155,9 +164,13 @@ export async function note(config: JiraConfig, issueKey: string, text: string): 
 /**
  * Who takes a step. A teacher is held to `$lib/course-completion`'s rules by
  * the step itself, whoever calls it. A CTRS record found on VATUSA is not: the
- * read-back has already decided it (`ctrs-decisions.ts`).
+ * read-back has already decided it (`ctrs-decisions.ts`). Nor is a gradesheet
+ * that ended the course: its teacher was the assigned one when it was saved,
+ * and the move it owes is made whoever the card names by then
+ * (`$lib/server/lessons/card-moves.ts`); `name` is its teacher's.
  */
-export type Actor = TeacherActor | { kind: 'ctrs-record'; name: string };
+export type Actor =
+	TeacherActor | { kind: 'ctrs-record'; name: string } | { kind: 'gradesheet'; name: string };
 
 /** A teacher signed in here; `name` goes in the card's note. */
 export type TeacherActor = {
