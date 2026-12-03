@@ -3,7 +3,7 @@
  * read. One is written only by `fileDraft()` in `./drafts`, in the step that
  * deletes its draft; where it stands with VATUSA is `./vatusa-filing`'s.
  */
-import { asc, eq } from 'drizzle-orm';
+import { asc, desc, eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
 import type { FiledLesson } from '$lib/passing';
@@ -48,6 +48,33 @@ export async function gradesheetReader(
 		(await getCurrentQualifications(db, teacher.cid)).map((row) => [row.code, row.level])
 	);
 	return mayTeach(sheet.course, levels) ? { own, staff } : null;
+}
+
+/** A lesson as its student's page names it: what was taught, when, by whom, and the comments. */
+export type LessonSummary = Pick<
+	Gradesheet,
+	'id' | 'planCode' | 'planTitle' | 'startedAt' | 'teacherCid' | 'generalComments'
+>;
+
+/** The latest lesson filed for a request by its start, or null before any. */
+export async function lastLesson(
+	db: Database,
+	enrollmentId: string
+): Promise<LessonSummary | null> {
+	const [row] = await db
+		.select({
+			id: gradesheetsTable.id,
+			planCode: gradesheetsTable.planCode,
+			planTitle: gradesheetsTable.planTitle,
+			startedAt: gradesheetsTable.startedAt,
+			teacherCid: gradesheetsTable.teacherCid,
+			generalComments: gradesheetsTable.generalComments
+		})
+		.from(gradesheetsTable)
+		.where(eq(gradesheetsTable.enrollmentId, enrollmentId))
+		.orderBy(desc(gradesheetsTable.startedAt), desc(gradesheetsTable.filedAt))
+		.limit(1);
+	return row ?? null;
 }
 
 /**

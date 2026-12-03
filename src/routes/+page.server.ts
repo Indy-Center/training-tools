@@ -11,9 +11,9 @@ import { notifyInBackground } from '$lib/server/notify';
 import { issueUrl } from '$lib/server/jira/client';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import { requireSession } from '$lib/server/guards';
-import { findAssignee, getActiveTeacher, requestReads } from '$lib/server/teachers';
+import { ownLessons, ownRequestPeople } from '$lib/server/enrollments/own-request';
+import { getActiveTeacher, requestReads } from '$lib/server/teachers';
 import { loadTrainingContext } from '$lib/server/training-flow';
-import { MOODLE_COURSE_URLS } from '$lib/config';
 import { validateEnrollment, type EnrollmentErrors } from '$lib/enrollment';
 import { findCredential, highestCertification } from '$lib/certifications';
 import { TERMS_VERSION } from '$lib/content/enrollment';
@@ -88,6 +88,7 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 		courseOptions,
 		// Deliberately excludes jiraIssueKey and jiraSyncError: whether the issue
 		// has been filed yet is our problem, not something to worry a student with.
+		// Deliberately no CID, the student's or a teacher's (decision 0051).
 		request: openEnrollment
 			? {
 					id: openEnrollment.id,
@@ -105,19 +106,14 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 					// the server and the browser show the same date.
 					restoreBy: openEnrollment.restoreBy ? toFacilityDate(openEnrollment.restoreBy) : null,
 					// Jira holds initials; the student is shown who that is.
-					teacher: await findAssignee(locals.db, reads, openEnrollment.teacher),
-					instructor:
-						openEnrollment.status === 'rating-exam'
-							? await findAssignee(locals.db, reads, openEnrollment.reInstructor)
-							: null,
+					...(await ownRequestPeople(locals.db, reads, openEnrollment)),
 					waitlist:
 						openEnrollment.status === 'waitlist'
 							? await getWaitlistPosition(locals.db, openEnrollment)
 							: null,
-					moodleUrl:
-						openEnrollment.status === 'in-training'
-							? (MOODLE_COURSE_URLS[openEnrollment.course] ?? null)
-							: null
+					lessons: await ownLessons(platform?.env, locals.db, openEnrollment, new Date()),
+					// Whether withdrawing gives up a lesson plan passed: the confirmation says so.
+					passedLessons: Object.keys(openEnrollment.lessonPasses ?? {}).length > 0
 				}
 			: null,
 		enroll:

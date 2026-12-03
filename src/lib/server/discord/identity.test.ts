@@ -22,21 +22,31 @@ function identity(answers: Parameters<typeof fakeIdentity>[0]) {
 }
 
 describe('lookUpTeachers', () => {
-	it("gives each teacher's preferred name and initials, with one token for them all", async () => {
+	it("gives each teacher's preferred name, initials and pronouns, with one token for them all", async () => {
 		const fake = identity({
 			users: {
-				'1000001': { sub: '1000001', preferred_name: ' Jo Rivera ', operating_initials: 'JR' },
+				'1000001': {
+					sub: '1000001',
+					preferred_name: ' Jo Rivera ',
+					operating_initials: 'JR',
+					pronouns: 'they/them'
+				},
 				'1000002': { sub: '1000002', preferred_name: null, operating_initials: null },
-				'1000003': { sub: '1000003', preferred_name: ' ', operating_initials: '' }
+				'1000003': {
+					sub: '1000003',
+					preferred_name: ' ',
+					operating_initials: '',
+					pronouns: ' '
+				}
 			}
 		});
 
 		const lookup = await lookUpTeachers(env, ['1000001', '1000002', '1000003']);
 
 		expect([...lookup.known]).toEqual([
-			['1000001', { preferredName: 'Jo Rivera', initials: 'JR' }],
-			['1000002', { preferredName: null, initials: null }],
-			['1000003', { preferredName: null, initials: null }]
+			['1000001', { preferredName: 'Jo Rivera', initials: 'JR', pronouns: 'they/them' }],
+			['1000002', { preferredName: null, initials: null, pronouns: null }],
+			['1000003', { preferredName: null, initials: null, pronouns: null }]
 		]);
 		expect(lookup.unknown).toEqual([]);
 		expect(lookup.failed).toEqual([]);

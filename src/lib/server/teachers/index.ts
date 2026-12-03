@@ -89,6 +89,54 @@ export async function findAssignee(
 	return { value: teacher.initials ?? trimmed, name: name || null };
 }
 
+/**
+ * A teacher or examiner as their student sees them: never their CID, and
+ * whatever is missing null. `name` is the roster's, else identity's preferred
+ * name; `initials` and `pronouns` are identity's, null while it can't be asked.
+ */
+export type TeacherForStudent = {
+	name: string | null;
+	initials: string | null;
+	pronouns: string | null;
+};
+
+/**
+ * Who a TRK `Teacher` or `RE Instructor` value stands for, as their student is
+ * shown them. Matched as `findAssignee` matches, former teachers included. A
+ * value nobody here holds stands as it is: a pair as initials, anything else
+ * as a name (`VATUSA`), but never a CID, which a student is never shown: then
+ * null, as with no value.
+ */
+export async function findTeacherForStudent(
+	db: Database,
+	reads: IdentityReads,
+	value: string | null
+): Promise<TeacherForStudent | null> {
+	const trimmed = value?.trim();
+	if (!trimmed) return null;
+
+	const { teachers } = await readTeachers(db, reads);
+	const teacher = findTeacher(trimmed, teachers);
+	if (!teacher) {
+		if (/^\d+$/.test(trimmed)) return null;
+		// A pair nobody holds, or nobody can be matched to while identity is down.
+		if (/^[a-z]{2}$/i.test(trimmed)) {
+			return { name: null, initials: trimmed.toUpperCase(), pronouns: null };
+		}
+		return { name: trimmed, initials: null, pronouns: null };
+	}
+
+	const person = await db.query.rosterMembersTable.findFirst({
+		where: eq(rosterMembersTable.cid, teacher.cid)
+	});
+	const name = person ? `${person.firstName} ${person.lastName}`.trim() : '';
+	return {
+		name: name || teacher.preferredName,
+		initials: teacher.labelInitials,
+		pronouns: teacher.pronouns
+	};
+}
+
 /** The facts the qualification rules need, from a teacher row and the roster. */
 export function teacherFacts(teacher: Teacher, person: PersonSummary | undefined): TeacherFacts {
 	return { roles: teacher.roles, rating: person?.rating ?? 0 };
