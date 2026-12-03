@@ -223,6 +223,15 @@ export function plansOutstanding<P extends Plan>(
 	return plans.filter((p) => !p.isExam && !done.has(p.id));
 }
 
+/**
+ * Why a course can't end yet, from `plansOutstanding()`: "Still to pass:
+ * <codes>." Null when nothing is outstanding and it may end.
+ */
+export function stillToPass(outstanding: readonly { code: string }[]): string | null {
+	if (outstanding.length === 0) return null;
+	return `Still to pass: ${outstanding.map((p) => p.code).join(', ')}.`;
+}
+
 /** Whether a plan may be set as next: any lesson plan of the edition that is not an exam. */
 export function mayBeNext(plans: readonly Plan[], planId: string): boolean {
 	return plans.some((p) => p.id === planId && !p.isExam);

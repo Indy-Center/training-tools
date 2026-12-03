@@ -10,6 +10,7 @@ import {
 	outstandingOn,
 	plansOutstanding,
 	standing,
+	stillToPass,
 	type FiledLesson,
 	type FiledLine
 } from './passing';
@@ -341,6 +342,12 @@ describe('the passes that count', () => {
 
 	it('drop a pass on a plan taken out of the edition', () => {
 		expect(countingPasses(plans, ['p1', 'gone'])).toEqual(new Set(['p1']));
+	});
+
+	it('say what is still to pass, or nothing once it is all passed', () => {
+		const coded = plans.map((p) => ({ ...p, code: p.id.toUpperCase() }));
+		expect(stillToPass(plansOutstanding(coded, ['p1']))).toBe('Still to pass: P2, P3.');
+		expect(stillToPass(plansOutstanding(coded, ['p1', 'p2', 'p3']))).toBeNull();
 	});
 
 	it('never count an exam plan, as passed or as still to pass', () => {

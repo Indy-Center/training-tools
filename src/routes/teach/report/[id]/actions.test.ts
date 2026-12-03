@@ -3,12 +3,19 @@ import type { Database } from '$lib/server/db';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { testDb } from '$lib/server/test-db';
 import { routeFetch } from '$lib/testing/fetch';
-import { cookieJar, IDENTITY_ENV, identityBeside, testSession } from '$lib/testing/identity';
+import {
+	cookieJar,
+	IDENTITY_ENV,
+	identityBeside,
+	testSession,
+	usersWithInitials
+} from '$lib/testing/identity';
+import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
-import { actions } from './+page.server';
+import { actions, load } from './+page.server';
 
 describeNamedActions('/teach/report/[id]', actions, ['submit']);
 
@@ -366,5 +373,125 @@ describe('/teach/report/[id] ?/submit dates the card with the session’s facili
 		expect(toasts()).toEqual([
 			expect.objectContaining({ message: 'Training report filed with VATUSA (record 7101).' })
 		]);
+	});
+});
+
+describe('/teach/report/[id] for a gradesheet student', () => {
+	/** The student on gradesheets (edition x-gc-v1: X-GC-1, X-GC-2, then the exam), with TRK, VATUSA and the CMS. */
+	async function setUpGradesheets(request: Record<string, unknown>, teacherCid = TEACHER.cid) {
+		const { users } = await seedStudent(db, {
+			request: { editionId: 'x-gc-v1', editionNumber: 1, ...request }
+		});
+		if (teacherCid !== TEACHER.cid) {
+			await seedStudent(db, {
+				member: null,
+				request: null,
+				teacher: { cid: teacherCid, initials: 'OT' },
+				teacherMember: { cid: teacherCid, firstName: 'Ola', lastName: 'Cover' }
+			});
+			Object.assign(users, usersWithInitials({ [teacherCid]: 'OT' }));
+		}
+		const trk = fakeBoard(
+			{ 'TRK-1': { status: 'In Training' } },
+			{ transitions: [{ id: '1', name: 'To Rating Exam', to: { id: '1', name: 'Rating Exam' } }] }
+		);
+		const ctrs = fakeVatusaRecords({}, { nextId: 7101 });
+		const cms = fakeCms();
+		vi.stubGlobal('fetch', identityBeside(routeFetch(trk, ctrs, cms), { users }).fetch);
+		const env = {
+			...JIRA_ENV,
+			...IDENTITY_ENV,
+			...CMS_ENV,
+			VATUSA_API_KEY: 'made-up-key',
+			CTRS_SUBMIT: 'live'
+		} as unknown as Partial<Env>;
+		return { trk, ctrs, cms, env };
+	}
+
+	const loaded = async (env: Partial<Env>, cid = TEACHER.cid) =>
+		(await load({
+			locals: { db, session: testSession({ cid, name: 'Sam Teacher' }) },
+			params: { id: 'req-1' },
+			platform: { env }
+		} as unknown as Parameters<typeof load>[0])) as { finishChoices: string[] };
+
+	const STILL_ONE = { lessonPasses: { 'plan-x-gc-1': 'sheet-1' } };
+	const ALL_PASSED = { lessonPasses: { 'plan-x-gc-1': 'sheet-1', 'plan-x-gc-2': 'sheet-2' } };
+
+	it('hides the tick while a lesson plan is still to pass', async () => {
+		const { env } = await setUpGradesheets(STILL_ONE);
+
+		expect((await loaded(env)).finishChoices).toEqual([]);
+	});
+
+	it('offers the tick once every lesson plan is passed', async () => {
+		const { env } = await setUpGradesheets(ALL_PASSED);
+
+		expect((await loaded(env)).finishChoices).toEqual(['rating-exam']);
+	});
+
+	it('refuses a Recommend while a lesson plan is still to pass, filing nothing and moving nothing', async () => {
+		const { trk, ctrs, env } = await setUpGradesheets(STILL_ONE);
+
+		const answer = await submit(env, { ...REPORT, finish: 'rating-exam' });
+
+		expect(answer).toMatchObject({
+			status: 400,
+			data: { values: { ...VALUES, finish: 'rating-exam' }, errors: ['Still to pass: X-GC-2.'] }
+		});
+		expect(ctrs.sent('file')).toEqual([]);
+		expect(trk.moves()).toEqual([]);
+	});
+
+	it('files a report without the tick as before', async () => {
+		const { trk, ctrs, env } = await setUpGradesheets(STILL_ONE);
+
+		const answer = await submit(env).catch((thrown: unknown) => thrown);
+
+		expect(answer).toMatchObject({ status: 303, location: '/teach' });
+		expect(ctrs.sent('file')).toHaveLength(1);
+		expect(trk.moves()).toEqual([]);
+	});
+
+	it('files a Recommend and moves the card once every lesson plan is passed', async () => {
+		const { trk, ctrs, env } = await setUpGradesheets(ALL_PASSED);
+
+		const answer = await submit(env, { ...REPORT, finish: 'rating-exam' }).catch(
+			(thrown: unknown) => thrown
+		);
+
+		expect(answer).toMatchObject({ status: 303, location: '/teach' });
+		expect(ctrs.sent('file')).toHaveLength(1);
+		expect(trk.moves()).toEqual([{ issue: 'TRK-1', id: '1', to: 'Rating Exam' }]);
+	});
+
+	it('refuses a cover as not theirs, before what is still to pass', async () => {
+		const { trk, ctrs, cms, env } = await setUpGradesheets(STILL_ONE, '1000002');
+		jar = cookieJar();
+		const form = new FormData();
+		for (const [name, value] of Object.entries({ ...REPORT, finish: 'rating-exam' })) {
+			form.set(name, value);
+		}
+
+		const answer = await Promise.resolve(
+			actions.submit({
+				cookies: jar.cookies,
+				locals: { db, session: testSession({ cid: '1000002', name: 'Ola Cover' }) },
+				params: { id: 'req-1' },
+				request: new Request('https://training.test/teach/report/req-1?/submit', {
+					method: 'POST',
+					body: form
+				}),
+				platform: { env }
+			} as unknown as Parameters<typeof actions.submit>[0])
+		).catch((thrown: unknown) => thrown);
+
+		expect(answer).toMatchObject({
+			status: 404,
+			body: { message: 'That student is not yours to report on, or their request has closed.' }
+		});
+		expect(ctrs.sent('file')).toEqual([]);
+		expect(trk.moves()).toEqual([]);
+		expect(cms.calls.filter((call) => call.read === 'edition')).toEqual([]);
 	});
 });

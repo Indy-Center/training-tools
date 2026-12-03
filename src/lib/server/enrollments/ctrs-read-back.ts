@@ -284,6 +284,7 @@ async function readBackRecommends(run: Run): Promise<CtrsInTrainingResult> {
 				const step = await completeTraining(run.db, run.env, card, BY, {
 					to: 'rating-exam',
 					on: completedOn,
+					now: run.now,
 					comment: `Recommended for a rating exam: ${found}`,
 					reads: run.reads
 				});

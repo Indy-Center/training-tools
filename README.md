@@ -1544,6 +1544,16 @@ complete stays disabled until one is chosen. The card comment says no training
 report was filed through the app, so the TA checks the CTRS record exists at
 audit. Claim this exam asks in the same dialog (`ConfirmDialog.svelte`).
 
+**A gradesheet student's course ends only once every lesson plan is passed**
+(decisions/0049): every plan of their kept edition, as it is now, that is not an
+exam. Until then the step itself refuses "Still to pass: <codes>." (400), or the
+CMS's line while the edition can't be read (503), whoever takes it
+(`courseEndRefusal` in `$lib/server/enrollments/completion.ts`); not being the
+student's teacher is refused first. The training report hides its tick and
+refuses one sent, before anything goes to VATUSA. A student whose gradesheets
+ended (read at Needs CATP) is held to the rules as before, and Edit card and the
+board stay free.
+
 **The examiner's training report ends the exam.** Filed as passed or not
 passed, it moves the card as the table says, after VATUSA has accepted the
 record. The examiner then fills in VATUSA's evaluation form and, for a pass,
