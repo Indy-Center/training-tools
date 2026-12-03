@@ -267,6 +267,7 @@ describeNamedActions('/students/[cid]/enrollments/[key]', actions, [
 	'changeTeacher',
 	'removeStudent',
 	'withdrawStudent',
+	'editAvailability',
 	'keepInLine',
 	'stopKeepingInLine',
 	'edit'

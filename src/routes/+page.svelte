@@ -106,7 +106,12 @@
 					{@render auditRequest()}
 				</div>
 			{:else if data.request}
-				<OwnRequest flow={data.flow} request={data.request} error={form?.formError} />
+				<OwnRequest
+					flow={data.flow}
+					request={data.request}
+					error={form?.formError}
+					saved={form?.availabilitySaved}
+				/>
 			{/if}
 		</div>
 	</div>

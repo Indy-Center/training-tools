@@ -16,6 +16,8 @@
 		Time,
 		confirmAction
 	} from '@indy-center/centerline-svelte';
+	import AvailabilityDialog from '$lib/components/AvailabilityDialog.svelte';
+	import { mayEditAvailability } from '$lib/enrollment';
 	import { findCourse, formatWeeksRange } from '$lib/courses';
 	import { hm } from '$lib/lesson-draft';
 	import { libraryCourseUrl, type OutlineTitle, type OwnLessons } from '$lib/own-request';
@@ -46,10 +48,13 @@
 		};
 		/** From a refused `?/withdraw`. */
 		error?: string;
+		/** From a saved `?/editAvailability`: "Saved. Sam has been told." */
+		saved?: string;
 	};
 
-	let { flow, request, error }: Props = $props();
+	let { flow, request, error, saved }: Props = $props();
 
+	let editing = $state(false);
 	let course = $derived(findCourse(request.course));
 	/** "Simple Ground Control (S-GC)"; Custom Training by its name alone. */
 	let courseLabel = $derived(course?.label ?? request.course);
@@ -123,6 +128,16 @@
 		</Panel>
 	</div>
 {:else}
+	{#if saved}<Alert level="success" class="mb-6">{saved}</Alert>{/if}
+	<AvailabilityDialog
+		bind:open={editing}
+		title="Your availability"
+		label="When can you train?"
+		hint="Days of the week and times work best. Include your time zone."
+		value={request.availability}
+		action="?/editAvailability"
+		fields={{ id: request.id }}
+	/>
 	<!-- Waiting, the request is the long one, so it takes the main column. On a phone what to know now stays first. -->
 	<div class={['grid items-start gap-6 md:grid-cols-3', waiting && 'md:grid-rows-[auto_1fr]']}>
 		<div
@@ -272,9 +287,14 @@
 					{/if}
 				</Panel>
 			{/if}
-			<!-- Read only: editing it is its own step. -->
 			<Panel title="Your availability" level={2}>
 				<p class="text-sm whitespace-pre-line">{request.availability || 'Not given'}</p>
+				<!-- Until training ends: not at the rating exam. -->
+				{#if mayEditAvailability(request)}
+					<Button variant="secondary" size="sm" class="mt-3" onclick={() => (editing = true)}
+						>Edit<span class="sr-only"> your availability</span></Button
+					>
+				{/if}
 			</Panel>
 			<Panel title="Withdraw" level={2}>
 				<p class="text-sm">

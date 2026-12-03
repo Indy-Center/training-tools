@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
+	import AvailabilityDialog from '$lib/components/AvailabilityDialog.svelte';
+	import { mayEditAvailability } from '$lib/enrollment';
 	import ActionForm from '$lib/components/forms/ActionForm.svelte';
 	import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
 	import DropdownMenu from '$lib/components/ui/DropdownMenu.svelte';
@@ -32,6 +34,7 @@
 	} = $props();
 
 	/** Remove's dialog, and the reason chosen in it: none until one is picked. */
+	let editingAvailability = $state(false);
 	let removing = $state(false);
 	let reason = $state('');
 	// The key ActionForm would give it, so the page's other forms wait the same way.
@@ -65,6 +68,18 @@
 			bind:busy
 		/>
 	{/if}
+	<!-- Opens the dialog below, which outlives the menu. -->
+	{#if mayEditAvailability(row)}
+		<button
+			type="button"
+			role="menuitem"
+			disabled={busy !== null}
+			onclick={() => (editingAvailability = true)}
+			class="flex w-full cursor-pointer items-center gap-2 px-4 py-2.5 text-left text-sm text-gray-200 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
+		>
+			Edit availability
+		</button>
+	{/if}
 	<ActionForm
 		action="withdrawStudent"
 		label="Withdraw"
@@ -87,6 +102,15 @@
 		{busy === removeKey ? 'Working…' : 'Remove'}
 	</button>
 </DropdownMenu>
+
+<AvailabilityDialog
+	bind:open={editingAvailability}
+	title="Availability: {row.name}"
+	label="When can they train?"
+	value={row.availability}
+	action="?/editAvailability"
+	fields={{ id: row.id }}
+/>
 
 <!-- Outside the menu, so the dialog outlives it. -->
 <form

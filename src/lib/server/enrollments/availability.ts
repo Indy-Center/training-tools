@@ -1,0 +1,155 @@
+import { and, eq, isNull } from 'drizzle-orm';
+import type { Database } from '$lib/server/db';
+import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
+import { mayEditAvailability, validateAvailability } from '$lib/enrollment';
+import { isInRestoreWindow } from '$lib/roster-removal';
+import { findTeacher } from '$lib/teachers';
+import { SITE_URL } from '$lib/config';
+import { adf } from '$lib/server/jira/enrollment';
+import { JIRA_FIELDS } from '$lib/server/jira/fields';
+import { updateIssueFields } from '$lib/server/jira/progress';
+import { notifyDirect, type DirectNotice } from '$lib/server/notify';
+import { getPeople } from '$lib/server/roster';
+import { readTeachers, type IdentityReads } from '$lib/server/teachers';
+import { note, onCard } from './completion';
+
+/**
+ * Editing a request's availability, for the student on `/` and for training
+ * admins (`/waitlist`, and a request's own page). Free text, required, 1,000
+ * characters, from the waitlist until training ends.
+ *
+ * Like every step on a card, the card is written first and read back onto the
+ * row (`onCard()`); Jira refusing leaves everything as it was. A request not
+ * filed yet has the row alone, and the filing carries it. Two people saving at
+ * once: the last save wins. The assigned teacher is told by Discord message of
+ * the new text, old and new not compared; saving the same text tells nobody.
+ */
+
+/** What an action says of a request that is paused, closed, or past training. */
+export const AVAILABILITY_CLOSED = 'That request is no longer open. Reload the page.';
+
+/** Who is saving: the student themselves, or a training admin (named on the card). */
+export type AvailabilityActor = { kind: 'student' } | { kind: 'admin'; name: string };
+
+export type AvailabilityResult =
+	| {
+			ok: true;
+			/** False when the text was already what the request has. */
+			changed: boolean;
+			/** The teacher's name, when they were messaged. */
+			told: string | null;
+	  }
+	| { ok: false; status: 400 | 404 | 502; message: string };
+
+/** What the person who saved is told: whose it is (an admin's view), and who was messaged. */
+export function availabilitySaved(student: string | null, told: string | null): string {
+	const saved = student ? `${student}’s availability is saved.` : 'Saved.';
+	return told ? `${saved} ${told} has been told.` : saved;
+}
+
+/** What the teacher is sent. */
+export function availabilityMessage(input: {
+	student: string;
+	availability: string;
+	actor: AvailabilityActor;
+	link?: string;
+}): DirectNotice {
+	const { student, availability, actor, link } = input;
+	return {
+		title: `${student}’s availability changed`,
+		summary:
+			actor.kind === 'admin'
+				? `${actor.name} changed when ${student} can train. You are their teacher.`
+				: `${student} changed when they can train. You are their teacher.`,
+		link,
+		fields: [{ label: 'Availability', value: availability }]
+	};
+}
+
+export async function saveAvailability(
+	db: Database,
+	env: Partial<Env> | undefined,
+	enrollment: Enrollment,
+	input: unknown,
+	actor: AvailabilityActor,
+	reads: IdentityReads
+): Promise<AvailabilityResult> {
+	if (enrollment.withdrawnAt || isInRestoreWindow(enrollment) || !mayEditAvailability(enrollment)) {
+		return { ok: false, status: 404, message: AVAILABILITY_CLOSED };
+	}
+
+	const typed = validateAvailability(input);
+	if (!typed.ok) return { ok: false, status: 400, message: typed.error };
+	const availability = typed.value;
+
+	if (availability === (enrollment.availability?.trim() ?? null)) {
+		return { ok: true, changed: false, told: null };
+	}
+
+	if (enrollment.jiraIssueKey) {
+		const result = await onCard(
+			db,
+			env,
+			enrollment,
+			'edit availability',
+			async (config, key) => {
+				await updateIssueFields(config, key, { [JIRA_FIELDS.availability]: adf(availability) });
+				if (actor.kind === 'admin')
+					await note(config, key, `Availability edited by ${actor.name}.`);
+			},
+			reads
+		);
+		if (!result.ok) return { ok: false, status: 502, message: result.message };
+	} else {
+		await db
+			.update(enrollmentsTable)
+			.set({ availability })
+			.where(and(eq(enrollmentsTable.id, enrollment.id), isNull(enrollmentsTable.withdrawnAt)));
+	}
+
+	return {
+		ok: true,
+		changed: true,
+		told: await tellTeacher(db, env, reads, enrollment, availability, actor)
+	};
+}
+
+/** Message the request's assigned teacher; never throws. Their name if it was queued. */
+async function tellTeacher(
+	db: Database,
+	env: Partial<Env> | undefined,
+	reads: IdentityReads,
+	enrollment: Enrollment,
+	availability: string,
+	actor: AvailabilityActor
+): Promise<string | null> {
+	if (!enrollment.teacher?.trim()) return null;
+	try {
+		const [{ teachers }, people] = await Promise.all([readTeachers(db, reads), getPeople(db)]);
+		const teacher = findTeacher(enrollment.teacher, teachers);
+		if (!teacher) {
+			console.warn(
+				`[training-tools] availability: nobody to tell for the card's teacher "${enrollment.teacher}"`
+			);
+			return null;
+		}
+		const outcome = await notifyDirect(
+			env,
+			teacher.cid,
+			availabilityMessage({
+				student: people.get(enrollment.cid)?.name ?? enrollment.submittedName,
+				availability,
+				actor,
+				link: enrollment.jiraIssueKey
+					? `${SITE_URL}/students/${enrollment.cid}/enrollments/${enrollment.jiraIssueKey}`
+					: undefined
+			})
+		);
+		return outcome === 'sent'
+			? (people.get(teacher.cid)?.name ?? teacher.initials ?? teacher.cid)
+			: null;
+	} catch (err) {
+		console.error('[training-tools] availability: telling the teacher failed', err);
+		return null;
+	}
+}

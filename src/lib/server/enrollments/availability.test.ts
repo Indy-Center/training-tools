@@ -1,0 +1,335 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
+import type { Database } from '$lib/server/db';
+import {
+	enrollmentsTable,
+	type Enrollment,
+	type InsertEnrollment
+} from '$lib/db/schema/enrollments';
+import { JIRA_FIELDS } from '$lib/server/jira/fields';
+import { identityReads } from '$lib/server/teachers';
+import { testDb } from '$lib/server/test-db';
+import { routeFetch } from '$lib/testing/fetch';
+import { IDENTITY_ENV, identityBeside } from '$lib/testing/identity';
+import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
+import { fakeLarry } from '$lib/testing/larry';
+import { seedStudent, TEACHER } from '$lib/testing/seed';
+import { AVAILABILITY_CLOSED, saveAvailability, type AvailabilityActor } from './availability';
+
+const STUDENT_ACTOR: AvailabilityActor = { kind: 'student' };
+const ADMIN_ACTOR: AvailabilityActor = { kind: 'admin', name: 'Pat Admin' };
+
+let db: Database;
+
+beforeEach(() => {
+	db = testDb();
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+	vi.spyOn(console, 'warn').mockImplementation(() => {});
+	vi.spyOn(console, 'log').mockImplementation(() => {});
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
+
+const CARD_STATUS: Record<string, string> = {
+	waitlist: 'Waitlist',
+	'in-training': 'In Training',
+	'needs-catp': 'Needs CATP'
+};
+
+/** The student, their teacher, TRK beside identity, and larry. */
+async function setUp(
+	request: Partial<InsertEnrollment> = {},
+	options: { teacher?: null; noAccount?: string[]; larryDown?: boolean; card?: boolean } = {}
+) {
+	const { users } = await seedStudent(db, {
+		request: { availability: 'Weekends', ...request },
+		...(options.teacher === null ? { teacher: null } : {})
+	});
+	const trk = fakeBoard(
+		options.card === false
+			? {}
+			: {
+					'TRK-1': {
+						status: CARD_STATUS[request.status ?? 'in-training'] ?? 'In Training',
+						fields: { [JIRA_FIELDS.availability]: 'Weekends' }
+					}
+				}
+	);
+	const larry = fakeLarry({ noAccount: options.noAccount });
+	if (options.larryDown) larry.refuse('enqueueDirect');
+	vi.stubGlobal('fetch', identityBeside(routeFetch(trk), { users }).fetch);
+	const env = { ...JIRA_ENV, ...IDENTITY_ENV, LARRY: larry.binding } as unknown as Partial<Env>;
+	return { trk, larry, env };
+}
+
+const row = async (): Promise<Enrollment> =>
+	(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, 'req-1') }))!;
+
+async function save(
+	env: Partial<Env>,
+	text: unknown,
+	actor: AvailabilityActor = STUDENT_ACTOR,
+	enrollment?: Enrollment
+) {
+	return saveAvailability(db, env, enrollment ?? (await row()), text, actor, identityReads(env));
+}
+
+describe('saveAvailability: which statuses', () => {
+	for (const status of ['waitlist', 'in-training', 'needs-catp'] as const) {
+		it(`saves at ${status}`, async () => {
+			const { env, trk } = await setUp({ status });
+
+			expect(await save(env, 'Weeknights after 7pm')).toMatchObject({ ok: true });
+
+			expect((await row()).availability).toBe('Weeknights after 7pm');
+			expect(trk.writes('TRK-1')).toHaveLength(1);
+		});
+	}
+
+	for (const status of ['rating-exam', 'certification-update', 'completed', 'removed'] as const) {
+		it(`refuses at ${status}, writing nothing`, async () => {
+			const { env, trk, larry } = await setUp({ status });
+
+			expect(await save(env, 'Weeknights after 7pm')).toEqual({
+				ok: false,
+				status: 404,
+				message: AVAILABILITY_CLOSED
+			});
+
+			expect((await row()).availability).toBe('Weekends');
+			expect(trk.calls).toHaveLength(0);
+			expect(larry.direct).toHaveLength(0);
+		});
+	}
+
+	it('says the request is no longer open once it is withdrawn', async () => {
+		const { env, trk } = await setUp({ withdrawnAt: new Date('2026-11-01T00:00:00Z') });
+
+		expect(await save(env, 'Weeknights')).toMatchObject({
+			ok: false,
+			message: AVAILABILITY_CLOSED
+		});
+		expect(trk.calls).toHaveLength(0);
+	});
+
+	it('refuses while the request is paused by a roster removal', async () => {
+		const { env, trk } = await setUp({
+			status: 'removed',
+			rosterRemovedAt: new Date('2026-10-21T16:00:00Z'),
+			rosterRemovedFrom: 'in-training',
+			restoreBy: new Date('2026-11-19T15:00:00Z')
+		});
+
+		expect(await save(env, 'Weeknights')).toMatchObject({
+			ok: false,
+			message: AVAILABILITY_CLOSED
+		});
+		expect(trk.calls).toHaveLength(0);
+	});
+});
+
+describe('saveAvailability: what is typed', () => {
+	it('refuses nothing, or only spaces', async () => {
+		const { env, trk } = await setUp();
+
+		for (const text of ['', '   \n ', undefined]) {
+			expect(await save(env, text)).toEqual({
+				ok: false,
+				status: 400,
+				message: 'Tell us roughly when you are available to train.'
+			});
+		}
+		expect(trk.calls).toHaveLength(0);
+		expect((await row()).availability).toBe('Weekends');
+	});
+
+	it('refuses more than 1,000 characters, and takes exactly 1,000', async () => {
+		const { env } = await setUp();
+
+		expect(await save(env, 'x'.repeat(1001))).toEqual({
+			ok: false,
+			status: 400,
+			message: 'Keep this under 1000 characters.'
+		});
+		expect(await save(env, 'x'.repeat(1000))).toMatchObject({ ok: true });
+	});
+
+	it('keeps what was typed, trimmed', async () => {
+		const { env, trk } = await setUp();
+
+		await save(env, '  Tuesdays, 7pm eastern \n');
+
+		expect((await row()).availability).toBe('Tuesdays, 7pm eastern');
+		expect(trk.writes('TRK-1')[0][JIRA_FIELDS.availability]).toMatchObject({ type: 'doc' });
+	});
+});
+
+describe('saveAvailability: the card', () => {
+	it('writes the card first, then reads it back onto the row', async () => {
+		const { env, trk } = await setUp();
+
+		await save(env, 'Weeknights after 7pm');
+
+		expect(trk.calls.filter((call) => call.method === 'PUT')).toHaveLength(1);
+		expect(trk.calls.findIndex((call) => call.method === 'PUT')).toBeLessThan(
+			trk.calls.findIndex((call, i) => i > 0 && call.method === 'GET')
+		);
+		expect((await row()).availability).toBe('Weeknights after 7pm');
+	});
+
+	it('changes nothing when Jira refuses, and says so as every card step does', async () => {
+		const { env, trk, larry } = await setUp();
+		trk.fail((call) => call.method === 'PUT', 400, 'Field is read only');
+
+		const result = await save(env, 'Weeknights');
+
+		expect(result).toEqual({
+			ok: false,
+			status: 502,
+			message:
+				'Jira would not accept that for TRK-1, so nothing has changed. A training admin can see why on the card.'
+		});
+		expect((await row()).availability).toBe('Weekends');
+		expect(larry.direct).toHaveLength(0);
+	});
+
+	it('changes nothing when Jira is down', async () => {
+		const { env, trk, larry } = await setUp();
+		trk.fail(() => true, 'down');
+
+		expect(await save(env, 'Weeknights')).toMatchObject({ ok: false, status: 502 });
+		expect((await row()).availability).toBe('Weekends');
+		expect(larry.direct).toHaveLength(0);
+	});
+
+	it('changes nothing when Jira is not set up here', async () => {
+		const { larry } = await setUp();
+		const env = { ...IDENTITY_ENV, LARRY: larry.binding } as unknown as Partial<Env>;
+
+		expect(await save(env, 'Weeknights')).toMatchObject({
+			ok: false,
+			status: 502,
+			message: expect.stringContaining('Jira is not set up')
+		});
+		expect((await row()).availability).toBe('Weekends');
+	});
+
+	it('saves the row alone for a request not filed yet, which the filing then carries', async () => {
+		const { env, trk, larry } = await setUp({ jiraIssueKey: null });
+
+		expect(await save(env, 'Weeknights')).toMatchObject({ ok: true });
+
+		expect((await row()).availability).toBe('Weeknights');
+		expect(trk.calls).toHaveLength(0);
+		expect(larry.direct).toHaveLength(1);
+	});
+
+	it('leaves the card without a note when the student saves it', async () => {
+		const { env, trk } = await setUp();
+
+		await save(env, 'Weeknights');
+
+		expect(trk.comments('TRK-1')).toEqual([]);
+	});
+
+	it("notes an admin's change on the card with their name", async () => {
+		const { env, trk } = await setUp();
+
+		await save(env, 'Weeknights', ADMIN_ACTOR);
+
+		expect(trk.comments('TRK-1')).toEqual([
+			'Availability edited by Pat Admin. (through training.flyindycenter.com)'
+		]);
+	});
+
+	it('does not note an admin’s change on a request with no card', async () => {
+		const { env } = await setUp({ jiraIssueKey: null });
+
+		expect(await save(env, 'Weeknights', ADMIN_ACTOR)).toMatchObject({ ok: true });
+	});
+
+	it('is last save wins: a second save over the first lands', async () => {
+		const { env } = await setUp();
+		const loaded = await row();
+
+		await save(env, 'First', STUDENT_ACTOR, loaded);
+		await save(env, 'Second', ADMIN_ACTOR, loaded);
+
+		expect((await row()).availability).toBe('Second');
+	});
+});
+
+describe('saveAvailability: the teacher is told', () => {
+	it('messages the assigned teacher on Discord with the new text, whatever it was', async () => {
+		const { env, larry } = await setUp();
+
+		const result = await save(env, 'Weeknights after 7pm');
+
+		expect(result).toMatchObject({ ok: true, told: 'Sam Teacher' });
+		expect(larry.direct).toHaveLength(1);
+		expect(larry.direct[0]).toMatchObject({ cid: TEACHER.cid });
+		const embed = JSON.stringify(larry.direct[0]);
+		expect(embed).toContain('Weeknights after 7pm');
+		expect(embed).not.toContain('Weekends');
+	});
+
+	it('says who changed it when an admin did', async () => {
+		const { env, larry } = await setUp();
+
+		await save(env, 'Weeknights', ADMIN_ACTOR);
+
+		expect(JSON.stringify(larry.direct[0])).toContain('Pat Admin');
+	});
+
+	it('tells nobody when the text is the same', async () => {
+		const { env, larry, trk } = await setUp();
+
+		expect(await save(env, '  Weekends ')).toMatchObject({ ok: true, told: null });
+
+		expect(larry.direct).toHaveLength(0);
+		expect(trk.calls).toHaveLength(0);
+	});
+
+	it('tells nobody when there is no teacher', async () => {
+		const { env, larry } = await setUp({ teacher: null, status: 'waitlist' }, { teacher: null });
+
+		expect(await save(env, 'Weeknights')).toMatchObject({ ok: true, told: null });
+
+		expect(larry.direct).toHaveLength(0);
+		expect((await row()).availability).toBe('Weeknights');
+	});
+
+	it('saves, and says nobody was told, when larry is down', async () => {
+		const { env, larry } = await setUp({}, { larryDown: true });
+
+		expect(await save(env, 'Weeknights')).toEqual({ ok: true, changed: true, told: null });
+
+		expect((await row()).availability).toBe('Weeknights');
+		expect(larry.calls.filter((call) => call.refused)).toHaveLength(1);
+	});
+
+	it('saves, and says nobody was told, when the teacher has no Discord account', async () => {
+		const { env } = await setUp({}, { noAccount: [TEACHER.cid] });
+
+		expect(await save(env, 'Weeknights')).toMatchObject({ ok: true, told: null });
+	});
+
+	it('saves when larry is not bound at all', async () => {
+		const { env } = await setUp();
+		delete (env as { LARRY?: unknown }).LARRY;
+
+		expect(await save(env, 'Weeknights')).toMatchObject({ ok: true, told: null });
+	});
+
+	it('tells nobody when Jira refused', async () => {
+		const { env, trk, larry } = await setUp();
+		trk.fail((call) => call.method === 'PUT', 400);
+
+		await save(env, 'Weeknights');
+
+		expect(larry.direct).toHaveLength(0);
+	});
+});

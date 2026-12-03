@@ -16,6 +16,7 @@ import {
 	stopKeepingRequestInLine,
 	type AdminActionResult
 } from '$lib/server/enrollments/roster-admin';
+import { availabilitySaved, saveAvailability } from '$lib/server/enrollments/availability';
 import { adminRemovalReason } from '$lib/server/jira/fields';
 import { INITIALS_UNAVAILABLE, readTeachers, requestReads } from '$lib/server/teachers';
 import { SHEET_STATUSES } from '$lib/waitlist';
@@ -197,6 +198,26 @@ export const requestActions = {
 		if (!result.ok) return fail(502, { sheetError: result.message });
 
 		return { sheetDone: `${enrollment.submittedName} withdrawn.` };
+	},
+
+	/** Change when the student can train; the card is written first and the teacher told. */
+	editAvailability: async (event: Event) => {
+		const { by, form, enrollment } = await actingOnSheet(event);
+		if (!enrollment) return fail(404, { availabilityError: GONE });
+
+		const result = await saveAvailability(
+			event.locals.db,
+			event.platform?.env,
+			enrollment,
+			form.get('availability'),
+			{ kind: 'admin', name: by },
+			requestReads(event)
+		);
+		if (!result.ok) return fail(result.status, { availabilityError: result.message });
+
+		return {
+			sheetDone: availabilitySaved(enrollment.submittedName, result.told)
+		};
 	},
 
 	/** Exempt it from roster removal while the student is away. */
