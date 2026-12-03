@@ -18,7 +18,9 @@ import { requireSession } from '$lib/server/guards';
 import { fileDraft } from '$lib/server/lessons/drafts';
 import { filedLessons, getGradesheet } from '$lib/server/lessons/gradesheets';
 import { openDraft, readLesson } from '$lib/server/lessons/open';
+import { tellGradesheetSaved } from '$lib/server/lessons/told';
 import { sendGradesheet } from '$lib/server/lessons/vatusa-filing';
+import { requestReads } from '$lib/server/teachers';
 import { presetPosition } from '$lib/server/lessons/position';
 import { getPeople } from '$lib/server/roster';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
@@ -26,7 +28,8 @@ import type { Actions, PageServerLoad, RequestEvent } from './$types';
 /**
  * Finishing a lesson: what is left to fix, its result, the next lesson plan,
  * its start, duration, position and general comments, then File, which saves
- * the gradesheet and deletes the draft in one step (`fileDraft`), then sends
+ * the gradesheet and deletes the draft in one step (`fileDraft`), tells the
+ * student and, on a cover, their teacher (`tellGradesheetSaved`), then sends
  * the gradesheet to VATUSA (`sendGradesheet`). The rules
  * are `$lib/lesson-finish`'s and `$lib/passing`'s.
  *
@@ -239,6 +242,12 @@ export const actions: Actions = {
 			now
 		);
 		if (result.filed) {
+			// Told once, by the File that saved it, and before VATUSA is asked:
+			// people are told it is saved, not that it is filed.
+			const saved = result.saved ? await getGradesheet(db, draft.id) : null;
+			if (saved) {
+				await tellGradesheetSaved(db, event.platform?.env, requestReads(event), saved, request);
+			}
 			// Sent to VATUSA at once. Whatever comes of it, the gradesheet is saved
 			// and the teacher goes on: the 10-minute job tries again.
 			await sendGradesheet(db, event.platform?.env, draft.id, now).catch((err) =>

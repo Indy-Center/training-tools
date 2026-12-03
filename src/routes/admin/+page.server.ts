@@ -7,6 +7,7 @@ import {
 	MAX_JIRA_SYNC_ATTEMPTS,
 	retryFiling
 } from '$lib/server/enrollments';
+import { gradesheetsNotOnVatusa, gradesheetStudentNames } from '$lib/server/lessons/vatusa-filing';
 import {
 	clearRosterRelease,
 	getPeople,
@@ -28,6 +29,9 @@ import type { Actions, PageServerLoad } from './$types';
  * - **Requests that never reached the TRK board.** The cron retries a failed
  *   filing five times and then stops, on purpose (see `reconcile.ts`). Only
  *   those past that point are here: one still inside its tries needs nobody.
+ * - **Gradesheets not on VATUSA.** Those the training admins are alerted to
+ *   (`gradesheetsNotOnVatusa`): still unfiled an hour after it was saved, or
+ *   too long to send. One goes when it is filed or marked as a test.
  *
  * Failing jobs and unset settings are the tech team's, alerted in Discord
  * (`settings-check.ts`, `job-health.ts`), not shown here.
@@ -38,11 +42,16 @@ import type { Actions, PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ locals }) => {
 	requireRole(locals, isTrainingAdmin);
 
-	const [unfiled, hold, storedDrift] = await Promise.all([
+	const [unfiled, hold, storedDrift, notOnVatusa] = await Promise.all([
 		getUnfiledEnrollments(locals.db),
 		readRosterHold(locals.db),
-		getStoredDropdownDrift(locals.db)
+		getStoredDropdownDrift(locals.db),
+		gradesheetsNotOnVatusa(locals.db, new Date())
 	]);
+	const studentName = await gradesheetStudentNames(
+		locals.db,
+		notOnVatusa.map(({ sheet }) => sheet)
+	);
 
 	// TRK's dropdowns, as the lines to change by hand; null when they match or
 	// have never been checked.
@@ -79,6 +88,15 @@ export const load: PageServerLoad = async ({ locals }) => {
 				createdAt: enrollment.createdAt,
 				error: enrollment.jiraSyncError
 			})),
+		// Not on VATUSA, and alerted to the training admins: unfiled an hour after
+		// it was saved, or too long to send.
+		gradesheets: notOnVatusa.map(({ sheet, why }) => ({
+			id: sheet.id,
+			student: { cid: sheet.cid, name: studentName(sheet) },
+			plan: sheet.planCode,
+			startedAt: sheet.startedAt,
+			why
+		})),
 		maxAttempts: MAX_JIRA_SYNC_ATTEMPTS,
 		dropdowns:
 			storedDrift && driftLines.length > 0

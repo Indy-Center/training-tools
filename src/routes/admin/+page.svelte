@@ -20,10 +20,12 @@
 		mdiAccountGroup,
 		mdiAccountMinusOutline,
 		mdiCheckCircleOutline,
-		mdiClipboardAlertOutline
+		mdiClipboardAlertOutline,
+		mdiFileAlertOutline
 	} from '@mdi/js';
 	import { findCourse } from '$lib/courses';
 	import { healthSummary, summaryTitle } from '$lib/health';
+	import { CRON_INTERVAL_MINUTES } from '$lib/job-health';
 
 	let { data, form } = $props();
 
@@ -31,6 +33,7 @@
 		healthSummary({
 			held: data.rosterHold?.members.length ?? 0,
 			stuck: data.stuck.length,
+			unfiled: data.gradesheets.length,
 			dropdowns: data.dropdowns !== null
 		})
 	);
@@ -195,6 +198,45 @@
 					{/each}
 				</ul>
 			{/if}
+		</Panel>
+	{/if}
+
+	{#if data.gradesheets.length > 0}
+		<Panel title="Gradesheets not on VATUSA" level={2} flush id="gradesheets">
+			{#snippet icon()}<Icon path={mdiFileAlertOutline} />{/snippet}
+			<ul class="divide-y divide-border">
+				{#each data.gradesheets as gradesheet (gradesheet.id)}
+					<li class="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+						<div class="min-w-0 flex-1">
+							<div class="flex flex-wrap items-center gap-2">
+								<Member
+									name={gradesheet.student.name}
+									cid={gradesheet.student.cid}
+									href="/students/{gradesheet.student.cid}"
+								/>
+								<Badge size="sm">{gradesheet.plan}</Badge>
+							</div>
+							<Text size="small" class="mt-1">
+								Lesson <Time value={gradesheet.startedAt} show="datetime" />
+							</Text>
+							<Text size="small" class="mt-1 text-destructive">
+								{#if gradesheet.why.is === 'too-long'}
+									Too long for VATUSA by about {gradesheet.why.by.toLocaleString('en-US')} characters.
+									Shorten the comments, then it is filed.
+								{:else if gradesheet.why.message}
+									Not filed after an hour; retried every {CRON_INTERVAL_MINUTES} minutes:
+									<span class="font-mono break-words">{gradesheet.why.message}</span>
+								{:else}
+									Not filed after an hour; retried every {CRON_INTERVAL_MINUTES} minutes.
+								{/if}
+							</Text>
+						</div>
+						<Button variant="secondary" size="sm" href="/gradesheets/{gradesheet.id}">
+							Open gradesheet
+						</Button>
+					</li>
+				{/each}
+			</ul>
 		</Panel>
 	{/if}
 

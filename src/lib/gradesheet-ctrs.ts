@@ -70,7 +70,8 @@ function outlineList(items: readonly GradesheetOutlineItem[]): string {
 	return `<ul>${rows.join('')}</ul>`;
 }
 
-const RESULTS: Record<Gradesheet['result'], string> = {
+/** A lesson's result, in the gradesheet page's words. */
+export const RESULT_LABELS: Record<Gradesheet['result'], string> = {
 	passed: 'Passed',
 	'not-passed': 'Not passed',
 	neutral: 'Already passed'
@@ -104,7 +105,10 @@ export type NotesSheet = Pick<
  * it fits.
  */
 export function gradesheetNotes(sheet: NotesSheet): string {
-	const head = [`<b>${escaped(`${sheet.planCode} ${sheet.planTitle}`)}</b>`, RESULTS[sheet.result]];
+	const head = [
+		`<b>${escaped(`${sheet.planCode} ${sheet.planTitle}`)}</b>`,
+		RESULT_LABELS[sheet.result]
+	];
 	if (sheet.scenarioName) {
 		head.push(escaped([sheet.scenarioName, sheet.difficulty].filter(Boolean).join(', ')));
 	}

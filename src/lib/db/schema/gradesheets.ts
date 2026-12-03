@@ -110,7 +110,9 @@ export const gradesheetsTable = sqliteTable(
 		vatusaFirstTriedAt: integer('vatusa_first_tried_at', { mode: 'timestamp_ms' }),
 		vatusaLastTriedAt: integer('vatusa_last_tried_at', { mode: 'timestamp_ms' }),
 		/** Why the latest try didn't file it, in VATUSA's words where it gave any; null once it has. */
-		vatusaMessage: text('vatusa_message')
+		vatusaMessage: text('vatusa_message'),
+		/** When the training admins were alerted that it isn't on VATUSA: once per gradesheet. */
+		vatusaAlertedAt: integer('vatusa_alerted_at', { mode: 'timestamp_ms' })
 	},
 	(table) => [index('gradesheets_enrollment_idx').on(table.enrollmentId)]
 );

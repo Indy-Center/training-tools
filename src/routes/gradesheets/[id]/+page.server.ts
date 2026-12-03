@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import { getEnrollment } from '$lib/server/enrollments';
 import { requireSession } from '$lib/server/guards';
 import { filedLessons, getGradesheet, gradesheetReader } from '$lib/server/lessons/gradesheets';
+import { vatusaStanding } from '$lib/server/lessons/vatusa-filing';
 import { getPeople } from '$lib/server/roster';
 import { mayOpenStudentPage } from '$lib/server/student-page';
 import type { PageServerLoad } from './$types';
@@ -12,8 +13,8 @@ import type { PageServerLoad } from './$types';
  * 404 an unknown id gets. Everything shown is the gradesheet's own copy;
  * nothing is read from the CMS.
  *
- * Staff also see the student and the VATUSA row. Nothing here is sent to
- * VATUSA yet, so the row says so.
+ * Staff also see the student and the VATUSA row: where the gradesheet stands
+ * there (`vatusaStanding`), which its student is never sent.
  */
 export const load: PageServerLoad = async ({ locals, params }) => {
 	const session = requireSession(locals);
@@ -39,6 +40,8 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			href: studentPage ? `/students/${sheet.cid}` : null
 		},
 		teacher: people.get(sheet.teacherCid)?.name ?? sheet.teacherCid,
+		/** Where it stands with VATUSA: for staff alone. */
+		vatusa: reader.staff ? vatusaStanding(sheet) : null,
 		sheet: {
 			id: sheet.id,
 			planCode: sheet.planCode,

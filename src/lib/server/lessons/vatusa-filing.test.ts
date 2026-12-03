@@ -1,12 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
-import { NOTES_LIMIT_BYTES } from '$lib/gradesheet-ctrs';
+import { eq } from 'drizzle-orm';
+import { gradesheetsTable } from '$lib/db/schema/gradesheets';
+import { NOTES_LIMIT_BYTES, gradesheetRecord } from '$lib/gradesheet-ctrs';
 import { routeFetch } from '$lib/testing/fetch';
+import { fakeLarry } from '$lib/testing/larry';
 import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { getGradesheet } from './gradesheets';
-import { sendGradesheet, sendUnfiledGradesheets } from './vatusa-filing';
+import {
+	gradesheetsNotOnVatusa,
+	runGradesheetFiling,
+	sendGradesheet,
+	sendUnfiledGradesheets
+} from './vatusa-filing';
 
 /**
  * Sending a saved gradesheet to VATUSA, and the job that tries again: on the
@@ -244,6 +252,160 @@ describe('the filing job', () => {
 
 		expect(await sendUnfiledGradesheets(db, LIVE, new Date(SAVED.getTime() + 30_000))).toBeNull();
 		expect(vatusa.sent('list')).toEqual([]);
+	});
+});
+
+describe('alerting the training admins', () => {
+	const HOUR = 60 * 60_000;
+	/** An hour after the seeded gradesheet was saved (its `filedAt`), to the minute. */
+	const SAVED_AT = new Date('2026-11-10T15:00:00Z');
+	const AFTER_AN_HOUR = new Date(SAVED_AT.getTime() + HOUR);
+
+	let larry: ReturnType<typeof fakeLarry>;
+	const withLarry = () => ({ ...LIVE, LARRY: larry.binding }) as unknown as Partial<Env>;
+	const alertedAt = async (id = 'sheet-1') => (await getGradesheet(db, id))!.vatusaAlertedAt;
+
+	beforeEach(() => {
+		larry = fakeLarry();
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+	});
+
+	it('alerts once when a gradesheet is still unfiled an hour after it was saved', async () => {
+		await seedGradesheet(db);
+		vatusa.answer('file', { refuse: 'Made-up refusal' });
+
+		// Ten minutes short of the hour: retried, nobody told.
+		const before = new Date(AFTER_AN_HOUR.getTime() - 10 * 60_000);
+		expect(await runGradesheetFiling(db, withLarry(), before)).toEqual({
+			filed: 0,
+			found: 0,
+			tests: 0,
+			waiting: 1,
+			alerted: 0
+		});
+		expect(larry.channel).toEqual([]);
+
+		expect((await runGradesheetFiling(db, withLarry(), AFTER_AN_HOUR))?.alerted).toBe(1);
+
+		expect(larry.channel).toHaveLength(1);
+		expect(larry.channel[0].channel).toBe('training-admin-alerts');
+		expect(larry.notices()[0]).toMatchObject({
+			title: 'Gradesheet not on VATUSA: Jo Rivera, X-GC-1',
+			description: 'Not filed after an hour; retried every 10 minutes.',
+			url: LINK,
+			fields: [
+				{ name: 'Student', value: 'Jo Rivera (1000100)' },
+				{ name: 'Lesson plan', value: 'X-GC-1 Made-up lesson X-GC-1' },
+				{ name: 'Lesson', value: 'November 10, 2026' },
+				{ name: 'VATUSA said', value: 'Made-up refusal' }
+			]
+		});
+		expect(await alertedAt()).toEqual(AFTER_AN_HOUR);
+
+		// Still refused in the runs after: retried, and nobody told again.
+		const next = new Date(AFTER_AN_HOUR.getTime() + 10 * 60_000);
+		expect((await runGradesheetFiling(db, withLarry(), next))?.alerted).toBe(0);
+		expect(larry.channel).toHaveLength(1);
+	});
+
+	it('tells nobody about a gradesheet the same run files', async () => {
+		await seedGradesheet(db);
+
+		expect(await runGradesheetFiling(db, withLarry(), AFTER_AN_HOUR)).toEqual({
+			filed: 1,
+			found: 0,
+			tests: 0,
+			waiting: 0,
+			alerted: 0
+		});
+		expect(larry.calls).toEqual([]);
+	});
+
+	it('alerts at once for a gradesheet too long for VATUSA, and once', async () => {
+		await seedGradesheet(db, {
+			filedAt: SAVED,
+			generalComments: 'a'.repeat(NOTES_LIMIT_BYTES + 1200)
+		});
+		const over = gradesheetRecord((await getGradesheet(db, 'sheet-1'))!).tooLongBy;
+
+		expect(await runGradesheetFiling(db, withLarry(), LATER)).toEqual({
+			filed: 0,
+			found: 0,
+			tests: 0,
+			waiting: 0,
+			alerted: 1
+		});
+
+		expect(vatusa.calls).toEqual([]);
+		expect(larry.notices()[0]).toMatchObject({
+			title: 'Gradesheet not on VATUSA: Jo Rivera, X-GC-1',
+			description: `Too long for VATUSA by about ${over.toLocaleString('en-US')} characters. Shorten the comments, then it is filed.`,
+			url: LINK,
+			fields: [
+				{ name: 'Student', value: 'Jo Rivera (1000100)' },
+				{ name: 'Lesson plan', value: 'X-GC-1 Made-up lesson X-GC-1' },
+				{ name: 'Lesson', value: 'November 10, 2026' }
+			]
+		});
+		expect(over).toBeGreaterThan(1200);
+
+		expect(await runGradesheetFiling(db, withLarry(), AFTER_AN_HOUR)).toBeNull();
+		expect(larry.channel).toHaveLength(1);
+	});
+
+	it.each([
+		[
+			'larry refuses it',
+			() => {
+				larry.refuse('enqueue');
+				return withLarry();
+			}
+		],
+		['there is no larry', () => LIVE as Partial<Env>]
+	])('tries the alert again next run when %s', async (_, without) => {
+		await seedGradesheet(db);
+		vatusa.answer('file', { refuse: 'Made-up refusal' });
+		const down = without();
+
+		expect((await runGradesheetFiling(db, down, AFTER_AN_HOUR))?.alerted).toBe(0);
+		expect(await alertedAt()).toBeNull();
+
+		larry = fakeLarry();
+		const next = new Date(AFTER_AN_HOUR.getTime() + 10 * 60_000);
+		expect((await runGradesheetFiling(db, withLarry(), next))?.alerted).toBe(1);
+		expect(larry.channel).toHaveLength(1);
+		expect(await alertedAt()).toEqual(next);
+	});
+
+	it('never alerts for a test, however old', async () => {
+		await seedGradesheet(db);
+		await sendGradesheet(db, TEST, 'sheet-1', SAVED);
+
+		expect(await runGradesheetFiling(db, withLarry(), new Date(SAVED.getTime() + 5 * HOUR))).toBe(
+			null
+		);
+		expect(larry.calls).toEqual([]);
+	});
+
+	it('lists what needs a training admin: unfiled for an hour or too long, oldest first', async () => {
+		await seedGradesheet(db, { id: 'sheet-long', generalComments: 'a'.repeat(NOTES_LIMIT_BYTES) });
+		await seedGradesheet(db, { id: 'sheet-old', filedAt: new Date(SAVED_AT.getTime() - HOUR) });
+		await seedGradesheet(db, { id: 'sheet-new', filedAt: new Date(SAVED_AT.getTime() + 60_000) });
+		await seedGradesheet(db, { id: 'sheet-filed', vatusaRecordId: 70_500 });
+		await seedGradesheet(db, { id: 'sheet-test', vatusaTestAt: SAVED });
+		await seedGradesheet(db, { id: 'sheet-never', vatusaMessage: null });
+		await db
+			.update(gradesheetsTable)
+			.set({ vatusaMessage: 'Made-up refusal' })
+			.where(eq(gradesheetsTable.id, 'sheet-old'));
+
+		const rows = await gradesheetsNotOnVatusa(db, AFTER_AN_HOUR);
+
+		expect(rows.map((row) => [row.sheet.id, row.why])).toEqual([
+			['sheet-old', { is: 'unfiled', message: 'Made-up refusal' }],
+			['sheet-long', { is: 'too-long', by: expect.any(Number) }],
+			['sheet-never', { is: 'unfiled', message: null }]
+		]);
 	});
 });
 

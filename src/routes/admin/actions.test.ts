@@ -140,6 +140,7 @@ describe('/admin requests not on the board', () => {
 		expect(await load(loadEvent())).toEqual({
 			rosterHold: null,
 			stuck: [],
+			gradesheets: [],
 			maxAttempts: 5,
 			dropdowns: null
 		});
@@ -201,6 +202,7 @@ describe('/admin requests not on the board', () => {
 		expect(await load(loadEvent())).toEqual({
 			rosterHold: null,
 			stuck: [],
+			gradesheets: [],
 			maxAttempts: 5,
 			dropdowns: null
 		});

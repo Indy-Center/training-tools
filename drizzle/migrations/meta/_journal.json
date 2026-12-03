@@ -274,6 +274,13 @@
       "when": 1796288686066,
       "tag": "0039_loud_slyde",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1796289325610,
+      "tag": "0040_thick_cobalt_man",
+      "breakpoints": true
     }
   ]
 }

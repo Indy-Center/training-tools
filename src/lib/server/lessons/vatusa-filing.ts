@@ -8,13 +8,21 @@
  * once VATUSA checked it in test mode (`CTRS_SUBMIT`): a test is never sent
  * later, even once live. One too long for VATUSA is never sent. Any other is
  * waiting, and is tried again with no end.
+ *
+ * The training admins are alerted once per gradesheet: at once to one too
+ * long, and to one still unfiled an hour after it was saved. Health (`/admin`)
+ * lists the same gradesheets.
  */
 import { and, asc, eq, isNull, lte, or, sql } from 'drizzle-orm';
 import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
 import { gradesheetLink, gradesheetRecord } from '$lib/gradesheet-ctrs';
 import type { Database } from '$lib/server/db';
+import { getEnrollment } from '$lib/server/enrollments';
+import { notify } from '$lib/server/notify';
+import { getPeople } from '$lib/server/roster';
 import { fileTrainingRecord, findRecordByLink, type RecordsEnv } from '../vatusa-records';
 import { getGradesheet } from './gradesheets';
+import { notOnVatusaNotice, type NotOnVatusaReason } from './notices';
 
 /** How many gradesheets one run of the job tries. */
 const TRIES_A_RUN = 10;
@@ -100,6 +108,112 @@ export async function sendUnfiledGradesheets(
 		else run.waiting++;
 	}
 	return tries > 0 ? run : null;
+}
+
+/** Where a gradesheet stands with VATUSA, as its page tells staff. */
+export type VatusaStanding =
+	| { state: 'filed'; recordId: number }
+	| { state: 'test' }
+	| { state: 'too-long' }
+	| { state: 'not-filed' };
+
+export function vatusaStanding(sheet: Gradesheet): VatusaStanding {
+	if (sheet.vatusaRecordId !== null) return { state: 'filed', recordId: sheet.vatusaRecordId };
+	if (sheet.vatusaTestAt !== null) return { state: 'test' };
+	return { state: gradesheetRecord(sheet).tooLongBy > 0 ? 'too-long' : 'not-filed' };
+}
+
+/** How long after it was saved an unfiled gradesheet needs a training admin. */
+const UNFILED_ALERT_MS = 60 * 60_000;
+
+/** A gradesheet not on VATUSA that needs a training admin, and why. */
+export type NotOnVatusa = { sheet: Gradesheet; why: NotOnVatusaReason };
+
+/**
+ * The gradesheets not on VATUSA that need a training admin, oldest saved
+ * first: one too long for VATUSA (at once), and one still unfiled an hour
+ * after it was saved. What Health lists and the alert tells; one filed or
+ * marked as a test is in neither.
+ */
+export async function gradesheetsNotOnVatusa(db: Database, now: Date): Promise<NotOnVatusa[]> {
+	const unfiled = await db
+		.select()
+		.from(gradesheetsTable)
+		.where(notOnVatusa)
+		.orderBy(asc(gradesheetsTable.filedAt), asc(gradesheetsTable.id));
+
+	return unfiled.flatMap((sheet): NotOnVatusa[] => {
+		const by = gradesheetRecord(sheet).tooLongBy;
+		if (by > 0) return [{ sheet, why: { is: 'too-long', by } }];
+		if (now.getTime() - sheet.filedAt.getTime() < UNFILED_ALERT_MS) return [];
+		return [{ sheet, why: { is: 'unfiled', message: sheet.vatusaMessage } }];
+	});
+}
+
+/** A gradesheet's student as people are named: the roster's name, else their request's, else the CID. */
+export async function gradesheetStudentNames(
+	db: Database,
+	sheets: readonly Pick<Gradesheet, 'cid' | 'enrollmentId'>[]
+): Promise<(sheet: Pick<Gradesheet, 'cid'>) => string> {
+	const names = new Map<string, string>();
+	if (sheets.length > 0) {
+		const people = await getPeople(db);
+		for (const sheet of sheets) {
+			if (names.has(sheet.cid)) continue;
+			const name =
+				people.get(sheet.cid)?.name ?? (await getEnrollment(db, sheet.enrollmentId))?.submittedName;
+			names.set(sheet.cid, name ?? sheet.cid);
+		}
+	}
+	return (sheet) => names.get(sheet.cid) ?? sheet.cid;
+}
+
+/**
+ * Alert the training admins to each gradesheet that needs one of them
+ * (`gradesheetsNotOnVatusa`), once per gradesheet. One whose notice larry
+ * didn't take is left unmarked, so the next run tries again. How many were
+ * told of.
+ */
+export async function alertGradesheetsNotOnVatusa(
+	db: Database,
+	env: Partial<Env> | undefined,
+	now: Date
+): Promise<number> {
+	const due = (await gradesheetsNotOnVatusa(db, now)).filter(
+		({ sheet }) => sheet.vatusaAlertedAt === null
+	);
+	const nameOf = await gradesheetStudentNames(
+		db,
+		due.map(({ sheet }) => sheet)
+	);
+
+	let alerted = 0;
+	for (const { sheet, why } of due) {
+		const outcome = await notify(env, notOnVatusaNotice(sheet, nameOf(sheet), why));
+		if (outcome !== 'sent') continue;
+		await db
+			.update(gradesheetsTable)
+			.set({ vatusaAlertedAt: now })
+			.where(eq(gradesheetsTable.id, sheet.id));
+		alerted++;
+	}
+	return alerted;
+}
+
+/**
+ * The `gradesheet filing` job: try the gradesheets not on VATUSA
+ * (`sendUnfiledGradesheets`), then alert the training admins to those that
+ * need them, so one this run filed alerts nobody. Null when it did nothing.
+ */
+export async function runGradesheetFiling(
+	db: Database,
+	env: Partial<Env> | undefined,
+	now: Date
+): Promise<(FilingRun & { alerted: number }) | null> {
+	const run = await sendUnfiledGradesheets(db, env, now);
+	const alerted = await alertGradesheetsNotOnVatusa(db, env, now);
+	if (!run && alerted === 0) return null;
+	return { ...(run ?? { filed: 0, found: 0, tests: 0, waiting: 0 }), alerted };
 }
 
 const notOnVatusa = and(

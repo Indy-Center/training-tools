@@ -244,7 +244,7 @@ describe('fileDraft', () => {
 	it('saves the gradesheet under the draft’s id, keeps passes and next, and deletes only that draft', async () => {
 		const { id, result } = await file(0);
 
-		expect(result).toEqual({ filed: true });
+		expect(result).toEqual({ filed: true, saved: true });
 		expect(await sheets()).toEqual([id]);
 		expect(await kept()).toEqual({
 			lessonPasses: { 'plan-x-gc-1': id },
@@ -284,7 +284,8 @@ describe('fileDraft', () => {
 			NOW
 		);
 
-		expect(again).toEqual({ filed: true });
+		// Filed, but not saved by this call: what is done once was done by the first.
+		expect(again).toEqual({ filed: true, saved: false });
 		expect(await db.select().from(gradesheetsTable)).toMatchObject([{ id, position: 'ZID_GND' }]);
 		expect(await kept()).toMatchObject({ nextLessonPlanId: 'plan-x-gc-2' });
 	});

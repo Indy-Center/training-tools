@@ -7,6 +7,7 @@ import {
 	teachersTable,
 	type TeacherQualification
 } from '$lib/db/schema/teachers';
+import { NOTES_LIMIT_BYTES } from '$lib/gradesheet-ctrs';
 import { testSession } from '$lib/testing/identity';
 import { rosterMember, seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { rosterMembersTable } from '$lib/db/schema/roster';
@@ -26,6 +27,7 @@ type Loaded = {
 	staff: boolean;
 	student: { cid: string; name: string; href: string | null };
 	teacher: string;
+	vatusa: { state: string; recordId?: number } | null;
 	sheet: Record<string, unknown> & { lines: Record<string, unknown>[] };
 };
 
@@ -258,6 +260,40 @@ describe('/gradesheets/[id]', () => {
 			next: null
 		});
 		expect((await loadAs(STUDENT.cid, [], 'sheet-3')).sheet.repeat).toBe(false);
+	});
+
+	describe('where it stands with VATUSA', () => {
+		const stand = async (id: string, cid = ADMIN, roles = ['training:admin']) =>
+			(await loadAs(cid, roles, id)).vatusa;
+		const again = (id: string, row: Parameters<typeof seedGradesheet>[1]) =>
+			seedGradesheet(db, { id, ...row });
+
+		it('tells staff it is not filed yet, a teacher as an admin', async () => {
+			expect(await stand('sheet-1')).toEqual({ state: 'not-filed' });
+			expect(await stand('sheet-1', TEACHER.cid, [])).toEqual({ state: 'not-filed' });
+		});
+
+		it('tells staff VATUSA’s record number once filed', async () => {
+			await again('sheet-filed', { vatusaRecordId: 70_123 });
+			expect(await stand('sheet-filed')).toEqual({ state: 'filed', recordId: 70_123 });
+		});
+
+		it('tells staff it was a test, never filed', async () => {
+			await again('sheet-test', { vatusaTestAt: new Date('2026-11-10T16:05:00Z') });
+			expect(await stand('sheet-test')).toEqual({ state: 'test' });
+		});
+
+		it('tells staff it is too long for VATUSA', async () => {
+			await again('sheet-long', { generalComments: 'a'.repeat(NOTES_LIMIT_BYTES) });
+			expect(await stand('sheet-long')).toEqual({ state: 'too-long' });
+		});
+
+		it('tells its student nothing, whatever it is', async () => {
+			await again('sheet-filed', { vatusaRecordId: 70_123 });
+			expect(await stand('sheet-1', STUDENT.cid, [])).toBeNull();
+			expect(await stand('sheet-filed', STUDENT.cid, [])).toBeNull();
+			expect(JSON.stringify(await loadAs(STUDENT.cid, [], 'sheet-filed'))).not.toContain('70123');
+		});
 	});
 
 	it('names a student who has left the roster from their request', async () => {

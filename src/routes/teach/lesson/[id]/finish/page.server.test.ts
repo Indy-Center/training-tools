@@ -12,9 +12,16 @@ import type { ToFix } from '$lib/lesson-finish';
 import { saveDraft, startDraft } from '$lib/server/lessons/drafts';
 import { CMS_ENV, fakeCatalogue, fakeCms, fakeEdition, fakeLessonPlan } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
-import { testSession } from '$lib/testing/identity';
+import { rosterMembersTable } from '$lib/db/schema/roster';
+import {
+	IDENTITY_ENV,
+	identityBeside,
+	testSession,
+	usersWithInitials
+} from '$lib/testing/identity';
+import { fakeLarry } from '$lib/testing/larry';
 import { describeNamedActions } from '$lib/testing/named-actions';
-import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { rosterMember, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { fakeVatsim } from '$lib/testing/vatsim';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { actions, load } from './+page.server';
@@ -345,7 +352,8 @@ describe('/teach/lesson/[id]/finish file', () => {
 				vatusaTestAt: null,
 				vatusaFirstTriedAt: NOW,
 				vatusaLastTriedAt: NOW,
-				vatusaMessage: 'VATUSA_API_KEY is not set.'
+				vatusaMessage: 'VATUSA_API_KEY is not set.',
+				vatusaAlertedAt: null
 			}
 		]);
 		expect(await request()).toMatchObject({ lessonPasses: {}, nextLessonPlanId: 'plan-x-gc-1' });
@@ -408,6 +416,147 @@ describe('/teach/lesson/[id]/finish file', () => {
 			expect(vatusa.sent('file').map((call) => call.test)).toEqual([true]);
 			expect(vatusa.records(STUDENT.cid)).toEqual([]);
 			expect((await sheets())[0]).toMatchObject({ vatusaRecordId: null, vatusaTestAt: NOW });
+		});
+	});
+
+	describe('tells people on Discord once the gradesheet is saved', () => {
+		let larry: ReturnType<typeof fakeLarry>;
+		const link = (id: string) => `https://training.flyindycenter.com/gradesheets/${id}`;
+		/** Each private message as who it went to and its embed. */
+		const messages = () => larry.direct.map((message) => [message.cid, message.embeds?.[0]]);
+
+		beforeEach(() => {
+			larry = fakeLarry();
+			env = { ...ENV, ...IDENTITY_ENV, LARRY: larry.binding } as unknown as Partial<Env>;
+		});
+
+		/** A second teacher, who covers; identity knows both teachers' initials. */
+		async function coverTeacher() {
+			await db.insert(teachersTable).values({ cid: OTHER, roles: ['MTR'] });
+			await db
+				.insert(rosterMembersTable)
+				.values(rosterMember({ cid: OTHER, firstName: 'Alex', lastName: 'Cover' }));
+			const users = usersWithInitials({ [TEACHER.cid]: TEACHER.initials, [OTHER]: 'AC' });
+			vi.stubGlobal('fetch', identityBeside(routeFetch(cms, vatusa), { users }).fetch);
+		}
+
+		it('messages the student the lesson plan, teacher, next and link, without the result', async () => {
+			const id = await teach('X-GC-1', PASSING);
+
+			expect(await filing(TEACHER.cid, id)).toMatchObject({ status: 303 });
+
+			expect(messages()).toEqual([
+				[
+					STUDENT.cid,
+					expect.objectContaining({
+						title: 'Your gradesheet for X-GC-1 is ready',
+						description: 'Sam Teacher filed your gradesheet for X-GC-1 Made-up lesson X-GC-1.',
+						url: link(id),
+						fields: [
+							{ name: 'Lesson plan', value: 'X-GC-1 Made-up lesson X-GC-1', inline: false },
+							{ name: 'Teacher', value: 'Sam Teacher', inline: false },
+							{ name: 'Next', value: 'X-GC-2 Made-up lesson X-GC-2', inline: false }
+						]
+					})
+				]
+			]);
+			expect(JSON.stringify(larry.direct)).not.toMatch(/passed/i);
+			expect(larry.channel).toEqual([]);
+		});
+
+		it('messages nobody twice when the same draft is filed twice', async () => {
+			const id = await teach('X-GC-1', PASSING);
+			await filing(TEACHER.cid, id);
+			await filing(TEACHER.cid, id);
+			expect(larry.direct).toHaveLength(1);
+		});
+
+		it('doesn’t message a student who chose email', async () => {
+			await db.update(enrollmentsTable).set({ notificationPreference: 'email' });
+			const id = await teach('X-GC-1', PASSING);
+
+			expect(await filing(TEACHER.cid, id)).toMatchObject({ status: 303 });
+
+			expect(larry.calls).toEqual([]);
+			expect(await sheets()).toHaveLength(1);
+		});
+
+		it('on a cover, tells the assigned teacher too, with the result', async () => {
+			await coverTeacher();
+			const id = await teach('X-GC-1', PASSING, { teacherCid: OTHER });
+
+			expect(await filing(OTHER, id)).toMatchObject({ status: 303 });
+
+			expect(messages()).toEqual([
+				[STUDENT.cid, expect.objectContaining({ title: 'Your gradesheet for X-GC-1 is ready' })],
+				[
+					TEACHER.cid,
+					expect.objectContaining({
+						title: 'Jo Rivera was taught X-GC-1 by Alex Cover',
+						description:
+							'Alex Cover covered a lesson with your student Jo Rivera and filed its gradesheet.',
+						url: link(id),
+						fields: [
+							{ name: 'Student', value: 'Jo Rivera (1000100)', inline: false },
+							{ name: 'Lesson plan', value: 'X-GC-1 Made-up lesson X-GC-1', inline: false },
+							{ name: 'Teacher', value: 'Alex Cover', inline: false },
+							{ name: 'Result', value: 'Passed', inline: false },
+							{ name: 'Next', value: 'X-GC-2 Made-up lesson X-GC-2', inline: false }
+						]
+					})
+				]
+			]);
+		});
+
+		it('on a cover for a student who chose email, tells the assigned teacher alone', async () => {
+			await coverTeacher();
+			await db.update(enrollmentsTable).set({ notificationPreference: 'email' });
+			const id = await teach('X-GC-1', PASSING, { teacherCid: OTHER });
+
+			await filing(OTHER, id);
+
+			expect(larry.direct.map((message) => message.cid)).toEqual([TEACHER.cid]);
+		});
+
+		it('tells no teacher when the student’s own teacher files', async () => {
+			await coverTeacher();
+			const id = await teach('X-GC-1', PASSING);
+
+			await filing(TEACHER.cid, id);
+
+			expect(larry.direct.map((message) => message.cid)).toEqual([STUDENT.cid]);
+		});
+
+		it('saves and sends the gradesheet all the same when larry is down, and tries no message again', async () => {
+			env = { ...env, VATUSA_API_KEY: 'made-up-key', CTRS_SUBMIT: 'live' } as Partial<Env>;
+			await coverTeacher();
+			larry.refuse('enqueueDirect');
+			const id = await teach('X-GC-1', PASSING, { teacherCid: OTHER });
+
+			expect(await filing(OTHER, id)).toMatchObject({
+				status: 303,
+				location: `/teach?filed=${id}`
+			});
+
+			expect((await sheets())[0]).toMatchObject({ id, vatusaRecordId: 70_001 });
+			expect(await drafts()).toEqual([]);
+			// One try each for the student and the assigned teacher, both refused.
+			expect(larry.calls.map((call) => [call.method, call.refused])).toEqual([
+				['enqueueDirect', true],
+				['enqueueDirect', true]
+			]);
+
+			await filing(OTHER, id);
+			expect(larry.calls).toHaveLength(2);
+		});
+
+		it('files all the same when the student has no Discord account or there is no larry', async () => {
+			larry = fakeLarry({ noAccount: [STUDENT.cid] });
+			env = { ...ENV, LARRY: larry.binding } as unknown as Partial<Env>;
+			expect(await filing(TEACHER.cid, await teach('X-GC-1', PASSING))).toMatchObject({
+				status: 303
+			});
+			expect(larry.direct).toEqual([]);
 		});
 	});
 
