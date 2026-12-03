@@ -1,0 +1,129 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
+import type { Database } from '$lib/server/db';
+import { testDb } from '$lib/server/test-db';
+import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import { startDraft } from '$lib/server/lessons/drafts';
+import { CMS_ENV, fakeCms } from '$lib/testing/cms';
+import { routeFetch } from '$lib/testing/fetch';
+import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
+import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { load } from './+page.server';
+
+/**
+ * `/teach`'s Teach and Resume on a student's row, on the in-memory D1 with
+ * identity and the CMS faked at `fetch`. Every person is made up.
+ */
+
+const ENV = { ...IDENTITY_ENV, ...CMS_ENV } as unknown as Partial<Env>;
+const NOW = new Date('2026-11-20T15:00:00Z');
+
+let db: Database;
+let users: Record<string, Reply>;
+
+beforeEach(async () => {
+	db = testDb();
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+	vi.spyOn(console, 'warn').mockImplementation(() => {});
+	const seeded = await seedStudent(db, {
+		request: { status: 'in-training', editionId: 'x-gc-v1', editionNumber: 1 }
+	});
+	users = seeded.users;
+	vi.stubGlobal('fetch', identityBeside(routeFetch(fakeCms()), { users }).fetch);
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
+
+const setRequest = (values: Partial<InsertEnrollment>) =>
+	db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, 'req-1'));
+
+type Row = {
+	cid: string;
+	lesson: { teach: boolean; resume: { id: string; code: string | null } | null };
+};
+
+async function rowFor(cid = STUDENT.cid): Promise<Row['lesson'] | undefined> {
+	const data = (await load({
+		locals: { db, session: testSession({ cid: TEACHER.cid }) },
+		platform: { env: ENV }
+	} as unknown as Parameters<typeof load>[0])) as { students: Row[] };
+	return data.students.find((row) => row.cid === cid)?.lesson;
+}
+
+function start(code: string | null) {
+	return startDraft(
+		db,
+		{
+			enrollmentId: 'req-1',
+			teacherCid: TEACHER.cid,
+			setup: { planId: 'plan-x-gc-2', location: 'classroom', scenarioId: null, difficulty: null },
+			editionUpdatedAt: '2026-11-01T00:00:00.000Z',
+			planAsStarted: code ? { plan: { code } as never, scale: null, defaultMinimum: null } : null
+		},
+		NOW
+	);
+}
+
+describe('/teach: a lesson from a student’s row', () => {
+	it('offers Teach for a gradesheet student at In Training', async () => {
+		expect(await rowFor()).toEqual({ teach: true, resume: null });
+	});
+
+	it('offers Teach at Rating Exam', async () => {
+		await setRequest({ status: 'rating-exam' });
+		expect(await rowFor()).toEqual({ teach: true, resume: null });
+	});
+
+	it.each<[string, Partial<InsertEnrollment>]>([
+		['with no kept edition', { editionId: null, editionNumber: null }],
+		['whose gradesheets have ended', { gradesheetsEndedOn: '2026-11-01' }],
+		['at Needs CATP', { status: 'needs-catp' }]
+	])('offers nothing for a student %s', async (_, values) => {
+		await setRequest(values);
+		expect(await rowFor()).toEqual({ teach: false, resume: null });
+	});
+
+	it('offers Resume with the plan’s code for an open draft of theirs, instead of Teach', async () => {
+		const { draft } = await start('X-GC-2');
+		expect(await rowFor()).toEqual({ teach: false, resume: { id: draft.id, code: 'X-GC-2' } });
+	});
+
+	it('offers Resume where Teach no longer would: the draft stays theirs at Needs CATP', async () => {
+		const { draft } = await start('X-GC-2');
+		await setRequest({ status: 'needs-catp' });
+		expect(await rowFor()).toEqual({ teach: false, resume: { id: draft.id, code: 'X-GC-2' } });
+	});
+
+	it('offers Resume with no code for a draft kept without its plan', async () => {
+		const { draft } = await start(null);
+		expect(await rowFor()).toEqual({ teach: false, resume: { id: draft.id, code: null } });
+	});
+
+	it('never offers another teacher’s draft', async () => {
+		const cover = await seedStudent(db, {
+			member: null,
+			request: null,
+			teacher: { cid: '1000002', initials: 'OT' },
+			teacherMember: { firstName: 'Kim', lastName: 'Cover' }
+		});
+		vi.stubGlobal(
+			'fetch',
+			identityBeside(routeFetch(fakeCms()), { users: { ...users, ...cover.users } }).fetch
+		);
+		await startDraft(
+			db,
+			{
+				enrollmentId: 'req-1',
+				teacherCid: '1000002',
+				setup: { planId: 'plan-x-gc-2', location: 'classroom', scenarioId: null, difficulty: null },
+				editionUpdatedAt: '2026-11-01T00:00:00.000Z',
+				planAsStarted: null
+			},
+			NOW
+		);
+		expect(await rowFor()).toEqual({ teach: true, resume: null });
+	});
+});

@@ -28,6 +28,8 @@ import { mayClaimExam, mayExamine, mayRecordExam } from '$lib/server/enrollments
 import { examResultNote } from '$lib/exam-result';
 import { trainingCompleteNote } from '$lib/mark-training-complete';
 import { isAssignedTo, QUALIFICATION_CREDENTIALS, slotSummary } from '$lib/teachers';
+import { mayTeachLesson } from '$lib/lesson-setup';
+import { teacherDrafts } from '$lib/server/lessons/drafts';
 import { displayName } from '$lib/user';
 import type { Enrollment } from '$lib/db/schema/enrollments';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
@@ -67,12 +69,14 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 		return [];
 	});
 
-	const [enrollments, people, qualifications, emails] = await Promise.all([
+	const [enrollments, people, qualifications, emails, drafts] = await Promise.all([
 		getAssignedEnrollments(locals.db),
 		getPeople(locals.db),
 		getCurrentQualifications(locals.db, teacher.cid),
-		getRosterEmails(locals.db)
+		getRosterEmails(locals.db),
+		teacherDrafts(locals.db, teacher.cid)
 	]);
+	const draftFor = new Map(drafts.map((draft) => [draft.enrollmentId, draft]));
 
 	const assignments = assignmentsFor(teacher, enrollments);
 	// Keyed by plain string: a request's course need not be a credential (Custom Training).
@@ -80,6 +84,16 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 		qualifications.map((row) => [row.code, row.level])
 	);
 	const byId = new Map(enrollments.map((enrollment) => [enrollment.id, enrollment]));
+
+	/**
+	 * A row's lesson button: Resume their open draft for the student, whatever
+	 * has changed since it was started; otherwise Teach, when they may teach the
+	 * student a lesson (`mayTeachLesson`).
+	 */
+	const lessonOffer = (enrollment: Enrollment, draft: (typeof drafts)[number] | undefined) => ({
+		teach: !draft && mayTeachLesson(enrollment, teacher, levels),
+		resume: draft ? { id: draft.id, code: draft.planCode } : null
+	});
 
 	// The exams this teacher could claim or has claimed. Never their own
 	// students': another evaluator examines those, and they are still under
@@ -138,6 +152,7 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 						? (emails.get(enrollment.cid) ?? null)
 						: null,
 				canComplete: canCompleteTraining(enrollment, teacher),
+				lesson: lessonOffer(enrollment, draftFor.get(enrollment.id)),
 				// What "training complete" may lead to: one button each, saying so.
 				next: afterTrainingOptions(enrollment.course)
 			};
