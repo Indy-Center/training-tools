@@ -22,12 +22,17 @@ describe('keepsDarkBackdrop', () => {
 	});
 
 	it('keeps it for a page not yet moved, and for no route', () => {
-		expect(keepsDarkBackdrop('/stats/courses')).toBe(true);
+		expect(keepsDarkBackdrop('/not/moved/yet')).toBe(true);
 		expect(keepsDarkBackdrop(null)).toBe(true);
+	});
+
+	it('has dropped it for the correct page and the courses list', () => {
+		expect(keepsDarkBackdrop('/gradesheets/[id]/correct')).toBe(false);
+		expect(keepsDarkBackdrop('/stats/courses')).toBe(false);
 	});
 
 	it('never keeps it under the error page, with or without a route', () => {
 		expect(keepsDarkBackdrop(null, true)).toBe(false);
-		expect(keepsDarkBackdrop('/stats/courses', true)).toBe(false);
+		expect(keepsDarkBackdrop('/not/moved/yet', true)).toBe(false);
 	});
 });
