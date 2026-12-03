@@ -76,6 +76,65 @@ export function notOnVatusaNotice(
 }
 
 /**
+ * The training admins' alert for a voided gradesheet whose record VATUSA
+ * hasn't let go of an hour after the void: the student, the lesson plan, the
+ * lesson's facility day, what VATUSA said, and the link.
+ */
+export function deleteNotDoneNotice(
+	sheet: Sheet,
+	studentName: string,
+	message: string | null
+): Notice {
+	return {
+		audience: 'training-admins',
+		tone: 'warning',
+		title: `Voided gradesheet still on VATUSA: ${studentName}, ${sheet.planCode}`,
+		summary: `VATUSA hasn't deleted the record after an hour; retried every ${CRON_INTERVAL_MINUTES} minutes.`,
+		...open(sheet),
+		fields: [
+			{ label: 'Student', value: `${studentName} (${sheet.cid})` },
+			{ label: 'Lesson plan', value: plan(sheet) },
+			{ label: 'Lesson', value: formatCardDate(toFacilityDate(sheet.startedAt), 'long') },
+			...(message ? [{ label: 'VATUSA said', value: message }] : [])
+		]
+	};
+}
+
+/**
+ * What a student, or the teacher who filed it, is told when a gradesheet is
+ * voided: never the reason, which is for staff, and no result.
+ */
+export function gradesheetVoidedMessage(sheet: Sheet, voidedByName: string): DirectNotice {
+	return {
+		title: `Your gradesheet for ${sheet.planCode} was voided`,
+		summary: `${voidedByName} voided the gradesheet for ${plan(sheet)}. It doesn't count.`,
+		...open(sheet),
+		fields: [
+			{ label: 'Lesson plan', value: plan(sheet) },
+			{ label: 'Voided by', value: voidedByName }
+		]
+	};
+}
+
+/** What the teacher who filed a gradesheet is told when it is voided, naming the student. */
+export function gradesheetVoidedTeacherMessage(
+	sheet: Sheet,
+	studentName: string,
+	voidedByName: string
+): DirectNotice {
+	return {
+		title: `Your gradesheet for ${studentName}, ${sheet.planCode}, was voided`,
+		summary: `${voidedByName} voided the gradesheet you filed for ${studentName}: ${plan(sheet)}. It doesn't count.`,
+		...open(sheet),
+		fields: [
+			{ label: 'Student', value: `${studentName} (${sheet.cid})` },
+			{ label: 'Lesson plan', value: plan(sheet) },
+			{ label: 'Voided by', value: voidedByName }
+		]
+	};
+}
+
+/**
  * The training admins' alert for a card move Jira has refused for an hour:
  * the student, the card, the lesson plan, the lesson's facility day, Jira's
  * message, and the card's page.

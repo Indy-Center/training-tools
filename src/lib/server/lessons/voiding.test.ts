@@ -1,0 +1,311 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
+import type { Database } from '$lib/server/db';
+import { testDb } from '$lib/server/test-db';
+import { enrollmentsTable } from '$lib/db/schema/enrollments';
+import { gradesheetsTable } from '$lib/db/schema/gradesheets';
+import type { FiledLesson } from '$lib/passing';
+import { testSession } from '$lib/testing/identity';
+import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { owesCardMove } from './card-moves';
+import { CORRECTION_VOIDED, correctionAccess, gradesheetActions } from './corrections';
+import {
+	filedLessons,
+	getGradesheet,
+	gradesheetReader,
+	lastLesson,
+	namedLessons
+} from './gradesheets';
+import { gradesheetsNotOnVatusa } from './vatusa-filing';
+import { sendCorrection, sendOwedUpdates } from './vatusa-update';
+import { VOID_NOT_ADMIN, checkVoid, recalculatedWithout, saveVoid, voidAccess } from './voiding';
+
+/**
+ * Voiding a gradesheet: who may, what is asked, what saving it changes, and
+ * how every earlier ticket's seam treats a voided one. On the in-memory D1;
+ * every person and lesson is made up.
+ */
+
+const ADMIN = '1000900';
+const NOW = new Date('2026-11-12T12:00:00Z');
+const asAdmin = () => testSession({ cid: ADMIN }, ['training:admin']);
+const asTeacher = () => testSession({ cid: TEACHER.cid });
+const load = async (id = 'sheet-1') => (await getGradesheet(db, id))!;
+const voided = {
+	voidedAt: NOW,
+	voidedByCid: ADMIN,
+	voidWrongStudent: false,
+	voidReason: 'The connection dropped ten minutes in.'
+};
+
+let db: Database;
+
+beforeEach(async () => {
+	db = testDb();
+	await seedStudent(db, { request: { status: 'in-training' } });
+});
+
+const lesson = (id: string, day: number, met: boolean): FiledLesson => ({
+	id,
+	planId: 'plan-1',
+	startedAt: new Date(`2026-11-${10 + day}T15:00:00Z`),
+	minimumPosition: 3,
+	lines: [
+		{
+			taskId: 't1',
+			required: true,
+			mark: met ? { position: 3, number: 3, label: 'S' } : { position: 1, number: 1, label: 'N' }
+		}
+	]
+});
+
+describe('voidAccess', () => {
+	it('lets a training admin void, and refuses everyone else with a 403', () => {
+		expect(voidAccess(asAdmin())).toEqual({ ok: true });
+		expect(voidAccess(asTeacher())).toEqual({ ok: false, status: 403, message: VOID_NOT_ADMIN });
+		expect(voidAccess(testSession({ cid: '1000800' }, ['training:students:manage']))).toEqual({
+			ok: false,
+			status: 403,
+			message: VOID_NOT_ADMIN
+		});
+	});
+});
+
+describe('checkVoid', () => {
+	it('needs what was wrong and why, both', () => {
+		expect(checkVoid({ what: '', why: ' ' })).toEqual({
+			ok: false,
+			errors: { what: 'Choose one.', why: 'Say why.' }
+		});
+		expect(checkVoid({ what: 'other', why: '' })).toEqual({
+			ok: false,
+			errors: { why: 'Say why.' }
+		});
+		expect(checkVoid({ what: 'sideways', why: 'x' })).toEqual({
+			ok: false,
+			errors: { what: 'Choose one.' }
+		});
+	});
+
+	it('reads the wrong student as its own kind, and trims the reason', () => {
+		expect(checkVoid({ what: 'student', why: '  Wrong CID. ' })).toEqual({
+			ok: true,
+			wrongStudent: true,
+			reason: 'Wrong CID.'
+		});
+		expect(checkVoid({ what: 'other', why: 'Did not happen' })).toEqual({
+			ok: true,
+			wrongStudent: false,
+			reason: 'Did not happen'
+		});
+	});
+});
+
+describe('recalculatedWithout', () => {
+	it('gives a pass to the next lesson that earned it, and drops one nothing else earned', () => {
+		const filed = [lesson('a', 0, true), lesson('b', 1, true)];
+		expect(recalculatedWithout(filed, 'a', { 'plan-1': 'a' })).toEqual({
+			passes: { 'plan-1': 'b' },
+			results: { b: 'passed' }
+		});
+		expect(recalculatedWithout([lesson('a', 0, true)], 'a', { 'plan-1': 'a' })).toEqual({
+			passes: {},
+			results: {}
+		});
+	});
+
+	it('keeps a pass that no gradesheet of the request earned', () => {
+		expect(recalculatedWithout([lesson('a', 0, true)], 'a', { 'plan-9': 'credited' })).toEqual({
+			passes: { 'plan-9': 'credited' },
+			results: {}
+		});
+	});
+
+	it('turns a repeat that was neutral into a not-passed one', () => {
+		const filed = [lesson('a', 0, true), lesson('b', 1, false)];
+		expect(recalculatedWithout(filed, 'a', { 'plan-1': 'a' })).toEqual({
+			passes: {},
+			results: { b: 'not-passed' }
+		});
+	});
+});
+
+describe('saveVoid', () => {
+	const input = (over = {}) => ({
+		id: 'sheet-1',
+		revision: 0,
+		byCid: ADMIN,
+		wrongStudent: false,
+		reason: 'Did not happen',
+		lessonPasses: {},
+		results: {},
+		...over
+	});
+
+	it('marks it voided with who, when and why, bumps its revision and leaves the card owed no move', async () => {
+		await seedGradesheet(db, { endsCourse: 'rating-exam', vatusaUpdateSince: NOW });
+		expect(await saveVoid(db, input(), NOW)).toEqual({ saved: true });
+
+		const sheet = await load();
+		expect(sheet).toMatchObject({
+			voidedAt: NOW,
+			voidedByCid: ADMIN,
+			voidWrongStudent: false,
+			voidReason: 'Did not happen',
+			revision: 1,
+			vatusaUpdateSince: null
+		});
+		expect(owesCardMove(sheet)).toBe(false);
+	});
+
+	it('saves the request’s recalculated passes and the other lessons’ results in the same step', async () => {
+		await seedGradesheet(db);
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z'),
+			result: 'neutral'
+		});
+		await db
+			.update(enrollmentsTable)
+			.set({ lessonPasses: { 'plan-x-gc-1': 'sheet-1' } })
+			.where(eq(enrollmentsTable.id, 'req-1'));
+
+		await saveVoid(
+			db,
+			input({ lessonPasses: { 'plan-x-gc-1': 'sheet-2' }, results: { 'sheet-2': 'passed' } }),
+			NOW
+		);
+
+		expect((await load('sheet-2')).result).toBe('passed');
+		const request = await db.query.enrollmentsTable.findFirst({
+			where: eq(enrollmentsTable.id, 'req-1')
+		});
+		expect(request?.lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-2' });
+	});
+
+	it('writes nothing when the gradesheet was changed, or voided, since it was opened', async () => {
+		await seedGradesheet(db, { revision: 2 });
+		await db
+			.update(enrollmentsTable)
+			.set({ lessonPasses: { 'plan-x-gc-1': 'sheet-1' } })
+			.where(eq(enrollmentsTable.id, 'req-1'));
+
+		expect(await saveVoid(db, input({ revision: 1, lessonPasses: {} }), NOW)).toEqual({
+			saved: false
+		});
+		expect((await load()).voidedAt).toBeNull();
+		const request = await db.query.enrollmentsTable.findFirst({
+			where: eq(enrollmentsTable.id, 'req-1')
+		});
+		expect(request?.lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
+
+		await db.update(gradesheetsTable).set(voided).where(eq(gradesheetsTable.id, 'sheet-1'));
+		expect(await saveVoid(db, input({ revision: 2 }), NOW)).toEqual({ saved: false });
+	});
+
+	it('is not saved for a gradesheet that does not exist', async () => {
+		expect(await saveVoid(db, input({ id: 'nope' }), NOW)).toEqual({ saved: false });
+	});
+});
+
+describe('what a voided gradesheet is to the earlier seams', () => {
+	it('can’t be corrected, by an admin or its teacher, and is a 404 for others as before', async () => {
+		await seedGradesheet(db, voided);
+		const sheet = await load();
+		const refusal = { ok: false, status: 403, message: CORRECTION_VOIDED };
+		expect(await correctionAccess(db, asAdmin(), sheet)).toEqual(refusal);
+		expect(await correctionAccess(db, asTeacher(), sheet)).toEqual(refusal);
+		expect(await correctionAccess(db, testSession({ cid: STUDENT.cid }), sheet)).toEqual({
+			ok: false,
+			status: 404
+		});
+	});
+
+	it('offers an admin Void on a live gradesheet, and nobody Void or Correct on a voided one', async () => {
+		await seedGradesheet(db);
+		expect(await gradesheetActions(db, asAdmin(), await load())).toEqual({
+			correct: '/gradesheets/sheet-1/correct',
+			void: true,
+			note: null
+		});
+		expect(await gradesheetActions(db, asTeacher(), await load())).toMatchObject({ void: false });
+
+		await db.update(gradesheetsTable).set(voided);
+		expect(await gradesheetActions(db, asAdmin(), await load())).toEqual({
+			correct: null,
+			void: false,
+			note: null
+		});
+	});
+
+	it('owes its card no move, even one that ended the course', async () => {
+		await seedGradesheet(db, { endsCourse: 'certification-update' });
+		expect(owesCardMove(await load())).toBe(true);
+		await db.update(gradesheetsTable).set(voided);
+		expect(owesCardMove(await load())).toBe(false);
+	});
+
+	it('is not an unfiled gradesheet on Health, however long it has waited', async () => {
+		await seedGradesheet(db, voided);
+		expect(await gradesheetsNotOnVatusa(db, new Date('2026-12-01T00:00:00Z'))).toEqual([]);
+	});
+
+	it('is sent no correction, even one VATUSA was behind on', async () => {
+		const fetch = vi.fn();
+		vi.stubGlobal('fetch', fetch);
+		await seedGradesheet(db, { ...voided, vatusaRecordId: 70_001, vatusaUpdateSince: NOW });
+		const live = { VATUSA_API_KEY: 'made-up-key', CTRS_SUBMIT: 'live' } as Partial<Env>;
+
+		expect(await sendOwedUpdates(db, live, NOW)).toEqual({ updated: 0, missing: 0, waiting: 0 });
+		expect(await sendCorrection(db, live, 'sheet-1', NOW)).toEqual({ outcome: 'none' });
+		expect(fetch).not.toHaveBeenCalled();
+		vi.unstubAllGlobals();
+	});
+
+	it('counts for nothing in passing, but is still named for the timeline', async () => {
+		await seedGradesheet(db, voided);
+		await seedGradesheet(db, { id: 'sheet-2', voidWrongStudent: null });
+		expect((await filedLessons(db, 'req-1')).map((l) => l.id)).toEqual(['sheet-2']);
+		expect((await namedLessons(db, 'req-1')).map((l) => [l.id, l.voided])).toEqual([
+			['sheet-1', { wrongStudent: false }],
+			['sheet-2', null]
+		]);
+	});
+
+	it('is no longer the last lesson', async () => {
+		await seedGradesheet(db);
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			...voided
+		});
+		expect((await lastLesson(db, 'req-1'))?.id).toBe('sheet-1');
+	});
+});
+
+describe('who reads a voided gradesheet', () => {
+	it('still lets its student, its teacher and staff read it', async () => {
+		await seedGradesheet(db, voided);
+		const sheet = await load();
+		expect(await gradesheetReader(db, testSession({ cid: STUDENT.cid }), sheet)).toEqual({
+			own: true,
+			staff: false
+		});
+		expect(await gradesheetReader(db, asAdmin(), sheet)).toMatchObject({ staff: true });
+	});
+
+	it('is a 404 for its student when it was filed for the wrong student, but not for staff', async () => {
+		await seedGradesheet(db, { ...voided, voidWrongStudent: true });
+		const sheet = await load();
+		expect(await gradesheetReader(db, testSession({ cid: STUDENT.cid }), sheet)).toBeNull();
+		expect(await gradesheetReader(db, asAdmin(), sheet)).toMatchObject({ staff: true });
+	});
+
+	it('is not voided-for-the-wrong-student when it is only voided', async () => {
+		await seedGradesheet(db, { ...voided, voidWrongStudent: false });
+		expect(
+			await gradesheetReader(db, testSession({ cid: STUDENT.cid }), await load())
+		).not.toBeNull();
+	});
+});

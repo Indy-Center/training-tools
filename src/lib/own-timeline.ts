@@ -37,8 +37,8 @@ export type TimelineLesson = FiledLesson & {
 	/** VATUSA's id for its record, once filed there. */
 	vatusaRecordId: number | null;
 	/**
-	 * Voided, and whether it was filed for the wrong student. Nothing voids a
-	 * gradesheet yet: the load passes null until voiding keeps a mark.
+	 * Voided, and whether it was filed for the wrong student, whose student
+	 * has no line for it.
 	 */
 	voided: { wrongStudent: boolean } | null;
 };

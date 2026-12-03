@@ -3,7 +3,7 @@
  * read. One is written only by `fileDraft()` in `./drafts`, in the step that
  * deletes its draft; where it stands with VATUSA is `./vatusa-filing`'s.
  */
-import { asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
 import type { FiledLesson } from '$lib/passing';
@@ -55,12 +55,13 @@ export type GradesheetReader = { own: boolean; staff: boolean };
 export async function gradesheetReader(
 	db: Database,
 	session: Session,
-	sheet: Pick<Gradesheet, 'cid' | 'course'>
+	sheet: Pick<Gradesheet, 'cid' | 'course' | 'voidWrongStudent'>
 ): Promise<GradesheetReader | null> {
 	const own = sheet.cid === session.user.cid;
 	const staff = canManageStudents(session.roles);
 	if (isTrainingAdmin(session.roles)) return { own, staff };
-	if (own) return { own, staff };
+	// Filed for the wrong student, and voided: its student gets the 404 of one never filed.
+	if (own) return sheet.voidWrongStudent && !staff ? null : { own, staff };
 
 	const teacher = await getActiveTeacher(db, session.user.cid);
 	if (!teacher) return null;
@@ -76,7 +77,7 @@ export type LessonSummary = Pick<
 	'id' | 'planCode' | 'planTitle' | 'startedAt' | 'teacherCid' | 'generalComments'
 >;
 
-/** The latest lesson filed for a request by its start, or null before any. */
+/** The latest lesson filed for a request by its start (a voided one is none), or null before any. */
 export async function lastLesson(
 	db: Database,
 	enrollmentId: string
@@ -91,7 +92,7 @@ export async function lastLesson(
 			generalComments: gradesheetsTable.generalComments
 		})
 		.from(gradesheetsTable)
-		.where(eq(gradesheetsTable.enrollmentId, enrollmentId))
+		.where(and(eq(gradesheetsTable.enrollmentId, enrollmentId), isNull(gradesheetsTable.voidedAt)))
 		.orderBy(desc(gradesheetsTable.startedAt), desc(gradesheetsTable.filedAt))
 		.limit(1);
 	return row ?? null;
@@ -112,24 +113,47 @@ export async function studentGradesheets(
 		.where(eq(gradesheetsTable.cid, cid));
 }
 
-/**
- * The lessons filed for a request, in filing order, as `$lib/passing` reads
- * them: what decides passing, outstanding and next for its student.
- */
-export async function filedLessons(db: Database, enrollmentId: string): Promise<FiledLesson[]> {
-	return (await namedLessons(db, enrollmentId)).map(
-		({ planCode: _code, planTitle: _title, vatusaRecordId: _record, ...lesson }) => lesson
-	);
+/** Each lesson's stored result of a request, by gradesheet id: what a recalculation is compared with. */
+export async function storedResults(db: Database, enrollmentId: string) {
+	const rows = await db
+		.select({ id: gradesheetsTable.id, result: gradesheetsTable.result })
+		.from(gradesheetsTable)
+		.where(eq(gradesheetsTable.enrollmentId, enrollmentId));
+	return new Map(rows.map((row) => [row.id, row.result]));
 }
 
-/** A filed lesson as passing reads it, with its plan's code and title and its VATUSA record. */
-export type NamedLesson = FiledLesson &
-	Pick<Gradesheet, 'planCode' | 'planTitle' | 'vatusaRecordId'>;
+/**
+ * The lessons filed for a request, in filing order, as `$lib/passing` reads
+ * them: what decides passing, outstanding and next for its student. A voided
+ * gradesheet counts towards nothing, so it is not here.
+ */
+export async function filedLessons(db: Database, enrollmentId: string): Promise<FiledLesson[]> {
+	return (await namedLessons(db, enrollmentId))
+		.filter((lesson) => lesson.voided === null)
+		.map(
+			({
+				planCode: _code,
+				planTitle: _title,
+				vatusaRecordId: _record,
+				voided: _voided,
+				...lesson
+			}) => lesson
+		);
+}
 
 /**
- * The lessons filed for a request, in filing order, as `filedLessons()` gives
- * them, each with what the student's timeline names it by and VATUSA's id for
- * its record.
+ * A filed lesson as passing reads it, with its plan's code and title, its
+ * VATUSA record, and whether it was voided and, if so, for the wrong student.
+ */
+export type NamedLesson = FiledLesson &
+	Pick<Gradesheet, 'planCode' | 'planTitle' | 'vatusaRecordId'> & {
+		voided: { wrongStudent: boolean } | null;
+	};
+
+/**
+ * The lessons filed for a request, in filing order, voided ones too, each
+ * with what the student's timeline names it by and VATUSA's id for its record.
+ * `filedLessons()` is these less the voided.
  */
 export async function namedLessons(db: Database, enrollmentId: string): Promise<NamedLesson[]> {
 	const rows = await db
@@ -141,7 +165,9 @@ export async function namedLessons(db: Database, enrollmentId: string): Promise<
 			startedAt: gradesheetsTable.startedAt,
 			minimum: gradesheetsTable.minimum,
 			lines: gradesheetsTable.lines,
-			vatusaRecordId: gradesheetsTable.vatusaRecordId
+			vatusaRecordId: gradesheetsTable.vatusaRecordId,
+			voidedAt: gradesheetsTable.voidedAt,
+			voidWrongStudent: gradesheetsTable.voidWrongStudent
 		})
 		.from(gradesheetsTable)
 		.where(eq(gradesheetsTable.enrollmentId, enrollmentId))
@@ -154,6 +180,7 @@ export async function namedLessons(db: Database, enrollmentId: string): Promise<
 		startedAt: row.startedAt,
 		minimumPosition: row.minimum?.position ?? null,
 		lines: row.lines.map(({ taskId, required, mark }) => ({ taskId, required, mark })),
-		vatusaRecordId: row.vatusaRecordId
+		vatusaRecordId: row.vatusaRecordId,
+		voided: row.voidedAt ? { wrongStudent: row.voidWrongStudent === true } : null
 	}));
 }

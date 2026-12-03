@@ -6,7 +6,7 @@
  * move itself is `completeTraining()`'s, dated the lesson's facility day.
  *
  * A move is **owed** while the gradesheet ended the course and it is neither
- * done nor a test. It is done once Jira takes it, or once the card is read as
+ * done, a test nor voided (a voided one's move stops; an admin moves the card). It is done once Jira takes it, or once the card is read as
  * no longer In Training (an admin moved it, or the request left), whoever
  * the card's teacher is by then. Test mode (`CTRS_SUBMIT`) moves nothing:
  * one saved in test mode is marked as a test and never moved later, and the
@@ -50,9 +50,14 @@ export type CardMovesRun = { moved: number; settled: number; refused: number };
 
 /** Whether a gradesheet owes its card a move. */
 export function owesCardMove(
-	sheet: Pick<Gradesheet, 'endsCourse' | 'cardMovedAt' | 'cardTestAt'>
+	sheet: Pick<Gradesheet, 'endsCourse' | 'cardMovedAt' | 'cardTestAt' | 'voidedAt'>
 ): boolean {
-	return sheet.endsCourse !== null && sheet.cardMovedAt === null && sheet.cardTestAt === null;
+	return (
+		sheet.endsCourse !== null &&
+		sheet.cardMovedAt === null &&
+		sheet.cardTestAt === null &&
+		sheet.voidedAt === null
+	);
 }
 
 /**
@@ -122,7 +127,7 @@ export type RefusedCardMove = {
 /**
  * The owed moves Jira has refused for an hour or more, whose card is still
  * read as In Training, oldest refusal first. One goes once the card moves,
- * is read as no longer In Training, or its gradesheet is voided (add that to `owing`).
+ * is read as no longer In Training, or its gradesheet is voided.
  */
 export async function cardMovesRefused(db: Database, now: Date): Promise<RefusedCardMove[]> {
 	const refused = await db
@@ -177,7 +182,8 @@ export async function alertCardMovesRefused(
 const owing = and(
 	isNotNull(gradesheetsTable.endsCourse),
 	isNull(gradesheetsTable.cardMovedAt),
-	isNull(gradesheetsTable.cardTestAt)
+	isNull(gradesheetsTable.cardTestAt),
+	isNull(gradesheetsTable.voidedAt)
 )!;
 
 const keep = (db: Database, id: string, values: Partial<Gradesheet>) =>

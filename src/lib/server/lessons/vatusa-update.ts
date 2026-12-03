@@ -50,7 +50,8 @@ const LOCATION_CODES = ['classroom', 'live', 'sweatbox'] as const;
 const behind = and(
 	isNotNull(gradesheetsTable.vatusaUpdateSince),
 	isNotNull(gradesheetsTable.vatusaRecordId),
-	isNull(gradesheetsTable.vatusaMissingAt)
+	isNull(gradesheetsTable.vatusaMissingAt),
+	isNull(gradesheetsTable.voidedAt)
 )!;
 
 /**
@@ -70,6 +71,7 @@ export async function sendCorrection(
 		sheet.vatusaRecordId === null ||
 		sheet.vatusaUpdateSince === null ||
 		sheet.vatusaMissingAt !== null ||
+		sheet.voidedAt !== null ||
 		recordsSettings(env as RecordsEnv).mode === 'test'
 	) {
 		return { outcome: 'none' };

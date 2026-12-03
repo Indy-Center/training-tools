@@ -17,6 +17,7 @@ import type { Database } from '$lib/server/db';
 import { getEnrollment } from '$lib/server/enrollments';
 import { getActiveTeacher } from '$lib/server/teachers';
 import { isTrainingAdmin } from '$lib/utils/permissions';
+import { voidAccess } from './voiding';
 
 export const CORRECTION_STALE =
 	'This gradesheet was changed since you opened it. Reload to see it.';
@@ -25,14 +26,18 @@ export const CORRECTION_LATER_FILED =
 export const CORRECTION_CLOSED =
 	'This request is closed, so only a training admin can correct its gradesheets.';
 
+export const CORRECTION_VOIDED = 'This gradesheet is voided, so it can no longer be corrected.';
+
 type Session = NonNullable<App.Locals['session']>;
+
+type Corrected = Pick<Gradesheet, 'id' | 'enrollmentId' | 'teacherCid' | 'filedAt' | 'voidedAt'>;
 
 /**
  * Whether the signed-in member may correct a gradesheet: a training admin
  * always; its teacher while they are on the teacher roster, until a later
- * gradesheet is filed for the request, and while the request is open. Anyone
- * else gets the 404 an unknown gradesheet gets. A teacher who may not, now,
- * gets a 403 with why.
+ * gradesheet is filed for the request, and while the request is open. Never
+ * a voided one: they get a 403 with why. Anyone else gets the 404 an unknown
+ * gradesheet gets. A teacher who may not, now, gets a 403 with why.
  */
 export type CorrectionAccess =
 	{ ok: true } | { ok: false; status: 404 } | { ok: false; status: 403; message: string };
@@ -40,11 +45,13 @@ export type CorrectionAccess =
 export async function correctionAccess(
 	db: Database,
 	session: Session,
-	sheet: Pick<Gradesheet, 'id' | 'enrollmentId' | 'teacherCid' | 'filedAt'>
+	sheet: Corrected
 ): Promise<CorrectionAccess> {
-	if (isTrainingAdmin(session.roles)) return { ok: true };
+	const voided = { ok: false, status: 403, message: CORRECTION_VOIDED } as const;
+	if (isTrainingAdmin(session.roles)) return sheet.voidedAt ? voided : { ok: true };
 	if (sheet.teacherCid !== session.user.cid) return { ok: false, status: 404 };
 	if (!(await getActiveTeacher(db, session.user.cid))) return { ok: false, status: 404 };
+	if (sheet.voidedAt) return voided;
 
 	const request = await getEnrollment(db, sheet.enrollmentId);
 	if (!request || (CLOSED_ENROLLMENT_STATUSES as readonly string[]).includes(request.status)) {
@@ -67,17 +74,24 @@ export async function correctionAccess(
  * and its button there). `note` says why the teacher who filed it can't
  * correct it any more, when that is the reason.
  */
-export type GradesheetActions = { correct: string | null; note: string | null };
+export type GradesheetActions = {
+	correct: string | null;
+	/** Whether the page offers Void: a training admin, on a gradesheet not voided. */
+	void: boolean;
+	note: string | null;
+};
 
 export async function gradesheetActions(
 	db: Database,
 	session: Session,
-	sheet: Pick<Gradesheet, 'id' | 'enrollmentId' | 'teacherCid' | 'filedAt'>
+	sheet: Corrected
 ): Promise<GradesheetActions> {
 	const access = await correctionAccess(db, session, sheet);
-	if (access.ok) return { correct: `/gradesheets/${sheet.id}/correct`, note: null };
+	const mayVoid = voidAccess(session).ok && !sheet.voidedAt;
+	if (access.ok) return { correct: `/gradesheets/${sheet.id}/correct`, void: mayVoid, note: null };
 	return {
 		correct: null,
+		void: mayVoid,
 		note: access.status === 403 && access.message === CORRECTION_LATER_FILED ? access.message : null
 	};
 }
