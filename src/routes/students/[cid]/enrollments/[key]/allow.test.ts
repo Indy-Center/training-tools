@@ -143,7 +143,10 @@ describe('?/allowExaminer', () => {
 
 	it('is refused to staff who only manage students, to teachers and to everyone else, writing nothing', async () => {
 		for (const roles of [['training:students:manage'], ['training:certifications:edit'], []]) {
-			expect(await refusal(allow(OK, roles))).toMatchObject({ status: 303, location: '/' });
+			expect(await allow(OK, roles)).toEqual({
+				status: 403,
+				data: { sheetError: 'Only a training admin can allow an examiner.' }
+			});
 		}
 		expect((await request()).allowedExaminers).toBeNull();
 		expect(board.comments('TRK-1')).toEqual([]);

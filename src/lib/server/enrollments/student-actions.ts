@@ -755,7 +755,10 @@ export const staffActions = {
 	 * approved it: `teacher`, a CID, and `approved`, the confirmation.
 	 */
 	allowExaminer: async (event: Event) => {
-		requireRole(event.locals, isTrainingAdmin);
+		const session = event.locals.session;
+		if (!session || !isTrainingAdmin(session.roles)) {
+			return fail(403, { sheetError: 'Only a training admin can allow an examiner.' });
+		}
 		const acted = await actingOnSheet(event, 'allowExaminer');
 		if (acted.refused) return fail(acted.refused.status, { sheetError: acted.refused.message });
 		const { by, byCid, form, enrollment } = acted;
