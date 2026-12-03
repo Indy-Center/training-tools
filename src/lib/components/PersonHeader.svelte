@@ -4,9 +4,10 @@
 
 	/**
 	 * A person's page header, the same on each of a person's pages: their name,
-	 * then CID, rating, what they are on this page and their pronouns on one
-	 * line, with whatever the page adds after them (`more`), a line under it
-	 * (`children`) and the page's buttons (`actions`).
+	 * then on one line their standing on this page (`status`, a badge), CID,
+	 * rating, what they are on this page and their pronouns, with whatever the
+	 * page adds after them (`more`), a line under it (`children`) and the page's
+	 * buttons (`actions`).
 	 */
 	let {
 		name,
@@ -14,6 +15,7 @@
 		rating,
 		about,
 		pronouns = null,
+		status,
 		more,
 		children,
 		actions,
@@ -27,6 +29,8 @@
 		about: string;
 		/** As they set them; left out when not set. */
 		pronouns?: string | null;
+		/** First on the line, as close to the name as `PageHeader` allows. */
+		status?: Snippet;
 		more?: Snippet;
 		children?: Snippet;
 		actions?: Snippet;
@@ -36,6 +40,7 @@
 
 <PageHeader title={name} class={cls} {actions}>
 	<span class="flex flex-wrap items-center gap-x-2 gap-y-1">
+		{#if status}{@render status()}{/if}
 		<span>CID <span class="font-mono">{cid}</span></span>
 		{#if rating !== null}<span aria-hidden="true">·</span><Rating {rating} />{/if}
 		<span aria-hidden="true">·</span><span>{about}</span>

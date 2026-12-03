@@ -125,22 +125,20 @@
 		{:else}
 			<span>No initials</span>
 		{/if}
+		{#if !teacher.onRoster && teacher.removedAt}
+			<span aria-hidden="true">·</span><span
+				>Left <Time value={teacher.removedAt} show="date" /></span
+			>
+		{/if}
 	{/snippet}
-	{#snippet children()}
-		<span class="flex flex-wrap items-center gap-2">
-			{#if teacher.onRoster}
-				<Badge size="sm" pill variant={teacher.status === 'loa' ? 'orange' : 'green'}>
-					{teacher.status === 'loa' ? 'LOA' : 'Active'}
-				</Badge>
-			{:else}
-				<Badge size="sm" pill variant="gray">Not on the teacher roster</Badge>
-				{#if teacher.removedAt}
-					<Text size="small" as="span" class="text-muted-foreground">
-						Left <Time value={teacher.removedAt} show="date" />
-					</Text>
-				{/if}
-			{/if}
-		</span>
+	{#snippet status()}
+		{#if teacher.onRoster}
+			<Badge size="sm" pill variant={teacher.status === 'loa' ? 'orange' : 'green'}>
+				{teacher.status === 'loa' ? 'LOA' : 'Active'}
+			</Badge>
+		{:else}
+			<Badge size="sm" pill variant="gray">Not on the teacher roster</Badge>
+		{/if}
 	{/snippet}
 	{#snippet actions()}
 		<!-- The same person's student page; it has a "Teacher page" button back. -->
