@@ -138,7 +138,8 @@ export async function saveCorrection(
 		revision: number;
 		byCid: string;
 		values: CorrectedValues;
-		enrollment: { lessonPasses: Record<string, string> };
+		/** The passes to keep, and the request's revision when they were worked out from it. */
+		enrollment: { lessonPasses: Record<string, string>; revision: number };
 		/** The other lessons' results where they changed, by gradesheet id. */
 		results: Record<string, LessonResult>;
 		vatusaOwed: boolean;
@@ -149,7 +150,6 @@ export async function saveCorrection(
 		eq(gradesheetsTable.id, input.id),
 		eq(gradesheetsTable.revision, input.revision)
 	)!;
-	const stillAtRevision = sql`exists (select 1 from ${gradesheetsTable} where ${atRevision})`;
 	const sheetOf = (id: string) =>
 		db.query.gradesheetsTable.findFirst({
 			columns: { enrollmentId: true },
@@ -157,17 +157,34 @@ export async function saveCorrection(
 		});
 	const owner = await sheetOf(input.id);
 	if (!owner) return { saved: false };
+	// The request is still as its passes were read: a filing or a void that
+	// landed since is not written over.
+	const requestAtRevision = and(
+		eq(enrollmentsTable.id, owner.enrollmentId),
+		eq(enrollmentsTable.revision, input.enrollment.revision)
+	)!;
+	const stillAtRevision = sql`exists (select 1 from ${gradesheetsTable} where ${atRevision})`;
+	// The request's write below went in: it is a revision on, with these passes.
+	const requestWritten = sql`exists (select 1 from ${enrollmentsTable} where ${and(
+		eq(enrollmentsTable.id, owner.enrollmentId),
+		eq(enrollmentsTable.revision, input.enrollment.revision + 1),
+		eq(enrollmentsTable.lessonPasses, input.enrollment.lessonPasses)
+	)})`;
 
-	const [, ...rest] = await db.batch([
+	const [, ...rest] = (await db.batch([
 		db
 			.update(enrollmentsTable)
-			.set({ lessonPasses: input.enrollment.lessonPasses, updatedAt: now })
-			.where(and(eq(enrollmentsTable.id, owner.enrollmentId), stillAtRevision)),
+			.set({
+				lessonPasses: input.enrollment.lessonPasses,
+				revision: sql`${enrollmentsTable.revision} + 1`,
+				updatedAt: now
+			})
+			.where(and(requestAtRevision, stillAtRevision)),
 		...Object.entries(input.results).map(([id, result]) =>
 			db
 				.update(gradesheetsTable)
 				.set({ result })
-				.where(and(eq(gradesheetsTable.id, id), stillAtRevision))
+				.where(and(eq(gradesheetsTable.id, id), stillAtRevision, requestWritten))
 		),
 		db
 			.update(gradesheetsTable)
@@ -182,9 +199,9 @@ export async function saveCorrection(
 						}
 					: {})
 			})
-			.where(atRevision)
+			.where(and(atRevision, requestWritten))
 			.returning({ id: gradesheetsTable.id })
-	] as unknown as Parameters<Database['batch']>[0]);
+	] as unknown as Parameters<Database['batch']>[0])) as unknown[];
 	const saved = rest[rest.length - 1] as { id: string }[];
 	return { saved: saved.length > 0 };
 }

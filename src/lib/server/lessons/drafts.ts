@@ -187,8 +187,10 @@ export type FileResult = { filed: true; saved: boolean } | { filed: false; stale
  * File a teacher's draft, made from `revision`: its gradesheet is saved, the
  * request's passes and next lesson plan are kept, and the draft is deleted,
  * all in one step (a batch, which D1 runs as one transaction), and each only
- * while the draft is still at that revision. So a draft changed since, from
- * another tab, is refused (`stale`) with nothing written.
+ * while the draft is still at that revision and the request is still at the
+ * revision its passes were read at (each filing, void and correction moves
+ * it on). So a draft changed since, from another tab, or a request changed by
+ * another filing or a void, is refused (`stale`) with nothing written.
  *
  * The gradesheet takes the draft's id, so filing the same draft twice makes
  * one: the second finds the draft gone and its gradesheet there, and is
@@ -205,6 +207,8 @@ export async function fileDraft(
 		/** What the request keeps: the plans passed, and the next lesson plan. */
 		enrollment: {
 			id: string;
+			/** The request's revision when its passes were read; the write is refused if it has moved. */
+			revision: number;
 			lessonPasses: Record<string, string>;
 			nextLessonPlanId: string | null;
 		};
@@ -216,7 +220,14 @@ export async function fileDraft(
 		eq(lessonDraftsTable.teacherCid, input.teacherCid),
 		eq(lessonDraftsTable.revision, input.revision)
 	)!;
-	const stillAtRevision = sql`exists (select 1 from ${lessonDraftsTable} where ${atRevision})`;
+	// Only while the request's passes are as they were read: a filing or a void
+	// that landed since would otherwise be written over.
+	const requestAtRevision = and(
+		eq(enrollmentsTable.id, input.enrollment.id),
+		eq(enrollmentsTable.revision, input.enrollment.revision)
+	)!;
+	const stillAtRevision = sql`exists (select 1 from ${lessonDraftsTable} where ${atRevision}) and exists (select 1 from ${enrollmentsTable} where ${requestAtRevision})`;
+	const gradesheetSaved = sql`exists (select 1 from ${gradesheetsTable} where ${eq(gradesheetsTable.id, input.id)})`;
 
 	// Every column in the table's order, as an insert from a select takes them.
 	// An insert from a select takes no column defaults: a new gradesheet is at its first revision.
@@ -238,10 +249,15 @@ export async function fileDraft(
 			.set({
 				lessonPasses: input.enrollment.lessonPasses,
 				nextLessonPlanId: input.enrollment.nextLessonPlanId,
+				revision: sql`${enrollmentsTable.revision} + 1`,
 				updatedAt: now
 			})
-			.where(and(eq(enrollmentsTable.id, input.enrollment.id), stillAtRevision)),
-		db.delete(lessonDraftsTable).where(atRevision).returning({ id: lessonDraftsTable.id })
+			.where(and(requestAtRevision, gradesheetSaved)),
+		// After the gradesheet is saved, so a refused filing leaves the draft.
+		db
+			.delete(lessonDraftsTable)
+			.where(and(atRevision, gradesheetSaved))
+			.returning({ id: lessonDraftsTable.id })
 	]);
 
 	const filed = await db.query.gradesheetsTable.findFirst({

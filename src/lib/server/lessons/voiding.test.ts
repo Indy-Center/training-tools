@@ -138,8 +138,42 @@ describe('saveVoid', () => {
 		wrongStudent: false,
 		reason: 'Did not happen',
 		lessonPasses: {},
+		enrollmentRevision: 0,
 		results: {},
 		...over
+	});
+
+	it('refuses a void whose passes were read before another write to the request, so a pass it would bring back is not brought back', async () => {
+		await seedGradesheet(db);
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z'),
+			lessonPlanId: 'plan-x-gc-2'
+		});
+		await db
+			.update(enrollmentsTable)
+			.set({ lessonPasses: { 'plan-x-gc-1': 'sheet-1' }, revision: 3 });
+
+		// The void was worked out at revision 2; the request has moved since.
+		const stale = await saveVoid(db, input({ lessonPasses: {}, enrollmentRevision: 2 }), NOW);
+
+		expect(stale).toEqual({ saved: false });
+		expect((await load()).voidedAt).toBeNull();
+		const request = await db.query.enrollmentsTable.findFirst({
+			where: eq(enrollmentsTable.id, 'req-1')
+		});
+		expect(request?.lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
+		expect(request?.revision).toBe(3);
+	});
+
+	it('moves the request’s revision on with the passes it saves', async () => {
+		await seedGradesheet(db);
+		await saveVoid(db, input(), NOW);
+		const request = await db.query.enrollmentsTable.findFirst({
+			where: eq(enrollmentsTable.id, 'req-1')
+		});
+		expect(request?.revision).toBe(1);
 	});
 
 	it('marks it voided with who, when and why, bumps its revision and leaves the card owed no move', async () => {

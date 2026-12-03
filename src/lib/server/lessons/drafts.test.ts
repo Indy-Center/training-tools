@@ -216,7 +216,7 @@ describe('fileDraft', () => {
 		nextPlanTitle: 'Made-up lesson X-GC-2',
 		filedAt: NOW
 	});
-	const file = async (revision: number, teacherCid = TEACHER.cid) => {
+	const file = async (revision: number, teacherCid = TEACHER.cid, requestRevision = 0) => {
 		const { draft } = await start('req-1');
 		const result = await fileDraft(
 			db,
@@ -227,6 +227,7 @@ describe('fileDraft', () => {
 				gradesheet: sheet('req-1'),
 				enrollment: {
 					id: 'req-1',
+					revision: requestRevision,
 					lessonPasses: { 'plan-x-gc-1': draft.id },
 					nextLessonPlanId: 'plan-x-gc-2'
 				}
@@ -262,6 +263,46 @@ describe('fileDraft', () => {
 		expect(await draftsOf()).toEqual(['req-1', 'req-2']);
 	});
 
+	it('moves the request’s revision on, and refuses a filing that read it before another write to it', async () => {
+		const first = await file(0);
+		expect(first.result).toEqual({ filed: true, saved: true });
+		const [after] = await db
+			.select()
+			.from(enrollmentsTable)
+			.where(eq(enrollmentsTable.id, 'req-1'));
+		expect(after.revision).toBe(1);
+
+		// A second teacher's filing for the same student, read at revision 0.
+		const second = await file(0);
+
+		expect(second.result).toEqual({ filed: false, stale: true });
+		expect(await sheets()).toEqual([first.id]);
+		// Their draft is still there to be filed again, and the first pass stands.
+		expect(await draftsOf()).toContain('req-1');
+		expect(await kept()).toEqual({
+			lessonPasses: { 'plan-x-gc-1': first.id },
+			nextLessonPlanId: 'plan-x-gc-2'
+		});
+	});
+
+	it('refuses a filing made after a void changed the request, so the voided pass is not written back', async () => {
+		await db
+			.update(enrollmentsTable)
+			.set({ lessonPasses: { 'plan-x-gc-1': 'old-sheet' } })
+			.where(eq(enrollmentsTable.id, 'req-1'));
+		// The void took the pass away and moved the request on, after Finish read it.
+		await db
+			.update(enrollmentsTable)
+			.set({ lessonPasses: {}, revision: 1 })
+			.where(eq(enrollmentsTable.id, 'req-1'));
+
+		const { result } = await file(0, TEACHER.cid, 0);
+
+		expect(result).toEqual({ filed: false, stale: true });
+		expect(await sheets()).toEqual([]);
+		expect((await kept()).lessonPasses).toEqual({});
+	});
+
 	it('files nothing for a teacher whose draft it is not', async () => {
 		const { result } = await file(0, '1000002');
 
@@ -279,7 +320,7 @@ describe('fileDraft', () => {
 				teacherCid: TEACHER.cid,
 				revision: 0,
 				gradesheet: { ...sheet('req-1'), position: 'ZID_TWR' },
-				enrollment: { id: 'req-1', lessonPasses: {}, nextLessonPlanId: null }
+				enrollment: { id: 'req-1', revision: 0, lessonPasses: {}, nextLessonPlanId: null }
 			},
 			NOW
 		);

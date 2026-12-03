@@ -185,7 +185,7 @@ export const actions: Actions = {
 				revision: sheet.revision,
 				byCid: session.user.cid,
 				values,
-				enrollment: { lessonPasses: next.passes },
+				enrollment: { lessonPasses: next.passes, revision: request.revision },
 				results,
 				vatusaOwed
 			},

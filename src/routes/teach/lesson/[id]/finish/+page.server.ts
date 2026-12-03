@@ -283,7 +283,12 @@ export const actions: Actions = {
 				teacherCid: draft.teacherCid,
 				revision: draft.revision,
 				gradesheet,
-				enrollment: { id: request.id, lessonPasses: passes, nextLessonPlanId: next?.id ?? null }
+				enrollment: {
+					id: request.id,
+					revision: request.revision,
+					lessonPasses: passes,
+					nextLessonPlanId: next?.id ?? null
+				}
 			},
 			now
 		);

@@ -168,7 +168,7 @@ describe('saveCorrection', () => {
 			generalComments: 'Changed.',
 			result: 'not-passed' as const
 		},
-		enrollment: { lessonPasses: {} as Record<string, string> },
+		enrollment: { lessonPasses: {} as Record<string, string>, revision: 0 },
 		results: {} as Record<string, 'passed' | 'not-passed' | 'neutral'>,
 		vatusaOwed: false,
 		...over
@@ -209,7 +209,7 @@ describe('saveCorrection', () => {
 
 		const again = await saveCorrection(
 			db,
-			change({ byCid: OTHER_TEACHER, enrollment: { lessonPasses: { zz: 'x' } } }),
+			change({ byCid: OTHER_TEACHER, enrollment: { lessonPasses: { zz: 'x' }, revision: 1 } }),
 			new Date('2026-11-12T13:00:00Z')
 		);
 
@@ -238,10 +238,35 @@ describe('saveCorrection', () => {
 		// Already behind since earlier: that time stands.
 		await saveCorrection(
 			db,
-			change({ revision: 1, vatusaOwed: true }),
+			change({
+				revision: 1,
+				enrollment: { lessonPasses: {}, revision: 1 },
+				vatusaOwed: true
+			}),
 			new Date('2026-11-12T14:00:00Z')
 		);
 		expect((await load()).vatusaUpdateSince).toEqual(NOW);
+	});
+
+	it('refuses, and writes nothing, when the request was changed since its passes were read', async () => {
+		await seedGradesheet(db);
+		await db.update(enrollmentsTable).set({ lessonPasses: { 'plan-x-gc-1': 'sheet-1' } });
+		// Another filing or a void moved the request on after the page read it.
+		await db.update(enrollmentsTable).set({ revision: 1 });
+
+		const result = await saveCorrection(db, change(), NOW);
+
+		expect(result).toEqual({ saved: false });
+		expect(await load()).toMatchObject({ revision: 0, correctedByCid: null });
+		const request = await db.query.enrollmentsTable.findFirst();
+		expect(request?.lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
+		expect(request?.revision).toBe(1);
+	});
+
+	it('moves the request’s revision on with the passes it saves', async () => {
+		await seedGradesheet(db);
+		await saveCorrection(db, change(), NOW);
+		expect((await db.query.enrollmentsTable.findFirst())?.revision).toBe(1);
 	});
 
 	it('leaves the card move as it was', async () => {

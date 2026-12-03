@@ -1794,7 +1794,11 @@ its record is `./vatusa-delete.ts`.
 The request keeps two things from its lessons: `lesson_passes`, the plans
 passed with the gradesheet that earned each (`standing()` over every lesson
 filed; a pass once kept is not taken away by a later filing), and
-`next_lesson_plan_id`, the next chosen at the last Finish.
+`next_lesson_plan_id`, the next chosen at the last Finish. Each filing, void and
+correction writes them only while the request's `revision` is as it was read,
+and moves it on, so two filings for one student at once, or a void landing
+during a filing, can't write over each other: the later is refused as stale
+(a 409 with the page's stale message) and nothing is written.
 
 On `/teach`, a student's row offers **Teach** (to setup) when the teacher may
 teach them a lesson, and **Resume** with the plan's code when the teacher has a

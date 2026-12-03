@@ -330,9 +330,7 @@ describe('/gradesheets/[id]/correct save', () => {
 		});
 		const refusal = { status: 403, error: "A voided gradesheet can't be corrected." };
 
-		expect(await save(TEACHER.cid, { ...FIELDS, generalComments: 'Mine.' })).toMatchObject(
-			refusal
-		);
+		expect(await save(TEACHER.cid, { ...FIELDS, generalComments: 'Mine.' })).toMatchObject(refusal);
 		expect(
 			await save(ADMIN, { ...FIELDS, generalComments: 'Mine.' }, ['training:admin'])
 		).toMatchObject(refusal);
