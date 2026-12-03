@@ -8,7 +8,7 @@ import type { FiledLesson } from '$lib/passing';
 import { testSession } from '$lib/testing/identity';
 import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { owesCardMove } from './card-moves';
-import { CORRECTION_VOIDED, correctionAccess, gradesheetActions } from './corrections';
+import { correctionAccess, gradesheetActions } from './corrections';
 import {
 	filedLessons,
 	getGradesheet,
@@ -138,8 +138,42 @@ describe('saveVoid', () => {
 		wrongStudent: false,
 		reason: 'Did not happen',
 		lessonPasses: {},
+		enrollmentRevision: 0,
 		results: {},
 		...over
+	});
+
+	it('refuses a void whose passes were read before another write to the request, so a pass it would bring back is not brought back', async () => {
+		await seedGradesheet(db);
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z'),
+			lessonPlanId: 'plan-x-gc-2'
+		});
+		await db
+			.update(enrollmentsTable)
+			.set({ lessonPasses: { 'plan-x-gc-1': 'sheet-1' }, revision: 3 });
+
+		// The void was worked out at revision 2; the request has moved since.
+		const stale = await saveVoid(db, input({ lessonPasses: {}, enrollmentRevision: 2 }), NOW);
+
+		expect(stale).toEqual({ saved: false });
+		expect((await load()).voidedAt).toBeNull();
+		const request = await db.query.enrollmentsTable.findFirst({
+			where: eq(enrollmentsTable.id, 'req-1')
+		});
+		expect(request?.lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
+		expect(request?.revision).toBe(3);
+	});
+
+	it('moves the request’s revision on with the passes it saves', async () => {
+		await seedGradesheet(db);
+		await saveVoid(db, input(), NOW);
+		const request = await db.query.enrollmentsTable.findFirst({
+			where: eq(enrollmentsTable.id, 'req-1')
+		});
+		expect(request?.revision).toBe(1);
 	});
 
 	it('marks it voided with who, when and why, bumps its revision and leaves the card owed no move', async () => {
@@ -213,7 +247,7 @@ describe('what a voided gradesheet is to the earlier seams', () => {
 	it('can’t be corrected, by an admin or its teacher, and is a 404 for others as before', async () => {
 		await seedGradesheet(db, voided);
 		const sheet = await load();
-		const refusal = { ok: false, status: 403, message: CORRECTION_VOIDED };
+		const refusal = { ok: false, status: 403, message: "A voided gradesheet can't be corrected." };
 		expect(await correctionAccess(db, asAdmin(), sheet)).toEqual(refusal);
 		expect(await correctionAccess(db, asTeacher(), sheet)).toEqual(refusal);
 		expect(await correctionAccess(db, testSession({ cid: STUDENT.cid }), sheet)).toEqual({

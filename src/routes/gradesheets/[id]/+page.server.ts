@@ -198,6 +198,7 @@ export const actions: Actions = {
 				wrongStudent: checked.wrongStudent,
 				reason: checked.reason,
 				lessonPasses: next.passes,
+				enrollmentRevision: enrollment.revision,
 				results
 			},
 			now

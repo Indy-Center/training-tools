@@ -5,10 +5,10 @@
 import { error } from '@sveltejs/kit';
 import { and, eq, isNull } from 'drizzle-orm';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
-import type { LessonDraft } from '$lib/db/schema/lessons';
+import { lessonDraftsTable, type LessonDraft } from '$lib/db/schema/lessons';
 import { teachersTable } from '$lib/db/schema/teachers';
 import { NO_GRADES, tasksStillInPlan } from '$lib/grading';
-import { findPlan, parseDraftContent } from '$lib/lesson-draft';
+import { findPlan, parseDraftContent, planAsStarted, type PlanAsStarted } from '$lib/lesson-draft';
 import { CmsError } from '$lib/server/cms';
 import { getCatalogue, type Catalogue, type CourseEdition } from '$lib/server/cms/courseware';
 import type { Database } from '$lib/server/db';
@@ -94,13 +94,16 @@ export async function readLesson(
 
 	const started = draft.planAsStarted;
 	const current = edition ? findPlan(edition, draft.lessonPlanId) : null;
-	const plan = current ?? started?.plan ?? null;
-	const scale = edition?.scale ?? started?.scale ?? null;
+	// What the plan was when last read: where it stands once the edition loses it.
+	const seen = await keepLastSeen(event.locals.db, draft, edition, current);
+	const last = seen ?? started;
+	const plan = current ?? last?.plan ?? null;
+	const scale = edition?.scale ?? last?.scale ?? null;
 	const minimum =
-		plan?.minimum ?? (edition ? edition.defaultMinimum : started?.defaultMinimum) ?? null;
+		plan?.minimum ?? (edition ? edition.defaultMinimum : last?.defaultMinimum) ?? null;
 	const scenario = draft.scenarioId
 		? (current?.scenarios.find((s) => s.id === draft.scenarioId) ??
-			started?.plan.scenarios.find((s) => s.id === draft.scenarioId) ??
+			last?.plan.scenarios.find((s) => s.id === draft.scenarioId) ??
 			null)
 		: null;
 
@@ -108,5 +111,29 @@ export async function readLesson(
 	const content =
 		edition && plan ? { ...saved, grades: tasksStillInPlan(saved.grades, plan.tasks) } : saved;
 
-	return { edition, catalogue, started, current, plan, scale, minimum, scenario, content };
+	return { edition, catalogue, started, seen, current, plan, scale, minimum, scenario, content };
+}
+
+/**
+ * Keep the plan and scale as the edition has them now, when it has the plan
+ * and what is kept is not that: an add-only copy, written alone so a save's
+ * revision is not moved. Returns the copy as it stood before this read, which
+ * is the one that names a task taken out since; null until a read has found
+ * the plan.
+ */
+async function keepLastSeen(
+	db: Database,
+	draft: LessonDraft,
+	edition: CourseEdition | null,
+	current: unknown
+): Promise<PlanAsStarted | null> {
+	if (!edition || !current) return draft.planLastSeen;
+	const now = planAsStarted(edition, draft.lessonPlanId);
+	if (!now) return draft.planLastSeen;
+	if (JSON.stringify(now) === JSON.stringify(draft.planLastSeen)) return draft.planLastSeen;
+	await db
+		.update(lessonDraftsTable)
+		.set({ planLastSeen: now })
+		.where(eq(lessonDraftsTable.id, draft.id));
+	return draft.planLastSeen;
 }

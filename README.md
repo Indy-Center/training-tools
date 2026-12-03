@@ -264,8 +264,8 @@ voided, none filed for the wrong student; a credited plan is `skipped`. Passing
 is `standing()`'s, voided lessons left out. Past the waitlist, VATUSA's records
 of ours since the request's day that no gradesheet filed, exams left out, are
 `note` lines among them: "Network monitoring" when live, else "Extra training";
-VATUSA unreadable leaves those out. Voiding and placing keep no mark yet, so the
-load passes none: each adds its own to the function's input when it lands.
+VATUSA unreadable leaves those out. The load passes the lessons that were
+voided and the plans a placing credited (`own-request.ts`).
 
 `?/withdraw` refuses a request paused by a roster removal ("Your request is
 paused.", 409), one at Audit ("Your training is finished, so there is nothing to
@@ -559,6 +559,7 @@ src/
 │   ├── own-request.ts         a student's lessons on `/`: outline titles, student resources, library links
 │   ├── own-timeline.ts        pure: "Your training request" on `/`, the request's steps with a line per lesson
 │   ├── own-standing.ts        pure: the one place that decides a student's own open request (Audit is closed to them) and what counts as held
+│   ├── course-report.ts       pure: a course's or one request's report: averages, reasons, most often below, times (see "The gradesheet report")
 │   ├── staff-actions.ts       pure: which of staff's actions a request's stage allows, and why one is refused (every one at Audit)
 │   ├── enrollment.ts          pure enrollment-form validation
 │   ├── identity-links.ts      login/logout URL builders (client-safe)
@@ -574,6 +575,7 @@ src/
 │   │   ├── teachers/          a teacher's controls on a student, and a teacher resource's icon
 │   │   ├── lessons/           TeacherNote: a note only teachers see (callers pass it only to them; empty draws nothing);
 │   │   │                      TaskRows: a lesson's tasks in areas that fold, with the page's controls under each task
+│   │   ├── reports/           Report: the gradesheet report's tables; Dumbbell: two values on one scale, first against latest
 │   │   ├── PersonHeader       a person's page header: name, CID, rating, what they are here
 │   │   ├── Timeline           a person's timeline on Centerline, five to a page
 │   │   └── TrainingRecords    the Training records panel: VATUSA's records, ten to a page, each in a popup
@@ -604,7 +606,7 @@ src/
 │   │   ├── comments.ts        comments on a timeline: who may see them, and the save
 │   │   ├── activity.ts        activity_log writes
 │   │   ├── enrollments/       submit and `enrol()` (the one way a request is filed, for a student and for staff), withdraw, waitlist position and stats, the Jira passes, keeping a student's edition, and a member's own standing (`getStanding()`, `getOwnStanding()`)
-│   │   ├── courses/           the gradesheets switch: which courses are on, and switching one
+│   │   ├── courses/           the gradesheets switch: which courses are on, and switching one; `report.ts` reads a course's or a request's gradesheets and the CMS for `$lib/course-report`
 │   │   ├── lessons/           lesson drafts: starting, finding, saving (by revision), discarding (by its teacher, or an admin) and filing one;
 │   │   │                      opening one for its teacher; the position Finish offers first; reading the
 │   │   │                      gradesheets filed for a request, and who may read one; sending a gradesheet
@@ -848,11 +850,11 @@ tell (an audience) and what to say (a `Notice`); `NOTIFY_CHANNELS` in
 never fails the change it describes: no binding, an unknown channel or Larry
 being down is logged and nothing else.
 
-| Audience          | Channel                 | Told about                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ----------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `training-admins` | `training-admin-alerts` | a new enrollment through the form; teacher availability/slot changes; a teacher going on LOA, or leaving the teacher roster, with students assigned; qualifications the rules lowered or ended; a student withdrawing; an arrival's certification that needs review; finished courses to audit; a certification held because its card is incomplete; a card at Needs CATP; a request removed because its student left the home roster; a pass, fail or Recommend filed on VATUSA that the app did not act on (a pass or fail filed by the student's teacher; a Recommend filed by someone else, or on a card with no teacher; any Recommend for a gradesheet student, with what they still have to pass; any of them naming no instructor; or a record for a Custom Training course that could be either of two); a gradesheet not on VATUSA an hour after it was saved, or too long to send; a gradesheet's card move Jira has refused for an hour |
-| `instructors`     | `instructor-actions`    | a rating exam waiting to be claimed, pinging the evaluators on that course the 40% rule lets examine (read live)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `tech-team`       | `tech-team-alerts`      | things only the tech team can fix: a background job failing and recovering; a request stuck before TRK; TRK dropdown drift; cards on the board the app cannot read, including a status it does not know                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Audience          | Channel                 | Told about                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `training-admins` | `training-admin-alerts` | a new enrollment through the form; teacher availability/slot changes; a teacher going on LOA, or leaving the teacher roster, with students assigned; qualifications the rules lowered or ended; a student withdrawing; an arrival's certification that needs review; finished courses to audit; a certification held because its card is incomplete; a card at Needs CATP; a request removed because its student left the home roster; a pass, fail or Recommend filed on VATUSA that the app did not act on (a pass or fail filed by the student's teacher; a Recommend filed by someone else, or on a card with no teacher; any Recommend for a gradesheet student, with what they still have to pass; any of them naming no instructor; or a record for a Custom Training course that could be either of two); a gradesheet not on VATUSA an hour after it was saved, or too long to send; a gradesheet's card move Jira has refused for an hour; a correction VATUSA hasn't taken an hour after it was saved; a record missing on VATUSA after a correction (it isn't filed again); a voided gradesheet's record still on VATUSA an hour after it was voided |
+| `instructors`     | `instructor-actions`    | a rating exam waiting to be claimed, pinging the evaluators on that course the 40% rule lets examine (read live)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `tech-team`       | `tech-team-alerts`      | things only the tech team can fix: a background job failing and recovering; a request stuck before TRK; TRK dropdown drift; cards on the board the app cannot read, including a status it does not know                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 The rating exam post is the one notice this app goes on looking after. It
 carries a **Status** line ("Waiting for an examiner", then "Claimed by …") and
@@ -1455,10 +1457,12 @@ it is, it answers 503.
 `lesson_drafts` holds the drafts, one per teacher and request (a unique index);
 two teachers may each have one for the same student. Each row is the plan, where,
 the scenario and difficulty, when Start was pressed, the edition's `updatedAt`
-then, the plan and scale as they were then (`plan_as_started`), what has been
-done so far (`content`: the outline's ticks and the tasks' grades), and a
-`revision` that counts saves.
-`$lib/server/lessons/drafts.ts` is the only code that writes it.
+then, the plan and scale as they were then (`plan_as_started`) and as the
+edition last had them when the lesson was opened (`plan_last_seen`, written by
+`readLesson()` alone, never moving the revision), what has been done so far
+(`content`: the outline's ticks and the tasks' grades), and a `revision` that
+counts saves. `$lib/server/lessons/drafts.ts` writes it, and `readLesson()` in
+`open.ts` that one column.
 
 The lesson itself is `/teach/lesson/{id}`, opened only by the teacher who
 started it while they are on the teacher roster (anyone else, a removed teacher
@@ -1512,10 +1516,11 @@ Needs CATP, doesn't close it.
 - **Edition changes:** the plan is read from the kept edition as it is now, and
   the page lists what changed since Start (`planChanges()` in
   `$lib/lesson-draft.ts`). A retired scenario stays chosen. With the edition
-  unreadable, or the plan gone from it, the plan as it was at Start is shown,
-  and can still be graded. A task taken out of the plan takes its grade with it
-  (the list names it); one added arrives blank; a changed minimum applies at
-  once. While the edition can't be read, no grade is dropped.
+  unreadable, or the plan gone from it, the plan as it was when the lesson was
+  last opened with it (`plan_last_seen`, else Start's copy) is shown, and can
+  still be graded and filed. A task taken out of the plan takes its grade with
+  it (the list names it, a task added after Start included); one added arrives
+  blank; a changed minimum applies at once. While the edition can't be read, no grade is dropped.
 - **Discard this lesson** asks first, then deletes the draft and goes to
   `/teach`.
 - **Finish**, in the bar and under the tasks, sends what is waiting at once,
@@ -1796,7 +1801,11 @@ its record is `./vatusa-delete.ts`.
 The request keeps two things from its lessons: `lesson_passes`, the plans
 passed with the gradesheet that earned each (`standing()` over every lesson
 filed; a pass once kept is not taken away by a later filing), and
-`next_lesson_plan_id`, the next chosen at the last Finish.
+`next_lesson_plan_id`, the next chosen at the last Finish. Each filing, void and
+correction writes them only while the request's `revision` is as it was read,
+and moves it on, so two filings for one student at once, or a void landing
+during a filing, can't write over each other: the later is refused as stale
+(a 409 with the page's stale message) and nothing is written.
 
 On `/teach`, a student's row offers **Teach** (to setup) when the teacher may
 teach them a lesson, and **Resume** with the plan's code when the teacher has a
@@ -1814,6 +1823,34 @@ the home roster, since a roster removal looks like that in between. They go as
 the close is seen (the Jira read-back in `applyIssueMove()`, a withdrawal,
 Close for good), and the `lesson drafts` job catches the rest, a window that
 ran out among them.
+
+### The gradesheet report
+
+`$lib/course-report.ts` (plain functions; `$lib/server/courses/report.ts` reads
+for them, `$lib/components/reports/` draws them) is a course's report on
+`/stats/courses/{code}` and one request's on its page, for training admins
+alone. A course's is on one edition (`?edition=`, from the editions with
+gradesheets and the current one); a request's is on its kept edition. Gradesheets
+are read for one course and edition or one request, never by a list of CIDs.
+
+- **What counts.** Not voided gradesheets, not tests (filed in VATUSA's test
+  mode), on the edition, not exam plans and not credits.
+- **First and latest.** An average is over each student's grade on each task of
+  each plan, once: their first attempt (the first graded one, by the lesson's
+  start) beside their latest grade. Not observed is no grade. Shown by course,
+  module, plan, task group (the number's first part) and task, with counts and
+  the share below the minimum at first (`isBelowMinimum()` against the minimum
+  the lesson was filed with). Tasks are grouped by the gradesheet's task id and
+  named by its latest copy.
+- **Reasons** by course and plan, over first and later attempts alike.
+- **Most often below.** The tasks most often below at first attempt, listed
+  with a reason; a course's need five students, a request's one.
+- **Times.** Per plan: planned (now, in the CMS), the average first lesson, the
+  average total with repeats, and its students. A module's or the course's row
+  counts the students who passed the whole of it (`standing()`); a module with
+  only the rating exam has no row. With the CMS unreadable and no copy, the
+  report goes without planned times and modules.
+- A course with no gradesheets says "No gradesheets yet."
 
 ### The end of a course
 

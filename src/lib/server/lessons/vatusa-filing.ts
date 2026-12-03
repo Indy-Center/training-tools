@@ -324,7 +324,15 @@ async function attempt(
 	);
 	switch (answer.outcome) {
 		case 'filed':
-			await keep({ vatusaRecordId: answer.id, vatusaMessage: null });
+			// Corrected while it was in flight: what VATUSA took is the earlier text.
+			await db
+				.update(gradesheetsTable)
+				.set({
+					vatusaRecordId: answer.id,
+					vatusaMessage: null,
+					vatusaUpdateSince: sql`case when ${gradesheetsTable.revision} <> ${sheet.revision} then coalesce(${gradesheetsTable.vatusaUpdateSince}, ${now.getTime()}) else ${gradesheetsTable.vatusaUpdateSince} end`
+				})
+				.where(eq(gradesheetsTable.id, sheet.id));
 			return { tried: true, result: answer };
 		case 'test':
 			await keep({ vatusaTestAt: now, vatusaMessage: null });

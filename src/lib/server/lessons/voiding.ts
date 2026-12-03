@@ -81,6 +81,8 @@ export async function saveVoid(
 		wrongStudent: boolean;
 		reason: string;
 		lessonPasses: Record<string, string>;
+		/** The request's revision when its passes were read; the write is refused if it has moved. */
+		enrollmentRevision: number;
 		/** The other lessons' results where they changed, by gradesheet id. */
 		results: Record<string, LessonResult>;
 	},
@@ -91,23 +93,39 @@ export async function saveVoid(
 		eq(gradesheetsTable.revision, input.revision),
 		isNull(gradesheetsTable.voidedAt)
 	)!;
-	const stillOpen = sql`exists (select 1 from ${gradesheetsTable} where ${open})`;
 	const owner = await db.query.gradesheetsTable.findFirst({
 		columns: { enrollmentId: true },
 		where: eq(gradesheetsTable.id, input.id)
 	});
 	if (!owner) return { saved: false };
+	// The request is still as its passes were read: a filing or a correction
+	// that landed since is not written over.
+	const requestAtRevision = and(
+		eq(enrollmentsTable.id, owner.enrollmentId),
+		eq(enrollmentsTable.revision, input.enrollmentRevision)
+	)!;
+	const stillOpen = sql`exists (select 1 from ${gradesheetsTable} where ${open})`;
+	// The request's write below went in: it is a revision on, with these passes.
+	const requestWritten = sql`exists (select 1 from ${enrollmentsTable} where ${and(
+		eq(enrollmentsTable.id, owner.enrollmentId),
+		eq(enrollmentsTable.revision, input.enrollmentRevision + 1),
+		eq(enrollmentsTable.lessonPasses, input.lessonPasses)
+	)})`;
 
-	const [, ...rest] = await db.batch([
+	const [, ...rest] = (await db.batch([
 		db
 			.update(enrollmentsTable)
-			.set({ lessonPasses: input.lessonPasses, updatedAt: now })
-			.where(and(eq(enrollmentsTable.id, owner.enrollmentId), stillOpen)),
+			.set({
+				lessonPasses: input.lessonPasses,
+				revision: sql`${enrollmentsTable.revision} + 1`,
+				updatedAt: now
+			})
+			.where(and(requestAtRevision, stillOpen)),
 		...Object.entries(input.results).map(([id, result]) =>
 			db
 				.update(gradesheetsTable)
 				.set({ result })
-				.where(and(eq(gradesheetsTable.id, id), stillOpen))
+				.where(and(eq(gradesheetsTable.id, id), stillOpen, requestWritten))
 		),
 		db
 			.update(gradesheetsTable)
@@ -120,9 +138,9 @@ export async function saveVoid(
 				// A correction VATUSA was behind on is owed no longer: its record goes.
 				vatusaUpdateSince: null
 			})
-			.where(open)
+			.where(and(open, requestWritten))
 			.returning({ id: gradesheetsTable.id })
-	] as unknown as Parameters<Database['batch']>[0]);
+	] as unknown as Parameters<Database['batch']>[0])) as readonly unknown[];
 	const saved = rest[rest.length - 1] as { id: string }[];
 	return { saved: saved.length > 0 };
 }

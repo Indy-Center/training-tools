@@ -360,6 +360,35 @@ describe('times', () => {
 		]);
 	});
 
+	it('gives no row to a module with only the rating exam', () => {
+		const base = fakeEdition();
+		const examOnly = outlineOf(
+			fakeEdition({
+				modules: [
+					...base.modules,
+					{
+						id: 'module-exams',
+						title: 'Made-up exams',
+						description: '',
+						lessonPlans: [fakeLessonPlan('X-GC-EX2', { isExam: true })]
+					}
+				]
+			}),
+			fakeCatalogue()
+		);
+
+		const report = courseReport([lesson('a', 1, [line('t1', grade(3))])], examOnly, {
+			label: 'X-GC',
+			minStudents: 5
+		});
+
+		expect(report.times.map((r) => r.label)).toEqual([
+			'X-GC',
+			'Made-up basics',
+			'X-GC-1 Made-up lesson X-GC-1'
+		]);
+	});
+
 	it('has no planned time while the CMS can’t be read', () => {
 		const report = courseReport([lesson('a', 1, [line('t1', grade(3))])], null, {
 			label: 'X-GC',

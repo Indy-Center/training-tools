@@ -371,6 +371,8 @@ export function courseReport(
 	const times: TimeRow[] = [
 		timesOver(label, 0, everyPlan, true),
 		...modules.flatMap((m) => {
+			// A module with nothing but an exam has no plan to pass or time.
+			if (!m.plans.length) return [];
 			const own = m.plans
 				.filter(timed)
 				.map((p) => timesOver(plans.get(p.id)!, m.title === null ? 1 : 2, [p], false));

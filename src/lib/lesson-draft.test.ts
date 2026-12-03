@@ -253,6 +253,21 @@ describe('planChanges', () => {
 		]);
 	});
 
+	it('names a task added after Start and taken out again, from the last-seen copy', () => {
+		const seenPlan = plan();
+		seenPlan.tasks.push({
+			...seenPlan.tasks[0],
+			id: 'added-later',
+			task: { id: 'task-1-3', number: '1.3', name: 'Cancel a made-up clearance' }
+		});
+		const seen = { ...started, plan: seenPlan };
+
+		expect(planChanges(started, now(plan()), scenario, seen)).toEqual([
+			'Tasks taken out: 1.3 Cancel a made-up clearance.'
+		]);
+		expect(planChanges(started, now(plan()), scenario)).toEqual([]);
+	});
+
 	it('says a retired scenario stays chosen', () => {
 		const edited = plan();
 		edited.scenarios[0] = { ...edited.scenarios[0], retired: true };
