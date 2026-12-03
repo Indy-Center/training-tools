@@ -12,7 +12,9 @@
 	 * action's answer as `update()` applies it.
 	 *
 	 * A refused save keeps the dialog open and what was typed in it, with the
-	 * action's message (`availabilityError`) above the box.
+	 * action's message (`availabilityError`) above the box. The form is `novalidate`
+	 * so an empty box gets our message, tied to the box by `Field`, not the browser's
+	 * tooltip; the box stays `required` for assistive tech.
 	 */
 	let {
 		open = $bindable(false),
@@ -67,6 +69,7 @@
 		id={formId}
 		method="POST"
 		{action}
+		novalidate
 		class="flex flex-col gap-4"
 		use:enhance={({ cancel }) => {
 			tried = true;
