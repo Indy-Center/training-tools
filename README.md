@@ -522,6 +522,7 @@ src/
 │   ├── courses.ts             the six courses + their Jira option ids (client-safe)
 │   ├── own-request.ts         a student's lessons on `/`: outline titles, student resources, library links
 │   ├── own-timeline.ts        pure: "Your training request" on `/`, the request's steps with a line per lesson
+│   ├── own-standing.ts        pure: the one place that decides a student's own open request (Audit is closed to them) and what counts as held
 │   ├── enrollment.ts          pure enrollment-form validation
 │   ├── identity-links.ts      login/logout URL builders (client-safe)
 │   ├── training-flow.ts       pure request+roster+rating → view logic
@@ -569,7 +570,7 @@ src/
 │   │   ├── student-page.ts    /students/{cid}: who may see it, and what each viewer gets
 │   │   ├── comments.ts        comments on a timeline: who may see them, and the save
 │   │   ├── activity.ts        activity_log writes
-│   │   ├── enrollments/       submit, withdraw, waitlist position and stats, the Jira passes, and keeping a student's edition
+│   │   ├── enrollments/       submit, withdraw, waitlist position and stats, the Jira passes, keeping a student's edition, and a member's own standing (`getOwnStanding()`)
 │   │   ├── courses/           the gradesheets switch: which courses are on, and switching one
 │   │   ├── lessons/           lesson drafts: starting, finding, saving (by revision), discarding and filing one;
 │   │   │                      opening one for its teacher; the position Finish offers first; reading the
