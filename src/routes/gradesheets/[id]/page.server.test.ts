@@ -29,7 +29,7 @@ type Loaded = {
 	student: { cid: string; name: string; href: string | null };
 	teacher: string;
 	vatusa: { state: string; recordId?: number } | null;
-	actions: { correct: string | null; note: string | null };
+	actions: { correct: string | null; void: boolean; note: string | null };
 	justCorrected: boolean;
 	corrected: { by: string; at: Date } | null;
 	correction: { state: string; still: string[]; message?: string | null } | null;
@@ -334,18 +334,28 @@ describe('/gradesheets/[id]', () => {
 
 		it('offers Correct to its teacher and an admin, and nothing to its student', async () => {
 			const href = '/gradesheets/sheet-1/correct';
-			expect((await loadAs(TEACHER.cid)).actions).toEqual({ correct: href, note: null });
-			expect((await loadAs(ADMIN, ['training:admin'])).actions).toEqual({
+			expect((await loadAs(TEACHER.cid)).actions).toEqual({
 				correct: href,
+				void: false,
 				note: null
 			});
-			expect((await loadAs(STUDENT.cid)).actions).toEqual({ correct: null, note: null });
+			expect((await loadAs(ADMIN, ['training:admin'])).actions).toEqual({
+				correct: href,
+				void: true,
+				note: null
+			});
+			expect((await loadAs(STUDENT.cid)).actions).toEqual({
+				correct: null,
+				void: false,
+				note: null
+			});
 		});
 
 		it('tells its teacher, but not an admin, that a later gradesheet is filed', async () => {
 			await seedGradesheet(db, { id: 'sheet-2', filedAt: new Date('2026-11-11T15:00:00Z') });
 			expect((await loadAs(TEACHER.cid)).actions).toEqual({
 				correct: null,
+				void: false,
 				note: 'A later gradesheet is filed, so only a training admin can correct this one.'
 			});
 			expect((await loadAs(ADMIN, ['training:admin'])).actions.correct).toBe(
@@ -355,7 +365,11 @@ describe('/gradesheets/[id]', () => {
 
 		it('offers a teacher nothing on a closed request, and an admin still Correct', async () => {
 			await db.update(enrollmentsTable).set({ status: 'completed' });
-			expect((await loadAs(TEACHER.cid)).actions).toEqual({ correct: null, note: null });
+			expect((await loadAs(TEACHER.cid)).actions).toEqual({
+				correct: null,
+				void: false,
+				note: null
+			});
 			expect((await loadAs(ADMIN, ['training:admin'])).actions.correct).not.toBeNull();
 		});
 

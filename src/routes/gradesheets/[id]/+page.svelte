@@ -1,14 +1,20 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
+	import { untrack } from 'svelte';
 	import {
 		Alert,
 		Badge,
 		Breadcrumbs,
 		Button,
 		DescriptionList,
+		Field,
+		Fieldset,
 		Member,
 		Modal,
 		PageHeader,
 		Panel,
+		Radio,
+		Textarea,
 		Time
 	} from '@indy-center/centerline-svelte';
 	import type { GradesheetOutlineItem } from '$lib/db/schema/gradesheets';
@@ -16,7 +22,7 @@
 	import { hm } from '$lib/lesson-draft';
 	import { LOCATION_LABELS } from '$lib/lesson-setup';
 
-	let { data } = $props();
+	let { data, form } = $props();
 
 	const sheet = $derived(data.sheet);
 	type Line = (typeof data.sheet.lines)[number];
@@ -37,6 +43,41 @@
 	]);
 
 	let scaleOpen = $state(false);
+
+	// The void dialog: what was wrong and why, both required (the action says so too).
+	const voidFormId = $props.id();
+	let voiding = $state(false);
+	let what = $state('');
+	let why = $state('');
+	let busy = $state(false);
+	let refused = $state<string | undefined>();
+	let errors = $state<{ what?: string; why?: string }>({});
+
+	// Each opening starts empty, with nothing said yet.
+	$effect(() => {
+		if (voiding) {
+			untrack(() => {
+				what = '';
+				why = '';
+				errors = {};
+				refused = undefined;
+			});
+		}
+	});
+
+	/** What the page tells the admin who just voided it. */
+	const voidedNotice = $derived(
+		form?.voided
+			? [
+					'The gradesheet is voided.',
+					form.voided.noLongerPassed ? `${form.voided.planCode} is no longer passed.` : null,
+					`${data.student.name}’s next lesson and the card don’t change here.`,
+					form.voided.endedCourse ? 'It ended the course, so an admin moves the card.' : null
+				]
+					.filter(Boolean)
+					.join(' ')
+			: null
+	);
 </script>
 
 <svelte:head>
@@ -93,8 +134,31 @@
 			{#if data.actions.correct}
 				<Button variant="secondary" href={data.actions.correct}>Correct</Button>
 			{/if}
+			{#if data.actions.void}
+				<Button variant="danger" aria-haspopup="dialog" onclick={() => (voiding = true)}
+					>Void</Button
+				>
+			{/if}
 		{/snippet}
 	</PageHeader>
+
+	{#if data.voided || voidedNotice}
+		<div class="mb-6 flex flex-col gap-3">
+			{#if voidedNotice}<Alert level="success">{voidedNotice}</Alert>{/if}
+			{#if data.voided}
+				<Alert level="caution" title="Voided">
+					{#if data.voided.staff}
+						{data.voided.by}, <Time value={data.voided.at} show="date" />. {data.voided.reason}
+						{#if data.voided.wrongStudent}Filed for the wrong student.{/if}
+						{#if data.voided.endedCourse}It ended the course, so an admin moves the card.{/if}
+					{:else}
+						This lesson doesn’t count.
+					{/if}
+					Its grades don’t count towards passing or averages.
+				</Alert>
+			{/if}
+		</div>
+	{/if}
 
 	{#if data.justCorrected || data.actions.note}
 		<div class="mb-6 flex flex-col gap-3">
@@ -129,19 +193,21 @@
 		<div class="flex min-w-0 flex-col gap-6 md:order-2">
 			<Panel title="Lesson" level={2}>
 				<DescriptionList>
-					<div>
-						<dt>Result</dt>
-						<dd>
-							{#if sheet.result === 'passed'}
-								<Badge size="sm" pill variant="green">Passed</Badge>
-							{:else if sheet.result === 'not-passed'}
-								<Badge size="sm" pill variant="orange">Not passed</Badge>
-							{:else}
-								Already passed
-							{/if}
-							{#if sheet.repeat}<Badge size="sm" variant="gray">Repeat</Badge>{/if}
-						</dd>
-					</div>
+					{#if !data.voided}
+						<div>
+							<dt>Result</dt>
+							<dd>
+								{#if sheet.result === 'passed'}
+									<Badge size="sm" pill variant="green">Passed</Badge>
+								{:else if sheet.result === 'not-passed'}
+									<Badge size="sm" pill variant="orange">Not passed</Badge>
+								{:else}
+									Already passed
+								{/if}
+								{#if sheet.repeat}<Badge size="sm" variant="gray">Repeat</Badge>{/if}
+							</dd>
+						</div>
+					{/if}
 					<div>
 						<dt>Next</dt>
 						<dd>{sheet.next ? `${sheet.next.code} ${sheet.next.title}` : '–'}</dd>
@@ -202,7 +268,15 @@
 						<div>
 							<dt>VATUSA</dt>
 							<dd>
-								{#if data.vatusa.state === 'filed'}
+								{#if data.vatusa.state === 'deleted'}
+									Record deleted
+								{:else if data.vatusa.state === 'deleting'}
+									Record not deleted yet; retried every 10 minutes{data.vatusa.message
+										? `. VATUSA said: ${data.vatusa.message}`
+										: ''}
+								{:else if data.vatusa.state === 'none'}
+									Nothing filed
+								{:else if data.vatusa.state === 'filed'}
 									Filed, record <span class="font-mono">{data.vatusa.recordId}</span>
 								{:else if data.vatusa.state === 'test'}
 									Test: not filed
@@ -252,6 +326,66 @@
 		</div>
 	</div>
 </div>
+
+<Modal bind:open={voiding} title="Void this gradesheet?">
+	<form
+		id={voidFormId}
+		method="POST"
+		action="?/void"
+		novalidate
+		class="flex flex-col gap-4"
+		use:enhance={({ cancel }) => {
+			refused = undefined;
+			errors = {
+				...(what ? {} : { what: 'Choose one.' }),
+				...(why.trim() ? {} : { why: 'Say why.' })
+			};
+			if (errors.what || errors.why) return cancel();
+			busy = true;
+			return async ({ result, update }) => {
+				busy = false;
+				if (result.type === 'failure') {
+					const failed = result.data as { error?: string; errors?: typeof errors } | undefined;
+					refused = failed?.error;
+					errors = failed?.errors ?? {};
+					return;
+				}
+				if (result.type === 'success') voiding = false;
+				await update({ reset: false });
+			};
+		}}
+	>
+		<input type="hidden" name="revision" value={data.revision ?? ''} />
+		<p>
+			{sheet.planCode} on <Time value={sheet.startedAt} show="date" /> stops counting, the record on VATUSA
+			is deleted, and {data.student.name} and {data.teacher} are told.
+		</p>
+		{#if refused}<Alert level="danger">{refused}</Alert>{/if}
+		<Fieldset legend="What was wrong" required error={errors.what}>
+			<Radio
+				label="The lesson didn’t happen, or shouldn’t count"
+				name="what"
+				value="other"
+				bind:group={what}
+			/>
+			<Radio label="Filed for the wrong student" name="what" value="student" bind:group={what} />
+		</Fieldset>
+		{#if what === 'student'}
+			<Alert level="caution">{data.student.name} will no longer see it.</Alert>
+		{/if}
+		<Field label="Why" required error={errors.why}>
+			{#snippet children(control)}
+				<Textarea {...control} name="why" rows={3} bind:value={why} />
+			{/snippet}
+		</Field>
+	</form>
+	{#snippet actions()}
+		<Button variant="secondary" onclick={() => (voiding = false)}>Cancel</Button>
+		<Button variant="danger" type="submit" form={voidFormId} disabled={busy}>
+			{busy ? 'Voiding…' : 'Void the gradesheet'}
+		</Button>
+	{/snippet}
+</Modal>
 
 <Modal bind:open={scaleOpen} title="Grading Scale" size="lg">
 	<dl class="flex flex-col gap-3">
