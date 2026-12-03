@@ -129,3 +129,64 @@ export function coverMessage(sheet: Sheet, studentName: string, teacherName: str
 		]
 	};
 }
+
+/**
+ * What the student is told when their gradesheet is corrected, and by whom.
+ * Like the one for saving it, it never gives the result.
+ */
+export function gradesheetCorrectedMessage(sheet: Sheet, correctorName: string): DirectNotice {
+	return {
+		title: `Your gradesheet for ${sheet.planCode} was corrected`,
+		summary: `${correctorName} corrected your gradesheet for ${plan(sheet)}.`,
+		...open(sheet),
+		fields: [
+			{ label: 'Lesson plan', value: plan(sheet) },
+			{ label: 'Corrected by', value: correctorName }
+		]
+	};
+}
+
+/**
+ * The training admins' alert for a correction VATUSA hasn't taken for an
+ * hour: the student, the lesson plan, the lesson's facility day, what VATUSA
+ * said, and the link.
+ */
+export function updateNotOnVatusaNotice(
+	sheet: Sheet,
+	studentName: string,
+	message: string | null
+): Notice {
+	return {
+		audience: 'training-admins',
+		tone: 'warning',
+		title: `Gradesheet correction not on VATUSA: ${studentName}, ${sheet.planCode}`,
+		summary: `VATUSA hasn't taken the correction after an hour; retried every ${CRON_INTERVAL_MINUTES} minutes.`,
+		...open(sheet),
+		fields: [
+			{ label: 'Student', value: `${studentName} (${sheet.cid})` },
+			{ label: 'Lesson plan', value: plan(sheet) },
+			{ label: 'Lesson', value: formatCardDate(toFacilityDate(sheet.startedAt), 'long') },
+			...(message ? [{ label: 'VATUSA said', value: message }] : [])
+		]
+	};
+}
+
+/**
+ * The training admins' alert that a corrected gradesheet's record is gone
+ * from VATUSA. It isn't filed again.
+ */
+export function recordMissingNotice(sheet: Sheet, studentName: string): Notice {
+	const day = formatCardDate(toFacilityDate(sheet.startedAt), 'long');
+	return {
+		audience: 'training-admins',
+		tone: 'warning',
+		title: `Gradesheet record missing on VATUSA: ${studentName}, ${sheet.planCode}`,
+		summary: `${studentName}'s gradesheet for ${plan(sheet)} on ${day} was corrected here, but VATUSA no longer has its record. It wasn't filed again.`,
+		...open(sheet),
+		fields: [
+			{ label: 'Student', value: `${studentName} (${sheet.cid})` },
+			{ label: 'Lesson plan', value: plan(sheet) },
+			{ label: 'Lesson', value: day }
+		]
+	};
+}

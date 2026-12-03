@@ -15,7 +15,29 @@ import { notifyDirect, type DirectOutcome } from '$lib/server/notify';
 import { getPeople } from '$lib/server/roster';
 import { readTeachers, type IdentityReads } from '$lib/server/teachers';
 import { findTeacher } from '$lib/teachers';
-import { coverMessage, gradesheetSavedMessage } from './notices';
+import { coverMessage, gradesheetCorrectedMessage, gradesheetSavedMessage } from './notices';
+
+/**
+ * Tell the student, if they chose Discord, that their gradesheet was
+ * corrected and by whom: once, by the correction that saved it. Never throws.
+ */
+export async function tellGradesheetCorrected(
+	db: Database,
+	env: Partial<Env> | undefined,
+	sheet: Gradesheet,
+	request: Pick<Enrollment, 'notificationPreference'>,
+	correctorCid: string
+): Promise<DirectOutcome | null> {
+	if (request.notificationPreference !== 'discord') return null;
+	try {
+		const people = await getPeople(db);
+		const name = people.get(correctorCid)?.name ?? correctorCid;
+		return await notifyDirect(env, sheet.cid, gradesheetCorrectedMessage(sheet, name));
+	} catch (err) {
+		console.error(`[training-tools] gradesheet ${sheet.id}: telling the student failed`, err);
+		return null;
+	}
+}
 
 /** Who was messaged, and how each message fared; null for one not sent at all. */
 export type Told = { student: DirectOutcome | null; assignedTeacher: DirectOutcome | null };

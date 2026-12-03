@@ -39,6 +39,11 @@ export type GradesheetPoint = {
 	description: string;
 };
 
+/** A value of its record that VATUSA still shows after an update it couldn't take. */
+export type VatusaStill =
+	| { field: 'location'; shows: 'classroom' | 'live' | 'sweatbox' }
+	| { field: 'score'; shows: number };
+
 /**
  * A **gradesheet**: a lesson as its teacher filed it from Finish
  * (`/teach/lesson/[id]/finish`). It copies everything it shows from the
@@ -47,8 +52,9 @@ export type GradesheetPoint = {
  * Its id is its draft's: filing the same draft twice makes one. Keyed on ids
  * with no foreign key, like the rest of our training data (0006). Written only
  * by `fileDraft()` in `$lib/server/lessons/drafts.ts`, in the step that
- * deletes the draft; read through `$lib/server/lessons/gradesheets.ts`. Only
- * its `vatusa…` and `card…` columns change afterwards.
+ * deletes the draft; read through `$lib/server/lessons/gradesheets.ts`. Afterwards
+ * only its `vatusa…` and `card…` columns change, and a correction
+ * (`$lib/server/lessons/corrections.ts`) rewrites what the teacher filled in.
  */
 export const gradesheetsTable = sqliteTable(
 	'gradesheets',
@@ -136,7 +142,30 @@ export const gradesheetsTable = sqliteTable(
 		cardRefusedAt: integer('card_refused_at', { mode: 'timestamp_ms' }),
 		cardMessage: text('card_message'),
 		/** When the training admins were alerted that Jira has refused the move for an hour: once per gradesheet. */
-		cardAlertedAt: integer('card_alerted_at', { mode: 'timestamp_ms' })
+		cardAlertedAt: integer('card_alerted_at', { mode: 'timestamp_ms' }),
+
+		/**
+		 * Corrections, written only by `$lib/server/lessons/corrections.ts`.
+		 * `revision` counts them: a correction made from an older one is refused.
+		 * Who made the latest, and when, is kept for staff; earlier wording isn't.
+		 */
+		revision: integer('revision').notNull().default(0),
+		correctedByCid: text('corrected_by_cid'),
+		correctedAt: integer('corrected_at', { mode: 'timestamp_ms' }),
+		/**
+		 * Where a correction stands with VATUSA, written by `corrections.ts` and
+		 * `./vatusa-update.ts`. The record on VATUSA is behind while
+		 * `vatusaUpdateSince` is set (when a correction made it so): the 10-minute
+		 * job sends it again, and the training admins are alerted once
+		 * (`vatusaUpdateAlertedAt`) when it has been behind an hour. Why the latest
+		 * try failed is `vatusaMessage`.
+		 */
+		vatusaUpdateSince: integer('vatusa_update_since', { mode: 'timestamp_ms' }),
+		vatusaUpdateAlertedAt: integer('vatusa_update_alerted_at', { mode: 'timestamp_ms' }),
+		/** When the training admins were told VATUSA no longer holds its record; it is not filed again. */
+		vatusaMissingAt: integer('vatusa_missing_at', { mode: 'timestamp_ms' }),
+		/** What VATUSA can't take and so still shows, from the latest update. */
+		vatusaStill: text('vatusa_still', { mode: 'json' }).$type<VatusaStill[]>()
 	},
 	(table) => [index('gradesheets_enrollment_idx').on(table.enrollmentId)]
 );
