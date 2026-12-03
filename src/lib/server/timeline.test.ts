@@ -57,6 +57,24 @@ describe('describeActivity', () => {
 });
 
 describe('buildTimeline', () => {
+	it("leaves a course's gradesheets switch off the timeline of the admin who changed it", () => {
+		const entries = buildTimeline({
+			activity: [
+				activity({ event: 'roster.joined' }),
+				activity({
+					id: 'b',
+					event: 'course.gradesheets',
+					detail: { from: 'off', to: 'on', note: 'S-GC' },
+					actor: '1'
+				})
+			],
+			qualifications: [],
+			certifications: []
+		});
+
+		expect(entries.map((entry) => entry.title)).toEqual(['Joined the ZID roster']);
+	});
+
 	it('merges every source, newest first', () => {
 		const entries = buildTimeline({
 			activity: [activity({ at: t('2026-01-01T00:00:00Z') })],

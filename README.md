@@ -103,6 +103,8 @@ part works, written for whoever maintains it.
 | `GET /admin/audit`                       | admin         | Finished courses waiting on the TA                                                                                 |
 | `POST /admin/audit`                      | admin         | `?/complete` moves the card to Completed                                                                           |
 | `GET /admin/cards/{key}`                 | admin         | Redirects (308) to `/students/{cid}/enrollments/{key}`, the request filed as `key`; 404 for a key no request has   |
+| `GET /stats/courses/{code}`              | admin         | One course: its gradesheets switch; 404 for Custom Training and a code that is no course                           |
+| `POST /stats/courses/{code}`             | admin         | `?/switch` switches the course on or off for gradesheets                                                           |
 
 `?/enroll` and `/enroll/tier-2` are open only to members `/` offers them to —
 both gate on `loadTrainingContext()`, the same call `/` renders from.
@@ -110,7 +112,10 @@ both gate on `loadTrainingContext()`, the same call `/` renders from.
 the load **and** in every action that needs it — `hooks.server.ts` only checks
 for a session, and a form action runs before any load. `?/withdraw` is only
 scoped to the caller's own request. Because `/` is public, its two actions
-check for a session themselves; no other route has to.
+check for a session themselves; no other route has to. The exception is
+everything under `/stats/courses`, which `hooks.server.ts` itself keeps to
+training admins (`ADMIN_PATHS`), sending anyone else signed in to `/`; the
+course page's load and action check again all the same.
 
 `training:admin` implies every other `training:*` role, so a training admin
 reaches `/students` without holding `training:certifications:edit` itself.
@@ -502,6 +507,7 @@ src/
 │   │   ├── comments.ts        comments on a timeline: who may see them, and the save
 │   │   ├── activity.ts        activity_log writes
 │   │   ├── enrollments/       submit, withdraw, waitlist position and stats, and the Jira passes
+│   │   ├── courses/           the gradesheets switch: which courses are on, and switching one
 │   │   ├── scheduled.ts       the cron's job list, in order, and the runner that guards each
 │   │   ├── job-health.ts      records each job's last run, and alerts the tech team on a change
 │   │   ├── training-flow.ts   loadTrainingContext(): the one gate for / and /enroll/tier-2
@@ -715,6 +721,9 @@ changes, qualification changes and certification grants and revocations. Roster
 and teacher events are in `activity_log`; the rest is read from each table's own
 history. `$lib/server/timeline.ts` is the only reader, because all of this is
 meant to move to a **central log on identity** — that is the file to repoint.
+`activity_log` also holds each change of a course's gradesheets switch
+(`course.gradesheets`), under the CID of the admin who made it; no timeline
+shows those.
 
 **Comments** are notes staff and teachers leave about a controller (`comments`
 table, `$lib/server/comments.ts`), shown in the timeline. They are never shown to
@@ -1340,6 +1349,30 @@ what the student now holds and when the certification was applied; a held or
 not-yet-applied row says why under it. **Audit complete** stays disabled until
 the certification is applied, asks first, and on success moves the card to
 Completed and says so in a toast. A refusal shows above the list and takes focus.
+
+**A course's page**, `/stats/courses/{code}`, holds its **gradesheets switch**:
+whether teachers grade the course's lessons with gradesheets. Every course is
+off until a training admin switches it on; Custom Training has no page (404).
+The switch saves as it is flipped and says so in a toast. `course_gradesheets`
+holds one row per course ever switched, with who last changed it and when, and
+each change is an entry in `activity_log` (`course.gradesheets`, under the
+admin's CID, naming the course). `$lib/server/courses/gradesheets.ts` is the
+only reader and writer; `isGradesheetsOn()` is the question the rest of the app
+asks. Switching on reads the course's current edition from the CMS (see Teacher
+resources) and is refused, changing nothing, when:
+
+- the course has no published edition (`This course has no published edition.`,
+  409). The page says the same in place of the switch, which then shows only
+  while it is on, so that it can go off;
+- a point of that edition's scale has no number (`<scale> has points with no
+number, so grades can't be averaged.`, 409);
+- the CMS can't be read, or its settings are unset, and no copy of the edition
+  is kept (`The CMS can't be read right now. Try again.`, 503). The page shows
+  the same line above the switch when it loads in that state.
+
+Switching off is never refused and doesn't ask the CMS. Nothing checks what the
+switch was when the page was drawn: the last save wins, and a save asking for
+what the switch already is changes nothing.
 
 **A request's page**, `/students/{cid}/enrollments/{key}` (`TRK-14`), shows a
 training admin the request's TRK card read live from Jira: its stage, RE

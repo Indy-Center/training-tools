@@ -6,6 +6,7 @@ import { getSession } from '$lib/server/identity';
 import { loginUrl } from '$lib/identity-links';
 import { recordRosterEmail } from '$lib/server/roster';
 import { email } from '$lib/user';
+import { isTrainingAdmin } from '$lib/utils/permissions';
 
 /**
  * Signing in and out. No session is read for these: they need none, and signing
@@ -32,6 +33,13 @@ const SIGN_IN_PATHS = ['/login', '/login/callback', '/logout'];
  * check the same way.
  */
 const PUBLIC_PATHS = ['/', '/api/jira/webhook', ...SIGN_IN_PATHS];
+
+/**
+ * Paths for training admins (`training:admin`) only: the course list and each
+ * course's page. Anyone else signed in is sent home, as the admin pages' own
+ * checks send them.
+ */
+const ADMIN_PATHS = ['/stats/courses'];
 
 function isUnder(paths: string[], pathname: string): boolean {
 	return paths.some((p) => pathname === p || (p !== '/' && pathname.startsWith(p + '/')));
@@ -61,6 +69,10 @@ const authHandle: Handle = async ({ event, resolve }) => {
 
 	if (!event.locals.session && !isUnder(PUBLIC_PATHS, pathname)) {
 		redirect(302, loginUrl(event.url.href));
+	}
+
+	if (isUnder(ADMIN_PATHS, pathname) && !isTrainingAdmin(event.locals.session?.roles)) {
+		redirect(303, '/');
 	}
 
 	return resolve(event);

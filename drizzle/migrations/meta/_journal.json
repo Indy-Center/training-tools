@@ -232,6 +232,13 @@
       "when": 1796202051472,
       "tag": "0033_silky_goliath",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1796273787058,
+      "tag": "0034_old_valkyrie",
+      "breakpoints": true
     }
   ]
 }
