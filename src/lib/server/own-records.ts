@@ -69,10 +69,10 @@ function recordName(record: CtrsRecord): string {
 	return record.location === 1 ? 'Network monitoring' : 'Extra training';
 }
 
-type Sheet = Pick<Gradesheet, 'id' | 'vatusaRecordId'>;
+export type Sheet = Pick<Gradesheet, 'id' | 'vatusaRecordId'>;
 
 /** Whether a gradesheet filed this record: by the id it kept, or its link in the notes. */
-function filedBy(record: CtrsRecord, sheets: readonly Sheet[]): boolean {
+export function filedBy(record: CtrsRecord, sheets: readonly Sheet[]): boolean {
 	return sheets.some(
 		(sheet) =>
 			sheet.vatusaRecordId === record.id || recordHoldsLink(record, gradesheetLink(sheet.id))
