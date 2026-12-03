@@ -22,7 +22,8 @@ function setup(answers: (SendResult | Error)[]) {
 }
 
 const ticks = (...ids: string[]): DraftContent => ({
-	outline: Object.fromEntries(ids.map((id) => [id, true as const]))
+	outline: Object.fromEntries(ids.map((id) => [id, true as const])),
+	grades: { marks: {}, reasons: {}, comments: {} }
 });
 
 beforeEach(() => vi.useFakeTimers());

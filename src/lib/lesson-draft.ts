@@ -15,6 +15,7 @@ import type {
 } from '$lib/server/cms/courseware-schema';
 import { SCENARIO_DIFFICULTIES, type ScenarioDifficulty } from '$lib/db/schema/lessons';
 import type { TaskArea, TaskCitation } from '$lib/components/lessons/task-rows';
+import { REASONS, type GradeMark, type Grades, type Reason } from '$lib/grading';
 
 /** Refuses a save made from a revision that is no longer the latest. */
 export const STALE_DRAFT = 'This lesson was changed in another tab. Reload to carry on.';
@@ -22,35 +23,101 @@ export const STALE_DRAFT = 'This lesson was changed in another tab. Reload to ca
 /** Shown in place of a lesson when neither its edition nor what was kept at Start can be read. */
 export const LESSON_UNREADABLE = "This lesson can't be opened right now: the course can't be read.";
 
-/** What a draft saves as the teacher works: the outline's ticks, by item id (only ticked ones). */
-export type DraftContent = { outline: Record<string, true> };
+/**
+ * What a draft saves as the teacher works: the outline's ticks, by item id
+ * (only ticked ones), and the tasks' grades (`$lib/grading`).
+ */
+export type DraftContent = { outline: Record<string, true>; grades: Grades };
 
-/** The most outline ticks a save takes: far more than any outline has. */
-const MAX_TICKS = 1000;
+/** A content as the draft's table holds it: one saved before grading has no grades. */
+export type SavedDraftContent = Omit<DraftContent, 'grades'> & { grades?: Grades };
+
+/** The most entries a save takes in any one part: far more than any outline or plan has. */
+const MAX_ENTRIES = 1000;
+
+/** The longest comment a save takes: far longer than any teacher writes on a task. */
+const MAX_COMMENT = 20_000;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	!!value && typeof value === 'object' && !Array.isArray(value);
+
+/** A record's entries with each value checked: null when it isn't a record or any entry fails. */
+function entriesOf<V>(
+	value: unknown,
+	check: (v: unknown) => V | null | undefined
+): [string, V][] | null {
+	if (value === undefined) return [];
+	if (!isRecord(value)) return null;
+	const entries = Object.entries(value);
+	if (entries.length > MAX_ENTRIES) return null;
+	const kept: [string, V][] = [];
+	for (const [id, raw] of entries) {
+		if (id === '' || id.length > 200) return null;
+		const checked = check(raw);
+		if (checked === null) return null;
+		if (checked !== undefined) kept.push([id, checked]);
+	}
+	return kept;
+}
+
+function parseMark(value: unknown): GradeMark | null {
+	if (value === 'not-observed') return value;
+	if (!isRecord(value)) return null;
+	const { position, number, label } = value;
+	if (typeof position !== 'number' || !Number.isInteger(position) || position < 1) return null;
+	if (number !== null && (typeof number !== 'number' || !Number.isFinite(number))) return null;
+	if (typeof label !== 'string' || label.length > 200) return null;
+	return { position, number, label };
+}
+
+function parseGrades(value: unknown): Grades | null {
+	if (value === undefined) return { marks: {}, reasons: {}, comments: {} };
+	if (!isRecord(value)) return null;
+	const marks = entriesOf(value.marks, parseMark);
+	const reasons = entriesOf(value.reasons, (v) =>
+		REASONS.includes(v as Reason) ? (v as Reason) : null
+	);
+	// An empty comment is no comment.
+	const comments = entriesOf(value.comments, (v) =>
+		typeof v !== 'string' || v.length > MAX_COMMENT ? null : v === '' ? undefined : v
+	);
+	if (!marks || !reasons || !comments) return null;
+	return {
+		marks: Object.fromEntries(marks),
+		reasons: Object.fromEntries(reasons),
+		comments: Object.fromEntries(comments)
+	};
+}
 
 /**
  * A draft's content as sent by a page or kept by a browser, checked: null when
- * it isn't one. Unticked items are dropped, so two contents that tick the
- * same items are equal (`sameContent`).
+ * it isn't one. Unticked items and empty comments are dropped, so two contents
+ * that say the same are equal (`sameContent`). A content saved before grading
+ * existed has no grades.
  */
 export function parseDraftContent(value: unknown): DraftContent | null {
-	if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-	const outline = (value as { outline?: unknown }).outline ?? {};
-	if (!outline || typeof outline !== 'object' || Array.isArray(outline)) return null;
-	const entries = Object.entries(outline);
-	if (entries.length > MAX_TICKS) return null;
-	const ticks: Record<string, true> = {};
-	for (const [id, ticked] of entries) {
-		if (typeof ticked !== 'boolean' || id === '' || id.length > 200) return null;
-		if (ticked) ticks[id] = true;
+	if (!isRecord(value)) return null;
+	const ticks = entriesOf(value.outline, (v) =>
+		typeof v !== 'boolean' ? null : v ? (true as const) : undefined
+	);
+	const grades = parseGrades(value.grades);
+	if (!ticks || !grades) return null;
+	return { outline: Object.fromEntries(ticks), grades };
+}
+
+/** A value as JSON with every object's keys in order, so the same content always reads the same. */
+function canonical(value: unknown): string {
+	if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+	if (isRecord(value)) {
+		const keys = Object.keys(value).sort();
+		return `{${keys.map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`;
 	}
-	return { outline: ticks };
+	return JSON.stringify(value) ?? 'null';
 }
 
 /** Whether two contents say the same. */
 export function sameContent(a: DraftContent, b: DraftContent): boolean {
-	const ids = (content: DraftContent) => Object.keys(content.outline).sort().join('\n');
-	return ids(a) === ids(b);
+	return canonical(a) === canonical(b);
 }
 
 /** What the browser keeps of a draft until the server has it: the content, and the revision it was made from. */
@@ -189,6 +256,11 @@ export function planChanges(
 	return changes;
 }
 
+/** A plan task's row id on the page, to link and scroll to. */
+export function taskRowId(planTaskId: string): string {
+	return `task-${planTaskId}`;
+}
+
 /**
  * The plan's tasks as `TaskRows` draws them: in areas by the first part of
  * their number, in the plan's order, each area named and each task's Read
@@ -216,7 +288,7 @@ export function taskAreas(
 		}));
 		area.rows.push({
 			kind: 'task',
-			id: `task-${planTask.id}`,
+			id: taskRowId(planTask.id),
 			number: planTask.task.number,
 			name: planTask.task.name,
 			optional: !planTask.required,

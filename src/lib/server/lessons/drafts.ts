@@ -173,7 +173,7 @@ export async function startDraft(
 			difficulty: input.setup.difficulty,
 			editionUpdatedAt: input.editionUpdatedAt,
 			planAsStarted: input.planAsStarted,
-			content: { outline: {} },
+			content: { outline: {}, grades: { marks: {}, reasons: {}, comments: {} } },
 			startedAt: now,
 			revision: 0,
 			updatedAt: now

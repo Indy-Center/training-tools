@@ -372,7 +372,7 @@ describe('/teach/lesson/new Start', () => {
 			difficulty: 'hard',
 			editionUpdatedAt: '2026-10-01T12:00:00.000Z',
 			revision: 0,
-			content: { outline: {} }
+			content: { outline: {}, grades: { marks: {}, reasons: {}, comments: {} } }
 		});
 		// Kept so the lesson can say what an edit to the edition changes.
 		expect(draft.planAsStarted?.plan.code).toBe('X-GC-2');

@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import type { InferInsertModel, InferSelectModel } from 'drizzle-orm';
-import type { DraftContent, PlanAsStarted } from '$lib/lesson-draft';
+import type { PlanAsStarted, SavedDraftContent } from '$lib/lesson-draft';
 
 export type LessonDraft = InferSelectModel<typeof lessonDraftsTable>;
 export type InsertLessonDraft = InferInsertModel<typeof lessonDraftsTable>;
@@ -60,11 +60,12 @@ export const lessonDraftsTable = sqliteTable(
 		revision: integer('revision').notNull().default(0),
 		/**
 		 * What the teacher has done in the lesson so far, saved as it changes
-		 * (`$lib/lesson-draft`'s `DraftContent`): the outline's ticks. Seen by
-		 * nobody else and never filed.
+		 * (`$lib/lesson-draft`'s `DraftContent`): the outline's ticks and the
+		 * tasks' grades. One saved before grading has no grades: read it with
+		 * `parseDraftContent`.
 		 */
 		content: text('content', { mode: 'json' })
-			.$type<DraftContent>()
+			.$type<SavedDraftContent>()
 			.notNull()
 			.default({ outline: {} }),
 		/**
