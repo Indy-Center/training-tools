@@ -69,7 +69,7 @@ describe('rowActions', () => {
 
 	it('lists the menu in its order, each only where offered and where it applies', () => {
 		const inTraining = row({
-			offers: offers({ assignTeacher: false }),
+			offers: offers({ assignTeacher: false, changeCourse: false }),
 			keptInLineBy: 'Training admin',
 			choices: [{ id: 'p2', code: 'X2', title: 'Ground' }]
 		});
@@ -81,6 +81,19 @@ describe('rowActions', () => {
 			'removeStudent'
 		]);
 		expect(rowActions(row({ mayKeepInLine: true })).menu[0]).toBe('keepInLine');
+	});
+
+	it('lists Change course after keeping in line, where the stage offers it', () => {
+		expect(rowActions(row({ mayKeepInLine: true })).menu).toEqual([
+			'keepInLine',
+			'changeCourse',
+			'editAvailability',
+			'withdrawStudent',
+			'removeStudent'
+		]);
+		expect(rowActions(row({ offers: offers({ changeCourse: false }) })).menu).not.toContain(
+			'changeCourse'
+		);
 	});
 
 	it('leaves Change next lesson out with nothing to choose, or where it is not offered', () => {

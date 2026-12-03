@@ -90,6 +90,7 @@ describe('/waitlist: staff actions at Audit', () => {
 		['assignTeacher', { teacher: '1000001' }, 'sheetError'],
 		['changeTeacher', { teacher: '1000001' }, 'sheetError'],
 		['changeNextLesson', { plan: 'plan-x-gc-2' }, 'sheetError'],
+		['changeCourse', { course: 'T-RC' }, 'sheetError'],
 		['removeStudent', { reason: 'no-response' }, 'sheetError'],
 		['withdrawStudent', {}, 'sheetError'],
 		['editAvailability', { availability: 'Weeknights' }, 'availabilityError'],

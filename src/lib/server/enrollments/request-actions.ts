@@ -3,9 +3,12 @@ import { formatDate } from '$lib/format';
 import { canManageStudents } from '$lib/utils/permissions';
 import { requireRole } from '$lib/server/guards';
 import { getEnrollment } from '$lib/server/enrollments';
+import { courseName } from '$lib/courses';
+import { keepsWrittenCourse } from '$lib/course-change';
 import {
 	assignTeacher,
 	assignVatusaCourse,
+	changeCourse,
 	changeTeacher,
 	completeVatusaCourse,
 	removeStudent,
@@ -188,6 +191,33 @@ export const requestActions = {
 		if (!result.ok) return fail(502, { sheetError: result.message });
 
 		return { sheetDone: `Teacher changed for ${enrollment.submittedName}.` };
+	},
+
+	/** Move a student on the waitlist to another course: they keep their place. */
+	changeCourse: async (event: Event) => {
+		const acted = await actingOnSheet(event, 'changeCourse');
+		if (acted.refused) return refuse(acted.refused);
+		const { by, form, enrollment } = acted;
+
+		const course = form.get('course');
+		const result = await changeCourse(
+			event.locals.db,
+			event.platform?.env,
+			enrollment,
+			typeof course === 'string' ? course : '',
+			by
+		);
+		if (!result.ok) return fail(result.status ?? 502, { sheetError: result.message });
+
+		const name = courseName(String(course));
+		const cleared = !keepsWrittenCourse(enrollment.course, String(course));
+		return {
+			sheetDone: `${enrollment.submittedName} is now waiting for ${name}.${
+				cleared && (enrollment.vatusaAssignedOn || enrollment.vatusaCompletedOn)
+					? ' Any written-course dates are cleared.'
+					: ''
+			}`
+		};
 	},
 
 	/**

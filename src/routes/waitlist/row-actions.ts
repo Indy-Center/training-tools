@@ -24,6 +24,7 @@ export type MenuAction = Extract<
 	StaffAction,
 	| 'stopKeepingInLine'
 	| 'keepInLine'
+	| 'changeCourse'
 	| 'changeNextLesson'
 	| 'editAvailability'
 	| 'withdrawStudent'
@@ -64,6 +65,7 @@ export function rowActions(row: RowFacts): {
 	if (row.keptInLineBy) {
 		if (offers.stopKeepingInLine) menu.push('stopKeepingInLine');
 	} else if (row.mayKeepInLine && offers.keepInLine) menu.push('keepInLine');
+	if (offers.changeCourse) menu.push('changeCourse');
 	if (offers.changeNextLesson && row.choices.length > 0) menu.push('changeNextLesson');
 	for (const action of ['editAvailability', 'withdrawStudent', 'removeStudent'] as const) {
 		if (offers[action]) menu.push(action);

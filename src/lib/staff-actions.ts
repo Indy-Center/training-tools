@@ -20,6 +20,7 @@ export const STAFF_ACTIONS = [
 	'assignTeacher',
 	'changeTeacher',
 	'changeNextLesson',
+	'changeCourse',
 	'removeStudent',
 	'withdrawStudent',
 	'editAvailability',
@@ -49,7 +50,8 @@ const GONE = 'That request is no longer open. Reload the page.';
 const WRONG_STAGE: Partial<Record<StaffAction, string>> = {
 	assignTeacher: 'That request is no longer on the waitlist.',
 	changeTeacher: 'They have no teacher yet. Assign one instead.',
-	changeNextLesson: 'Change next lesson is for a student in training with gradesheets.'
+	changeNextLesson: 'Change next lesson is for a student in training with gradesheets.',
+	changeCourse: 'Only a student on the waitlist can change course.'
 };
 
 /** Open and on the sheet: not withdrawn, and at one of its stages. */
@@ -63,7 +65,8 @@ function onSheet(request: StaffRequest): boolean {
  * The actions a request's stage allows staff. None at Audit, or once closed.
  * A teacher is assigned on the waitlist and changed after it; the next lesson
  * is changed for a gradesheet student in training, while their gradesheets
- * last; availability while `mayEditAvailability()`.
+ * last; the course is changed on the waitlist alone; availability while
+ * `mayEditAvailability()`.
  */
 export function staffOffers(request: StaffRequest): StaffOffers {
 	const open = onSheet(request);
@@ -78,6 +81,7 @@ export function staffOffers(request: StaffRequest): StaffOffers {
 			request.status === 'in-training' &&
 			isGradesheetStudent(request) &&
 			request.gradesheetsEndedOn === null,
+		changeCourse: open && waiting,
 		removeStudent: open,
 		withdrawStudent: open,
 		editAvailability: open && mayEditAvailability(request),
