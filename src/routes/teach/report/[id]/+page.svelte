@@ -422,6 +422,9 @@
 						{/each}
 					</div>
 				</Fieldset>
+			{:else if data.resultRefused}
+				<!-- The examiner on the card, kept from the result by the 40% rule. -->
+				<p class="text-sm text-muted-foreground">{data.resultRefused}</p>
 			{/if}
 
 			{#if data.finishChoices.length > 0}

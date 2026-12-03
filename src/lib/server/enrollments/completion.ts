@@ -35,7 +35,8 @@ import { announceArrivals } from './announce';
 import { announcePairings } from './pairings';
 import { notify } from '$lib/server/notify';
 import { identityReads, type IdentityReads } from '$lib/server/teachers';
-import { mayClaimExam, mayRecordExam } from './examiners';
+import { examRefusal, mayClaimExam, mayRecordExam, type ExamStepAnswer } from './examiners';
+import { CANT_TELL, readTrainingShares } from './training-share';
 import { getCurrentQualifications } from '$lib/server/teachers/qualifications';
 import { certificationHeldNotice } from './notices';
 import { getKeptEdition } from './edition';
@@ -185,6 +186,34 @@ export const NOT_YOURS = 'That is not yours to do, or it has already been done. 
 /** A step refused because it isn't the actor's to take; nothing was written. */
 const refused = (): FlowResult => ({ ok: false, message: NOT_YOURS, refused: true });
 
+/** A claim or result refused: by the 40% rule, saying their share (`examRefusal()`), or as not theirs. */
+const refusedFor = (answer: ExamStepAnswer): FlowResult => ({
+	ok: false,
+	message: examRefusal(answer) ?? NOT_YOURS,
+	refused: true
+});
+
+/**
+ * Whether a teacher may give this exam's result, the request's shares read
+ * live (`readTrainingShares()`: the saved ones while VATUSA can't be read).
+ * Null when they may, or the actor isn't a teacher: a CTRS record's result was
+ * judged by the read-back (`ctrs-decisions.ts`), with the shares it read.
+ */
+async function resultRefusal(
+	db: Database,
+	env: Partial<Env> | undefined,
+	enrollment: Enrollment,
+	actor: Actor
+): Promise<FlowResult | null> {
+	if (actor.kind !== 'teacher') return null;
+	// Not theirs at all (no share changes that) is refused before VATUSA is asked.
+	const step = await mayRecordExam(enrollment, actor, CANT_TELL);
+	if (!step.ok && step.reason === 'not-theirs') return refused();
+	const { shares } = await readTrainingShares(db, env, enrollment);
+	const answer = await mayRecordExam(enrollment, actor, shares);
+	return answer.ok ? null : refusedFor(answer);
+}
+
 /**
  * Whether a gradesheet student's course may end (decisions/0049): every
  * lesson plan of their kept edition, as it is now, that is not an exam is
@@ -299,6 +328,11 @@ export async function completeTraining(
  * overwrite each other, and the second is told who has it. A card naming
  * nobody is then checked against the whole rule, so our row's examiner still
  * refuses the claim.
+ *
+ * The 40% rule reads the student's shares live, once, before the card
+ * (`readTrainingShares()`: the saved ones while VATUSA can't be read). Refused
+ * by it, the claimer is told their share: "You gave 45% of their training, so
+ * you can't examine."
  */
 export async function claimExam(
 	db: Database,
@@ -309,9 +343,15 @@ export async function claimExam(
 	const qualifications = await getCurrentQualifications(db, examiner.cid);
 	const levels = new Map(qualifications.map((row) => [row.code, row.level]));
 	const candidate = { cid: examiner.cid, initials: examiner.initials };
-	if (!(await mayClaimExam({ ...enrollment, reInstructor: null }, candidate, levels))) {
-		return refused();
-	}
+	// Read live once, before the card: the claim and its check again share it.
+	const { shares } = await readTrainingShares(db, env, enrollment);
+	const first = await mayClaimExam(
+		{ ...enrollment, reInstructor: null },
+		candidate,
+		levels,
+		shares
+	);
+	if (!first.ok) return refusedFor(first);
 
 	return onCard(db, env, enrollment, 'claim exam', async (config, issueKey) => {
 		const live = await fetchEnrollmentIssue(config, issueKey);
@@ -322,7 +362,8 @@ export async function claimExam(
 			return { ok: false, message: `This exam has already been claimed by ${taken}.` };
 		}
 		// The card names nobody: the rule whole, our row's examiner included.
-		if (!(await mayClaimExam(enrollment, candidate, levels))) return refused();
+		const whole = await mayClaimExam(enrollment, candidate, levels, shares);
+		if (!whole.ok) return refusedFor(whole);
 
 		const option = await findSelectOption(config, issueKey, RE_INSTRUCTOR_FIELD, [
 			examiner.initials,
@@ -357,7 +398,8 @@ export async function completeExam(
 	actor: Actor,
 	{ on, comment, reads }: StepOptions & { on: string }
 ): Promise<FlowResult> {
-	if (actor.kind === 'teacher' && !(await mayRecordExam(enrollment, actor))) return refused();
+	const refusal = await resultRefusal(db, env, enrollment, actor);
+	if (refusal) return refusal;
 
 	const write: CardWrite = async (config, issueKey) => {
 		await updateIssueFields(config, issueKey, { [JIRA_FIELDS.reCompleted]: on });
@@ -393,7 +435,8 @@ export async function failExam(
 	actor: Actor,
 	{ on, comment, reads }: StepOptions & { on?: string } = {}
 ): Promise<FlowResult> {
-	if (actor.kind === 'teacher' && !(await mayRecordExam(enrollment, actor))) return refused();
+	const refusal = await resultRefusal(db, env, enrollment, actor);
+	if (refusal) return refusal;
 
 	const write: CardWrite = async (config, issueKey) => {
 		if (on) await updateIssueFields(config, issueKey, { [JIRA_FIELDS.reFailed]: on });

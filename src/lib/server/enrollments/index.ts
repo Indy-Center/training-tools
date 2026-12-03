@@ -21,6 +21,7 @@ import { toFacilityDate, updateIssueFields } from '$lib/server/jira/progress';
 import { notify } from '$lib/server/notify';
 import { syncMembers } from '$lib/server/discord/larry';
 import { deleteClosedDrafts } from '$lib/server/lessons/drafts';
+import { forgetShares } from './training-share';
 import { stuckRequestNotice, withdrawnNotice } from './notices';
 import { inRestoreWindow } from './restore-window';
 
@@ -399,8 +400,10 @@ export async function withdrawEnrollment(
 
 	if (!withdrawn) return 'gone';
 
-	// Withdrawn is closed for good: its lesson drafts go with it.
+	// Withdrawn is closed for good: its lesson drafts go with it, and the 40%
+	// rule's saved shares, if it was at Rating Exam.
 	await deleteClosedDrafts(db, withdrawn.id);
+	await forgetShares(db, withdrawn.id);
 
 	// Out of their teacher's group now, not when Jira's card follows.
 	await syncMembers(env, [cid]);

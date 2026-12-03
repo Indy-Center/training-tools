@@ -18,7 +18,7 @@ import { mapJiraStatus, RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import { getPeople } from '$lib/server/roster';
 import { identityReads, INITIALS_UNAVAILABLE } from '$lib/server/teachers';
 import { note, onCard } from './completion';
-import { examinerIsAssignedTeacher } from './examiners';
+import { editCardExaminer, type EditCardExaminer } from './examiners';
 
 /**
  * Edit card, the Enrollment details form on `/students/{cid}/enrollments/{key}`: a training admin sets a card's stage,
@@ -118,16 +118,17 @@ export function planCardEdit(input: {
 	stages: readonly StageChoice[];
 	examiners: readonly SelectOption[];
 	/**
-	 * Whether the posted examiner is the card's teacher as a person
-	 * (`examinerIsAssignedTeacher()`); null when that can't be told now.
+	 * Whether the posted examiner may examine (`editCardExaminer()`: the 40% rule,
+	 * or not the card's teacher where that can't be told), with the refusal to
+	 * give; null when who they are can't be told now.
 	 */
-	examinerIsTeacher: boolean | null;
+	examinerCheck: EditCardExaminer;
 	/** The facility's day, `YYYY-MM-DD`. */
 	today: string;
 	/** The student's name, for the refusal that names them. */
 	name: string;
 }): CardEditPlan | CardEditRefusal {
-	const { issueKey, edit, card, stages, examiners, examinerIsTeacher, today, name } = input;
+	const { issueKey, edit, card, stages, examiners, examinerCheck, today, name } = input;
 
 	// A move to Removed needs a reason an admin may give. A card already there
 	// (a drag on the board leaves none) is not asked for one.
@@ -148,10 +149,8 @@ export function planCardEdit(input: {
 	// Only a value this save changes is refused: one the card already holds and
 	// the form posts back never blocks an unrelated edit.
 	if (examinerChanged && examiner) {
-		if (examinerIsTeacher === null) return { refused: INITIALS_UNAVAILABLE, status: 503 };
-		if (examinerIsTeacher) {
-			return { refused: "The examiner can't be the student's teacher.", status: 400 };
-		}
+		if (examinerCheck === null) return { refused: INITIALS_UNAVAILABLE, status: 503 };
+		if (!examinerCheck.ok) return { refused: examinerCheck.message, status: 400 };
 	}
 
 	const fields: Record<string, unknown> = {};
@@ -257,15 +256,23 @@ export async function editCard(
 			fetchSelectOptions(config, issueKey, RE_INSTRUCTOR_FIELD)
 		]);
 		const posted = edit.examiner?.trim();
+		// Asked only of a value this save changes: one the card already holds never
+		// blocks an unrelated edit, and VATUSA isn't read for it.
+		const asked = posted && fold(posted) !== fold(card.reInstructor);
 		const plan = planCardEdit({
 			issueKey,
 			edit,
 			card,
 			stages: stageChoices(card.status, transitions),
 			examiners,
-			examinerIsTeacher: posted
-				? await examinerIsAssignedTeacher(db, identityReads(env), posted, card)
-				: false,
+			examinerCheck: asked
+				? await editCardExaminer(db, env, identityReads(env), posted, {
+						id: enrollment.id,
+						cid: enrollment.cid,
+						course: enrollment.course,
+						teacher: card.teacher
+					})
+				: { ok: true },
 			today: toFacilityDate(now),
 			// Only a move to Removed's refusal names the student.
 			name: mapJiraStatus(edit.stage) === 'removed' ? await nameOf() : enrollment.submittedName

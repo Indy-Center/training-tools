@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { mayClaimExam, mayExamine, mayRecordExam, type RosterTeacher } from './examiners';
+import {
+	examRefusal,
+	mayClaimExam,
+	mayExamine,
+	mayRecordExam,
+	type RosterTeacher
+} from './examiners';
+import { CANT_TELL, type TrainingShares } from './training-share';
 
 // Made-up people: the student, and teachers on the roster.
 const exam = { cid: '1000100', course: 'T-RC', teacher: 'SW' };
@@ -11,8 +18,23 @@ const examiner: RosterTeacher = {
 };
 const evaluates = (...codes: string[]) => new Map(codes.map((code) => [code, 'evaluator']));
 
-const candidate = (teacher: RosterTeacher, levels = evaluates('T-RC'), facts = exam) =>
-	mayExamine(facts, { part: 'candidate', teacher, levels });
+/** Each teacher's lesson seconds, by CID: shares that are known. */
+function known(seconds: Record<string, number>): TrainingShares {
+	const byTeacher = new Map(Object.entries(seconds));
+	const totalSeconds = [...byTeacher.values()].reduce((sum, s) => sum + s, 0);
+	return { known: true, totalSeconds, byTeacher };
+}
+
+// The examiner gave 4 of 10 hours: exactly 40%. Or 41 of 100.
+const atForty = known({ '1000200': 4 * 3600, '1000900': 6 * 3600 });
+const overForty = known({ '1000200': 41 * 60, '1000900': 59 * 60 });
+
+const candidate = (
+	teacher: RosterTeacher,
+	levels = evaluates('T-RC'),
+	facts = exam,
+	shares: TrainingShares = CANT_TELL
+) => mayExamine(facts, { part: 'candidate', teacher, levels }, shares);
 
 describe('mayExamine, as a candidate', () => {
 	it('is for an active teacher on the roster who evaluates the course', async () => {
@@ -44,7 +66,7 @@ describe('mayExamine, as a candidate', () => {
 		});
 	});
 
-	it('takes the assigned teacher by CID or initials, whatever the case', async () => {
+	it('takes the assigned teacher by CID or initials, whatever the case, when it can’t tell', async () => {
 		for (const teacher of ['JR', 'jr ', '1000200']) {
 			expect(await candidate(examiner, evaluates('T-RC'), { ...exam, teacher })).toMatchObject({
 				ok: false,
@@ -68,11 +90,49 @@ describe('mayExamine, as a candidate', () => {
 	});
 });
 
-describe('mayExamine, for someone already on the card', () => {
-	const on = (teacher: { cid: string; initials: string | null }, facts = exam) =>
-		mayExamine(facts, { part: 'on-card', teacher });
+describe('mayExamine, by the 40% rule', () => {
+	it('lets a teacher who gave exactly 40% examine', async () => {
+		expect(await candidate(examiner, evaluates('T-RC'), exam, atForty)).toEqual({ ok: true });
+	});
 
-	it('judges only the student and the assigned teacher, not roster, leave or levels', async () => {
+	it('refuses a teacher who gave more, with their share', async () => {
+		expect(await candidate(examiner, evaluates('T-RC'), exam, overForty)).toEqual({
+			ok: false,
+			reason: 'over',
+			percent: 41
+		});
+	});
+
+	it('lets the assigned teacher examine when they gave 40% or less', async () => {
+		const theirs = { ...exam, teacher: 'JR' };
+		expect(await candidate(examiner, evaluates('T-RC'), theirs, atForty)).toEqual({ ok: true });
+		expect(await candidate(examiner, evaluates('T-RC'), theirs, overForty)).toMatchObject({
+			ok: false,
+			reason: 'over'
+		});
+	});
+
+	it('lets a teacher who gave none examine', async () => {
+		const none = known({ '1000900': 3600 });
+		expect(await candidate(examiner, evaluates('T-RC'), exam, none)).toEqual({ ok: true });
+	});
+
+	it('still asks the rest first: the qualification before the share', async () => {
+		expect(await candidate(examiner, evaluates('S-GC'), exam, overForty)).toEqual({
+			ok: false,
+			reason: 'not-qualified'
+		});
+	});
+});
+
+describe('mayExamine, for someone already on the card', () => {
+	const on = (
+		teacher: { cid: string; initials: string | null },
+		facts = exam,
+		shares: TrainingShares = CANT_TELL
+	) => mayExamine(facts, { part: 'on-card', teacher }, shares);
+
+	it('judges only the student and the share, not roster, leave or levels', async () => {
 		expect(await on({ cid: '1000900', initials: null })).toEqual({ ok: true });
 		expect(await on({ cid: exam.cid, initials: 'JR' })).toEqual({
 			ok: false,
@@ -82,86 +142,149 @@ describe('mayExamine, for someone already on the card', () => {
 			ok: false,
 			reason: 'assigned-teacher'
 		});
+		expect(await on(examiner, exam, overForty)).toMatchObject({ ok: false, reason: 'over' });
 	});
 });
 
 describe('mayExamine, for the assigned teacher alone', () => {
 	it('does not ask about the student', async () => {
 		const as = { part: 'teacher-only', teacher: { cid: exam.cid, initials: 'ZZ' } } as const;
-		expect(await mayExamine(exam, as)).toEqual({ ok: true });
-		expect(await mayExamine({ ...exam, teacher: 'zz' }, as)).toEqual({
+		expect(await mayExamine(exam, as, CANT_TELL)).toEqual({ ok: true });
+		expect(await mayExamine({ ...exam, teacher: 'zz' }, as, CANT_TELL)).toEqual({
 			ok: false,
 			reason: 'assigned-teacher'
 		});
+	});
+
+	it('asks the share', async () => {
+		const as = { part: 'teacher-only', teacher: examiner } as const;
+		expect(await mayExamine(exam, as, atForty)).toEqual({ ok: true });
+		expect(await mayExamine(exam, as, overForty)).toMatchObject({ ok: false, reason: 'over' });
 	});
 });
 
 describe('mayClaimExam', () => {
 	const waiting = { ...exam, status: 'rating-exam', reInstructor: null as string | null };
+	const claim = (
+		request = waiting,
+		teacher: RosterTeacher = examiner,
+		levels = evaluates('T-RC'),
+		shares: TrainingShares = CANT_TELL
+	) => mayClaimExam(request, teacher, levels, shares);
 
 	it('is for a candidate, when nobody has claimed it', async () => {
-		expect(await mayClaimExam(waiting, examiner, evaluates('T-RC'))).toBe(true);
+		expect(await claim()).toEqual({ ok: true });
 	});
 
 	it('is not offered once an examiner is on the card, or off the exam stage', async () => {
-		expect(
-			await mayClaimExam({ ...waiting, reInstructor: 'HI' }, examiner, evaluates('T-RC'))
-		).toBe(false);
-		expect(
-			await mayClaimExam({ ...waiting, status: 'in-training' }, examiner, evaluates('T-RC'))
-		).toBe(false);
+		expect(await claim({ ...waiting, reInstructor: 'HI' })).toEqual({
+			ok: false,
+			reason: 'not-theirs'
+		});
+		expect(await claim({ ...waiting, status: 'in-training' })).toEqual({
+			ok: false,
+			reason: 'not-theirs'
+		});
 	});
 
 	// As before: leave is asked only of who is pinged, not of who sees or claims.
 	it('does not ask about leave', async () => {
 		const onLeave: RosterTeacher = { ...examiner, status: 'loa' };
-		expect(await mayClaimExam(waiting, onLeave, evaluates('T-RC'))).toBe(true);
+		expect(await claim(waiting, onLeave)).toEqual({ ok: true });
 		expect(
-			await mayExamine(exam, { part: 'claimant', teacher: onLeave, levels: evaluates('T-RC') })
+			await mayExamine(
+				exam,
+				{ part: 'claimant', teacher: onLeave, levels: evaluates('T-RC') },
+				CANT_TELL
+			)
 		).toEqual({ ok: true });
 	});
 
 	it('still asks for the course, the student and the assigned teacher', async () => {
-		expect(await mayClaimExam(waiting, examiner, evaluates('S-GC'))).toBe(false);
-		expect(await mayClaimExam({ ...waiting, teacher: 'JR' }, examiner, evaluates('T-RC'))).toBe(
-			false
-		);
-		expect(await mayClaimExam({ ...waiting, cid: '1000200' }, examiner, evaluates('T-RC'))).toBe(
-			false
-		);
+		expect(await claim(waiting, examiner, evaluates('S-GC'))).toMatchObject({ ok: false });
+		expect(await claim({ ...waiting, teacher: 'JR' })).toMatchObject({ ok: false });
+		expect(await claim({ ...waiting, cid: '1000200' })).toMatchObject({ ok: false });
+	});
+
+	it('asks the share', async () => {
+		expect(await claim(waiting, examiner, evaluates('T-RC'), atForty)).toEqual({ ok: true });
+		expect(await claim(waiting, examiner, evaluates('T-RC'), overForty)).toEqual({
+			ok: false,
+			reason: 'over',
+			percent: 41
+		});
+		// Their own student, at 40%.
+		expect(
+			await claim({ ...waiting, teacher: 'JR' }, examiner, evaluates('T-RC'), atForty)
+		).toEqual({ ok: true });
 	});
 });
 
 describe('mayRecordExam', () => {
 	const scheduled = { ...exam, status: 'rating-exam', reInstructor: 'JR' as string | null };
+	const record = (
+		request = scheduled,
+		teacher: { cid: string; initials: string | null } = examiner,
+		shares: TrainingShares = CANT_TELL
+	) => mayRecordExam(request, teacher, shares);
 
 	it('is for the examiner on the card', async () => {
-		expect(await mayRecordExam(scheduled, examiner)).toBe(true);
-		expect(await mayRecordExam({ ...scheduled, reInstructor: 'jr' }, examiner)).toBe(true);
-		expect(await mayRecordExam({ ...scheduled, reInstructor: '1000200' }, examiner)).toBe(true);
+		expect(await record()).toEqual({ ok: true });
+		expect(await record({ ...scheduled, reInstructor: 'jr' })).toEqual({ ok: true });
+		expect(await record({ ...scheduled, reInstructor: '1000200' })).toEqual({ ok: true });
 	});
 
 	it('is not for anyone else, or before an examiner is set', async () => {
-		expect(await mayRecordExam({ ...scheduled, reInstructor: 'HI' }, examiner)).toBe(false);
-		expect(await mayRecordExam({ ...scheduled, reInstructor: null }, examiner)).toBe(false);
-		expect(await mayRecordExam({ ...scheduled, reInstructor: 'VATUSA' }, examiner)).toBe(false);
+		for (const reInstructor of ['HI', null, 'VATUSA']) {
+			expect(await record({ ...scheduled, reInstructor })).toEqual({
+				ok: false,
+				reason: 'not-theirs'
+			});
+		}
 	});
 
 	// Even when staff put the teacher on the card as examiner by hand.
-	it('is never for the assigned teacher or the student', async () => {
-		expect(await mayRecordExam({ ...scheduled, teacher: 'JR' }, examiner)).toBe(false);
-		expect(await mayRecordExam({ ...scheduled, teacher: '1000200' }, examiner)).toBe(false);
-		expect(await mayRecordExam({ ...scheduled, cid: '1000200' }, examiner)).toBe(false);
+	it('is never for the assigned teacher, when it can’t tell, or the student', async () => {
+		expect(await record({ ...scheduled, teacher: 'JR' })).toMatchObject({ ok: false });
+		expect(await record({ ...scheduled, teacher: '1000200' })).toMatchObject({ ok: false });
+		expect(await record({ ...scheduled, cid: '1000200' })).toMatchObject({ ok: false });
 	});
 
 	it('is not offered off the exam stage', async () => {
-		expect(await mayRecordExam({ ...scheduled, status: 'in-training' }, examiner)).toBe(false);
+		expect(await record({ ...scheduled, status: 'in-training' })).toMatchObject({ ok: false });
 	});
 
 	// Left alone: a teacher on leave who is the card's examiner still records it.
 	it('does not ask about leave', async () => {
-		expect(await mayRecordExam(scheduled, { ...examiner, status: 'loa' } as RosterTeacher)).toBe(
-			true
+		expect(await record(scheduled, { ...examiner, status: 'loa' } as RosterTeacher)).toEqual({
+			ok: true
+		});
+	});
+
+	it('asks the share', async () => {
+		expect(await record(scheduled, examiner, atForty)).toEqual({ ok: true });
+		expect(await record({ ...scheduled, teacher: 'JR' }, examiner, atForty)).toEqual({ ok: true });
+		expect(await record(scheduled, examiner, overForty)).toEqual({
+			ok: false,
+			reason: 'over',
+			percent: 41
+		});
+	});
+});
+
+describe('examRefusal', () => {
+	it('says the share of a teacher over 40%, rounded', async () => {
+		expect(examRefusal({ ok: false, reason: 'over', percent: 66.6 })).toBe(
+			"You gave 67% of their training, so you can't examine."
 		);
+		expect(examRefusal({ ok: false, reason: 'over', percent: 40.4 })).toBe(
+			"You gave more than 40% of their training, so you can't examine."
+		);
+	});
+
+	it('says nothing for any other answer', async () => {
+		expect(examRefusal({ ok: true })).toBeNull();
+		expect(examRefusal({ ok: false, reason: 'assigned-teacher' })).toBeNull();
+		expect(examRefusal({ ok: false, reason: 'not-theirs' })).toBeNull();
 	});
 });

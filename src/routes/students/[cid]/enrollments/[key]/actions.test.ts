@@ -18,6 +18,8 @@ import { describeNamedActions } from '$lib/testing/named-actions';
 import { Role } from '$lib/utils/permissions';
 import { routeFetch } from '$lib/testing/fetch';
 import { defaultTransitions, fakeBoard } from '$lib/testing/jira';
+import { fakeVatusaRecords } from '$lib/testing/vatusa';
+import { saveShares } from '$lib/server/enrollments/training-share';
 import { actions, load } from './+page.server';
 
 /**
@@ -241,6 +243,116 @@ describe('/students/[cid]/enrollments/[key] ?/edit refusals', () => {
 
 		expect(await actions.edit(post({ examiner: 'HI' }))).toEqual({ edited: 'TRK-9001' });
 		expect(jira.writes()).toEqual([{ [RE_INSTRUCTOR_FIELD]: { id: '100' } }]);
+	});
+
+	describe('by the 40% rule', () => {
+		const keyed = { ...env, VATUSA_API_KEY: 'made-up-key' } as unknown as Partial<Env>;
+		const OVER = "Hal Ito gave 60% of their training, so they can't examine.";
+
+		/** The card at Needs CATP naming nobody as examiner, beside VATUSA's records: HI 3 hours on APP, SW 2. */
+		async function withRecords(row: Partial<InsertEnrollment> = {}) {
+			await addRow({ reInstructor: null, ...row });
+			await db.insert(rosterMembersTable).values({
+				cid: HI,
+				firstName: 'Hal',
+				lastName: 'Ito',
+				rating: 8,
+				ratingShort: 'I1',
+				membership: 'home',
+				facility: 'ZID',
+				data: {} as VatusaRosterMember
+			});
+			const vatusa = fakeVatusaRecords({
+				'1000001': [
+					{ id: 82_001, instructor_id: Number(HI), position: 'XXX_APP', duration: '03:00:00' },
+					{ id: 82_002, instructor_id: Number(SW), position: 'XXX_APP', duration: '02:00:00' }
+				]
+			});
+			const board = stubBoard({ fields: { [RE_INSTRUCTOR_FIELD]: null } });
+			vi.stubGlobal(
+				'fetch',
+				identityBeside(routeFetch(board, vatusa), {
+					users: usersWithInitials({ [SW]: 'SW', [HI]: 'HI' })
+				}).fetch
+			);
+			return { board, vatusa };
+		}
+
+		it('refuses an examiner who gave more than 40%, naming them and their share', async () => {
+			const { board } = await withRecords();
+
+			const result = await actions.edit(post({ examiner: 'HI' }, admin, keyed));
+
+			expect(result).toMatchObject(refused(400, OVER));
+			expectNoWrites(board);
+		});
+
+		it('accepts the student’s teacher who gave 40%', async () => {
+			const { board } = await withRecords();
+
+			expect(await actions.edit(post({ examiner: 'SW' }, admin, keyed))).toEqual({
+				edited: 'TRK-9001'
+			});
+			expect(board.writes()).toEqual([{ [RE_INSTRUCTOR_FIELD]: { id: '101' } }]);
+		});
+
+		it('always accepts VATUSA, without asking VATUSA', async () => {
+			const { board, vatusa } = await withRecords();
+
+			expect(await actions.edit(post({ examiner: 'VATUSA' }, admin, keyed))).toEqual({
+				edited: 'TRK-9001'
+			});
+			expect(board.writes()).toEqual([{ [RE_INSTRUCTOR_FIELD]: { id: '102' } }]);
+			expect(vatusa.calls).toEqual([]);
+		});
+
+		it('uses the saved shares while VATUSA is down', async () => {
+			const { board, vatusa } = await withRecords();
+			vatusa.answer('list', 'down');
+			await saveShares(
+				db,
+				{ id: 'e1' },
+				{
+					known: true,
+					totalSeconds: 5,
+					byTeacher: new Map([
+						[HI, 3],
+						[SW, 2]
+					])
+				},
+				new Date('2026-10-19T12:00:00Z')
+			);
+
+			expect(await actions.edit(post({ examiner: 'HI' }, admin, keyed))).toMatchObject(
+				refused(400, OVER)
+			);
+			expectNoWrites(board);
+		});
+
+		it('can’t tell while VATUSA is down with nothing saved: only the teacher is refused', async () => {
+			const { vatusa } = await withRecords();
+			vatusa.answer('list', 500);
+
+			expect(await actions.edit(post({ examiner: 'SW' }, admin, keyed))).toMatchObject(
+				refused(400, "The examiner can't be the student's teacher.")
+			);
+			expect(await actions.edit(post({ examiner: 'HI' }, admin, keyed))).toEqual({
+				edited: 'TRK-9001'
+			});
+		});
+
+		it('can’t tell for Custom Training, records or not: only the teacher is refused', async () => {
+			const { vatusa } = await withRecords({ course: 'CUSTOM' });
+
+			expect(await actions.edit(post({ examiner: 'SW' }, admin, keyed))).toMatchObject(
+				refused(400, "The examiner can't be the student's teacher.")
+			);
+			// HI gave 60% of the time on record, but no share is told for Custom Training.
+			expect(await actions.edit(post({ examiner: 'HI' }, admin, keyed))).toEqual({
+				edited: 'TRK-9001'
+			});
+			expect(vatusa.calls).toEqual([]);
+		});
 	});
 
 	it('refuses with a 503 while identity cannot say who the examiner is', async () => {

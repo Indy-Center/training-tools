@@ -14,6 +14,7 @@ import { listTrainingRecords, recordHoldsLink } from '$lib/server/vatusa-records
 import { gradesheetLink } from '$lib/gradesheet-ctrs';
 import { studentGradesheets } from '$lib/server/lessons/gradesheets';
 import { notify, type Notice } from '$lib/server/notify';
+import { saveShares, sharesOf, type TrainingShares } from './training-share';
 import { completeExam, completeTraining, failExam, plansToPass, type Actor } from './completion';
 import {
 	decideRatingExam,
@@ -25,6 +26,7 @@ import {
 import {
 	ctrsGradesheetRecommendNotice,
 	ctrsNoInstructorNotice,
+	ctrsOverShareNotice,
 	ctrsRecommendNotice,
 	ctrsTeacherRecordNotice,
 	ctrsUnclearCourseNotice,
@@ -174,12 +176,18 @@ async function readBackRatingExams(run: Run): Promise<CtrsHalfResult> {
 	for (const card of cards) {
 		result.checked += 1;
 		try {
-			const records = await readRecords(run, card);
+			const all = await listRecords(run, card);
+			// Every record counts towards the shares, a gradesheet's lessons too; read
+			// here once, saved, and judged by.
+			const shares = await sharesOf(run.db, card, all);
+			await saveTeachersShares(run, card, shares);
+			const records = await withoutGradesheets(run, card, all);
 			const decision = await decideRatingExam({
 				card,
 				records,
 				teachers: run.teachers,
-				otherOpenCards: hasOtherOpenCard(run, card)
+				otherOpenCards: hasOtherOpenCard(run, card),
+				shares
 			});
 			if (decision.action === 'tell') {
 				if (await tell(run, card, decision)) result.told += 1;
@@ -272,7 +280,7 @@ async function readBackRecommends(run: Run): Promise<CtrsInTrainingResult> {
 	for (const card of cards) {
 		result.checked += 1;
 		try {
-			const records = await readRecords(run, card);
+			const records = await withoutGradesheets(run, card, await listRecords(run, card));
 			const decision = decideRecommend({
 				card,
 				records,
@@ -317,19 +325,48 @@ async function readBackRecommends(run: Run): Promise<CtrsInTrainingResult> {
 	return result;
 }
 
+/** The student's records. Throws on a VATUSA error, which the caller counts for this card. */
+async function listRecords(run: Run, card: Enrollment): Promise<CtrsRecord[]> {
+	try {
+		return await listTrainingRecords(run.env, card.cid);
+	} catch (err) {
+		throw new Error(`could not read the CTRS records for ${card.jiraIssueKey}`, { cause: err });
+	}
+}
+
+/**
+ * Save each teacher's share of a Rating Exam student's training, for `/teach`'s
+ * list and the live checks when VATUSA can't be read (the 40% rule,
+ * `./training-share.ts`). A save that fails is logged and doesn't stop the
+ * card being read back.
+ */
+async function saveTeachersShares(
+	run: Run,
+	card: Enrollment,
+	shares: TrainingShares
+): Promise<void> {
+	try {
+		await saveShares(run.db, card, shares, run.now);
+	} catch (err) {
+		console.error(
+			'[training-tools] ctrs records: could not save shares for',
+			card.jiraIssueKey,
+			err
+		);
+	}
+}
+
 /**
  * The student's records, less those a gradesheet filed: its own steps moved
  * the card (`$lib/server/lessons/card-moves.ts`). One is known by the id kept
  * on the gradesheet, or by the gradesheet's link in its notes before that id
- * is kept. Throws on a VATUSA error, which the caller counts for this card.
+ * is kept.
  */
-async function readRecords(run: Run, card: Enrollment): Promise<CtrsRecord[]> {
-	let records: CtrsRecord[];
-	try {
-		records = await listTrainingRecords(run.env, card.cid);
-	} catch (err) {
-		throw new Error(`could not read the CTRS records for ${card.jiraIssueKey}`, { cause: err });
-	}
+async function withoutGradesheets(
+	run: Run,
+	card: Enrollment,
+	records: CtrsRecord[]
+): Promise<CtrsRecord[]> {
 	const sheets = await studentGradesheets(run.db, card.cid);
 	if (sheets.length === 0) return records;
 	const ids = new Set(sheets.flatMap((sheet) => sheet.vatusaRecordId ?? []));
@@ -379,7 +416,7 @@ async function tell(run: Run, card: Enrollment, decision: TellDecision): Promise
 async function noticeFor(
 	run: Run,
 	card: Enrollment,
-	{ reason, record, instructorCid }: TellDecision
+	{ reason, record, instructorCid, percent }: TellDecision
 ): Promise<Notice> {
 	const request = {
 		name: card.submittedName,
@@ -414,6 +451,9 @@ async function noticeFor(
 	if (instructorCid === null) return ctrsNoInstructorNotice(request, about);
 
 	const filedBy = (await rosterName(run.db, instructorCid)) ?? instructorCid;
+	if (reason === 'over') {
+		return ctrsOverShareNotice(request, { ...about, filedBy, percent: percent! });
+	}
 	return reason === 'teacher'
 		? ctrsTeacherRecordNotice(request, { ...about, filedBy })
 		: ctrsRecommendNotice(request, { ...about, filedBy });

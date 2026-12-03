@@ -42,6 +42,8 @@
 			report: boolean;
 			completeTraining: AfterTraining[] | null;
 			claim: boolean;
+			/** Why they can't claim it, when it is the 40% rule. */
+			claimRefused: string | null;
 			result: boolean;
 			evaluation: boolean;
 		};
@@ -193,6 +195,9 @@
 		</DropdownMenu>
 	{/if}
 </div>
+{#if offer.claimRefused}
+	<p class="mt-2 text-sm text-muted-foreground">{offer.claimRefused}</p>
+{/if}
 
 {#if offer.changeNext}
 	<Modal bind:open={changing} title="Change next lesson">

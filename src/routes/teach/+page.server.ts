@@ -15,6 +15,7 @@ import {
 import {
 	courseStanding,
 	examListed,
+	listedShares,
 	teacherActions,
 	teacherOffers
 } from '$lib/server/enrollments/student-actions';
@@ -60,12 +61,14 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 		return [];
 	});
 
-	const [enrollments, people, qualifications, emails, drafts] = await Promise.all([
+	const [enrollments, people, qualifications, emails, drafts, sharesOf] = await Promise.all([
 		getAssignedEnrollments(locals.db),
 		getPeople(locals.db),
 		getCurrentQualifications(locals.db, teacher.cid),
 		getRosterEmails(locals.db),
-		teacherDrafts(locals.db, teacher.cid)
+		teacherDrafts(locals.db, teacher.cid),
+		// The 40% rule, as the CTRS read-back last saved it.
+		listedShares(locals.db)
 	]);
 	const draftFor = new Map(drafts.map((draft) => [draft.enrollmentId, draft]));
 
@@ -118,6 +121,7 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 							enrollment,
 							teacher,
 							levels,
+							sharesOf(enrollment),
 							draftFor.get(enrollment.id) ?? null,
 							standings.get(enrollment.id)
 						)
@@ -126,9 +130,10 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 		)
 	);
 
-	// The exams this teacher could claim or has claimed (`examListed`).
+	// The exams this teacher could claim or has claimed, or may not claim by the
+	// 40% rule alone (`examListed`).
 	const listed = await Promise.all(
-		enrollments.map((enrollment) => examListed(enrollment, teacher, levels))
+		enrollments.map((enrollment) => examListed(enrollment, teacher, levels, sharesOf(enrollment)))
 	);
 	const exams = enrollments.filter((_, index) => listed[index]);
 
