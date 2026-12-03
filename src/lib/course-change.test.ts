@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { courseChangeWarnings, keepsWrittenCourse, writtenCourseLost } from './course-change';
+import {
+	courseChangeWarnings,
+	courseField,
+	keepsWrittenCourse,
+	writtenCourseLost
+} from './course-change';
 import { staffOffers, staffRefusal } from './staff-actions';
 
 describe('keepsWrittenCourse', () => {
@@ -28,6 +33,18 @@ describe('writtenCourseLost', () => {
 	it('counts a passed date alone', () => {
 		const passed = { vatusaAssignedOn: null, vatusaCompletedOn: '2026-10-05' };
 		expect(writtenCourseLost({ course: 'S-LC', ...passed }, 'T-RC')).toBe(true);
+	});
+});
+
+describe('courseField', () => {
+	it('is open on the waitlist, where Change course is offered', () => {
+		expect(courseField({ changeCourse: true })).toEqual({ disabled: false, hint: undefined });
+	});
+
+	it('is disabled with its hint where it is not offered, or there is no row', () => {
+		const locked = { disabled: true, hint: 'Cannot be changed after training has started.' };
+		expect(courseField({ changeCourse: false })).toEqual(locked);
+		expect(courseField(null)).toEqual(locked);
 	});
 });
 

@@ -181,6 +181,7 @@
 							examiners={data.examiners}
 							removalReasons={data.removalReasons}
 							error={form?.editError}
+							row={data.row}
 						/>
 					{/key}
 				{/if}

@@ -10,6 +10,9 @@
 		type StageChoice
 	} from '$lib/card-page';
 	import { holdWarning } from '$lib/course-completion';
+	import { courseChangeWarnings, courseField } from '$lib/course-change';
+	import { COURSES } from '$lib/courses';
+	import type { WaitlistRow } from '$lib/waitlist';
 
 	/**
 	 * The request's TRK card as one form, saved to the card: its stage, RE
@@ -28,9 +31,18 @@
 		removalReasons: RemovalReasonChoice[];
 		/** The last save's refusal, from the action. */
 		error?: string;
+		/** The request as `/waitlist` has it, for Course; null where staff get no actions. */
+		row: WaitlistRow | null;
 	};
 
-	let { issueKey, course, card, stages, examiners, removalReasons, error }: Props = $props();
+	let { issueKey, course, card, stages, examiners, removalReasons, error, row }: Props = $props();
+
+	// Course: changed through Change course's action and rules, not the card form's save.
+	const courseState = $derived(courseField(row?.offers ?? null));
+	let newCourse = $state(course);
+	const courseLosses = $derived(
+		row && newCourse !== course ? courseChangeWarnings(row, newCourse) : []
+	);
 
 	// The form starts from the card; the page re-creates it when the card is read again.
 	const initial = () => ({
@@ -76,10 +88,18 @@
 	method="POST"
 	action="?/edit"
 	class="flex flex-col gap-6"
-	use:enhance={() => {
+	use:enhance={({ action }) => {
 		busy = true;
+		const changingCourse = action.search === '?/changeCourse';
 		return async ({ result, update }) => {
-			if (result.type === 'success') toast('success', `Saved ${issueKey}.`);
+			if (result.type === 'success') {
+				toast(
+					'success',
+					changingCourse && typeof result.data?.sheetDone === 'string'
+						? result.data.sheetDone
+						: `Saved ${issueKey}.`
+				);
+			}
 			await update({ reset: false });
 			// A move Jira refused may still have saved the fields: show the card as it is now.
 			if (result.type === 'failure' && result.status === 409) await invalidateAll();
@@ -105,6 +125,15 @@
 				<Select {...control} name="stage" bind:value={values.stage} disabled={locked}>
 					{#each stages as choice (choice.name)}
 						<option value={choice.name}>{choice.name}</option>
+					{/each}
+				</Select>
+			{/snippet}
+		</Field>
+		<Field label="Course" hint={courseState.hint}>
+			{#snippet children(control)}
+				<Select {...control} name="course" bind:value={newCourse} disabled={courseState.disabled}>
+					{#each COURSES as choice (choice.code)}
+						<option value={choice.code}>{choice.name}</option>
 					{/each}
 				</Select>
 			{/snippet}
@@ -142,6 +171,22 @@
 
 	{#if warning}
 		<Alert level="caution">{warning}</Alert>
+	{/if}
+
+	{#if row && newCourse !== course && !courseState.disabled}
+		<input type="hidden" name="id" value={row.id} />
+		{#each courseLosses as loss (loss)}
+			<Alert level="caution">{loss}</Alert>
+		{/each}
+		<div class="flex justify-end">
+			<Button
+				type="submit"
+				variant="secondary"
+				formaction="?/changeCourse"
+				{busy}
+				busyLabel="Saving">Change course</Button
+			>
+		</div>
 	{/if}
 
 	<div class="flex justify-end border-t border-border pt-6">
