@@ -286,11 +286,11 @@ export const actions: Actions = {
 		}
 
 		// Scoped by CID inside, so a guessed id cannot withdraw someone else's.
-		const withdrawn = await withdrawEnrollment(locals.db, platform?.env, id, session.user.cid);
+		const result = await withdrawEnrollment(locals.db, platform?.env, id, session.user.cid);
 
-		if (!withdrawn) {
-			return fail(404, { formError: 'That request is no longer open.' });
-		}
+		// Paused by a roster removal: it waits for its student to come back, as it is.
+		if (result === 'paused') return fail(409, { formError: 'Your request is paused.' });
+		if (result === 'gone') return fail(404, { formError: 'That request is no longer open.' });
 
 		redirect(303, '/');
 	}

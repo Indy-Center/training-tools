@@ -120,7 +120,7 @@ describe("an enrollment's teacher or status changing tells larry", () => {
 		fakeJira({});
 		const larry = fakeLarry();
 
-		expect(await withdrawEnrollment(db, larry.env, '2', '1000202')).toBe(true);
+		expect(await withdrawEnrollment(db, larry.env, '2', '1000202')).toBe('withdrawn');
 
 		expect(larry.calls).toEqual([[1000202]]);
 	});
