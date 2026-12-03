@@ -435,10 +435,30 @@ export function mayTeach(course: string, levels: ReadonlyMap<string, string> | u
 	return level === 'teacher' || level === 'evaluator';
 }
 
+/** Why a teacher may not teach a student: off the roster or on LOA, the student themselves, or unqualified. */
+export type TeachRefusal = 'unavailable' | 'self' | 'not-qualified';
+
 /**
- * Whether this teacher may open a student's request: they are on the roster
- * and active (not on LOA), may teach its course (`mayTeach`), and it is at In
- * Training, Rating Exam or Needs CATP. Never their own request.
+ * Who may teach a student on a course, the one rule: a teacher on the roster
+ * and active (not on LOA), who is not the student, and who may teach the
+ * course (`mayTeach`). Null when they may. Giving a student a teacher asks it,
+ * and so does every teacher reaching a student (`mayOpenRequest`).
+ */
+export function teachRefusal(
+	student: { cid: string; course: string },
+	teacher: { cid: string; status: string; removedAt: Date | null },
+	levels: ReadonlyMap<string, string> | undefined
+): TeachRefusal | null {
+	if (teacher.removedAt !== null || teacher.status !== 'active') return 'unavailable';
+	if (student.cid === teacher.cid) return 'self';
+	if (!mayTeach(student.course, levels)) return 'not-qualified';
+	return null;
+}
+
+/**
+ * Whether this teacher may open a student's request: they may teach its
+ * student (`teachRefusal`), and it is at In Training, Rating Exam or Needs
+ * CATP and not withdrawn.
  *
  * The one rule for a teacher reaching a student, whoever the card names: any
  * teacher who may teach the course may cover.
@@ -448,10 +468,9 @@ export function mayOpenRequest(
 	teacher: { cid: string; status: string; removedAt: Date | null },
 	levels: ReadonlyMap<string, QualificationLevel>
 ): boolean {
-	if (teacher.removedAt !== null || teacher.status !== 'active') return false;
-	if (request.cid === teacher.cid || request.withdrawnAt) return false;
+	if (request.withdrawnAt) return false;
 	if (!(ASSIGNED_STATUSES as readonly string[]).includes(request.status)) return false;
-	return mayTeach(request.course, levels);
+	return teachRefusal(request, teacher, levels) === null;
 }
 
 /** Guards against a typo like 30 for 3; no real teacher is near it. */

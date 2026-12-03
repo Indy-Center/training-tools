@@ -32,7 +32,13 @@ import {
 	fetchAcademyTranscript,
 	VatusaError
 } from '$lib/server/vatusa';
-import { findTeacher, isAssignedTo, mayTeach, slotSummary } from '$lib/teachers';
+import {
+	findTeacher,
+	isAssignedTo,
+	slotSummary,
+	teachRefusal,
+	type TeachRefusal
+} from '$lib/teachers';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { academyExamFor, firstPass, pickAcademyAssigner, teacherGate } from '$lib/vatusa-academy';
 import {
@@ -94,14 +100,13 @@ export async function getWaitlistSheet(db: Database, reads: IdentityReads): Prom
 				.then((rows) => new Set(rows.map((row) => row.cid)))
 		]);
 
-	const active = teachers.filter(
-		(teacher) => teacher.removedAt === null && teacher.status === 'active'
-	);
-
-	/** Who may be given a student on this course, most open slots first. */
+	/** Who may be given a student on this course (`teachRefusal`), most open slots first. */
 	const choicesFor = (course: string, studentCid: string): TeacherChoice[] =>
-		active
-			.filter((teacher) => teacher.cid !== studentCid && mayTeach(course, levels.get(teacher.cid)))
+		teachers
+			.filter(
+				(teacher) =>
+					teachRefusal({ cid: studentCid, course }, teacher, levels.get(teacher.cid)) === null
+			)
 			.map((teacher) => ({
 				cid: teacher.cid,
 				label: teacherLabel(teacher, people.get(teacher.cid)),
@@ -419,14 +424,24 @@ export async function completeVatusaCourse(
 	return onCard(db, env, enrollment, 'complete VATUSA course', write, reads);
 }
 
+const NOT_TAKING_STUDENTS = 'That teacher is not taking students right now.';
+
+/** Why a teacher can't be given this student (`teachRefusal`), as staff are told. */
+const TEACH_REFUSED: Record<TeachRefusal, string> = {
+	unavailable: NOT_TAKING_STUDENTS,
+	self: 'Nobody is their own teacher.',
+	'not-qualified': 'That teacher is not qualified to teach this course.'
+};
+
 /**
  * Give someone on the waitlist a teacher: the card gets `Teacher` and moves to
  * In Training, which is what dates `Teacher Assigned`.
  *
  * Refused until the VATUSA written course is passed, for a course that has
- * one, and for a teacher who is on LOA, off the roster, or not qualified to
- * teach the course. `Teacher` is set before the move, which is the order TRK's
- * own rule on that transition needs.
+ * one, and for a teacher who may not teach the student (`teachRefusal`: on
+ * LOA, off the roster, the student, or not qualified for the course).
+ * `Teacher` is set before the move, which is the order TRK's own rule on that
+ * transition needs.
  *
  * Throws `InitialsUnavailable`, before anything is written, while identity
  * can't be asked for initials: the card must never be given a CID in place of
@@ -462,15 +477,9 @@ export async function assignTeacher(
 	]);
 	const teacher = teachers.find((candidate) => candidate.cid === teacherCid);
 
-	if (!teacher || teacher.removedAt !== null || teacher.status !== 'active') {
-		return { ok: false, message: 'That teacher is not taking students right now.' };
-	}
-	if (teacher.cid === enrollment.cid) {
-		return { ok: false, message: 'Nobody is their own teacher.' };
-	}
-	if (!mayTeach(enrollment.course, levels.get(teacher.cid))) {
-		return { ok: false, message: 'That teacher is not qualified to teach this course.' };
-	}
+	if (!teacher) return { ok: false, message: NOT_TAKING_STUDENTS };
+	const refused = teachRefusal(enrollment, teacher, levels.get(teacher.cid));
+	if (refused) return { ok: false, message: TEACH_REFUSED[refused] };
 
 	const label = teacherLabel(teacher, people.get(teacher.cid));
 
@@ -524,15 +533,9 @@ export async function changeTeacher(
 	]);
 	const teacher = teachers.find((candidate) => candidate.cid === teacherCid);
 
-	if (!teacher || teacher.removedAt !== null || teacher.status !== 'active') {
-		return { ok: false, message: 'That teacher is not taking students right now.' };
-	}
-	if (teacher.cid === enrollment.cid) {
-		return { ok: false, message: 'Nobody is their own teacher.' };
-	}
-	if (!mayTeach(enrollment.course, levels.get(teacher.cid))) {
-		return { ok: false, message: 'That teacher is not qualified to teach this course.' };
-	}
+	if (!teacher) return { ok: false, message: NOT_TAKING_STUDENTS };
+	const refused = teachRefusal(enrollment, teacher, levels.get(teacher.cid));
+	if (refused) return { ok: false, message: TEACH_REFUSED[refused] };
 	if (isAssignedTo(enrollment.teacher, teacher)) {
 		return { ok: false, message: 'That is already their teacher.' };
 	}
