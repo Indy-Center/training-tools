@@ -435,6 +435,33 @@ describe('/teach/lesson/[id]/finish file', () => {
 			]);
 		});
 
+		it('refuses a gradesheet too long for VATUSA, by how many bytes its notes are over', async () => {
+			// The longest general comments that fit, from how far 70,000 letters are over.
+			const far = await refused(PASSING, { generalComments: 'x'.repeat(70_000) });
+			const by = /^This is too long for VATUSA by about (\d+) characters\. Shorten the comments\.$/;
+			const FITS = 70_000 - Number(by.exec((far as { error?: string }).error ?? '')?.[1]);
+			expect(FITS).toBeGreaterThan(60_000);
+			await db.delete(lessonDraftsTable);
+
+			const fits = await filing(TEACHER.cid, await teach('X-GC-1', PASSING), {
+				generalComments: 'x'.repeat(FITS)
+			});
+			expect(fits.status).toBe(303);
+			await db.delete(gradesheetsTable);
+
+			const over = await refused(PASSING, { generalComments: 'x'.repeat(FITS + 1) });
+			expect(over).toMatchObject({
+				error: 'This is too long for VATUSA by about 1 characters. Shorten the comments.'
+			});
+			await db.delete(lessonDraftsTable);
+
+			// An accented letter is one character and two bytes.
+			const accented = await refused(PASSING, { generalComments: 'é'.repeat(FITS) });
+			expect(accented).toMatchObject({
+				error: `This is too long for VATUSA by about ${FITS} characters. Shorten the comments.`
+			});
+		});
+
 		it('stops for an empty position', async () => {
 			const { toFix } = await refused(PASSING, { position: '' });
 			expect(toFix).toEqual([

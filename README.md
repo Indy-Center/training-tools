@@ -1363,6 +1363,9 @@ answers 503 while the edition or the catalogue can't be read.
   on." (409). The gradesheet takes the draft's id, so filing twice makes one,
   and the second goes where the first did: `/teach?filed={id}`, which says what
   was filed, its result and next, with a link to `/gradesheets/{id}`.
+- **Too long for VATUSA:** File counts the bytes of the notes VATUSA would be
+  sent (`gradesheetRecord()`, below) and, over 65,535, files nothing: "This is
+  too long for VATUSA by about {n} characters. Shorten the comments." (400).
 
 `gradesheets` holds one row per lesson filed. It copies everything it shows, so
 a later edit in the CMS changes none of it: the plan's code and title, the
@@ -1374,6 +1377,30 @@ the position, start and duration, the teacher, the general comments, the result
 and the next plan. A blank optional task is saved as not observed; on a repeat
 a blank task already met is left out. `$lib/server/lessons/gradesheets.ts`
 reads them (`filedLessons()` is what `$lib/passing` takes).
+
+**A gradesheet as a CTRS record** is `gradesheetRecord()` in
+`$lib/gradesheet-ctrs.ts`, plain functions that call nothing: the student, the
+teacher as instructor, and the record `fileTrainingRecord()` takes.
+
+- **Fields:** the start in Zulu, the position, the duration as `HH:MM`, where
+  (0 classroom, 1 live, 2 sweatbox) and `ots_status` 0.
+- **Progress** (`vatusaProgress()`, VATUSA's `score`): the mean number of the
+  graded tasks, not observed left out, stretched from the scale's lowest and
+  highest numbers to 1 and 5, a half rounded up. Left out when nothing was
+  graded, when no grade has a number, and when the scale has fewer than two
+  different numbers.
+- **Notes** (`gradesheetNotes()`): HTML in tags VATUSA keeps, with no newlines.
+  The lesson plan, result, scenario and difficulty; the general comments; the
+  outline's titles; each grade (task number and name, the grade, the reason in
+  brackets, the comment); the tasks not observed, under "Not observed"; the
+  next lesson plan, after "Next"; then the gradesheet's link
+  (`gradesheetLink()`, `https://training.flyindycenter.com/gradesheets/{id}`),
+  which is what `findRecordByLink()` looks for. No times. A part with nothing
+  in it is left out. Everything typed or copied from the edition is escaped,
+  and a line break typed is a `<br>`.
+- **Size:** `bytes` is the notes' length in UTF-8, and `tooLongBy` how far that
+  is over 65,535, which VATUSA's column holds and past which it cuts without
+  saying so. The notes are never trimmed: over the limit the record isn't sent.
 
 **A gradesheet's page** is `/gradesheets/{id}`. `gradesheetReader()` in
 `$lib/server/lessons/gradesheets.ts` is the one place that says who may read
