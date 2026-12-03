@@ -5,6 +5,7 @@ import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { lessonDraftsTable } from '$lib/db/schema/lessons';
 import { teachersTable, teacherQualificationsTable } from '$lib/db/schema/teachers';
+import { isGraded } from '$lib/grading';
 import { planAsStarted } from '$lib/lesson-draft';
 import { startDraft } from '$lib/server/lessons/drafts';
 import { CMS_ENV, fakeCms, fakeEdition } from '$lib/testing/cms';
@@ -26,6 +27,8 @@ const ENV = CMS_ENV as unknown as Partial<Env>;
 const OTHER = '1000002';
 const STALE = 'This lesson was changed in another tab. Reload to carry on.';
 const STARTED = new Date('2026-11-20T15:00:00Z');
+const NONE = { marks: {}, reasons: {}, comments: {} };
+const T1 = 'plan-x-gc-2-t1';
 
 let db: Database;
 let cms: ReturnType<typeof fakeCms>;
@@ -91,6 +94,14 @@ type Loaded = {
 	scale: { label: string }[];
 	minimumPosition: number | null;
 	areas: { number: string; name: string | null; rows: { number: string }[] }[];
+	tasks: {
+		id: string;
+		rowId: string;
+		name: string;
+		required: boolean;
+		statements: { knowledge: string; skill: string };
+	}[];
+	earlier: { repeat: boolean; metBefore: string[] };
 	outline: { id: string; label: string }[];
 	resources: { title: string; note: string }[];
 	scenario: {
@@ -105,13 +116,26 @@ type Loaded = {
 const loadAs = async (cid: string, id?: string) =>
 	(await load(event(cid, id) as unknown as Parameters<typeof load>[0])) as Loaded;
 
-const saveAs = (cid: string, revision: number, outline: Record<string, boolean>, id?: string) =>
+const saveAs = (
+	cid: string,
+	revision: number,
+	outline: Record<string, boolean>,
+	id?: string,
+	grades?: unknown
+) =>
 	actions.save(
 		event(cid, id, {
 			revision: String(revision),
-			content: JSON.stringify({ outline })
+			content: JSON.stringify({ outline, grades })
 		}) as unknown as Parameters<typeof actions.save>[0]
 	);
+
+/** A grade below X-GC-2's minimum (its second point) on its first task, with its reason and comment. */
+const LOW = {
+	marks: { [T1]: { position: 1, number: 1, label: 'Not yet' } },
+	reasons: { [T1]: 'knowledge' },
+	comments: { [T1]: 'Mixed up the parts of a clearance.' }
+};
 
 const discardAs = (cid: string, id?: string) =>
 	actions.discard(event(cid, id) as unknown as Parameters<typeof actions.discard>[0]);
@@ -133,7 +157,7 @@ describe('/teach/lesson/[id] load', () => {
 		expect(data.draft).toEqual({
 			id: draftId,
 			revision: 0,
-			content: { outline: {} },
+			content: { outline: {}, grades: NONE },
 			startedAt: '2026-11-20T15:00:00.000Z',
 			location: 'sweatbox'
 		});
@@ -285,7 +309,7 @@ describe('/teach/lesson/[id] save', () => {
 
 		const data = await loadAs(TEACHER.cid);
 		expect(data.draft.revision).toBe(2);
-		expect(data.draft.content).toEqual({ outline: { 'plan-x-gc-2-o1a': true } });
+		expect(data.draft.content).toEqual({ outline: { 'plan-x-gc-2-o1a': true }, grades: NONE });
 	});
 
 	it('refuses a save from an older revision, as another tab’s, and keeps the newer one', async () => {
@@ -295,7 +319,7 @@ describe('/teach/lesson/[id] save', () => {
 
 		expect(refused).toMatchObject({ status: 409, data: { error: STALE } });
 		const [draft] = await drafts();
-		expect(draft.content).toEqual({ outline: { a: true } });
+		expect(draft.content).toEqual({ outline: { a: true }, grades: NONE });
 		expect(draft.revision).toBe(1);
 	});
 
@@ -321,6 +345,139 @@ describe('/teach/lesson/[id] save', () => {
 		);
 
 		expect(result).toMatchObject({ status: 400, data: { error: 'This save could not be read.' } });
+	});
+});
+
+describe('/teach/lesson/[id] grading', () => {
+	it('says which tasks are graded, and that this is a first lesson until gradesheets are filed', async () => {
+		const data = await loadAs(TEACHER.cid);
+
+		expect(data.tasks).toEqual([
+			{
+				id: T1,
+				rowId: `task-${T1}`,
+				name: 'Issue a made-up clearance',
+				required: true,
+				statements: {
+					knowledge: 'Knows the parts of a made-up clearance.',
+					skill: 'Issues one without prompting.'
+				}
+			},
+			{
+				id: 'plan-x-gc-2-t2',
+				rowId: 'task-plan-x-gc-2-t2',
+				name: 'Amend a made-up clearance',
+				required: false,
+				statements: { knowledge: '', skill: '' }
+			}
+		]);
+		expect(data.tasks.map(isGraded)).toEqual([true, false]);
+		expect(data.earlier).toEqual({ repeat: false, metBefore: [] });
+	});
+
+	it('saves the grades with the draft, and opens with them', async () => {
+		expect(await saveAs(TEACHER.cid, 0, {}, undefined, LOW)).toEqual({ revision: 1 });
+
+		const data = await loadAs(TEACHER.cid);
+		expect(data.draft).toMatchObject({ revision: 1, content: { outline: {}, grades: LOW } });
+		const [draft] = await drafts();
+		expect(draft.content.grades).toEqual(LOW);
+	});
+
+	it('refuses grades from an older revision and keeps the newer ones', async () => {
+		await saveAs(TEACHER.cid, 0, {}, undefined, LOW);
+
+		const refused = await saveAs(TEACHER.cid, 0, {}, undefined, {
+			marks: { [T1]: 'not-observed' }
+		});
+
+		expect(refused).toMatchObject({ status: 409, data: { error: STALE } });
+		const [draft] = await drafts();
+		expect(draft.content.grades).toEqual(LOW);
+	});
+
+	it('refuses a grade it cannot read', async () => {
+		const result = await saveAs(TEACHER.cid, 0, {}, undefined, {
+			reasons: { [T1]: 'bad luck' }
+		});
+
+		expect(result).toMatchObject({ status: 400, data: { error: 'This save could not be read.' } });
+	});
+
+	it('opens a draft saved before grading with no grades', async () => {
+		await db
+			.update(lessonDraftsTable)
+			.set({ content: { outline: { a: true } } as never })
+			.where(eq(lessonDraftsTable.id, draftId));
+
+		expect((await loadAs(TEACHER.cid)).draft.content).toEqual({
+			outline: { a: true },
+			grades: NONE
+		});
+	});
+
+	it('takes a removed task’s mark with it, names the task, and keeps the other grades', async () => {
+		const t2 = 'plan-x-gc-2-t2';
+		await saveAs(TEACHER.cid, 0, {}, undefined, {
+			marks: { ...LOW.marks, [t2]: 'not-observed' },
+			reasons: LOW.reasons,
+			comments: { ...LOW.comments, [t2]: 'Ran out of time.' }
+		});
+		const edited = fakeEdition({ version: { updatedAt: '2026-11-20T16:00:00.000Z' } });
+		edited.modules[0].lessonPlans[1].tasks.shift();
+		cms.editions[0] = edited;
+
+		const data = await loadAs(TEACHER.cid);
+
+		expect(data.changes).toEqual(['Tasks taken out: 1.1 Issue a made-up clearance.']);
+		expect(data.tasks.map((t) => t.id)).toEqual([t2]);
+		expect(data.draft.content).toEqual({
+			outline: {},
+			grades: {
+				marks: { [t2]: 'not-observed' },
+				reasons: {},
+				comments: { [t2]: 'Ran out of time.' }
+			}
+		});
+	});
+
+	it('gives an added task no grade and applies a changed minimum at once', async () => {
+		await saveAs(TEACHER.cid, 0, {}, undefined, LOW);
+		const edited = fakeEdition({ version: { updatedAt: '2026-11-20T16:00:00.000Z' } });
+		const plan = edited.modules[0].lessonPlans[1];
+		plan.minimum = edited.scale!.points[3];
+		plan.tasks.push({ ...plan.tasks[0], id: 'plan-x-gc-2-t3' });
+		cms.editions[0] = edited;
+
+		const data = await loadAs(TEACHER.cid);
+
+		expect(data.minimumPosition).toBe(4);
+		expect(data.tasks.map((t) => t.id)).toEqual([T1, 'plan-x-gc-2-t2', 'plan-x-gc-2-t3']);
+		expect(data.draft.content).toEqual({ outline: {}, grades: LOW });
+	});
+
+	it('can still be graded on the plan as it was at Start once the edition has lost it', async () => {
+		const edited = fakeEdition();
+		edited.modules[0].lessonPlans.splice(1, 1);
+		cms.editions[0] = edited;
+
+		expect((await loadAs(TEACHER.cid)).tasks.map((t) => t.id)).toEqual([T1, 'plan-x-gc-2-t2']);
+		expect(await saveAs(TEACHER.cid, 0, {}, undefined, LOW)).toEqual({ revision: 1 });
+		expect((await loadAs(TEACHER.cid)).draft.content).toEqual({ outline: {}, grades: LOW });
+	});
+
+	it('keeps every grade while the edition can’t be read', async () => {
+		await saveAs(TEACHER.cid, 0, {}, undefined, {
+			...LOW,
+			marks: { ...LOW.marks, 'added-since-start': 'not-observed' }
+		});
+		cms.fail('down');
+
+		const data = await loadAs(TEACHER.cid);
+		expect(Object.keys((data.draft.content as { grades: typeof LOW }).grades.marks)).toEqual([
+			T1,
+			'added-since-start'
+		]);
 	});
 });
 

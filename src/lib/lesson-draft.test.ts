@@ -10,13 +10,34 @@ import {
 } from './lesson-draft';
 import { fakeCatalogue, fakeEdition, fakeGradePoint, fakeLessonPlan } from '$lib/testing/cms';
 
+const NONE = { marks: {}, reasons: {}, comments: {} };
+
 describe('parseDraftContent', () => {
 	it('keeps the ticked items and drops the unticked', () => {
-		expect(parseDraftContent({ outline: { a: true, b: false } })).toEqual({ outline: { a: true } });
+		expect(parseDraftContent({ outline: { a: true, b: false } })).toEqual({
+			outline: { a: true },
+			grades: NONE
+		});
 	});
 
-	it('takes a content with no outline as nothing ticked', () => {
-		expect(parseDraftContent({})).toEqual({ outline: {} });
+	it('takes a content with no outline and no grades as nothing done', () => {
+		expect(parseDraftContent({})).toEqual({ outline: {}, grades: NONE });
+	});
+
+	it('keeps grades by the point’s place with its number and label, not observed, reasons and comments', () => {
+		const grades = {
+			marks: {
+				t1: { position: 2, number: 2, label: 'Nearly' },
+				t2: 'not-observed',
+				t3: { position: 1, number: null, label: 'Not yet' }
+			},
+			reasons: { t1: 'situational-awareness' },
+			comments: { t1: 'Lost the picture.', t2: '' }
+		};
+		expect(parseDraftContent({ outline: {}, grades })).toEqual({
+			outline: {},
+			grades: { ...grades, comments: { t1: 'Lost the picture.' } }
+		});
 	});
 
 	it.each([
@@ -28,19 +49,48 @@ describe('parseDraftContent', () => {
 		[
 			'more ticks than any outline has',
 			{ outline: Object.fromEntries(Array.from({ length: 1001 }, (_, i) => [`i${i}`, true])) }
-		]
+		],
+		['grades that are a list', { grades: [] }],
+		['a mark that is neither a point nor not observed', { grades: { marks: { t1: 'great' } } }],
+		['a point with no place', { grades: { marks: { t1: { number: 2, label: 'Nearly' } } } }],
+		[
+			'a point whose place is not a whole number',
+			{ grades: { marks: { t1: { position: 1.5, number: 2, label: 'Nearly' } } } }
+		],
+		['a reason not one of the four', { grades: { reasons: { t1: 'luck' } } }],
+		['a comment that is not text', { grades: { comments: { t1: 5 } } }],
+		['a comment far longer than any', { grades: { comments: { t1: 'x'.repeat(20_001) } } }]
 	])('refuses %s', (_, value) => {
 		expect(parseDraftContent(value)).toBeNull();
 	});
 });
 
 describe('restoredContent', () => {
-	const server = { revision: 3, content: { outline: { a: true as const } } };
+	const server = { revision: 3, content: { outline: { a: true as const }, grades: NONE } };
 
 	it('restores a copy made from the latest revision that says something else', () => {
 		expect(
 			restoredContent({ revision: 3, content: { outline: { a: true, b: true } } }, server)
-		).toEqual({ outline: { a: true, b: true } });
+		).toEqual({ outline: { a: true, b: true }, grades: NONE });
+	});
+
+	it('restores a copy whose grades say something else', () => {
+		const grades = { marks: { t1: 'not-observed' }, reasons: {}, comments: {} };
+		expect(
+			restoredContent({ revision: 3, content: { outline: { a: true }, grades } }, server)
+		).toEqual({ outline: { a: true }, grades });
+	});
+
+	it('restores nothing when the copy’s grades say what the server has, in another order', () => {
+		const one = { position: 1, number: 1, label: 'Not yet' };
+		const grades = { marks: { t1: one, t2: 'not-observed' as const }, reasons: {}, comments: {} };
+		const reordered = { comments: {}, reasons: {}, marks: { t2: 'not-observed', t1: one } };
+		expect(
+			restoredContent(
+				{ revision: 3, content: { outline: { a: true }, grades: reordered } },
+				{ revision: 3, content: { outline: { a: true }, grades } }
+			)
+		).toBeNull();
 	});
 
 	it('restores nothing when the copy says what the server has', () => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { deserialize, enhance } from '$app/forms';
 	import { page } from '$app/state';
@@ -10,15 +10,36 @@
 		Checklist,
 		ContentTabs,
 		EmptyState,
+		Field,
+		Fieldset,
+		FilterChip,
 		Heading,
 		Link,
 		Modal,
+		Radio,
+		Textarea,
 		Timer,
 		confirmAction
 	} from '@indy-center/centerline-svelte';
 	import TaskRows from '$lib/components/lessons/TaskRows.svelte';
 	import TeacherNote from '$lib/components/lessons/TeacherNote.svelte';
-	import { isLinkable } from '$lib/components/lessons/task-rows';
+	import { isLinkable, type TaskArea, type TaskRow } from '$lib/components/lessons/task-rows';
+	import {
+		REASONS,
+		REASON_LABELS,
+		alreadyPassed,
+		giveMark,
+		gradedCount,
+		gradedTasks,
+		isBelowMinimum,
+		markOf,
+		markRest,
+		outstandingItems,
+		setAll,
+		setAllChanges,
+		type Grades,
+		type Reason
+	} from '$lib/grading';
 	import {
 		STALE_DRAFT,
 		parseDraftContent,
@@ -35,6 +56,7 @@
 	const copyKey = untrack(() => `lesson-draft:${data.draft.id}`);
 
 	let checked = $state<Record<string, boolean>>(untrack(() => ({ ...data.draft.content.outline })));
+	let grades = $state<Grades>(untrack(() => data.draft.content.grades));
 	let saveState = $state<SaveState>('saved');
 	let restored = $state(false);
 	let lastContent: DraftContent = untrack(() => data.draft.content);
@@ -93,19 +115,107 @@
 		});
 		if (content) {
 			checked = { ...content.outline };
+			grades = content.grades;
 			restored = true;
 		} else if (copy) {
 			localStorage.removeItem(copyKey);
 		}
 	});
 
-	// Each tick is saved as it changes.
+	// Each tick, grade, reason and comment is saved as it changes.
 	$effect(() => {
-		const content = parseDraftContent({ outline: $state.snapshot(checked) });
+		const content = parseDraftContent({
+			outline: $state.snapshot(checked),
+			grades: $state.snapshot(grades)
+		});
 		if (!content || sameContent(content, lastContent)) return;
 		lastContent = content;
 		untrack(() => saver.change(content));
 	});
+
+	// Grading: only with a scale to grade on. Every rule is `$lib/grading`'s.
+	const canGrade = $derived(data.scale.length > 0);
+	const graded = $derived(gradedTasks(data.tasks));
+	const taskByRow = $derived(new Map(data.tasks.map((t) => [t.rowId, t])));
+	const minimum = $derived(data.scale.find((p) => p.position === data.minimumPosition) ?? null);
+	const repeat = $derived(data.earlier.repeat);
+	const outstanding = $derived(
+		outstandingItems(data.tasks, grades, data.earlier, data.minimumPosition).length
+	);
+	const countText = $derived(
+		`${gradedCount(graded, grades)} of ${graded.length} graded` +
+			(repeat ? ` · ${outstanding} outstanding ${outstanding === 1 ? 'item' : 'items'}` : '')
+	);
+	let showPassed = $state(true);
+	// Met in an earlier lesson and not marked now: a task marked with the chip on stays in view.
+	const passed = $derived(alreadyPassed(data.tasks, grades, data.earlier));
+	const hiddenRows = $derived(showPassed ? new Set<string>() : new Set(passed.map((t) => t.rowId)));
+	const areas = $derived<TaskArea[]>(
+		data.areas.flatMap((area) => {
+			const rows = area.rows.filter((row) => !hiddenRows.has(row.id));
+			if (rows.length === 0) return [];
+			const inArea = graded.filter((t) => area.rows.some((row) => row.id === t.rowId));
+			const count =
+				canGrade && inArea.length > 0
+					? `${gradedCount(inArea, grades)} of ${inArea.length} graded`
+					: null;
+			return [{ ...area, rows, count }];
+		})
+	);
+
+	const NOT_OBSERVED = 'not-observed';
+
+	/** A task's radios' value: the point's place as text, or not observed. */
+	function markValue(taskId: string): string | undefined {
+		const mark = grades.marks[taskId];
+		if (mark === undefined) return undefined;
+		return mark === NOT_OBSERVED ? NOT_OBSERVED : String(mark.position);
+	}
+
+	function giveValue(taskId: string, value: string | undefined) {
+		if (value === undefined) return;
+		const point = data.scale.find((p) => String(p.position) === value);
+		const mark = value === NOT_OBSERVED ? NOT_OBSERVED : point ? markOf(point) : null;
+		if (mark) grades = giveMark(grades, taskId, mark, data.minimumPosition);
+	}
+
+	function setReason(taskId: string, reason: string | undefined) {
+		if (reason && (REASONS as readonly string[]).includes(reason)) {
+			grades.reasons[taskId] = reason as Reason;
+		}
+	}
+
+	function setComment(taskId: string, text: string) {
+		if (text === '') delete grades.comments[taskId];
+		else grades.comments[taskId] = text;
+	}
+
+	// Comment boxes opened with "Add a comment", by task id: they stay open while emptied.
+	let commenting = $state<Record<string, boolean>>({});
+
+	async function addComment(taskId: string) {
+		commenting[taskId] = true;
+		await tick();
+		document.getElementById(`comment-${taskId}`)?.focus();
+	}
+
+	async function setAllToMinimum() {
+		if (!minimum) return;
+		const changes = setAllChanges(data.tasks, grades, minimum, data.earlier);
+		if (changes > 0) {
+			const sure = await confirmAction({
+				title: `Set all to ${minimum.label}?`,
+				message: `${changes} ${changes === 1 ? 'task' : 'tasks'} already graded or marked not observed will change to ${minimum.label}. Comments are kept; reasons are cleared.`,
+				confirmLabel: `Set all to ${minimum.label}`
+			});
+			if (!sure) return;
+		}
+		grades = setAll(data.tasks, grades, minimum, data.earlier);
+	}
+
+	function markTheRest() {
+		grades = markRest(data.tasks, grades, data.earlier);
+	}
 
 	const statusText: Record<SaveState, string> = {
 		saved: 'Saved',
@@ -118,7 +228,7 @@
 	const wide = new MediaQuery('min-width: 48rem', true);
 	let selected = $state('tasks');
 	let barHeight = $state(0);
-	let grades = $state(false);
+	let scaleOpen = $state(false);
 
 	const events = $derived(data.scenario?.events ?? []);
 	const paneTabs = $derived([
@@ -268,10 +378,93 @@
 	</div>
 {/snippet}
 
+{#snippet gradeControls(row: TaskRow)}
+	{@const task = taskByRow.get(row.id)}
+	{#if task && canGrade && graded.includes(task)}
+		{@const below = isBelowMinimum(grades.marks[task.id], data.minimumPosition)}
+		<div class="flex min-w-0 flex-col gap-3">
+			<!-- Centerline's own radios, in a row: the arrow keys move along it. -->
+			<Fieldset legend="Grade" inline aria-label="Grade, {task.name}">
+				{#each data.scale as point (point.position)}
+					<Radio
+						label={point.label}
+						name="grade-{task.id}"
+						value={String(point.position)}
+						group={markValue(task.id)}
+						onchange={(e) => giveValue(task.id, e.currentTarget.value)}
+					/>
+				{/each}
+				<Radio
+					label="Not observed"
+					name="grade-{task.id}"
+					value={NOT_OBSERVED}
+					group={markValue(task.id)}
+					onchange={(e) => giveValue(task.id, e.currentTarget.value)}
+				/>
+			</Fieldset>
+			{#if below}
+				<Fieldset legend="Reason" required inline aria-label="Reason (required), {task.name}">
+					{#each REASONS as reason (reason)}
+						<Radio
+							label={REASON_LABELS[reason]}
+							name="reason-{task.id}"
+							value={reason}
+							group={grades.reasons[task.id]}
+							onchange={(e) => setReason(task.id, e.currentTarget.value)}
+						/>
+					{/each}
+				</Fieldset>
+			{/if}
+			{#if below || commenting[task.id] || grades.comments[task.id]}
+				<Field label="Comment" required={below} id="comment-{task.id}">
+					{#snippet children(control)}
+						<Textarea
+							{...control}
+							aria-label="Comment, {task.name}"
+							rows={2}
+							bind:value={() => grades.comments[task.id] ?? '', (text) => setComment(task.id, text)}
+						/>
+					{/snippet}
+				</Field>
+			{:else}
+				<button
+					type="button"
+					class="min-h-11 cursor-pointer self-start text-sm text-link underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
+					onclick={() => addComment(task.id)}
+					>Add a comment<span class="sr-only">{' '}on {task.name}</span></button
+				>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
 {#snippet tasksPane()}
 	<section aria-labelledby="tasks" class="min-w-0 max-md:px-4 max-md:py-4">
-		<Heading level={2} id="tasks" class="mb-3">Tasks</Heading>
-		<TaskRows areas={data.areas} level={3} />
+		<div class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+			<Heading level={2} id="tasks">Tasks</Heading>
+			{#if canGrade && graded.length > 0}
+				<span class="text-sm text-muted-foreground">{countText}</span>
+				{#if repeat}
+					<FilterChip bind:pressed={showPassed} count={passed.length} class="ml-auto"
+						>Already passed</FilterChip
+					>
+				{/if}
+				{#if minimum}
+					<Button
+						variant="secondary"
+						size="sm"
+						class={repeat ? undefined : 'sm:ml-auto'}
+						onclick={setAllToMinimum}>Set all to {minimum.label}</Button
+					>
+				{/if}
+			{/if}
+		</div>
+		<TaskRows {areas} level={3} children={gradeControls} />
+		{#if canGrade && graded.length > 0}
+			<div class="mt-4">
+				<Button variant="secondary" onclick={markTheRest}>Mark the rest not observed</Button>
+			</div>
+		{/if}
 		<form
 			method="POST"
 			action="?/discard"
@@ -318,14 +511,14 @@
 		/>
 		{#if data.scale.length > 0}
 			<!-- In the bar, so it is on screen at every task. -->
-			<Button variant="secondary" aria-haspopup="dialog" onclick={() => (grades = true)}
+			<Button variant="secondary" aria-haspopup="dialog" onclick={() => (scaleOpen = true)}
 				><span><span class="max-sm:sr-only">Grading{' '}</span>Scale</span></Button
 			>
 		{/if}
 	</div>
 </div>
 
-<Modal bind:open={grades} title="Grading Scale" size="lg">
+<Modal bind:open={scaleOpen} title="Grading Scale" size="lg">
 	<dl class="flex flex-col gap-3">
 		{#each data.scale as point (point.position)}
 			<div>
