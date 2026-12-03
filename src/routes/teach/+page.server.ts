@@ -192,7 +192,9 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 					? {
 							id: standing.lessons.last.id,
 							code: standing.lessons.last.code,
-							on: standing.lessons.last.on
+							on: standing.lessons.last.on,
+							// As the gradesheet keeps it: `$lib/passing`'s, when it was filed.
+							result: standing.lessons.last.result
 						}
 					: null,
 				choices: standing.choices,

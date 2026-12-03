@@ -8,6 +8,7 @@
  * for teachers only.
  */
 import { LIBRARY_URL } from '$lib/config';
+import type { LessonResult } from '$lib/passing';
 import type { LessonPlan, OutlineItem } from '$lib/server/cms/courseware-schema';
 
 /** An outline item's title, and its own items: nested, unnumbered, nothing else. */
@@ -41,6 +42,8 @@ export type LastLesson = {
 	teacher: string | null;
 	/** The teacher's general comments; null when there are none. */
 	comments: string | null;
+	/** Its result as its gradesheet keeps it, from `$lib/passing` when it was filed. */
+	result: LessonResult;
 };
 
 /** The lessons part of the page; each null where it doesn't apply. */

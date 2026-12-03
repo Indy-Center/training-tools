@@ -53,7 +53,7 @@ export async function gradesheetReader(
 /** A lesson as its student's page names it: what was taught, when, by whom, and the comments. */
 export type LessonSummary = Pick<
 	Gradesheet,
-	'id' | 'planCode' | 'planTitle' | 'startedAt' | 'teacherCid' | 'generalComments'
+	'id' | 'planCode' | 'planTitle' | 'startedAt' | 'teacherCid' | 'generalComments' | 'result'
 >;
 
 /** The latest lesson filed for a request by its start, or null before any. */
@@ -68,7 +68,8 @@ export async function lastLesson(
 			planTitle: gradesheetsTable.planTitle,
 			startedAt: gradesheetsTable.startedAt,
 			teacherCid: gradesheetsTable.teacherCid,
-			generalComments: gradesheetsTable.generalComments
+			generalComments: gradesheetsTable.generalComments,
+			result: gradesheetsTable.result
 		})
 		.from(gradesheetsTable)
 		.where(eq(gradesheetsTable.enrollmentId, enrollmentId))

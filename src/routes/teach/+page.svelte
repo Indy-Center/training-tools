@@ -192,7 +192,10 @@
 										<div>
 											<dt>Last</dt>
 											<dd>
-												{student.last.code}, <Time value={student.last.on} show="date" />.
+												{student.last.code}
+												<Time value={student.last.on} show="date" />, {RESULT_WORDS[
+													student.last.result
+												]}.
 												<Link href="/gradesheets/{student.last.id}">Gradesheet</Link>
 											</dd>
 										</div>

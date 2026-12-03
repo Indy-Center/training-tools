@@ -7,7 +7,7 @@ import { NOT_YOURS } from '$lib/server/enrollments/completion';
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
-import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { actions, load } from './+page.server';
 
 /**
@@ -68,6 +68,7 @@ type Row = {
 	cid: string;
 	offer: { changeNext: boolean; completeTraining: string[] | null };
 	next: { code: string; title: string; repeat: boolean } | null;
+	last: { id: string; code: string; on: Date; result: string } | null;
 	choices: { id: string; code: string; title: string }[];
 	unreadable: boolean;
 };
@@ -89,6 +90,32 @@ describe('/teach: a gradesheet student’s row', () => {
 			{ id: 'plan-x-gc-1', code: 'X-GC-1', title: 'Made-up lesson X-GC-1' },
 			{ id: 'plan-x-gc-2', code: 'X-GC-2', title: 'Made-up lesson X-GC-2' }
 		]);
+	});
+
+	it('shows the last lesson filed, passed or not passed, as its gradesheet keeps it', async () => {
+		await seedGradesheet(db);
+		expect((await rowFor())?.last).toEqual({
+			id: 'sheet-1',
+			code: 'X-GC-1',
+			on: new Date('2026-11-10T15:00:00Z'),
+			result: 'passed'
+		});
+
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			lessonPlanId: 'plan-x-gc-2',
+			planCode: 'X-GC-2',
+			planTitle: 'Made-up lesson X-GC-2',
+			startedAt: new Date('2026-11-12T15:00:00Z'),
+			filedAt: new Date('2026-11-12T16:00:00Z'),
+			result: 'not-passed'
+		});
+		expect((await rowFor())?.last).toEqual({
+			id: 'sheet-2',
+			code: 'X-GC-2',
+			on: new Date('2026-11-12T15:00:00Z'),
+			result: 'not-passed'
+		});
 	});
 
 	it('shows the next the last filing chose', async () => {
