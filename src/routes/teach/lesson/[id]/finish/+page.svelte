@@ -121,9 +121,11 @@
 	/>
 	<PageHeader title="Finish {data.plan.code}" class="mb-6" />
 
+	<!-- `novalidate`: an empty field is said in To fix and by its own line, not by the browser's bubble. -->
 	<form
 		method="POST"
 		action="?/file"
+		novalidate
 		class="flex flex-col gap-6"
 		use:enhance={({ cancel }) => {
 			pressed = true;

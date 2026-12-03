@@ -12,6 +12,8 @@ describe('keepsDarkBackdrop', () => {
 		expect(keepsDarkBackdrop('/teachers/[cid]')).toBe(false);
 		expect(keepsDarkBackdrop('/')).toBe(false);
 		expect(keepsDarkBackdrop('/enroll/tier-2')).toBe(false);
+		expect(keepsDarkBackdrop('/teach/lesson/[id]/finish')).toBe(false);
+		expect(keepsDarkBackdrop('/gradesheets/[id]')).toBe(false);
 	});
 
 	it('keeps it for a page not yet moved, and for no route', () => {

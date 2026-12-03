@@ -10,6 +10,8 @@ export const CENTERLINE_ROUTES: ReadonlySet<string> = new Set([
 	'/teach/report/[id]',
 	'/teach/lesson/new',
 	'/teach/lesson/[id]',
+	'/teach/lesson/[id]/finish',
+	'/gradesheets/[id]',
 	'/teachers',
 	'/teachers/[cid]',
 	'/enroll/tier-2'
