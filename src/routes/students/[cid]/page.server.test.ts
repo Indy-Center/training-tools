@@ -74,17 +74,14 @@ describe('/students/[cid] load', () => {
 		expect(data.teacherPage).toBe(false);
 		expect(data.enrollments).toEqual([
 			{
-				key: null,
 				course: 'A-GC',
 				courseName: 'Advanced Ground Control',
 				status: 'waitlist',
 				teacher: null,
 				requestedAt: new Date('2026-11-01T12:00:00Z'),
-				since: null,
 				href: null
 			},
 			expect.objectContaining({
-				key: 'TRK-1',
 				course: 'S-GC',
 				status: 'in-training',
 				teacher: 'Sam Teacher',

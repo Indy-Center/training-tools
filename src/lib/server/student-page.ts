@@ -32,16 +32,12 @@ export type Membership = 'Home controller' | 'Visiting controller' | 'Not on the
 
 /** One of the student's requests, as the Enrollments panel lists it. */
 export type StudentEnrollment = {
-	/** The TRK card's key; null until it is filed. */
-	key: string | null;
 	course: string;
 	courseName: string;
 	status: string;
 	/** The teacher's name, or the card's value when it is nobody we know. */
 	teacher: string | null;
 	requestedAt: Date;
-	/** When it entered its status; null where that was never recorded. */
-	since: Date | null;
 	/** The request's own page, for a viewer who may open it. */
 	href: string | null;
 };
@@ -143,13 +139,11 @@ export async function readStudentPage(
 	};
 
 	const enrollments: StudentEnrollment[] = requests.map((request) => ({
-		key: request.jiraIssueKey,
 		course: request.course,
 		courseName: findCourse(request.course)?.name ?? request.course,
 		status: request.status,
 		teacher: teacherName(request.teacher),
 		requestedAt: request.createdAt,
-		since: request.statusSince,
 		href:
 			request.jiraIssueKey && viewer.mayOpen(request)
 				? enrollmentPagePath(cid, request.jiraIssueKey)

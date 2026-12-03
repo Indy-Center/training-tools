@@ -78,12 +78,6 @@
 		{REQUEST_STATUS[enrollment.status]?.[0] ?? enrollment.status}
 	</Badge>
 {/snippet}
-{#snippet since(enrollment: StudentEnrollment)}
-	{#if enrollment.since}<Time value={enrollment.since} show="date" />{:else}&ndash;{/if}
-{/snippet}
-{#snippet card(enrollment: StudentEnrollment)}
-	{#if enrollment.key}<span class="font-mono">{enrollment.key}</span>{:else}Not filed yet{/if}
-{/snippet}
 
 <Breadcrumbs items={crumbs} class="mb-4" />
 <PersonHeader
@@ -156,21 +150,17 @@
 								<Th scope="col">Status</Th>
 								<Th scope="col">Teacher</Th>
 								<Th scope="col">Requested</Th>
-								<Th scope="col">Since</Th>
-								<Th scope="col">Card</Th>
 							</tr>
 						</thead>
 						<tbody>
 							{#each data.enrollments as enrollment, index (index)}
 								<tr>
 									<Th scope="row">{@render course(enrollment)}</Th>
-									<td>{@render status(enrollment)}</td>
+									<td class="whitespace-nowrap">{@render status(enrollment)}</td>
 									<td>{enrollment.teacher ?? '–'}</td>
 									<td class="whitespace-nowrap">
 										<Time value={enrollment.requestedAt} show="date" />
 									</td>
-									<td class="whitespace-nowrap">{@render since(enrollment)}</td>
-									<td>{@render card(enrollment)}</td>
 								</tr>
 							{/each}
 						</tbody>
@@ -183,11 +173,11 @@
 								{@render course(enrollment)}{@render status(enrollment)}
 							</div>
 							<Text size="small" class="text-muted-foreground">
-								Requested <Time value={enrollment.requestedAt} show="date" /> · since {@render since(
-									enrollment
-								)}{#if enrollment.teacher}{' '}· {enrollment.teacher}{/if} · {@render card(
-									enrollment
-								)}
+								Requested <Time
+									value={enrollment.requestedAt}
+									show="date"
+								/>{#if enrollment.teacher}{' '}·
+									{enrollment.teacher}{/if}
 							</Text>
 						</li>
 					{/each}
@@ -244,9 +234,6 @@
 
 			<Panel title="Endorsements" level={2}>
 				{#snippet icon()}<Icon path={mdiSeal} />{/snippet}
-				<Text size="small" class="mb-4 text-muted-foreground">
-					Held alongside a certification rather than replacing it.
-				</Text>
 				<ul class="flex flex-col gap-3">
 					{#each data.endorsements as endorsement (endorsement.code)}
 						<!-- One they cannot hold cannot be granted; the action refuses it too. -->
