@@ -559,6 +559,7 @@ src/
 │   ├── own-request.ts         a student's lessons on `/`: outline titles, student resources, library links
 │   ├── own-timeline.ts        pure: "Your training request" on `/`, the request's steps with a line per lesson
 │   ├── own-standing.ts        pure: the one place that decides a student's own open request (Audit is closed to them) and what counts as held
+│   ├── course-report.ts       pure: a course's or one request's report: averages, reasons, most often below, times (see "The gradesheet report")
 │   ├── staff-actions.ts       pure: which of staff's actions a request's stage allows, and why one is refused (every one at Audit)
 │   ├── enrollment.ts          pure enrollment-form validation
 │   ├── identity-links.ts      login/logout URL builders (client-safe)
@@ -574,6 +575,7 @@ src/
 │   │   ├── teachers/          a teacher's controls on a student, and a teacher resource's icon
 │   │   ├── lessons/           TeacherNote: a note only teachers see (callers pass it only to them; empty draws nothing);
 │   │   │                      TaskRows: a lesson's tasks in areas that fold, with the page's controls under each task
+│   │   ├── reports/           Report: the gradesheet report's tables; Dumbbell: first and latest average side by side
 │   │   ├── PersonHeader       a person's page header: name, CID, rating, what they are here
 │   │   ├── Timeline           a person's timeline on Centerline, five to a page
 │   │   └── TrainingRecords    the Training records panel: VATUSA's records, ten to a page, each in a popup
@@ -604,7 +606,7 @@ src/
 │   │   ├── comments.ts        comments on a timeline: who may see them, and the save
 │   │   ├── activity.ts        activity_log writes
 │   │   ├── enrollments/       submit and `enrol()` (the one way a request is filed, for a student and for staff), withdraw, waitlist position and stats, the Jira passes, keeping a student's edition, and a member's own standing (`getStanding()`, `getOwnStanding()`)
-│   │   ├── courses/           the gradesheets switch: which courses are on, and switching one
+│   │   ├── courses/           the gradesheets switch: which courses are on, and switching one; `report.ts` reads a course's or a request's gradesheets and the CMS for `$lib/course-report`
 │   │   ├── lessons/           lesson drafts: starting, finding, saving (by revision), discarding (by its teacher, or an admin) and filing one;
 │   │   │                      opening one for its teacher; the position Finish offers first; reading the
 │   │   │                      gradesheets filed for a request, and who may read one; sending a gradesheet
@@ -1810,6 +1812,34 @@ the home roster, since a roster removal looks like that in between. They go as
 the close is seen (the Jira read-back in `applyIssueMove()`, a withdrawal,
 Close for good), and the `lesson drafts` job catches the rest, a window that
 ran out among them.
+
+### The gradesheet report
+
+`$lib/course-report.ts` (plain functions; `$lib/server/courses/report.ts` reads
+for them, `$lib/components/reports/` draws them) is a course's report on
+`/stats/courses/{code}` and one request's on its page, for training admins
+alone. A course's is on one edition (`?edition=`, from the editions with
+gradesheets and the current one); a request's is on its kept edition. Gradesheets
+are read for one course and edition or one request, never by a list of CIDs.
+
+- **What counts.** Not voided gradesheets, not tests (filed in VATUSA's test
+  mode), on the edition, not exam plans and not credits.
+- **First and latest.** An average is over each student's grade on each task of
+  each plan, once: their first attempt (the first graded one, by the lesson's
+  start) beside their latest grade. Not observed is no grade. Shown by course,
+  module, plan, task group (the number's first part) and task, with counts and
+  the share below the minimum at first (`isBelowMinimum()` against the minimum
+  the lesson was filed with). Tasks are grouped by the gradesheet's task id and
+  named by its latest copy.
+- **Reasons** by course and plan, over first and later attempts alike.
+- **Most often below.** The tasks most often below at first attempt, listed
+  with a reason; a course's need five students, a request's one.
+- **Times.** Per plan: planned (now, in the CMS), the average first lesson, the
+  average total with repeats, and its students. A module's or the course's row
+  counts the students who passed the whole of it (`standing()`); a module with
+  only the rating exam has no row. With the CMS unreadable and no copy, the
+  report goes without planned times and modules.
+- A course with no gradesheets says "No gradesheets yet."
 
 ### The end of a course
 
