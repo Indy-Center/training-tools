@@ -16,15 +16,16 @@ describe('keepsDarkBackdrop', () => {
 		expect(keepsDarkBackdrop('/enroll/tier-2')).toBe(false);
 		expect(keepsDarkBackdrop('/teach/lesson/[id]/finish')).toBe(false);
 		expect(keepsDarkBackdrop('/gradesheets/[id]')).toBe(false);
+		expect(keepsDarkBackdrop('/waitlist')).toBe(false);
 	});
 
 	it('keeps it for a page not yet moved, and for no route', () => {
-		expect(keepsDarkBackdrop('/waitlist')).toBe(true);
+		expect(keepsDarkBackdrop('/stats/courses')).toBe(true);
 		expect(keepsDarkBackdrop(null)).toBe(true);
 	});
 
 	it('never keeps it under the error page, with or without a route', () => {
 		expect(keepsDarkBackdrop(null, true)).toBe(false);
-		expect(keepsDarkBackdrop('/waitlist', true)).toBe(false);
+		expect(keepsDarkBackdrop('/stats/courses', true)).toBe(false);
 	});
 });

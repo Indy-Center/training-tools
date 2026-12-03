@@ -41,6 +41,7 @@ import {
 } from '$lib/teachers';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { academyExamFor, firstPass, pickAcademyAssigner, teacherGate } from '$lib/vatusa-academy';
+import { staffOffers } from '$lib/staff-actions';
 import {
 	SHEET_STATUSES,
 	type LeftRosterRow,
@@ -72,8 +73,15 @@ const IN_TRAINING_STATUS = 'In Training';
  *
  * While identity can't be asked for a teacher's initials they are listed
  * without them, and a card naming them shows its value as it is.
+ *
+ * `lessons`, where given, reads each row's lesson and Change next lesson's
+ * choices (`staffLessons()`); without it every row shows its status.
  */
-export async function getWaitlistSheet(db: Database, reads: IdentityReads): Promise<WaitlistRow[]> {
+export async function getWaitlistSheet(
+	db: Database,
+	reads: IdentityReads,
+	lessons?: (enrollment: Enrollment) => Promise<Pick<WaitlistRow, 'lesson' | 'choices'>>
+): Promise<WaitlistRow[]> {
 	const [waiting, people, { teachers }, levels, assigned, emails, discordIds, away] =
 		await Promise.all([
 			db
@@ -137,59 +145,65 @@ export async function getWaitlistSheet(db: Database, reads: IdentityReads): Prom
 		return index === -1 ? COURSES.length : index;
 	};
 
-	return waiting
-		.map((enrollment): WaitlistRow => {
-			const waitingNow = enrollment.status === 'waitlist';
-			let position: number | null = null;
-			if (waitingNow) {
-				position = (seen.get(enrollment.course) ?? 0) + 1;
-				seen.set(enrollment.course, position);
-			}
-			const person = people.get(enrollment.cid);
+	const rows = waiting.map((enrollment): WaitlistRow => {
+		const waitingNow = enrollment.status === 'waitlist';
+		let position: number | null = null;
+		if (waitingNow) {
+			position = (seen.get(enrollment.course) ?? 0) + 1;
+			seen.set(enrollment.course, position);
+		}
+		const person = people.get(enrollment.cid);
 
-			return {
-				id: enrollment.id,
-				status: enrollment.status as SheetStatus,
-				teacher: assigneeName(enrollment.teacher),
-				teacherCid: findTeacher(enrollment.teacher, teachers)?.cid ?? null,
-				examiner: assigneeName(enrollment.reInstructor),
-				cid: enrollment.cid,
-				name: person?.name ?? enrollment.submittedName,
-				ratingShort: person?.ratingShort ?? enrollment.submittedRating,
-				course: enrollment.course,
-				courseName: findCourse(enrollment.course)?.name ?? enrollment.course,
-				position,
-				waitlistedAt: enrollment.createdAt,
-				availability: enrollment.availability,
-				notificationPreference: enrollment.notificationPreference,
-				// Only where it is how they asked to be reached.
-				contactEmail:
-					enrollment.notificationPreference === 'email'
-						? (emails.get(enrollment.cid) ?? null)
-						: null,
-				contactDiscordId:
-					enrollment.notificationPreference === 'discord'
-						? (discordIds.get(enrollment.cid) ?? null)
-						: null,
-				exam: academyExamFor(enrollment.course),
-				vatusaAssignedOn: enrollment.vatusaAssignedOn,
-				vatusaCompletedOn: enrollment.vatusaCompletedOn,
-				gate: teacherGate(enrollment),
-				issueKey: enrollment.jiraIssueKey,
-				teachers: choicesFor(enrollment.course, enrollment.cid),
-				mayKeepInLine:
-					away.has(enrollment.cid) &&
-					enrollment.keptInLineAt === null &&
-					enrollment.rosterRemovedAt === null,
-				keptInLineBy: keptInLineLabel(enrollment, people)
-			};
-		})
-		.sort(
-			(a, b) =>
-				sequence(a.course) - sequence(b.course) ||
-				order(a.status) - order(b.status) ||
-				a.waitlistedAt.getTime() - b.waitlistedAt.getTime()
-		);
+		return {
+			id: enrollment.id,
+			status: enrollment.status as SheetStatus,
+			teacher: assigneeName(enrollment.teacher),
+			teacherCid: findTeacher(enrollment.teacher, teachers)?.cid ?? null,
+			examiner: assigneeName(enrollment.reInstructor),
+			cid: enrollment.cid,
+			name: person?.name ?? enrollment.submittedName,
+			ratingShort: person?.ratingShort ?? enrollment.submittedRating,
+			course: enrollment.course,
+			courseName: findCourse(enrollment.course)?.name ?? enrollment.course,
+			position,
+			waitlistedAt: enrollment.createdAt,
+			availability: enrollment.availability,
+			notificationPreference: enrollment.notificationPreference,
+			// Only where it is how they asked to be reached.
+			contactEmail:
+				enrollment.notificationPreference === 'email' ? (emails.get(enrollment.cid) ?? null) : null,
+			contactDiscordId:
+				enrollment.notificationPreference === 'discord'
+					? (discordIds.get(enrollment.cid) ?? null)
+					: null,
+			exam: academyExamFor(enrollment.course),
+			vatusaAssignedOn: enrollment.vatusaAssignedOn,
+			vatusaCompletedOn: enrollment.vatusaCompletedOn,
+			gate: teacherGate(enrollment),
+			issueKey: enrollment.jiraIssueKey,
+			teachers: choicesFor(enrollment.course, enrollment.cid),
+			mayKeepInLine:
+				away.has(enrollment.cid) &&
+				enrollment.keptInLineAt === null &&
+				enrollment.rosterRemovedAt === null,
+			keptInLineBy: keptInLineLabel(enrollment, people),
+			offers: staffOffers(enrollment),
+			lesson: null,
+			choices: []
+		};
+	});
+
+	const read = lessons
+		? await Promise.all(
+				rows.map(async (row, index) => ({ ...row, ...(await lessons(waiting[index])) }))
+			)
+		: rows;
+	return read.sort(
+		(a, b) =>
+			sequence(a.course) - sequence(b.course) ||
+			order(a.status) - order(b.status) ||
+			a.waitlistedAt.getTime() - b.waitlistedAt.getTime()
+	);
 }
 
 /** "Kept in line by <admin | the board>", as the sheet labels it: the name, or null when not kept. */

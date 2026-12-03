@@ -2,6 +2,7 @@ import type { Database } from '$lib/server/db';
 import type { Enrollment } from '$lib/db/schema/enrollments';
 import { CARD_DATE_FIELDS, type Card, type CardDateKey, type StageChoice } from '$lib/card-page';
 import { isRealDate } from '$lib/format';
+import { AT_AUDIT } from '$lib/staff-actions';
 import { JiraError } from '$lib/server/jira/client';
 import { fetchCard, fetchTransitions, type CardTransition } from '$lib/server/jira/card';
 import { transitionIssueToStatus } from '$lib/server/jira/enrollment';
@@ -34,8 +35,8 @@ const fold = (value: string | null | undefined) => value?.trim().toLowerCase() ?
 
 const isAtAudit = (stage: string | null) => mapJiraStatus(stage) === 'certification-update';
 
-/** Edit card's refusal of any stage change at Audit (decisions/0050). */
-export const AT_AUDIT = 'This request is at Audit, so it can only be completed.';
+/** Edit card's refusal of any stage change at Audit (decisions/0050), the same as staff's actions'. */
+export { AT_AUDIT };
 
 /**
  * The form's stage choices: the card's current stage, then each move

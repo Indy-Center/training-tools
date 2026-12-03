@@ -1,90 +1,121 @@
 <script lang="ts">
-	import { Link } from '@indy-center/centerline-svelte';
-	import EnrollmentStatusBadge from '$lib/components/enrollment/EnrollmentStatusBadge.svelte';
-	import ActionForm from '$lib/components/forms/ActionForm.svelte';
-	import Panel from '$lib/components/ui/Panel.svelte';
-	import { STATUS_LABELS } from '$lib/enrollment-status';
-	import { formatCardDate } from '$lib/format';
+	import { enhance } from '$app/forms';
+	import {
+		Badge,
+		Button,
+		Member,
+		Table,
+		Th,
+		Time,
+		confirmAction
+	} from '@indy-center/centerline-svelte';
+	import { STATUS_COLORS, STATUS_LABELS } from '$lib/enrollment-status';
 	import type { LeftRosterRow } from '$lib/waitlist';
-	import IconAccountArrowRight from '~icons/mdi/account-arrow-right';
+	import { posting } from './posting';
 
 	/**
 	 * The sheet's **Left the roster** group: every request a roster removal took
 	 * off and can still restore, soonest `restore_by` first (the load's order).
-	 * Restore now puts it back at once; Close for good ends the window. Not drawn
-	 * when nobody is in a window. See decisions/0037-roster-removal-and-restore.md
+	 * Restore now puts it back at once; Close for good ends the window. The table
+	 * scrolls in its own region on a narrow screen. Not drawn when nobody is in a
+	 * window. See decisions/0037-roster-removal-and-restore.md
 	 */
 	let {
 		rows,
-		busy = $bindable(null)
+		busy = $bindable(false)
 	}: {
 		rows: LeftRosterRow[];
-		/** Shared with every other action on the sheet: see ActionForm. */
-		busy?: string | null;
+		/** Shared with every other form on the sheet. */
+		busy?: boolean;
 	} = $props();
+
+	const setBusy = (on: boolean) => (busy = on);
+
+	function href(row: LeftRosterRow) {
+		return row.issueKey
+			? `/students/${row.cid}/enrollments/${row.issueKey}`
+			: `/students/${row.cid}`;
+	}
 </script>
 
 {#if rows.length > 0}
-	<Panel title="Left the roster: {rows.length}" icon={IconAccountArrowRight}>
-		<div class="relative overflow-x-auto">
-			<table class="w-full text-left text-sm">
-				<thead class="border-b border-slate-700/60 text-xs text-gray-400 uppercase">
-					<tr>
-						<th class="px-3 py-3 font-medium">Student</th>
-						<th class="px-3 py-3 font-medium">Course</th>
-						<th class="px-3 py-3 font-medium">Left from</th>
-						<th class="px-3 py-3 font-medium">Teacher</th>
-						<th class="px-3 py-3 font-medium">Left home</th>
-						<th class="px-3 py-3 font-medium">Restore by</th>
-						<th class="px-3 py-3 font-medium"><span class="sr-only">Actions</span></th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each rows as row (row.id)}
-						<tr
-							class="border-t border-slate-700/60 align-top transition-colors duration-200 hover:bg-white/5"
+	<Table class="relative mt-6">
+		{#snippet caption()}Left the roster: {rows.length}{/snippet}
+		<thead>
+			<tr>
+				<Th scope="col">Student</Th>
+				<Th scope="col">Course</Th>
+				<Th scope="col">Left from</Th>
+				<Th scope="col">Teacher</Th>
+				<Th scope="col">Left home</Th>
+				<Th scope="col">Restore by</Th>
+				<td></td>
+			</tr>
+		</thead>
+		<tbody>
+			{#each rows as row (row.id)}
+				<tr>
+					<Th scope="row">
+						<Member name={row.name} href={href(row)} />
+						<div class="mt-0.5 font-mono text-xs font-normal text-muted-foreground">{row.cid}</div>
+					</Th>
+					<td>
+						{row.courseName}
+						<span class="ml-1 font-mono text-xs text-muted-foreground">{row.course}</span>
+					</td>
+					<td class="whitespace-nowrap">
+						<Badge size="sm" pill variant={STATUS_COLORS[row.from]}>{STATUS_LABELS[row.from]}</Badge
 						>
-							<td class="px-3 py-3">
-								<Link href="/students/{row.cid}">{row.name}</Link>
-								<div class="mt-0.5 font-mono text-xs text-gray-500">{row.cid}</div>
-							</td>
-							<td class="px-3 py-3 text-gray-300">
-								{row.courseName}
-								<span class="ml-1 font-mono text-xs text-gray-400">{row.course}</span>
-							</td>
-							<td class="px-3 py-3 whitespace-nowrap">
-								<EnrollmentStatusBadge status={row.from} />
-							</td>
-							<td class="px-3 py-3 text-xs text-gray-300">{row.teacher ?? '—'}</td>
-							<td class="px-3 py-3 whitespace-nowrap text-gray-300">
-								{formatCardDate(row.leftHomeOn)}
-							</td>
-							<td class="px-3 py-3 whitespace-nowrap text-gray-300">
-								{formatCardDate(row.restoreBy)}
-							</td>
-							<td class="px-3 py-3">
-								<div class="flex flex-wrap items-center gap-2">
-									<ActionForm
-										action="restoreNow"
-										label="Restore now"
-										fields={{ id: row.id }}
-										question={`Restore ${row.name} to ${STATUS_LABELS[row.from] ?? row.from} now?`}
-										bind:busy
-									/>
-									<ActionForm
-										action="closeForGood"
-										label="Close for good"
-										variant="secondary"
-										fields={{ id: row.id }}
-										question={`Close ${row.name}'s ${row.courseName} request for good? They would enroll again at the back.`}
-										bind:busy
-									/>
-								</div>
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
-	</Panel>
+					</td>
+					<td>{row.teacher ?? '–'}</td>
+					<td class="whitespace-nowrap"><Time value={row.leftHomeOn} show="date" /></td>
+					<td class="whitespace-nowrap"><Time value={row.restoreBy} show="date" /></td>
+					<td>
+						<div class="flex flex-wrap items-center gap-2">
+							<form
+								method="POST"
+								action="?/restoreNow"
+								use:enhance={posting(setBusy, {
+									ask: () =>
+										confirmAction({
+											title: `Restore ${row.name} to ${STATUS_LABELS[row.from] ?? row.from} now?`,
+											message: '',
+											confirmLabel: 'Restore now'
+										})
+								})}
+							>
+								<input type="hidden" name="id" value={row.id} />
+								<Button type="submit" size="sm" disabled={busy} class="whitespace-nowrap"
+									>Restore now<span class="sr-only">, {row.name}</span></Button
+								>
+							</form>
+							<form
+								method="POST"
+								action="?/closeForGood"
+								use:enhance={posting(setBusy, {
+									ask: () =>
+										confirmAction({
+											title: `Close ${row.name}'s ${row.courseName} request for good?`,
+											message: 'They would enroll again at the back.',
+											confirmLabel: 'Close for good',
+											danger: true
+										})
+								})}
+							>
+								<input type="hidden" name="id" value={row.id} />
+								<Button
+									type="submit"
+									size="sm"
+									variant="secondary"
+									disabled={busy}
+									class="whitespace-nowrap"
+									>Close for good<span class="sr-only">, {row.name}</span></Button
+								>
+							</form>
+						</div>
+					</td>
+				</tr>
+			{/each}
+		</tbody>
+	</Table>
 {/if}

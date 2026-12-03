@@ -19,6 +19,7 @@ describeNamedActions('/waitlist', actions, [
 	'completeVatusa',
 	'assignTeacher',
 	'changeTeacher',
+	'changeNextLesson',
 	'removeStudent',
 	'withdrawStudent',
 	'editAvailability',
