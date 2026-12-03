@@ -113,7 +113,7 @@
 						<dt>Next</dt>
 						<dd>{sheet.next ? `${sheet.next.code} ${sheet.next.title}` : '–'}</dd>
 					</div>
-					{#if data.staff}
+					{#if !data.own}
 						<div>
 							<dt>Student</dt>
 							<dd>
@@ -157,10 +157,20 @@
 							<dd>{sheet.editionNumber}</dd>
 						</div>
 					{/if}
-					{#if data.staff}
+					{#if data.vatusa}
 						<div>
 							<dt>VATUSA</dt>
-							<dd>Not filed yet</dd>
+							<dd>
+								{#if data.vatusa.state === 'filed'}
+									Filed, record <span class="font-mono">{data.vatusa.recordId}</span>
+								{:else if data.vatusa.state === 'test'}
+									Test: not filed
+								{:else if data.vatusa.state === 'too-long'}
+									Too long for VATUSA
+								{:else}
+									Not filed yet
+								{/if}
+							</dd>
 						</div>
 					{/if}
 				</DescriptionList>

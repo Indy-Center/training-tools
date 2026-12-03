@@ -131,8 +131,12 @@ export async function discardDraft(db: Database, id: string, teacherCid: string)
 	return deleted.length > 0;
 }
 
-/** What filing came to: filed, refused as stale, or no such draft of theirs. */
-export type FileResult = { filed: true } | { filed: false; stale: boolean };
+/**
+ * What filing came to: filed, refused as stale, or no such draft of theirs.
+ * `saved` is whether this call saved the gradesheet, and not an earlier File
+ * of the same draft: what is done once per gradesheet goes by it.
+ */
+export type FileResult = { filed: true; saved: boolean } | { filed: false; stale: boolean };
 
 /**
  * File a teacher's draft, made from `revision`: its gradesheet is saved, the
@@ -178,7 +182,7 @@ export async function fileDraft(
 		sql`, `
 	);
 
-	await db.batch([
+	const [, , deleted] = await db.batch([
 		db
 			.insert(gradesheetsTable)
 			.select(sql`select ${values} where ${stillAtRevision}`)
@@ -191,14 +195,14 @@ export async function fileDraft(
 				updatedAt: now
 			})
 			.where(and(eq(enrollmentsTable.id, input.enrollment.id), stillAtRevision)),
-		db.delete(lessonDraftsTable).where(atRevision)
+		db.delete(lessonDraftsTable).where(atRevision).returning({ id: lessonDraftsTable.id })
 	]);
 
 	const filed = await db.query.gradesheetsTable.findFirst({
 		columns: { teacherCid: true },
 		where: eq(gradesheetsTable.id, input.id)
 	});
-	if (filed?.teacherCid === input.teacherCid) return { filed: true };
+	if (filed?.teacherCid === input.teacherCid) return { filed: true, saved: deleted.length > 0 };
 	const draft = await getDraft(db, input.id);
 	return { filed: false, stale: draft?.teacherCid === input.teacherCid };
 }

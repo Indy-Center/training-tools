@@ -1,5 +1,7 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Enrollment } from '$lib/db/schema/enrollments';
+import type { InsertGradesheet } from '$lib/db/schema/gradesheets';
+import { gradesheetRecord, tooLongMessage } from '$lib/gradesheet-ctrs';
 import type { LessonDraft } from '$lib/db/schema/lessons';
 import { LESSON_UNREADABLE, STALE_DRAFT, hm } from '$lib/lesson-draft';
 import {
@@ -16,6 +18,9 @@ import { requireSession } from '$lib/server/guards';
 import { fileDraft } from '$lib/server/lessons/drafts';
 import { filedLessons, getGradesheet } from '$lib/server/lessons/gradesheets';
 import { openDraft, readLesson } from '$lib/server/lessons/open';
+import { tellGradesheetSaved } from '$lib/server/lessons/told';
+import { sendGradesheet } from '$lib/server/lessons/vatusa-filing';
+import { requestReads } from '$lib/server/teachers';
 import { presetPosition } from '$lib/server/lessons/position';
 import { getPeople } from '$lib/server/roster';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
@@ -23,7 +28,9 @@ import type { Actions, PageServerLoad, RequestEvent } from './$types';
 /**
  * Finishing a lesson: what is left to fix, its result, the next lesson plan,
  * its start, duration, position and general comments, then File, which saves
- * the gradesheet and deletes the draft in one step (`fileDraft`). The rules
+ * the gradesheet and deletes the draft in one step (`fileDraft`), tells the
+ * student and, on a cover, their teacher (`tellGradesheetSaved`), then sends
+ * the gradesheet to VATUSA (`sendGradesheet`). The rules
  * are `$lib/lesson-finish`'s and `$lib/passing`'s.
  *
  * Opened, like the lesson, only by the teacher who started it while they are
@@ -127,8 +134,9 @@ export const load: PageServerLoad = async (event) => {
 export const actions: Actions = {
 	/**
 	 * File the lesson, made from the revision Finish was opened at: a 400 with
-	 * what is left to fix and each field's refusal, a 409 with the stale message
-	 * when the draft was saved since, and otherwise the gradesheet saved, the
+	 * what is left to fix and each field's refusal, or with how far its notes are
+	 * over what VATUSA holds, a 409 with the stale message when the draft was
+	 * saved since, and otherwise the gradesheet saved, the
 	 * request's passes and next kept and the draft deleted, in one step. Filed a
 	 * second time, it goes to `/teach` as the first did.
 	 */
@@ -189,46 +197,64 @@ export const actions: Actions = {
 			...request.lessonPasses
 		};
 
+		const gradesheet = {
+			enrollmentId: request.id,
+			cid: request.cid,
+			course: request.course,
+			teacherCid: draft.teacherCid,
+			lessonPlanId: plan.id,
+			planCode: plan.code,
+			planTitle: plan.title,
+			editionId: request.editionId,
+			// The edition the lesson was read from says its own number.
+			editionNumber: finish.edition.version.number,
+			outline: outlineTitles(plan.outline),
+			lines: gradesheetLines(finish.tasks, finish.grades, check.earlier, minimumPosition),
+			minimum: minimum ? point(minimum) : null,
+			scaleName: scale?.name ?? null,
+			scale: (scale?.points ?? []).map(point),
+			location: draft.location,
+			scenarioName: scenario?.name ?? null,
+			difficulty: draft.difficulty,
+			position: fields.position,
+			startedAt: check.startedAt,
+			durationMinutes: check.durationMinutes,
+			generalComments: fields.generalComments,
+			result: check.result,
+			nextLessonPlanId: next?.id ?? null,
+			nextPlanCode: next?.code ?? null,
+			nextPlanTitle: next?.title ?? null,
+			filedAt: now
+		} satisfies Omit<InsertGradesheet, 'id'>;
+		// VATUSA cuts notes that are too long without saying so: counted here, never trimmed.
+		const over = gradesheetRecord({ ...gradesheet, id: draft.id }).tooLongBy;
+		if (over > 0) return fail(400, { error: tooLongMessage(over) });
+
 		const result = await fileDraft(
 			db,
 			{
 				id: draft.id,
 				teacherCid: draft.teacherCid,
 				revision: draft.revision,
-				gradesheet: {
-					enrollmentId: request.id,
-					cid: request.cid,
-					course: request.course,
-					teacherCid: draft.teacherCid,
-					lessonPlanId: plan.id,
-					planCode: plan.code,
-					planTitle: plan.title,
-					editionId: request.editionId,
-					// The edition the lesson was read from says its own number.
-					editionNumber: finish.edition.version.number,
-					outline: outlineTitles(plan.outline),
-					lines: gradesheetLines(finish.tasks, finish.grades, check.earlier, minimumPosition),
-					minimum: minimum ? point(minimum) : null,
-					scaleName: scale?.name ?? null,
-					scale: (scale?.points ?? []).map(point),
-					location: draft.location,
-					scenarioName: scenario?.name ?? null,
-					difficulty: draft.difficulty,
-					position: fields.position,
-					startedAt: check.startedAt,
-					durationMinutes: check.durationMinutes,
-					generalComments: fields.generalComments,
-					result: check.result,
-					nextLessonPlanId: next?.id ?? null,
-					nextPlanCode: next?.code ?? null,
-					nextPlanTitle: next?.title ?? null,
-					filedAt: now
-				},
+				gradesheet,
 				enrollment: { id: request.id, lessonPasses: passes, nextLessonPlanId: next?.id ?? null }
 			},
 			now
 		);
-		if (result.filed) redirect(303, filedAt(draft.id));
+		if (result.filed) {
+			// Told once, by the File that saved it, and before VATUSA is asked:
+			// people are told it is saved, not that it is filed.
+			const saved = result.saved ? await getGradesheet(db, draft.id) : null;
+			if (saved) {
+				await tellGradesheetSaved(db, event.platform?.env, requestReads(event), saved, request);
+			}
+			// Sent to VATUSA at once. Whatever comes of it, the gradesheet is saved
+			// and the teacher goes on: the 10-minute job tries again.
+			await sendGradesheet(db, event.platform?.env, draft.id, now).catch((err) =>
+				console.error('[training-tools] sending a gradesheet to VATUSA failed', err)
+			);
+			redirect(303, filedAt(draft.id));
+		}
 		if (result.stale) return fail(409, { error: STALE_DRAFT });
 		error(404, 'Not found');
 	}

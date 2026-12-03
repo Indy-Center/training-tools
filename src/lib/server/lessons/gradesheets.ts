@@ -1,7 +1,7 @@
 /**
  * Gradesheets: the lessons filed for a request (`gradesheets`), as they are
  * read. One is written only by `fileDraft()` in `./drafts`, in the step that
- * deletes its draft.
+ * deletes its draft; where it stands with VATUSA is `./vatusa-filing`'s.
  */
 import { asc, eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
@@ -9,7 +9,7 @@ import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
 import type { FiledLesson } from '$lib/passing';
 import { getActiveTeacher, getCurrentQualifications } from '$lib/server/teachers';
 import { mayTeach } from '$lib/teachers';
-import { isTrainingAdmin } from '$lib/utils/permissions';
+import { canManageStudents, isTrainingAdmin } from '$lib/utils/permissions';
 
 /** A gradesheet by its id, whoever's it is: the caller decides who may read it. */
 export async function getGradesheet(db: Database, id: string): Promise<Gradesheet | null> {
@@ -19,13 +19,18 @@ export async function getGradesheet(db: Database, id: string): Promise<Gradeshee
 
 type Session = NonNullable<App.Locals['session']>;
 
-/** How someone reads a gradesheet: as its student, or as staff (a teacher or a training admin). */
+/**
+ * How someone reads a gradesheet: `own` as its student; `staff` as someone who
+ * manages students (`training:students:manage`, which a training admin
+ * holds), as `/waitlist`'s staff are. A teacher with neither is not staff.
+ */
 export type GradesheetReader = { own: boolean; staff: boolean };
 
 /**
  * Who may read a gradesheet: its student, a teacher on the roster who may
  * teach its course (`mayTeach`: Teacher, or Teacher and Evaluator), and a
  * training admin. Null for anyone else, which its page answers with a 404.
+ * Being staff opens no gradesheet by itself.
  */
 export async function gradesheetReader(
 	db: Database,
@@ -33,15 +38,16 @@ export async function gradesheetReader(
 	sheet: Pick<Gradesheet, 'cid' | 'course'>
 ): Promise<GradesheetReader | null> {
 	const own = sheet.cid === session.user.cid;
-	if (isTrainingAdmin(session.roles)) return { own, staff: true };
-	if (own) return { own, staff: false };
+	const staff = canManageStudents(session.roles);
+	if (isTrainingAdmin(session.roles)) return { own, staff };
+	if (own) return { own, staff };
 
 	const teacher = await getActiveTeacher(db, session.user.cid);
 	if (!teacher) return null;
 	const levels = new Map(
 		(await getCurrentQualifications(db, teacher.cid)).map((row) => [row.code, row.level])
 	);
-	return mayTeach(sheet.course, levels) ? { own, staff: true } : null;
+	return mayTeach(sheet.course, levels) ? { own, staff } : null;
 }
 
 /**

@@ -71,48 +71,48 @@ part works, written for whoever maintains it.
 
 ## HTTP surface
 
-| Route                                    | Auth          | Purpose                                                                                                            |
-| ---------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `GET /`                                  | public        | Sign-in CTA signed out; signed in, the view for their situation                                                    |
-| `POST /`                                 | required      | `?/enroll` submits an enrollment; `?/withdraw` withdraws an open one                                               |
-| `GET /login`                             | public        | Starts signing in; `?return_url=` is the page to come back to                                                      |
-| `GET /login/callback`                    | public        | Where identity sends the browser back to, with a code for a token                                                  |
-| `GET /logout`                            | public        | Signs out here, then of every app through identity                                                                 |
-| `POST /api/jira/webhook`                 | HMAC          | TRK "issue updated" deliveries; re-reads the issue's status                                                        |
-| `GET /enroll/tier-2`                     | required      | The self-led Tier 2 course, for anyone with E-RC but not T2                                                        |
-| `GET /waitlist`                          | required      | Per-course counts and your own place; for staff, everyone waiting too                                              |
-| `GET /stats`                             | required      | Redirects to `/waitlist`, which replaced it                                                                        |
-| `GET /enroll`, `/dashboard`              | required      | Redirect to `/`, which replaced both                                                                               |
-| `GET /students`                          | staff         | Find a controller: the roster and anyone with a request, by CID or name; `?open=1` keeps those with an open one    |
-| `GET /students/{cid}`                    | staff/teacher | One controller: timeline, every request, VATUSA training records, (staff) email and credentials                    |
-| `POST /students/{cid}`                   | staff/teacher | `?/setCertification`, `?/toggleEndorsement` (staff); `?/comment` (whoever may open the page)                       |
-| `GET /students/{cid}/enrollments/{key}`  | admin         | One request by its TRK key: the card read live, its training records narrowed to it, its actions while open        |
-| `POST /students/{cid}/enrollments/{key}` | staff         | `/waitlist`'s actions on the request, as `POST /waitlist` takes them; `?/edit` (admin), as Edit card               |
-| `GET /certifications`                    | required      | Redirects (308) to `/students`, keeping `q`                                                                        |
-| `GET /certifications/{cid}`              | required      | Redirects (308) to `/students/{cid}`                                                                               |
-| `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/withdrawStudent`, `?/removeStudent` |
-| `GET /teach`                             | teacher       | A teacher's assigned students (Teach, Resume a lesson), slots, qualifications and the teacher resources            |
-| `POST /teach`                            | teacher       | `?/completeTraining`, `?/claimExam`, `?/completeExam`                                                              |
-| `GET /teach/report/{id}`                 | teacher       | A training report form for one of their students                                                                   |
-| `POST /teach/report/{id}`                | teacher       | `?/submit` files the report in VATUSA's CTRS                                                                       |
-| `GET /teach/lesson/new?student={cid}`    | teacher       | Set up a lesson for a gradesheet student; to their open draft if there is one; 404 for anyone else                 |
-| `POST /teach/lesson/new?student={cid}`   | teacher       | `?/start` makes the lesson's draft and opens it                                                                    |
-| `GET /teach/lesson/{id}`                 | teacher       | Teach from a lesson's draft; only its own teacher, on the roster; 404 for anyone else                              |
-| `POST /teach/lesson/{id}`                | teacher       | `?/save` saves the outline's ticks (409 from an older revision); `?/discard` deletes the draft                     |
-| `GET /teach/lesson/{id}/finish`          | teacher       | Finish a lesson: what is left to fix, its result, next, time and position; its own teacher only, 404 otherwise     |
-| `POST /teach/lesson/{id}/finish`         | teacher       | `?/file` saves the gradesheet and deletes the draft (400 with what to fix, 409 from an older revision)             |
-| `GET /gradesheets/{id}`                  | member        | One gradesheet as filed: its student, a teacher who may teach its course, a training admin; 404 for anyone else    |
-| `GET /teachers`                          | admin         | The teacher roster, open slots                                                                                     |
-| `GET /teachers/{cid}`                    | admin/self    | One teacher's profile, students and timeline                                                                       |
-| `POST /teachers/{cid}`                   | admin/self    | `?/updateProfile` (self too), `?/updateAdmin`, `?/setQualifications`, `?/comment` (admin, never on their own page) |
-| `GET /admin`                             | admin         | Health: a held roster change, requests that never reached TRK, TRK's teacher dropdowns to change                   |
-| `POST /admin`                            | admin         | `?/retry` files a stuck request again; `?/applyRosterHold` applies a held roster removal now                       |
-| `GET /admin/audit`                       | admin         | Finished courses waiting on the TA                                                                                 |
-| `POST /admin/audit`                      | admin         | `?/complete` moves the card to Completed                                                                           |
-| `GET /admin/cards/{key}`                 | admin         | Redirects (308) to `/students/{cid}/enrollments/{key}`, the request filed as `key`; 404 for a key no request has   |
-| `GET /stats/courses`                     | admin         | The courses (not Custom Training): gradesheets on or off, current edition, requests In Training, requests waiting  |
-| `GET /stats/courses/{code}`              | admin         | One course: its gradesheets switch; 404 for Custom Training and a code that is no course                           |
-| `POST /stats/courses/{code}`             | admin         | `?/switch` switches the course on or off for gradesheets                                                           |
+| Route                                    | Auth          | Purpose                                                                                                                     |
+| ---------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `GET /`                                  | public        | Sign-in CTA signed out; signed in, the view for their situation                                                             |
+| `POST /`                                 | required      | `?/enroll` submits an enrollment; `?/withdraw` withdraws an open one                                                        |
+| `GET /login`                             | public        | Starts signing in; `?return_url=` is the page to come back to                                                               |
+| `GET /login/callback`                    | public        | Where identity sends the browser back to, with a code for a token                                                           |
+| `GET /logout`                            | public        | Signs out here, then of every app through identity                                                                          |
+| `POST /api/jira/webhook`                 | HMAC          | TRK "issue updated" deliveries; re-reads the issue's status                                                                 |
+| `GET /enroll/tier-2`                     | required      | The self-led Tier 2 course, for anyone with E-RC but not T2                                                                 |
+| `GET /waitlist`                          | required      | Per-course counts and your own place; for staff, everyone waiting too                                                       |
+| `GET /stats`                             | required      | Redirects to `/waitlist`, which replaced it                                                                                 |
+| `GET /enroll`, `/dashboard`              | required      | Redirect to `/`, which replaced both                                                                                        |
+| `GET /students`                          | staff         | Find a controller: the roster and anyone with a request, by CID or name; `?open=1` keeps those with an open one             |
+| `GET /students/{cid}`                    | staff/teacher | One controller: timeline, every request, VATUSA training records, (staff) email and credentials                             |
+| `POST /students/{cid}`                   | staff/teacher | `?/setCertification`, `?/toggleEndorsement` (staff); `?/comment` (whoever may open the page)                                |
+| `GET /students/{cid}/enrollments/{key}`  | admin         | One request by its TRK key: the card read live, its training records narrowed to it, its actions while open                 |
+| `POST /students/{cid}/enrollments/{key}` | staff         | `/waitlist`'s actions on the request, as `POST /waitlist` takes them; `?/edit` (admin), as Edit card                        |
+| `GET /certifications`                    | required      | Redirects (308) to `/students`, keeping `q`                                                                                 |
+| `GET /certifications/{cid}`              | required      | Redirects (308) to `/students/{cid}`                                                                                        |
+| `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/withdrawStudent`, `?/removeStudent`          |
+| `GET /teach`                             | teacher       | A teacher's assigned students (Teach, Resume a lesson), slots, qualifications and the teacher resources                     |
+| `POST /teach`                            | teacher       | `?/completeTraining`, `?/claimExam`, `?/completeExam`                                                                       |
+| `GET /teach/report/{id}`                 | teacher       | A training report form for one of their students                                                                            |
+| `POST /teach/report/{id}`                | teacher       | `?/submit` files the report in VATUSA's CTRS                                                                                |
+| `GET /teach/lesson/new?student={cid}`    | teacher       | Set up a lesson for a gradesheet student; to their open draft if there is one; 404 for anyone else                          |
+| `POST /teach/lesson/new?student={cid}`   | teacher       | `?/start` makes the lesson's draft and opens it                                                                             |
+| `GET /teach/lesson/{id}`                 | teacher       | Teach from a lesson's draft; only its own teacher, on the roster; 404 for anyone else                                       |
+| `POST /teach/lesson/{id}`                | teacher       | `?/save` saves the outline's ticks (409 from an older revision); `?/discard` deletes the draft                              |
+| `GET /teach/lesson/{id}/finish`          | teacher       | Finish a lesson: what is left to fix, its result, next, time and position; its own teacher only, 404 otherwise              |
+| `POST /teach/lesson/{id}/finish`         | teacher       | `?/file` saves the gradesheet and deletes the draft (400 with what to fix, 409 from an older revision)                      |
+| `GET /gradesheets/{id}`                  | member        | One gradesheet as filed: its student, a teacher who may teach its course, a training admin; 404 for anyone else             |
+| `GET /teachers`                          | admin         | The teacher roster, open slots                                                                                              |
+| `GET /teachers/{cid}`                    | admin/self    | One teacher's profile, students and timeline                                                                                |
+| `POST /teachers/{cid}`                   | admin/self    | `?/updateProfile` (self too), `?/updateAdmin`, `?/setQualifications`, `?/comment` (admin, never on their own page)          |
+| `GET /admin`                             | admin         | Health: a held roster change, requests that never reached TRK, gradesheets not on VATUSA, TRK's teacher dropdowns to change |
+| `POST /admin`                            | admin         | `?/retry` files a stuck request again; `?/applyRosterHold` applies a held roster removal now                                |
+| `GET /admin/audit`                       | admin         | Finished courses waiting on the TA                                                                                          |
+| `POST /admin/audit`                      | admin         | `?/complete` moves the card to Completed                                                                                    |
+| `GET /admin/cards/{key}`                 | admin         | Redirects (308) to `/students/{cid}/enrollments/{key}`, the request filed as `key`; 404 for a key no request has            |
+| `GET /stats/courses`                     | admin         | The courses (not Custom Training): gradesheets on or off, current edition, requests In Training, requests waiting           |
+| `GET /stats/courses/{code}`              | admin         | One course: its gradesheets switch; 404 for Custom Training and a code that is no course                                    |
+| `POST /stats/courses/{code}`             | admin         | `?/switch` switches the course on or off for gradesheets                                                                    |
 
 `?/enroll` and `/enroll/tier-2` are open only to members `/` offers them to —
 both gate on `loadTrainingContext()`, the same call `/` renders from.
@@ -226,26 +226,27 @@ never reopened by Jira.
 
 Every 10 minutes (`*/10 * * * *`), in this order:
 
-| Job                       | Does                                                                                                                                                                                        |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| settings                  | Checks the Jira credentials, Jira webhook secret, VATUSA API key and `LARRY` binding are set, never their values; fails naming each that is not, so the tech team is told (`checkSettings`) |
-| roster sync               | Refreshes the VATUSA roster mirror, and tells larry who changed rating, joined, returned or left so their roles catch up (`syncRoster`)                                                     |
-| arrival certifications    | Grants arrivals what GCAP entitles them to (`grantArrivalCertifications`)                                                                                                                   |
-| teacher roster sync       | ZID INS/MTR → teacher roster; qualification rules (`syncTeacherRoster`)                                                                                                                     |
-| jira teacher dropdowns    | Compares TRK's Teacher/RE Instructor options with it (`checkTeacherDropdowns`)                                                                                                              |
-| jira board import         | Creates rows for TRK issues filed by hand on the board (`importBoardIssues`)                                                                                                                |
-| enrollment reconcile      | Files enrollments that never reached Jira (`reconcileEnrollments`)                                                                                                                          |
-| enrollment status sweep   | Reads TRK status, Teacher and RE Instructor back (`sweepEnrollmentStatuses`), then dates up to 20 open rows from the changelog (`backfillStatusSince`)                                      |
-| owed editions             | Keeps the course's current edition for requests owed one since the CMS could not be read; asks the CMS nothing when none is owed (`fillOwedEditions`)                                       |
-| roster removals           | Removes requests whose student left the home roster, restores them on return (`processRosterRemovals`)                                                                                      |
-| lesson drafts             | Deletes the lesson drafts of requests closed for good, such as a restore window that ran out (`deleteClosedDrafts`)                                                                         |
-| examiner cleanup          | Removes RE Instructor from cards back in training (`clearReturnedExaminers`)                                                                                                                |
-| ctrs records              | Moves a Rating Exam card on a pass or fail, and an In Training card on a Recommend, filed on VATUSA's own form (`checkCtrsRecords`)                                                         |
-| certification updates     | Applies what a finished course earns (`applyPendingCertificationUpdates`)                                                                                                                   |
-| vatusa course completions | Dates the card when a VATUSA written exam is passed (`completePassedVatusaCourses`)                                                                                                         |
-| vatusa course reminders   | Messages students about an assigned VATUSA course (`sendVatusaReminders`)                                                                                                                   |
-| teacher pairings          | Tells a student and teacher they are paired, in the teacher's room, through larry (`announcePairings`)                                                                                      |
-| announcements             | Tells evaluators and training admins what has arrived (`announceArrivals`)                                                                                                                  |
+| Job                       | Does                                                                                                                                                                                                                   |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| settings                  | Checks the Jira credentials, Jira webhook secret, VATUSA API key and `LARRY` binding are set, never their values; fails naming each that is not, so the tech team is told (`checkSettings`)                            |
+| roster sync               | Refreshes the VATUSA roster mirror, and tells larry who changed rating, joined, returned or left so their roles catch up (`syncRoster`)                                                                                |
+| arrival certifications    | Grants arrivals what GCAP entitles them to (`grantArrivalCertifications`)                                                                                                                                              |
+| teacher roster sync       | ZID INS/MTR → teacher roster; qualification rules (`syncTeacherRoster`)                                                                                                                                                |
+| jira teacher dropdowns    | Compares TRK's Teacher/RE Instructor options with it (`checkTeacherDropdowns`)                                                                                                                                         |
+| jira board import         | Creates rows for TRK issues filed by hand on the board (`importBoardIssues`)                                                                                                                                           |
+| enrollment reconcile      | Files enrollments that never reached Jira (`reconcileEnrollments`)                                                                                                                                                     |
+| enrollment status sweep   | Reads TRK status, Teacher and RE Instructor back (`sweepEnrollmentStatuses`), then dates up to 20 open rows from the changelog (`backfillStatusSince`)                                                                 |
+| owed editions             | Keeps the course's current edition for requests owed one since the CMS could not be read; asks the CMS nothing when none is owed (`fillOwedEditions`)                                                                  |
+| roster removals           | Removes requests whose student left the home roster, restores them on return (`processRosterRemovals`)                                                                                                                 |
+| lesson drafts             | Deletes the lesson drafts of requests closed for good, such as a restore window that ran out (`deleteClosedDrafts`)                                                                                                    |
+| gradesheet filing         | Sends the gradesheets not on VATUSA yet, oldest first, ten a run, after looking for each among the student's records, then alerts the training admins to one unfiled after an hour or too long (`runGradesheetFiling`) |
+| examiner cleanup          | Removes RE Instructor from cards back in training (`clearReturnedExaminers`)                                                                                                                                           |
+| ctrs records              | Moves a Rating Exam card on a pass or fail, and an In Training card on a Recommend, filed on VATUSA's own form (`checkCtrsRecords`)                                                                                    |
+| certification updates     | Applies what a finished course earns (`applyPendingCertificationUpdates`)                                                                                                                                              |
+| vatusa course completions | Dates the card when a VATUSA written exam is passed (`completePassedVatusaCourses`)                                                                                                                                    |
+| vatusa course reminders   | Messages students about an assigned VATUSA course (`sendVatusaReminders`)                                                                                                                                              |
+| teacher pairings          | Tells a student and teacher they are paired, in the teacher's room, through larry (`announcePairings`)                                                                                                                 |
+| announcements             | Tells evaluators and training admins what has arrived (`announceArrivals`)                                                                                                                                             |
 
 The list lives in `src/lib/server/scheduled.ts`; `src/worker.ts` only runs it.
 Each job records how its run went in `job_health` (one row per job, latest state
@@ -428,7 +429,7 @@ set to ignore scripts, and would then publish nothing but `package.json`.
 | `IDENTITY_API_CLIENT_ID` | `training-api` — the registered client that reads teachers         |
 | `JIRA_BASE_URL`          | `https://zidartcc.atlassian.net`                                   |
 | `JIRA_PROJECT_KEY`       | `TRK` — the Student Tracking waitlist                              |
-| `CTRS_SUBMIT`            | `live` files training reports; anything else only checks them      |
+| `CTRS_SUBMIT`            | `live` files reports and gradesheets; anything else only checks    |
 | `CMS_URL`                | `https://cms.flyindycenter.com` — payload; see Teacher resources   |
 
 | Secret                       | What it is                                                       |
@@ -520,7 +521,9 @@ src/
 │   │   ├── courses/           the gradesheets switch: which courses are on, and switching one
 │   │   ├── lessons/           lesson drafts: starting, finding, saving (by revision), discarding and filing one;
 │   │   │                      opening one for its teacher; the position Finish offers first; reading the
-│   │   │                      gradesheets filed for a request, and who may read one
+│   │   │                      gradesheets filed for a request, and who may read one; sending a gradesheet
+│   │   │                      to VATUSA, the job that tries again and alerts the training admins; who is
+│   │   │                      told when one is saved
 │   │   ├── scheduled.ts       the cron's job list, in order, and the runner that guards each
 │   │   ├── job-health.ts      records each job's last run, and alerts the tech team on a change
 │   │   ├── training-flow.ts   loadTrainingContext(): the one gate for / and /enroll/tier-2
@@ -758,11 +761,11 @@ tell (an audience) and what to say (a `Notice`); `NOTIFY_CHANNELS` in
 never fails the change it describes: no binding, an unknown channel or Larry
 being down is logged and nothing else.
 
-| Audience          | Channel                 | Told about                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ----------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `training-admins` | `training-admin-alerts` | a new enrollment through the form; teacher availability/slot changes; a teacher going on LOA, or leaving the teacher roster, with students assigned; qualifications the rules lowered or ended; a student withdrawing; an arrival's certification that needs review; finished courses to audit; a certification held because its card is incomplete; a card at Needs CATP; a request removed because its student left the home roster; a pass, fail or Recommend filed on VATUSA that the app did not act on (a pass or fail filed by the student's teacher; a Recommend filed by someone else, or on a card with no teacher; any of them naming no instructor; or a record for a Custom Training course that could be either of two) |
-| `instructors`     | `instructor-actions`    | a rating exam waiting to be claimed, pinging the evaluators on that course — never the student's own teacher                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `tech-team`       | `tech-team-alerts`      | things only the tech team can fix: a background job failing and recovering; a request stuck before TRK; TRK dropdown drift; cards on the board the app cannot read, including a status it does not know                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Audience          | Channel                 | Told about                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `training-admins` | `training-admin-alerts` | a new enrollment through the form; teacher availability/slot changes; a teacher going on LOA, or leaving the teacher roster, with students assigned; qualifications the rules lowered or ended; a student withdrawing; an arrival's certification that needs review; finished courses to audit; a certification held because its card is incomplete; a card at Needs CATP; a request removed because its student left the home roster; a pass, fail or Recommend filed on VATUSA that the app did not act on (a pass or fail filed by the student's teacher; a Recommend filed by someone else, or on a card with no teacher; any of them naming no instructor; or a record for a Custom Training course that could be either of two); a gradesheet not on VATUSA an hour after it was saved, or too long to send |
+| `instructors`     | `instructor-actions`    | a rating exam waiting to be claimed, pinging the evaluators on that course — never the student's own teacher                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `tech-team`       | `tech-team-alerts`      | things only the tech team can fix: a background job failing and recovering; a request stuck before TRK; TRK dropdown drift; cards on the board the app cannot read, including a status it does not know                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 The rating exam post is the one notice this app goes on looking after. It
 carries a **Status** line ("Waiting for an examiner", then "Claimed by …") and
@@ -784,11 +787,13 @@ of someone with no account is left out, and a private message to them is
 reported as not sent (`no-account`). Larry refuses a notice while it can't look
 someone up, and that counts as a failure. This needs Larry 2.1.0 or later. Only
 the people a notice names are pinged; nothing typed into a field can mention
-anyone, and a change to a post pings nobody. **Students and teachers are messaged by the app in three cases**: a
+anyone, and a change to a post pings nobody. **Students and teachers are messaged by the app in four cases**: a
 pairing, posted in the teacher's room by larry (see [The waitlist, for
 staff](#the-waitlist-for-staff)), reminders about an assigned VATUSA course,
-sent privately, and a roster removal or restore, sent privately to the student,
-their teacher and their examiner (see [Enrollments](#enrollments)). Those do not use
+sent privately, a roster removal or restore, sent privately to the student,
+their teacher and their examiner (see [Enrollments](#enrollments)), and a
+gradesheet being saved, sent privately to the student and, on a cover, their
+teacher (see "Who is told when a gradesheet is saved"). Those do not use
 an audience from the table above.
 
 **Arrivals are announced once.** `enrollments.announced_status` records the last
@@ -1362,7 +1367,14 @@ answers 503 while the edition or the catalogue can't be read.
   opened at; otherwise "This lesson was changed in another tab. Reload to carry
   on." (409). The gradesheet takes the draft's id, so filing twice makes one,
   and the second goes where the first did: `/teach?filed={id}`, which says what
-  was filed, its result and next, with a link to `/gradesheets/{id}`.
+  was filed, its result and next, with a link to `/gradesheets/{id}`. Once
+  saved, the student and, on a cover, their teacher are told, and the
+  gradesheet is sent to VATUSA (see "Sending it to VATUSA" and "Who is told
+  when a gradesheet is saved" below).
+- **Too long for VATUSA:** File counts the bytes of the notes VATUSA would be
+  sent (`gradesheetRecord()`, below) and, over 65,535, files nothing: "This is
+  too long for VATUSA by about {n} characters. Shorten the comments." (400),
+  n with a thousands comma, as Health words it.
 
 `gradesheets` holds one row per lesson filed. It copies everything it shows, so
 a later edit in the CMS changes none of it: the plan's code and title, the
@@ -1375,6 +1387,77 @@ and the next plan. A blank optional task is saved as not observed; on a repeat
 a blank task already met is left out. `$lib/server/lessons/gradesheets.ts`
 reads them (`filedLessons()` is what `$lib/passing` takes).
 
+**A gradesheet as a CTRS record** is `gradesheetRecord()` in
+`$lib/gradesheet-ctrs.ts`, plain functions that call nothing: the student, the
+teacher as instructor, and the record `fileTrainingRecord()` takes.
+
+- **Fields:** the start in Zulu, the position, the duration as `HH:MM`, where
+  (0 classroom, 1 live, 2 sweatbox) and `ots_status` 0.
+- **Progress** (`vatusaProgress()`, VATUSA's `score`): the mean number of the
+  graded tasks, not observed left out, stretched from the scale's lowest and
+  highest numbers to 1 and 5, a half rounded up. Left out when nothing was
+  graded, when no grade has a number, and when the scale has fewer than two
+  different numbers.
+- **Notes** (`gradesheetNotes()`): HTML in tags VATUSA keeps, with no newlines.
+  The lesson plan, result, scenario and difficulty; the general comments; the
+  outline's titles; each grade (task number and name, the grade, the reason in
+  brackets, the comment); the tasks not observed, under "Not observed"; the
+  next lesson plan, after "Next"; then the gradesheet's link
+  (`gradesheetLink()`, `https://training.flyindycenter.com/gradesheets/{id}`),
+  which is what `findRecordByLink()` looks for. No times. A part with nothing
+  in it is left out. Everything typed or copied from the edition is escaped,
+  and a line break typed is a `<br>`.
+- **Size:** `bytes` is the notes' length in UTF-8, and `tooLongBy` how far that
+  is over 65,535, which VATUSA's column holds and past which it cuts without
+  saying so. The notes are never trimmed: over the limit the record isn't sent.
+
+**Sending it to VATUSA** is `$lib/server/lessons/vatusa-filing.ts`, the only
+code that writes a gradesheet's `vatusa_…` columns; every call to VATUSA stays
+in `vatusa-records.ts`.
+
+- **Straight after File saves it** (`sendGradesheet()`), once, with no search
+  first. Filed, VATUSA's record id is kept (`vatusa_record_id`). Whatever
+  VATUSA answers, the gradesheet is saved and the teacher goes on to `/teach`.
+- **Not filed** (refused, a 200 that says error or gives no id, no answer, no
+  key): it waits, with why in `vatusa_message` (VATUSA's words where it gave
+  any) and when it was first and last tried.
+- **The `gradesheet filing` job** (`sendUnfiledGradesheets()`) tries those
+  waiting, oldest saved first, at most ten a run, with no end. Before sending
+  it looks for the gradesheet's link among the student's records at Indy
+  Center: found, that record's id is kept and nothing is sent, so a filing
+  VATUSA took without answering makes one record; while the search fails, that
+  gradesheet waits. One whose try began under a minute ago is left, since that
+  try may still be under way.
+- **Too long** (over 65,535 bytes): never sent, and it takes none of the run's
+  ten tries.
+- **Test mode** (`CTRS_SUBMIT` other than `live`): VATUSA checks it and files
+  nothing, and the gradesheet is marked as a test (`vatusa_test_at`). A test is
+  never sent later, even once `CTRS_SUBMIT` is `live`. Nobody is alerted to one.
+- **The training admins are alerted once per gradesheet**
+  (`alertGradesheetsNotOnVatusa()`, `vatusa_alerted_at`), by the same job after
+  its tries (`runGradesheetFiling()`): to one still unfiled an hour after it
+  was saved, and to one too long in the first run that sees it. The notice
+  names the student, the lesson plan and the lesson's day, says what VATUSA
+  said, and links to the gradesheet. If larry doesn't take the notice, the
+  gradesheet is left unmarked and the next run tries again.
+  `gradesheetsNotOnVatusa()` is the one list of them, which Health shows too.
+
+**Who is told when a gradesheet is saved** is `$lib/server/lessons/told.ts`
+(`tellGradesheetSaved()`), with the words in `lessons/notices.ts`. File calls
+it once, in the File that saved the gradesheet (`fileDraft()` says which),
+before VATUSA is asked: people are told it is saved, not that it is filed.
+
+- **The student**, by private Discord message, if they chose Discord: the
+  lesson plan, the teacher, the next lesson plan and the link. Never the
+  result. One who chose email, or whose request holds no choice, is not
+  messaged.
+- **On a cover, the student's assigned teacher too**, with the result. A cover
+  is a lesson filed by anyone but the teacher the card names, matched by
+  identity's initials as everywhere; while identity can't say whose the card's
+  initials are, no teacher is told.
+- A message larry refuses, or to someone with no Discord account, is not tried
+  again, and stops neither the filing nor the send to VATUSA.
+
 **A gradesheet's page** is `/gradesheets/{id}`. `gradesheetReader()` in
 `$lib/server/lessons/gradesheets.ts` is the one place that says who may read
 one: its student, a teacher on the roster who is a Teacher or a Teacher and
@@ -1385,9 +1468,12 @@ nothing from the CMS: the result (and whether the lesson was a repeat), next,
 teacher, when, length, where, position, scenario, the edition's number (when
 the gradesheet copied one), the outline's titles, the
 general comments, the tasks below the minimum, and every task with its grade,
-reason and comment; the scale opens from its header. No averages. Staff (the
-teacher and the admin) also see the student and a VATUSA row, which says "Not
-filed yet": nothing is sent to VATUSA yet.
+reason and comment; the scale opens from its header. No averages. Everyone
+but its student also sees the student's row. Staff, here whoever holds
+`training:students:manage` (which `training:admin` covers), also see a VATUSA
+row (`vatusaStanding()`): "Filed, record {VATUSA's id}", "Test: not filed",
+"Too long for VATUSA" or "Not filed yet". The student, and a teacher who isn't
+staff, are sent none of it; the role opens no gradesheet by itself.
 
 The request keeps two things from its lessons: `lesson_passes`, the plans
 passed with the gradesheet that earned each (`standing()` over every lesson
@@ -1575,6 +1661,13 @@ something in it.
   failures, on purpose. Those requests are listed with Jira's error, and **Retry
   now** resets the count and files again; a retry that fails leaves the request
   back in the cron's queue. Requests still inside their retries are not shown.
+- **Gradesheets not on VATUSA** (`id="gradesheets"`). The gradesheets the
+  training admins are alerted to (`gradesheetsNotOnVatusa()`): one still
+  unfiled an hour after it was saved, with what VATUSA said, and one too long
+  to send, with how far it is over. Each names the student, the lesson plan and
+  when the lesson was, and opens the gradesheet. A row goes when the gradesheet
+  is filed or marked as a test. The summary has one line for the panel,
+  whatever it lists.
 
 Failing or late jobs, the Jira webhook and unset settings are not on the page:
 the tech team is alerted in Discord instead (see Notifications). Recording a

@@ -23,6 +23,7 @@ import {
 	sweepEnrollmentStatuses
 } from '$lib/server/enrollments';
 import { deleteClosedDrafts } from '$lib/server/lessons/drafts';
+import { runGradesheetFiling } from '$lib/server/lessons/vatusa-filing';
 import type { JobRun } from '$lib/server/job-health';
 import { checkSettings } from '$lib/server/settings-check';
 
@@ -199,6 +200,14 @@ export function scheduledJobs(
 				const deleted = await deleteClosedDrafts(db);
 				return deleted > 0 ? { deleted } : null;
 			}
+		},
+		{
+			// Waits on no other job. A gradesheet VATUSA keeps refusing is a count
+			// here, never a failed job: VATUSA being down fails nothing else.
+			name: 'gradesheet filing',
+			description:
+				'Sends the gradesheets not on VATUSA yet, oldest first, ten a run, after looking for each there, and alerts the training admins to one unfiled after an hour or too long.',
+			run: async () => runGradesheetFiling(db, env, new Date())
 		},
 		{
 			// After the sweep, which is what notices a card that was moved to

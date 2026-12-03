@@ -1,0 +1,66 @@
+/**
+ * Who is told when a gradesheet is saved, by private Discord message through
+ * larry (`$lib/server/notify`): the student, if they chose Discord (one who
+ * chose email, or made no choice, is not messaged), with no result; and on a cover the student's assigned teacher, with the result. What
+ * each says is `./notices`.
+ *
+ * Sent once, when the gradesheet is saved, whether or not VATUSA has it. A
+ * message larry refuses, or to someone with no Discord account, is not tried
+ * again, and nothing here fails the filing.
+ */
+import type { Enrollment } from '$lib/db/schema/enrollments';
+import type { Gradesheet } from '$lib/db/schema/gradesheets';
+import type { Database } from '$lib/server/db';
+import { notifyDirect, type DirectOutcome } from '$lib/server/notify';
+import { getPeople } from '$lib/server/roster';
+import { readTeachers, type IdentityReads } from '$lib/server/teachers';
+import { findTeacher } from '$lib/teachers';
+import { coverMessage, gradesheetSavedMessage } from './notices';
+
+/** Who was messaged, and how each message fared; null for one not sent at all. */
+export type Told = { student: DirectOutcome | null; assignedTeacher: DirectOutcome | null };
+
+/**
+ * Tell the student and, on a cover, their assigned teacher that this
+ * gradesheet was saved. `request` is the gradesheet's request as it stood
+ * when filed: its `teacher` (the card's value) is who the student is assigned
+ * to, matched as everywhere by identity's initials (`reads`). Never throws.
+ */
+export async function tellGradesheetSaved(
+	db: Database,
+	env: Partial<Env> | undefined,
+	reads: IdentityReads,
+	sheet: Gradesheet,
+	request: Pick<Enrollment, 'teacher' | 'notificationPreference' | 'submittedName'>
+): Promise<Told> {
+	const told: Told = { student: null, assignedTeacher: null };
+	try {
+		const people = await getPeople(db);
+		const teacherName = people.get(sheet.teacherCid)?.name ?? sheet.teacherCid;
+		const studentName = people.get(sheet.cid)?.name ?? request.submittedName ?? sheet.cid;
+
+		if (request.notificationPreference === 'discord') {
+			told.student = await notifyDirect(env, sheet.cid, gradesheetSavedMessage(sheet, teacherName));
+		}
+
+		// A cover: the card names a teacher, and not the one who filed.
+		if (request.teacher?.trim()) {
+			const { teachers } = await readTeachers(db, reads);
+			const assigned = findTeacher(request.teacher, teachers);
+			if (!assigned) {
+				console.warn(
+					`[training-tools] gradesheet ${sheet.id}: nobody to tell for the card's teacher "${request.teacher}"`
+				);
+			} else if (assigned.cid !== sheet.teacherCid) {
+				told.assignedTeacher = await notifyDirect(
+					env,
+					assigned.cid,
+					coverMessage(sheet, studentName, teacherName)
+				);
+			}
+		}
+	} catch (err) {
+		console.error(`[training-tools] gradesheet ${sheet.id}: telling people failed`, err);
+	}
+	return told;
+}

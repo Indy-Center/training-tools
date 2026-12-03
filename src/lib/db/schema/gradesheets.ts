@@ -44,7 +44,8 @@ export type GradesheetPoint = {
  * Its id is its draft's: filing the same draft twice makes one. Keyed on ids
  * with no foreign key, like the rest of our training data (0006). Written only
  * by `fileDraft()` in `$lib/server/lessons/drafts.ts`, in the step that
- * deletes the draft; read through `$lib/server/lessons/gradesheets.ts`.
+ * deletes the draft; read through `$lib/server/lessons/gradesheets.ts`. Only
+ * its `vatusa…` columns change afterwards.
  */
 export const gradesheetsTable = sqliteTable(
 	'gradesheets',
@@ -93,7 +94,25 @@ export const gradesheetsTable = sqliteTable(
 		nextPlanCode: text('next_plan_code'),
 		nextPlanTitle: text('next_plan_title'),
 
-		filedAt: integer('filed_at', { mode: 'timestamp_ms' }).notNull()
+		filedAt: integer('filed_at', { mode: 'timestamp_ms' }).notNull(),
+
+		/**
+		 * Where it stands with VATUSA, written only by
+		 * `$lib/server/lessons/vatusa-filing.ts`. On VATUSA once it has a record
+		 * id; a test once `vatusaTestAt` is set, and then never sent; otherwise
+		 * not there yet, and the 10-minute job tries again.
+		 */
+		/** VATUSA's id for its training record. */
+		vatusaRecordId: integer('vatusa_record_id'),
+		/** When VATUSA checked it in test mode (`CTRS_SUBMIT`), filing nothing. */
+		vatusaTestAt: integer('vatusa_test_at', { mode: 'timestamp_ms' }),
+		/** When sending it was first tried, and when the latest try began. */
+		vatusaFirstTriedAt: integer('vatusa_first_tried_at', { mode: 'timestamp_ms' }),
+		vatusaLastTriedAt: integer('vatusa_last_tried_at', { mode: 'timestamp_ms' }),
+		/** Why the latest try didn't file it, in VATUSA's words where it gave any; null once it has. */
+		vatusaMessage: text('vatusa_message'),
+		/** When the training admins were alerted that it isn't on VATUSA: once per gradesheet. */
+		vatusaAlertedAt: integer('vatusa_alerted_at', { mode: 'timestamp_ms' })
 	},
 	(table) => [index('gradesheets_enrollment_idx').on(table.enrollmentId)]
 );
