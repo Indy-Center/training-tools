@@ -80,13 +80,16 @@ export type NewEnrollment = {
 	course: CourseCode;
 	submittedName: string;
 	submittedRating?: string | null;
-	availability: string;
+	/** Null when staff enrol them and the student has not said yet. */
+	availability: string | null;
 	notificationPreference: NotificationPreference;
 	/** When they accepted the terms, and which wording they saw (DEV-119). */
 	agreedAt?: Date | null;
 	agreedTermsVersion?: string | null;
 	/** Only set when their choice differs from what we suggested. */
 	suggestedCourse?: CourseCode | null;
+	/** Who enrolled them, by name, when staff did it for them. */
+	enrolledBy?: string | null;
 };
 
 export type WaitlistPosition = {
@@ -239,6 +242,7 @@ export async function submitEnrollment(
 			submittedRating: input.submittedRating ?? null,
 			agreedAt: input.agreedAt ?? null,
 			agreedTermsVersion: input.agreedTermsVersion ?? null,
+			enrolledBy: input.enrolledBy ?? null,
 			suggestedCourse: input.suggestedCourse ?? null,
 			createdAt: now,
 			statusSince: now,
