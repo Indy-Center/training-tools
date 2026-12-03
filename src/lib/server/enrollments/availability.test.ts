@@ -14,7 +14,12 @@ import { IDENTITY_ENV, identityBeside } from '$lib/testing/identity';
 import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
 import { fakeLarry } from '$lib/testing/larry';
 import { seedStudent, TEACHER } from '$lib/testing/seed';
-import { AVAILABILITY_CLOSED, saveAvailability, type AvailabilityActor } from './availability';
+import {
+	AVAILABILITY_CLOSED,
+	availabilitySaved,
+	saveAvailability,
+	type AvailabilityActor
+} from './availability';
 
 const STUDENT_ACTOR: AvailabilityActor = { kind: 'student' };
 const ADMIN_ACTOR: AvailabilityActor = { kind: 'admin', name: 'Pat Admin' };
@@ -393,6 +398,26 @@ describe('saveAvailability: the teacher is told', () => {
 		const embed = JSON.stringify(larry.direct[0]);
 		expect(embed).toContain('Weeknights after 7pm');
 		expect(embed).not.toContain('Weekends');
+	});
+
+	it('names no one for a teacher with no name and no initials, never their CID', async () => {
+		const { users } = await seedStudent(db, {
+			request: { availability: 'Weekends', teacher: TEACHER.cid },
+			teacher: { initials: null },
+			teacherMember: null
+		});
+		const trk = fakeBoard({
+			'TRK-1': { status: 'In Training', fields: { [JIRA_FIELDS.availability]: 'Weekends' } }
+		});
+		const larry = fakeLarry();
+		vi.stubGlobal('fetch', identityBeside(routeFetch(trk), { users }).fetch);
+		const env = { ...JIRA_ENV, ...IDENTITY_ENV, LARRY: larry.binding } as unknown as Partial<Env>;
+
+		const result = await save(env, 'Weeknights');
+
+		expect(larry.direct).toHaveLength(1);
+		expect(result).toEqual({ ok: true, changed: true, told: null });
+		expect(availabilitySaved(null, result.ok ? result.told : null)).toBe('Saved.');
 	});
 
 	it('says who changed it when an admin did', async () => {
