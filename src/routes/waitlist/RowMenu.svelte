@@ -13,7 +13,7 @@
 	import AvailabilityDialog from '$lib/components/AvailabilityDialog.svelte';
 	import type { RemovalReasonChoice } from '$lib/card-page';
 	import { COURSES } from '$lib/courses';
-	import { writtenCourseLost } from '$lib/course-change';
+	import { courseChangeWarnings } from '$lib/course-change';
 	import type { WaitlistRow } from '$lib/waitlist';
 	import { posting } from './posting';
 	import type { MenuAction } from './row-actions';
@@ -54,17 +54,7 @@
 	let plan = $state('');
 	let changingCourse = $state(false);
 	let newCourse = $state('');
-	const losesDates = $derived(
-		newCourse !== '' &&
-			writtenCourseLost(
-				{
-					course: row.course,
-					vatusaAssignedOn: row.vatusaAssignedOn,
-					vatusaCompletedOn: row.vatusaCompletedOn
-				},
-				newCourse
-			)
-	);
+	const losses = $derived(newCourse === '' ? [] : courseChangeWarnings(row, newCourse));
 
 	const setBusy = (on: boolean) => (busy = on);
 	const closing = posting(setBusy, {
@@ -192,11 +182,9 @@
 					</Select>
 				{/snippet}
 			</Field>
-			{#if losesDates}
-				<Alert level="caution"
-					>Their written-course dates are cleared: it has a different exam.</Alert
-				>
-			{/if}
+			{#each losses as loss (loss)}
+				<Alert level="caution">{loss}</Alert>
+			{/each}
 		</form>
 		{#snippet actions()}
 			<Button variant="secondary" onclick={() => (changingCourse = false)}>Cancel</Button>

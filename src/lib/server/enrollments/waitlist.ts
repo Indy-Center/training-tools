@@ -182,6 +182,8 @@ export async function getWaitlistSheet(
 			exam: academyExamFor(enrollment.course),
 			vatusaAssignedOn: enrollment.vatusaAssignedOn,
 			vatusaCompletedOn: enrollment.vatusaCompletedOn,
+			placed: enrollment.placedAt !== null,
+			editionKept: enrollment.editionId !== null,
 			gate: teacherGate(enrollment),
 			issueKey: enrollment.jiraIssueKey,
 			teachers: choicesFor(enrollment.course, enrollment.cid),
@@ -600,7 +602,7 @@ export async function changeCourse(
 	enrollment: Enrollment,
 	to: string,
 	by: string,
-	now = new Date()
+	now: Date
 ): Promise<FlowResult> {
 	const target = findCourse(to);
 	if (!target || to === enrollment.course)

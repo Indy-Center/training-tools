@@ -223,7 +223,10 @@ describe('/waitlist/enroll: enrolling', () => {
 			.update(enrollmentsTable)
 			.set({ rosterRemovedAt: new Date(), status: 'removed' })
 			.where(eq(enrollmentsTable.cid, JO));
-		expect(await post({ ...ok, course: 'A-GC' })).toMatchObject({ status: 409 });
+		expect(await post({ ...ok, course: 'A-GC' })).toMatchObject({
+			status: 409,
+			data: { errors: { cid: 'Jo Rivera already has an open request for S-GC.' } }
+		});
 	});
 
 	it('enrols someone whose request is at Audit', async () => {

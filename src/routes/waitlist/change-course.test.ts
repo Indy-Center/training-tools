@@ -215,8 +215,13 @@ describe('/waitlist ?/changeCourse', () => {
 		jiraRefuses = true;
 		const result = await post({ id: 'req-1', course: 'T-RC' });
 
-		expect(result.status).toBe(502);
-		expect(result.data.sheetError).toMatch(/^Jira would not accept that for TRK-1/);
+		expect(result).toEqual({
+			status: 502,
+			data: {
+				sheetError:
+					'Jira would not accept that for TRK-1, so nothing has changed. A training admin can see why on the card.'
+			}
+		});
 		expect(await onFile()).toEqual(before);
 		expect(await db.select().from(lessonDraftsTable)).toHaveLength(1);
 	});
@@ -225,7 +230,10 @@ describe('/waitlist ?/changeCourse', () => {
 		await setRequest({ jiraIssueKey: null, vatusaAssignedOn: '2026-10-01' });
 		const result = await post({ id: 'req-1', course: 'T-RC' });
 
-		expect(result.sheetDone).toMatch(/Terminal Radar Control/);
+		expect(result).toEqual({
+			sheetDone:
+				'Jo Rivera is now waiting for Terminal Radar Control. Any written-course dates are cleared.'
+		});
 		expect(calls).toEqual([]);
 		expect(await onFile()).toMatchObject({ course: 'T-RC', vatusaAssignedOn: null });
 	});
@@ -246,14 +254,37 @@ describe('/waitlist ?/changeCourse', () => {
 		expect(calls).toEqual([]);
 	});
 
-	it('does not count a request that is closed or at Audit as open', async () => {
+	it.each([
+		['closed', 'completed'],
+		['at Audit', 'certification-update']
+	])('does not count a request that is %s as open', async (_, status) => {
 		await seedStudent(db, {
 			member: null,
 			teacher: null,
-			request: { id: 'req-2', jiraIssueKey: 'TRK-2', course: 'T-RC', status: 'completed' }
+			request: { id: 'req-2', jiraIssueKey: 'TRK-2', course: 'T-RC', status }
 		});
 		const result = await post({ id: 'req-1', course: 'T-RC' });
-		expect(result.sheetDone).toBeDefined();
+		expect(result).toEqual({
+			sheetDone: 'Jo Rivera is now waiting for Terminal Radar Control.'
+		});
+	});
+
+	it('says nothing of dates for a different exam when there are none to clear', async () => {
+		const result = await post({ id: 'req-1', course: 'T-RC' });
+		expect(result).toEqual({ sheetDone: 'Jo Rivera is now waiting for Terminal Radar Control.' });
+		expect(writes()[0]).toEqual({
+			fields: { [COURSE_FIELD]: { id: '10094' }, [ASSIGNED_FIELD]: null, [COMPLETED_FIELD]: null }
+		});
+	});
+
+	it('stamps the row with the time the action ran', async () => {
+		vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T09:00:00Z') });
+		try {
+			await post({ id: 'req-1', course: 'T-RC' });
+		} finally {
+			vi.useRealTimers();
+		}
+		expect((await onFile()).updatedAt).toEqual(new Date('2026-12-01T09:00:00Z'));
 	});
 
 	it.each<[string, Partial<InsertEnrollment>]>([

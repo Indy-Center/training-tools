@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keepsWrittenCourse, writtenCourseLost } from './course-change';
+import { courseChangeWarnings, keepsWrittenCourse, writtenCourseLost } from './course-change';
 import { staffOffers, staffRefusal } from './staff-actions';
 
 describe('keepsWrittenCourse', () => {
@@ -28,6 +28,41 @@ describe('writtenCourseLost', () => {
 	it('counts a passed date alone', () => {
 		const passed = { vatusaAssignedOn: null, vatusaCompletedOn: '2026-10-05' };
 		expect(writtenCourseLost({ course: 'S-LC', ...passed }, 'T-RC')).toBe(true);
+	});
+});
+
+describe('courseChangeWarnings', () => {
+	const bare = {
+		course: 'S-LC',
+		vatusaAssignedOn: null,
+		vatusaCompletedOn: null,
+		placed: false,
+		editionKept: false
+	};
+
+	it('warns of nothing when nothing is lost', () => {
+		expect(courseChangeWarnings(bare, 'T-RC')).toEqual([]);
+	});
+
+	it('warns of the written-course dates only when the exams differ', () => {
+		const dated = { ...bare, vatusaAssignedOn: '2026-10-01' };
+		expect(courseChangeWarnings(dated, 'T-RC')).toEqual([
+			'Their written-course dates are cleared: it has a different exam.'
+		]);
+		expect(courseChangeWarnings({ ...dated, course: 'S-GC' }, 'A-GC')).toEqual([]);
+	});
+
+	it('warns of a placing and of a kept edition, even when the exam is the same', () => {
+		const held = { ...bare, course: 'S-GC', placed: true, editionKept: true };
+		expect(courseChangeWarnings(held, 'A-GC')).toEqual([
+			'Their placing is cleared, with the lessons it credited.',
+			'Their kept edition of the course is cleared.'
+		]);
+	});
+
+	it('lists every loss, dates first', () => {
+		const all = { ...bare, vatusaCompletedOn: '2026-10-05', placed: true, editionKept: true };
+		expect(courseChangeWarnings(all, 'T-RC')).toHaveLength(3);
 	});
 });
 

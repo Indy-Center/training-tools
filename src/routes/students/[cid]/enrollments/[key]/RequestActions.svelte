@@ -17,7 +17,7 @@
 	} from '@indy-center/centerline-svelte';
 	import type { RemovalReasonChoice } from '$lib/card-page';
 	import { COURSES } from '$lib/courses';
-	import { writtenCourseLost } from '$lib/course-change';
+	import { courseChangeWarnings } from '$lib/course-change';
 	import { SAY_WHY } from '$lib/placing';
 	import { slotsLabel, type WaitlistRow } from '$lib/waitlist';
 	import { rowActions, type MenuAction } from '../../../../waitlist/row-actions';
@@ -79,17 +79,7 @@
 	let newCourse = $state('');
 	let changingNext = $state(false);
 	let nextPlan = $state('');
-	const losesDates = $derived(
-		newCourse !== '' &&
-			writtenCourseLost(
-				{
-					course: row.course,
-					vatusaAssignedOn: row.vatusaAssignedOn,
-					vatusaCompletedOn: row.vatusaCompletedOn
-				},
-				newCourse
-			)
-	);
+	const losses = $derived(newCourse === '' ? [] : courseChangeWarnings(row, newCourse));
 
 	function changeNext() {
 		nextPlan =
@@ -453,11 +443,9 @@
 					</Select>
 				{/snippet}
 			</Field>
-			{#if losesDates}
-				<Alert level="caution"
-					>Their written-course dates are cleared: it has a different exam.</Alert
-				>
-			{/if}
+			{#each losses as loss (loss)}
+				<Alert level="caution">{loss}</Alert>
+			{/each}
 		</form>
 		{#snippet actions()}
 			<Button variant="secondary" onclick={() => (changingCourse = false)}>Cancel</Button>
