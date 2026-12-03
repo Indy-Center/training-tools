@@ -1,10 +1,7 @@
 import { canManageStudents } from '$lib/utils/permissions';
 import { requireSession } from '$lib/server/guards';
-import {
-	getOwnOpenEnrollment,
-	getWaitlistPosition,
-	getWaitlistStats
-} from '$lib/server/enrollments';
+import { getWaitlistPosition, getWaitlistStats } from '$lib/server/enrollments';
+import { getOwnStanding } from '$lib/server/enrollments/own-standing';
 import { getLeftTheRoster, getWaitlistSheet } from '$lib/server/enrollments/waitlist';
 import { closeRequestForGood, restoreRequestNow } from '$lib/server/enrollments/roster-admin';
 import { acting, answer, requestActions } from '$lib/server/enrollments/request-actions';
@@ -34,9 +31,9 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 	const env: Partial<Env> | undefined = platform?.env;
 	const reads = requestReads({ locals, platform });
 
-	const [courses, enrollment] = await Promise.all([
+	const [courses, { open: enrollment }] = await Promise.all([
 		getWaitlistStats(locals.db),
-		getOwnOpenEnrollment(locals)
+		getOwnStanding(locals)
 	]);
 
 	return {

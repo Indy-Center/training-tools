@@ -141,6 +141,52 @@ describe('applyIssueMove reports a move once', () => {
 	});
 });
 
+describe('applyIssueMove with a request at Audit and a newer one', () => {
+	const SEEN = new Date('2026-09-22T10:00:00Z');
+	let db: Database;
+
+	beforeEach(async () => {
+		db = testDb();
+		await db.insert(enrollmentsTable).values([
+			{
+				id: 'e1',
+				cid: '1000001',
+				course: 'S-GC',
+				status: 'certification-update',
+				submittedName: 'Jo Rivera',
+				jiraIssueKey: 'TRK-1',
+				createdAt: new Date('2026-08-01T00:00:00Z')
+			},
+			{
+				id: 'e2',
+				cid: '1000001',
+				course: 'S-LC',
+				status: 'waitlist',
+				submittedName: 'Jo Rivera',
+				jiraIssueKey: 'TRK-2',
+				createdAt: new Date('2026-09-01T00:00:00Z')
+			}
+		]);
+	});
+
+	const statusOf = async (id: string) =>
+		(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, id) }))!.status;
+
+	it('reads the audited card back to Completed and leaves the newer as it was', async () => {
+		const done: JiraStatusIssue = {
+			key: 'TRK-1',
+			fields: { status: { name: 'Completed' }, [TEACHER_FIELD]: null }
+		};
+
+		expect((await applyIssueMove(db, done, SEEN, NOW)).moved).toEqual({
+			from: 'certification-update',
+			to: 'completed'
+		});
+		expect(await statusOf('e1')).toBe('completed');
+		expect(await statusOf('e2')).toBe('waitlist');
+	});
+});
+
 describe('dateCardMove', () => {
 	const env = {
 		JIRA_BASE_URL: 'https://jira.test',

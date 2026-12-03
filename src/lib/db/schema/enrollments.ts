@@ -326,7 +326,7 @@ export const enrollmentsTable = sqliteTable(
 		 *
 		 * The request is **in its restore window** while `rosterRemovedAt` is set
 		 * and `restoreClosedAt` is null. It still counts as open then, so the
-		 * student cannot file another (`getOpenEnrollment()`). Not served by RPC.
+		 * student cannot file another (`ownStanding()`). Not served by RPC.
 		 */
 		rosterRemovedAt: integer('roster_removed_at', { mode: 'timestamp' }),
 		rosterRemovedFrom: text('roster_removed_from', { enum: ROSTER_REMOVABLE_STATUSES }),

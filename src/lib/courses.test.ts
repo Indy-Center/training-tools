@@ -118,15 +118,14 @@ describe('enrollment statuses', () => {
 		}
 	});
 
-	// It sits between the rating exam and completion, so the request is still in
-	// flight — treating it as closed would let someone enroll in a second course
-	// while the first is still finishing.
+	// The audit queue, sync and the read-back need the card live at Audit. Only
+	// the student's own standing treats it as closed (decisions/0050).
 	it('does not treat certification-update as closed', () => {
 		expect([...CLOSED_ENROLLMENT_STATUSES]).not.toContain('certification-update');
 	});
 
-	// Guards the getOpenEnrollment query against D1's 100-bound-parameter limit,
-	// which is how the roster sync broke.
+	// Guards the queries that bind the list against D1's 100-bound-parameter
+	// limit, which is how the roster sync broke.
 	it('keeps the closed-status list small enough to bind', () => {
 		expect(CLOSED_ENROLLMENT_STATUSES.length).toBeLessThan(100);
 	});

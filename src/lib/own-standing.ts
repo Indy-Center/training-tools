@@ -31,12 +31,18 @@ export type OwnStanding<R extends StandingRequest> = {
 	 * student the course they just finished.
 	 */
 	heldForNext: string[];
+	/**
+	 * The course just finished, for the line of congratulations above the next
+	 * course's view: the newest request at Audit. Null while a request is open to
+	 * them, which the page shows instead.
+	 */
+	finished: R | null;
 };
 
 /**
  * Whether one request is open to its student: not withdrawn, and neither ended
  * nor at Audit. A request in its restore window is open, paused, whatever its
- * status (decisions/0037), as `getOpenEnrollment()` has always had it.
+ * status (decisions/0037), so they may not file another.
  */
 export function isOpenToStudent(request: StandingRequest): boolean {
 	if (request.withdrawnAt !== null) return false;
@@ -66,14 +72,19 @@ export function ownStanding<R extends StandingRequest>(input: {
 		if (earns && !heldForNext.includes(earns)) heldForNext.push(earns);
 	}
 
+	const open = newestFirst.find(isOpenToStudent) ?? null;
 	return {
-		open: newestFirst.find(isOpenToStudent) ?? null,
+		open,
 		held: [...input.held],
-		heldForNext
+		heldForNext,
+		finished: open ? null : (newestFirst.find(isAtAudit) ?? null)
 	};
 }
 
-/** At Audit, and still live there: the audit queue's own test (`getAuditQueue()`). */
-function isAtAudit(request: StandingRequest): boolean {
+/**
+ * At Audit, and still live there: the audit queue's own test (`getAuditQueue()`).
+ * Finished, to its student: withdrawing it is refused as such.
+ */
+export function isAtAudit(request: Pick<StandingRequest, 'status' | 'withdrawnAt'>): boolean {
 	return request.status === 'certification-update' && request.withdrawnAt === null;
 }

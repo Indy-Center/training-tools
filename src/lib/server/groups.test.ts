@@ -149,6 +149,21 @@ describe('readGroups', () => {
 		]);
 	});
 
+	it('serves a student once beside a request of theirs at Audit, as before', async () => {
+		await db.insert(enrollmentsTable).values({
+			...enrollment('1000201', 'in-training', 'SW'),
+			course: 'S-LC',
+			status: 'certification-update'
+		});
+
+		const { groups } = await readGroups(db, env);
+		const members = (key: string) => groups.find((group) => group.key === key)?.members;
+
+		expect(members('teacher:1000100')).toEqual(['1000100', '1000201']);
+		expect(members('teacher:1000101')).toEqual(['1000101', '1000203', '1000204']);
+		expect(members('credential:A-GC')).toEqual(['1000201']);
+	});
+
 	const teacherGroup = async (cid: string) =>
 		(await readGroups(db, env)).groups.find((group) => group.key === `teacher:${cid}`);
 

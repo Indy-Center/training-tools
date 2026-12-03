@@ -86,6 +86,30 @@ describe('/ ?/editAvailability', () => {
 		expect(result.status).toBe(404);
 		expect(result.data.availabilityError).toBe('That request is no longer open. Reload the page.');
 	});
+
+	it('refuses a request at Audit, and saves the newer one beside it', async () => {
+		await db
+			.update(enrollmentsTable)
+			.set({ status: 'certification-update', createdAt: new Date('2026-01-01T00:00:00Z') });
+		await db.insert(enrollmentsTable).values({
+			id: 'req-2',
+			cid: STUDENT.cid,
+			course: 'A-LC',
+			status: 'waitlist',
+			submittedName: 'Jo Rivera',
+			availability: 'Weekends',
+			createdAt: new Date('2026-06-01T00:00:00Z')
+		});
+
+		const audited = await post({ id: 'req-1', availability: 'Weeknights' });
+		expect(audited.status).toBe(404);
+		expect(audited.data.availabilityError).toBe('That request is no longer open. Reload the page.');
+		expect(await saved()).toBe('Weekends');
+
+		expect(await post({ id: 'req-2', availability: 'Weeknights' })).toMatchObject({
+			availabilitySaved: expect.any(String)
+		});
+	});
 });
 
 describe('/waitlist ?/editAvailability', () => {

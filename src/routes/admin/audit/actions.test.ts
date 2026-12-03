@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { certificationsTable } from '$lib/db/schema/certifications';
-import type { InsertEnrollment } from '$lib/db/schema/enrollments';
+import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { cookieJar, identityBeside, testSession } from '$lib/testing/identity';
 import { routeFetch } from '$lib/testing/fetch';
 import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
@@ -117,6 +117,25 @@ describe('/admin/audit load', () => {
 				}
 			]
 		});
+	});
+
+	it('still lists a request at Audit when its student has a newer one open', async () => {
+		await waiting({ jiraIssueKey: null });
+		await db.insert(enrollmentsTable).values({
+			id: 'req-8',
+			cid: '1000200',
+			course: 'S-LC',
+			status: 'waitlist',
+			submittedName: 'Avery Quill',
+			createdAt: new Date('2026-11-29T12:00:00Z')
+		});
+
+		const data = await load({ locals: { session: admin, db } } as unknown as Parameters<
+			typeof load
+		>[0]);
+
+		expect(data).toMatchObject({ requests: [{ id: 'req-7' }] });
+		expect((data as { requests: unknown[] }).requests).toHaveLength(1);
 	});
 
 	it('names what a held card lacks, with nothing applied and nothing held', async () => {

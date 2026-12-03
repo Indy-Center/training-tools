@@ -83,6 +83,33 @@ describe('/ ?/withdraw', () => {
 		});
 	}
 
+	it('refuses a request at Audit as finished, and leaves it as it was', async () => {
+		await seed({ status: 'certification-update' });
+
+		expect(await withdraw('req-1')).toMatchObject({
+			status: 409,
+			data: { formError: 'Your training is finished, so there is nothing to withdraw.' }
+		});
+		expect(await statusOf()).toBe('certification-update');
+	});
+
+	it('withdraws the newer request beside one at Audit, and leaves the audited one closed', async () => {
+		await seed({ status: 'certification-update', createdAt: new Date('2026-01-01T00:00:00Z') });
+		await db.insert(enrollmentsTable).values({
+			id: 'req-2',
+			cid: STUDENT.cid,
+			course: 'A-LC',
+			status: 'waitlist',
+			submittedName: 'Jo Rivera',
+			createdAt: new Date('2026-06-01T00:00:00Z')
+		});
+
+		await expect(withdraw('req-2')).rejects.toMatchObject({ status: 303, location: '/' });
+
+		expect(await statusOf('req-2')).toBe('withdrawn');
+		expect(await statusOf('req-1')).toBe('certification-update');
+	});
+
 	it("refuses a hand-made POST for someone else's request as gone", async () => {
 		await seed({ status: 'waitlist' });
 

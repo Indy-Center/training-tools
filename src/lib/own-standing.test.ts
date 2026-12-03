@@ -159,3 +159,41 @@ describe('ownStanding: what counts as held', () => {
 		expect(ownStanding({ requests, held: ['S-GC'] }).heldForNext).toEqual(['S-GC']);
 	});
 });
+
+describe('ownStanding: the course just finished', () => {
+	it('is the request at Audit, with none open', () => {
+		const audit = request({ course: 'S-LC', status: 'certification-update' });
+		expect(ownStanding({ requests: [audit], held: ['S-GC'] }).finished).toBe(audit);
+	});
+
+	it('is the newest of two at Audit', () => {
+		const older = request({
+			course: 'S-GC',
+			status: 'certification-update',
+			createdAt: new Date('2026-01-01T12:00:00Z')
+		});
+		const newer = request({
+			course: 'S-LC',
+			status: 'certification-update',
+			createdAt: new Date('2026-05-01T12:00:00Z')
+		});
+		expect(ownStanding({ requests: [newer, older], held: [] }).finished).toBe(newer);
+	});
+
+	it('is none while a newer request is open: that one is shown instead', () => {
+		const audit = request({
+			status: 'certification-update',
+			createdAt: new Date('2026-01-01T12:00:00Z')
+		});
+		const next = request({ course: 'A-LC', status: 'waitlist' });
+		expect(ownStanding({ requests: [audit, next], held: [] }).finished).toBeNull();
+	});
+
+	it('is none for a request completed, or withdrawn at Audit', () => {
+		const requests = [
+			request({ status: 'completed' }),
+			request({ status: 'certification-update', withdrawnAt: new Date('2026-06-02T12:00:00Z') })
+		];
+		expect(ownStanding({ requests, held: [] }).finished).toBeNull();
+	});
+});
