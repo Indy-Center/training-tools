@@ -347,4 +347,38 @@ describe('/teach load: exams', () => {
 			expect(data.exams[0]).toMatchObject({ offer: { claim: true, claimRefused: null } });
 		});
 	});
+
+	// Judged as anyone is: their own student's exam is listed when they may examine.
+	it('lists the assigned teacher’s own student’s exam when they gave 40% or less', async () => {
+		const teachers = await import('$lib/server/teachers');
+		vi.mocked(teachers.getAssignedEnrollments).mockResolvedValueOnce([
+			// Without gradesheets, so their row reads nothing from the CMS.
+			{ ...waiting, teacher: 'TT', editionId: null }
+		] as never);
+		vi.mocked(teachers.getCurrentQualifications).mockResolvedValueOnce([
+			{ code: 'S-GC', level: 'evaluator' }
+		] as never);
+		saved.shares = new Map([
+			[
+				'e1',
+				{
+					known: true,
+					totalSeconds: 10_000,
+					byTeacher: new Map([
+						['1000001', 4_000],
+						['1000777', 6_000]
+					])
+				}
+			]
+		]);
+
+		const data = (await loaded(event())) as unknown as { exams: Record<string, unknown>[] };
+		saved.shares = new Map();
+
+		expect(data.exams).toHaveLength(1);
+		expect(data.exams[0]).toMatchObject({
+			enrollmentId: 'e1',
+			offer: { claim: true, claimRefused: null }
+		});
+	});
 });

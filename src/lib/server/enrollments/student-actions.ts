@@ -141,7 +141,7 @@ export type TeacherOffers = {
 	/**
 	 * Why an evaluator may not claim an exam nobody has claimed, when it is the
 	 * 40% rule: "You gave 45% of their training, so you can't examine." Null
-	 * otherwise, and on the assigned teacher's own row.
+	 * otherwise.
 	 */
 	claimRefused: string | null;
 	/** Passed and Not passed: the examiner on the card. */
@@ -253,8 +253,7 @@ export async function teacherOffers(
 				? afterTrainingOptions(request.course)
 				: null,
 		claim: claim.ok,
-		// Their own student's row says nothing: they are its teacher.
-		claimRefused: isAssignedTo(request.teacher, teacher) ? null : examRefusal(claim),
+		claimRefused: examRefusal(claim),
 		result,
 		evaluation: result
 	};
@@ -353,8 +352,8 @@ export async function teacherOnRequest(
  * Whether `/teach`'s Rating exams lists a student at Rating Exam: an exam this
  * teacher could claim, one nobody has claimed that the 40% rule alone keeps
  * them from (their row says why), or one they have claimed and may record.
- * Never their own student's: they stay under Your students, whose row offers
- * the claim when they may. `shares` are the saved ones (`listedShares()`).
+ * Their own student's too, by the same rule (`mayExamine()`), so it shows
+ * under Your students and here. `shares` are the saved ones (`listedShares()`).
  */
 export async function examListed(
 	request: StudentRequest,
@@ -362,7 +361,7 @@ export async function examListed(
 	levels: Levels,
 	shares: TrainingShares
 ): Promise<boolean> {
-	if (request.status !== 'rating-exam' || isAssignedTo(request.teacher, teacher)) return false;
+	if (request.status !== 'rating-exam') return false;
 	if ((await mayRecordExam(request, teacher, shares)).ok) return true;
 	if (request.reInstructor) return false;
 	// One they may claim, or may not by the 40% alone: their row says why.

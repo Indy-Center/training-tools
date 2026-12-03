@@ -237,8 +237,13 @@ describe('teacherOffers', () => {
 		expect(await teacherOffers(atExam, owner, evaluates, examinerOver)).toMatchObject({
 			claim: true
 		});
-		// Over it, their own row says nothing: they are its teacher.
+		// Over it, they are told why, as anyone over it is.
 		expect(await teacherOffers(atExam, owner, evaluates, ownerOver)).toMatchObject({
+			claim: false,
+			claimRefused: "You gave 60% of their training, so you can't examine."
+		});
+		// Can't tell: they may not, and it isn't the 40% that refuses them.
+		expect(await teacherOffers(atExam, owner, evaluates, NONE)).toMatchObject({
 			claim: false,
 			claimRefused: null
 		});
@@ -326,7 +331,8 @@ describe('examListed', () => {
 		);
 	});
 
-	it('never lists the assigned teacher’s own student, or the exam for someone who may not examine', async () => {
+	it('never lists the exam for someone who may not examine', async () => {
+		// Can't tell: the assigned teacher may not.
 		expect(await examListed(atExam, owner, evaluates, NONE)).toBe(false);
 		expect(await examListed(atExam, cover, teaches, NONE)).toBe(false);
 		expect(await examListed({ ...atExam, cid: examiner.cid }, examiner, evaluates, NONE)).toBe(
@@ -334,9 +340,14 @@ describe('examListed', () => {
 		);
 	});
 
-	// Their own student stays under Your students, where its row offers the claim.
-	it('lists the assigned teacher’s own student nowhere here, even at 40% or less', async () => {
-		expect(await examListed(atExam, owner, evaluates, examinerOver)).toBe(false);
+	// The assigned teacher is judged as anyone else is: at 40% or less they may examine.
+	it('lists the assigned teacher’s own student when they may claim or record it', async () => {
+		expect(await examListed(atExam, owner, evaluates, examinerOver)).toBe(true);
+		expect(
+			await examListed({ ...atExam, reInstructor: 'OW' }, owner, evaluates, examinerOver)
+		).toBe(true);
+		// Over 40%, listed so the row says why, as for any evaluator.
+		expect(await examListed(atExam, owner, evaluates, ownerOver)).toBe(true);
 	});
 
 	// Listed, so the row can say why they can't claim it.
