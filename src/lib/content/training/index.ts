@@ -1,5 +1,5 @@
 /**
- * The copy on `/`: one block per view with no open request, and Audit's.
+ * The copy on `/`: one block per view with no open request.
  * The student's page for an open request (`OwnRequest.svelte`) words itself.
  *
  * **To change wording, edit the `.md` file. To change a panel's title or its
@@ -23,7 +23,6 @@ import { COMMUNITY_URL } from '$lib/config';
 import type { NoRequestFlow } from '$lib/home-panels';
 import { ENROLLMENT_COPY } from '$lib/content/enrollment';
 import becomeController from './become-controller.md';
-import certificationUpdate from './certification-update.md';
 import consolidating from './consolidating.md';
 import consolidationUnknown from './consolidation-unknown.md';
 import signedOut from './signed-out.md';
@@ -96,14 +95,8 @@ export const TRAINING_COPY = {
 	enroll: {
 		title: 'Before you enroll',
 		body: ENROLLMENT_COPY.whatHappensNext
-	},
-
-	// --- A request at Audit, until its view moves ----------------------------
-	'certification-update': {
-		title: 'Your course is being audited',
-		body: certificationUpdate
 	}
-} as const satisfies Record<NoRequestFlow | 'certification-update', CopyBlock>;
+} as const satisfies Record<NoRequestFlow, CopyBlock>;
 
 /** Blocks that are not a view of their own. */
 export const SHARED_COPY = {
@@ -135,12 +128,5 @@ export const TRAINING_TEXT = {
 	signInButton: 'Connect VATSIM Account',
 	/** The enroll view, in the unlikely case we cannot work out their next course. */
 	noNextCourse:
-		"We couldn't work out which course is next for you. Please contact the training staff.",
-	/** Withdraw at Audit, in its old view. */
-	withdraw: {
-		intro:
-			'Not quite ready? Withdrawing lets someone else take your place in line. You can submit a new request any time.',
-		button: 'Withdraw this request',
-		confirm: 'Withdraw this training request?'
-	}
+		"We couldn't work out which course is next for you. Please contact the training staff."
 } as const;

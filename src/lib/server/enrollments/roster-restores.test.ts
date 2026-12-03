@@ -15,8 +15,12 @@ import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { RE_INSTRUCTOR_FIELD, TEACHER_FIELD } from '$lib/server/jira/status';
 import { IDENTITY_ENV, identityBeside, usersWithInitials, type Reply } from '$lib/testing/identity';
 import { announceArrivals } from './announce';
-import { getOpenEnrollment, getWaitlistPosition } from './index';
+import { getWaitlistPosition } from './index';
+import { getStanding } from './own-standing';
 import { processRosterRemovals } from './roster-removals';
+
+/** The request open to its student, as their own pages decide it. */
+const openRequest = async (db: Database, cid: string) => (await getStanding(db, cid)).open;
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date('2026-10-25T12:00:00Z');
@@ -899,11 +903,11 @@ describe('processRosterRemovals: expire a window that ran out', () => {
 			createdAt: new Date('2026-09-10T00:00:00Z')
 		});
 		fakeJira({ 'TRK-a': { status: 'Removed' } });
-		expect((await getOpenEnrollment(db, '1000001'))?.id).toBe('a');
+		expect((await openRequest(db, '1000001'))?.id).toBe('a');
 
 		await processRosterRemovals(db, fakeLarry().env, PAST);
 
-		expect(await getOpenEnrollment(db, '1000001')).toBeNull();
+		expect(await openRequest(db, '1000001')).toBeNull();
 		await db.insert(enrollmentsTable).values({
 			id: 'n',
 			cid: '1000001',

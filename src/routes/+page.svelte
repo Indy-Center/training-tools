@@ -22,11 +22,8 @@
 	import CopyPanel from '$lib/components/CopyPanel.svelte';
 	import NewTabMark from '$lib/components/NewTabMark.svelte';
 	import PageColumns from '$lib/components/PageColumns.svelte';
-	// A request at Audit is still drawn in the old parts until it moves.
-	import LegacyCopyPanel from '$lib/components/content/CopyPanel.svelte';
 	import EnrollmentForm from './EnrollmentForm.svelte';
 	import OwnRequest from './OwnRequest.svelte';
-	import RequestDetails from './RequestDetails.svelte';
 	import { loginUrl } from '$lib/identity-links';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
@@ -37,10 +34,8 @@
 		consolidationHoursText,
 		homePanels,
 		isNoRequestFlow,
-		keepsOldParts,
 		type HomePanel
 	} from '$lib/home-panels';
-	import IconCertificate from '~icons/mdi/certificate';
 
 	let { data, form } = $props();
 
@@ -64,8 +59,8 @@
 		if (!showsEnrollForm) dropEnrollDraft(browserDraftStorage());
 	});
 
-	// The old, dark-only parts still showing keep the whole signed-in body dark, in both schemes.
-	let oldParts = $derived(data.flow ? keepsOldParts(data.flow) : false);
+	// The course just finished, at Audit: closed to them, so this is the next course's view.
+	let finishedCourse = $derived(data.finished ? (findCourse(data.finished)?.label ?? null) : null);
 </script>
 
 <svelte:head>
@@ -90,21 +85,17 @@
 		</div>
 	</PageHero>
 {:else}
-	<div
-		data-theme={oldParts ? 'dark' : undefined}
-		class={['flex w-full flex-1 flex-col', oldParts && 'bg-gray-900']}
-	>
+	<div class="flex w-full flex-1 flex-col">
 		<div class="mx-auto w-full max-w-7xl px-4 pt-8 pb-16">
 			<PageHeader title="Your training" class="mb-6" />
 
 			{#if panels}
+				{#if finishedCourse}
+					<Alert level="success" class="mb-6">Good job: you’ve finished {finishedCourse}!</Alert>
+				{/if}
 				<PageColumns side={panels.side.length ? side : undefined}>
 					{@render panel(panels.main)}
 				</PageColumns>
-			{:else if data.flow === 'certification-update'}
-				<div class="max-w-3xl space-y-6">
-					{@render auditRequest()}
-				</div>
 			{:else if data.request}
 				<OwnRequest
 					flow={data.flow}
@@ -199,12 +190,4 @@
 			</ul>
 		{/if}
 	</Panel>
-{/snippet}
-
-<!-- A request at Audit: today's view, in the old parts, until its own step moves it. -->
-{#snippet auditRequest()}
-	{#if data.request}
-		<LegacyCopyPanel copy={TRAINING_COPY['certification-update']} icon={IconCertificate} />
-		<RequestDetails request={data.request} error={form?.formError} />
-	{/if}
 {/snippet}

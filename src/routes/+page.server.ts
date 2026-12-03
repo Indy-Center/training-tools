@@ -6,11 +6,11 @@ import {
 } from '$lib/server/enrollments/availability';
 import {
 	getEnrollment,
-	getOpenEnrollment,
 	getWaitlistPosition,
 	submitEnrollment,
 	withdrawEnrollment
 } from '$lib/server/enrollments';
+import { getOwnStanding } from '$lib/server/enrollments/own-standing';
 import { newEnrollmentNotice } from '$lib/server/enrollments/notices';
 import { recordEarlierVatusaPass } from '$lib/server/enrollments/waitlist';
 import { notifyInBackground } from '$lib/server/notify';
@@ -56,6 +56,7 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 			rosterMember: null,
 			consolidation: null,
 			tier2Due: false,
+			finished: null,
 			extraCourses: [] as ExtraCourse[],
 			nextCourse: null,
 			courseOptions: [],
@@ -69,6 +70,8 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 		rosterMember,
 		openEnrollment,
 		held,
+		heldForNext,
+		finished,
 		consolidation,
 		nextCourse,
 		courseOptions,
@@ -76,10 +79,10 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 	} = await loadTrainingContext(locals);
 
 	// The teacher lookup only runs for someone who has finished, so it costs
-	// everyone else nothing.
+	// everyone else nothing. A course at Audit counts as held here.
 	if (
 		!asksForStudentView(url) &&
-		hasFinishedTraining({ hasOpenRequest: openEnrollment !== null, held }) &&
+		hasFinishedTraining({ hasOpenRequest: openEnrollment !== null, held: heldForNext }) &&
 		(await getActiveTeacher(locals.db, session.user.cid))
 	) {
 		redirect(303, '/teach');
@@ -113,7 +116,9 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 		consolidation,
 		rosterMember: rosterMember ? { membership: rosterMember.membership } : null,
 		// Leads the extra-courses and visitor views; `/enroll/tier-2` gates on the same test.
-		tier2Due: rosterMember !== null && isDueTier2(held),
+		tier2Due: rosterMember !== null && isDueTier2(heldForNext),
+		// The course just finished, at Audit: the line of congratulations above the next view.
+		finished,
 		// The optional courses this member may take, shown to anyone on the roster. None are read yet.
 		extraCourses: [] as ExtraCourse[],
 		// The next course in their progression, and the one consolidation is holding back.
@@ -129,13 +134,8 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 						id: openEnrollment.id,
 						course: openEnrollment.course,
 						status: openEnrollment.status,
-						createdAt: openEnrollment.createdAt,
 						availability: openEnrollment.availability,
 						notificationPreference: openEnrollment.notificationPreference,
-						// Dates for the timeline on the request panel.
-						vatusaAssignedOn: openEnrollment.vatusaAssignedOn,
-						vatusaCompletedOn: openEnrollment.vatusaCompletedOn,
-						certificationAppliedAt: openEnrollment.certificationAppliedAt,
 						// Set while a roster removal can still be undone: what the paused
 						// copy tells them to be back by, as a facility day (`YYYY-MM-DD`) so
 						// the server and the browser show the same date.
@@ -308,11 +308,12 @@ export const actions: Actions = {
 	 * guessed id changes nobody else's. Refusals answer `availabilityError`.
 	 */
 	editAvailability: async ({ locals, request, platform }) => {
-		const session = requireSession(locals);
+		requireSession(locals);
 		const data = await request.formData();
 		const id = data.get('id');
 
-		const own = await getOpenEnrollment(locals.db, session.user.cid);
+		// The request open to them, as the page decides it: never one at Audit.
+		const own = (await getOwnStanding(locals)).open;
 		if (!own || own.id !== id) return fail(404, { availabilityError: AVAILABILITY_CLOSED });
 
 		const result = await saveAvailability(
@@ -348,6 +349,12 @@ export const actions: Actions = {
 
 		// Paused by a roster removal: it waits for its student to come back, as it is.
 		if (result === 'paused') return fail(409, { formError: 'Your request is paused.' });
+		// At Audit: closed to them, their training done (decisions/0050).
+		if (result === 'finished') {
+			return fail(409, {
+				formError: 'Your training is finished, so there is nothing to withdraw.'
+			});
+		}
 		if (result === 'gone') return fail(404, { formError: 'That request is no longer open.' });
 
 		redirect(303, '/');

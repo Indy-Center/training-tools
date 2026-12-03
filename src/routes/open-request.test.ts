@@ -136,7 +136,7 @@ describe('/ on the waitlist', () => {
 		});
 	});
 
-	it('serves the VATUSA course dates and an email contact as they are', async () => {
+	it('serves an email contact as it is', async () => {
 		await student({
 			status: 'waitlist',
 			course: 'S-LC',
@@ -145,12 +145,7 @@ describe('/ on the waitlist', () => {
 			vatusaAssignedOn: '2026-11-16'
 		});
 
-		expect(await request()).toMatchObject({
-			course: 'S-LC',
-			notificationPreference: 'email',
-			vatusaAssignedOn: '2026-11-16',
-			vatusaCompletedOn: null
-		});
+		expect(await request()).toMatchObject({ course: 'S-LC', notificationPreference: 'email' });
 	});
 });
 

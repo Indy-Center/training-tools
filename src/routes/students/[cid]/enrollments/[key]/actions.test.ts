@@ -392,6 +392,41 @@ describe('/students/[cid]/enrollments/[key] ?/edit refusals', () => {
 	});
 });
 
+describe('/students/[cid]/enrollments/[key] ?/edit at Audit', () => {
+	for (const stage of ['In Training', 'Removed', 'Rating Exam']) {
+		it(`refuses a move to ${stage}, even one Jira offers, writing nothing`, async () => {
+			await addRow({ status: 'certification-update' });
+			const jira = stubBoard({ status: 'Audit', offers: ['In Training', 'Removed', 'Completed'] });
+
+			const result = await actions.edit(
+				post({ stage, removalReason: 'no-response', trainingCompleted: '2026-10-02' })
+			);
+
+			expect(result).toMatchObject(
+				refused(409, 'This request is at Audit, so it can only be completed.')
+			);
+			expectNoWrites(jira);
+		});
+	}
+
+	it('still saves its dates and examiner, which release a held certification', async () => {
+		await addRow({ status: 'certification-update' });
+		const jira = stubBoard({ status: 'Audit', offers: ['In Training', 'Completed'] });
+
+		const result = await actions.edit(
+			post({ stage: 'Audit', trainingCompleted: '2026-10-02', examiner: 'VATUSA' })
+		);
+
+		expect(result).toEqual({ edited: 'TRK-9001' });
+		// The edit's own write; the read-back's passes may stamp the card after it.
+		expect(jira.writes()[0]).toEqual({
+			[JIRA_FIELDS.trainingCompleted]: '2026-10-02',
+			[RE_INSTRUCTOR_FIELD]: { id: '102' }
+		});
+		expect(jira.moves()).toEqual([]);
+	});
+});
+
 describe('/students/[cid]/enrollments/[key] ?/edit saves', () => {
 	it('writes only the changed dates, in one call, with no move', async () => {
 		await addRow();
@@ -575,7 +610,7 @@ describe('/students/[cid]/enrollments/[key] Enrollment details choices', () => {
 
 	it('offers only the card’s own stage at Audit, where only the audit moves it on', async () => {
 		await addRow({ status: 'certification-update' });
-		stubBoard({ status: 'Audit', offers: ['Completed'] });
+		stubBoard({ status: 'Audit', offers: ['Completed', 'In Training', 'Removed'] });
 
 		const data = await loaded();
 

@@ -167,15 +167,22 @@ session.
 
 Signed in, `/` **is** the student's view — there is no separate enroll page or
 dashboard. The nav links to it as **My Training** with a request open and
-**Enroll** without. Which of ten views it renders is decided by
-`resolveTrainingFlow()`: an open request first, then the roster.
+**Enroll** without. Which of nine views it renders is decided by
+`resolveTrainingFlow()`: an open request first, then the roster. Which request
+is open to the student, and what counts as held, is decided in one place,
+`ownStanding()` in `src/lib/own-standing.ts` (read by `getOwnStanding()`), for
+`/`, the header, enrolling, Tier 2, withdrawing and the student's own place on
+`/waitlist`. At Audit a request is **closed to its student** (decision 0050), and
+its course counts as held, held for evidence or not, for the next course, Tier 2
+and whether training is finished; the credentials shown to them are only those
+really held. Staff screens, sync, larry's groups, the audit queue and the
+read-back still see it open, so `CLOSED_ENROLLMENT_STATUSES` leaves Audit out.
 
 | View                | Who                                                                    |
 | ------------------- | ---------------------------------------------------------------------- |
 | Waitlist            | open request on the waitlist: place in the queue                       |
 | In training         | open request with a teacher: last and next lesson, teacher             |
 | Rating exam         | open request at the exam: the examiner                                 |
-| Certificate update  | open request, passed: wait                                             |
 | Enrollment form     | **home**, below the highest certification, consolidated                |
 | Consolidation       | **home**, below the highest certification, short of the hours          |
 | Extra courses       | **home**, holds the highest certification (E-RC)                       |
@@ -202,7 +209,7 @@ One column is `max-w-3xl`, at the header's left edge. Extra courses lists the
 load's `extraCourses`, none yet, so it shows "No extra courses right now."
 
 With an open request, `/` is the student's page (`src/routes/OwnRequest.svelte`,
-decision 0051), in Centerline at every status but Audit. In the main column,
+decision 0051), in Centerline. In the main column,
 what to do now: the last lesson filed (to review), then at In Training the next
 (its time, teacher, outline as titles alone, resources not for teachers only, and
 "View in the library"), or the status's own panel (the waitlist with their place,
@@ -236,15 +243,18 @@ VATUSA unreadable leaves those out. Voiding and placing keep no mark yet, so the
 load passes none: each adds its own to the function's input when it lands.
 
 `?/withdraw` refuses a request paused by a roster removal ("Your request is
-paused.", 409) and one already closed or not the caller's ("That request is no
+paused.", 409), one at Audit ("Your training is finished, so there is nothing to
+withdraw.", 409), and one already closed or not the caller's ("That request is no
 longer open.", 404). Its confirmation says, in training, that lessons passed
-don't count towards a new request.
+don't count towards a new request. `?/editAvailability` takes only the request
+open to them.
 
-A request at Audit keeps the old, dark-only view until it moves (its copy panel,
-`src/routes/RequestDetails.svelte` and `requestTimeline()`); while it shows,
-the whole signed-in body is dark in both schemes, its Centerline parts too
-(`keepsOldParts()` in `src/lib/home-panels.ts`). Every other view follows the
-scheme.
+A student whose request is at Audit gets the next course's view, as if it were
+closed, under a line of congratulations ("Good job: you’ve finished Simple Local
+Control (S-LC)!"), and may enrol; enrolling for the audited course is refused as
+one not offered. A student may then have two live requests: the page shows the
+open one (the newer, if a card is dragged off Audit by hand), and withdrawing it
+doesn't bring back the audited one.
 
 The enrol form (`src/routes/EnrollmentForm.svelte`) is "Before you enroll",
 then one panel, "Your training request": your details, the course (one card,
@@ -254,8 +264,8 @@ availability, contact, the agreement and submit. It is `novalidate`: the
 their controls and in a summary above the panel, each linking to its control,
 with focus on the first; a refusal of the whole form is an alert alone,
 focused (`src/lib/enrollment-form.ts`). For a
-**teacher** with nothing left to take — the highest certification, Tier 2, and
-no open request — the site opens on `/teach`: the bare `/` redirects there. The
+**teacher** with nothing left to take — the highest certification (one at Audit
+counts), Tier 2, and no open request — the site opens on `/teach`: the bare `/` redirects there. The
 student view is still on their menu, linked as `/?view=student`, which is what
 gets past the redirect.
 
@@ -523,11 +533,11 @@ src/
 │   ├── courses.ts             the six courses + their Jira option ids (client-safe)
 │   ├── own-request.ts         a student's lessons on `/`: outline titles, student resources, library links
 │   ├── own-timeline.ts        pure: "Your training request" on `/`, the request's steps with a line per lesson
+│   ├── own-standing.ts        pure: the one place that decides a student's own open request (Audit is closed to them) and what counts as held
 │   ├── enrollment.ts          pure enrollment-form validation
 │   ├── identity-links.ts      login/logout URL builders (client-safe)
 │   ├── training-flow.ts       pure request+roster+rating → view logic
 │   ├── home-panels.ts         pure: which panels `/` shows with no open request, and in which column
-│   ├── request-timeline.ts    pure open request → timeline steps, for the request at Audit
 │   ├── enrollment-status.ts   status and contact-method labels for `/waitlist`, `/teach` and the notices; `/students` and `/teachers/{cid}` use the shorter set in `routes/students/status.ts`
 │   ├── consolidation.ts       pure hours-on-position check that gates enrollment
 │   ├── user.ts                the session's shape, with display name + rating helpers
@@ -570,7 +580,7 @@ src/
 │   │   ├── student-page.ts    /students/{cid}: who may see it, and what each viewer gets
 │   │   ├── comments.ts        comments on a timeline: who may see them, and the save
 │   │   ├── activity.ts        activity_log writes
-│   │   ├── enrollments/       submit, withdraw, waitlist position and stats, the Jira passes, and keeping a student's edition
+│   │   ├── enrollments/       submit, withdraw, waitlist position and stats, the Jira passes, keeping a student's edition, and a member's own standing (`getStanding()`, `getOwnStanding()`)
 │   │   ├── courses/           the gradesheets switch: which courses are on, and switching one
 │   │   ├── lessons/           lesson drafts: starting, finding, saving (by revision), discarding and filing one;
 │   │   │                      opening one for its teacher; the position Finish offers first; reading the
@@ -1889,13 +1899,16 @@ old card page, `/admin/cards/{key}`, redirects there (308) for a training admin.
 **Edit card**, as Enrollment details on that page (one form, refused with a 404
 for another controller's key), lets a training admin change the card without
 opening the board: its stage (the moves Jira offers it now, never Completed,
-which stays with the audit), its dates (`Recommended for RE` and `RE Failed`
+which stays with the audit, and none at Audit), its dates (`Recommended for RE` and `RE Failed`
 among them), and RE Instructor. A save writes the
 changed fields in one call, then makes the move, comments on the card with what
 landed (`Edited by …`), and reads the card back as after a drag on the board, so
 the dates on the move, the certification and its hold follow as usual. It's
 refused, writing nothing, for a request the student withdrew here; a hand-posted
-move to Completed (`A card is completed from the audit.`); a move to Removed
+move to Completed (`A card is completed from the audit.`); any stage change at
+Audit (`This request is at Audit, so it can only be completed.`, 409: its dates
+and examiner stay editable, since filling them in releases a held
+certification; a move **to** Audit is as before); a move to Removed
 without a reason (`Pick a reason for removing <name>.`); an examiner who is the
 student's teacher; a date that is malformed or after today; a stage Jira no
 longer offers from the card's status (`TRK-14 can't move to … from … now. Reload
@@ -1921,8 +1934,7 @@ never ships; HTML comments in `.md` files are stripped, so they are safe for
 notes to editors.
 
 - `content/training/` — the prose on `/` with no open request: one `.md` per
-  view (visitor, consolidation, become a controller, …), and Audit's until its
-  view moves. To change wording, edit the file; to change a panel's title or
+  view (visitor, consolidation, become a controller, …). To change wording, edit the file; to change a panel's title or
   buttons, edit its entry in `content/training/index.ts`. Each file's opening
   comment says who sees it. Extra courses has a title and no copy: its panel
   lists the courses. The student's page for an open request

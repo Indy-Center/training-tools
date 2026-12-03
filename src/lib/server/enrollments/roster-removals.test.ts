@@ -8,15 +8,13 @@ import { rosterMembersTable, type InsertRosterMember } from '$lib/db/schema/rost
 import { teachersTable } from '$lib/db/schema/teachers';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { IDENTITY_ENV, identityBeside, usersWithInitials } from '$lib/testing/identity';
-import {
-	getOpenEnrollment,
-	getUnfiledEnrollments,
-	getWaitlistPosition,
-	getWaitlistStats,
-	retryFiling
-} from './index';
+import { getUnfiledEnrollments, getWaitlistPosition, getWaitlistStats, retryFiling } from './index';
+import { getStanding } from './own-standing';
 import { reconcileEnrollments } from './reconcile';
 import { processRosterRemovals } from './roster-removals';
+
+/** The request open to its student, as their own pages decide it. */
+const openRequest = async (db: Database, cid: string) => (await getStanding(db, cid)).open;
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date('2026-10-22T12:00:00Z');
@@ -314,7 +312,7 @@ describe('processRosterRemovals: removal', () => {
 });
 
 describe('while the window is open', () => {
-	it('getOpenEnrollment returns a request in its window, and not one whose window closed', async () => {
+	it('a request in its window is open to its student, and not one whose window closed', async () => {
 		await addRequest({
 			id: 'a',
 			cid: '1000001',
@@ -324,18 +322,18 @@ describe('while the window is open', () => {
 			leftHomeAt: LEFT,
 			restoreBy: new Date(LEFT.getTime() + 30 * DAY)
 		});
-		expect((await getOpenEnrollment(db, '1000001'))?.id).toBe('a');
+		expect((await openRequest(db, '1000001'))?.id).toBe('a');
 
 		await db
 			.update(enrollmentsTable)
 			.set({ restoreClosedAt: NOW, restoreClosedReason: 'expired' })
 			.where(eq(enrollmentsTable.id, 'a'));
-		expect(await getOpenEnrollment(db, '1000001')).toBeNull();
+		expect(await openRequest(db, '1000001')).toBeNull();
 	});
 
 	it('a staff removal is still closed', async () => {
 		await addRequest({ id: 'a', cid: '1000001', status: 'removed' });
-		expect(await getOpenEnrollment(db, '1000001')).toBeNull();
+		expect(await openRequest(db, '1000001')).toBeNull();
 	});
 
 	it('leaves the removed request out of the waitlist counts, so the people behind move up', async () => {
@@ -560,7 +558,7 @@ describe('processRosterRemovals: a departure already past its 30 days', () => {
 			expect(closed.restoreClosedAt).toEqual(NOW);
 			expect(closed.restoreClosedReason).toBe('expired');
 		}
-		expect(await getOpenEnrollment(db, '1000001')).toBeNull();
+		expect(await openRequest(db, '1000001')).toBeNull();
 		expect((await row('c')).restoreClosedAt).toBeNull();
 
 		// The recent one is told as usual; the old ones only in the summary.
