@@ -250,8 +250,8 @@ describe('/students/[cid]/enrollments/[key] ?/edit refusals', () => {
 		const OVER = "Hal Ito gave 60% of their training, so they can't examine.";
 
 		/** The card at Needs CATP naming nobody as examiner, beside VATUSA's records: HI 3 hours on APP, SW 2. */
-		async function withRecords() {
-			await addRow({ reInstructor: null });
+		async function withRecords(row: Partial<InsertEnrollment> = {}) {
+			await addRow({ reInstructor: null, ...row });
 			await db.insert(rosterMembersTable).values({
 				cid: HI,
 				firstName: 'Hal',
@@ -339,6 +339,19 @@ describe('/students/[cid]/enrollments/[key] ?/edit refusals', () => {
 			expect(await actions.edit(post({ examiner: 'HI' }, admin, keyed))).toEqual({
 				edited: 'TRK-9001'
 			});
+		});
+
+		it('can’t tell for Custom Training, records or not: only the teacher is refused', async () => {
+			const { vatusa } = await withRecords({ course: 'CUSTOM' });
+
+			expect(await actions.edit(post({ examiner: 'SW' }, admin, keyed))).toMatchObject(
+				refused(400, "The examiner can't be the student's teacher.")
+			);
+			// HI gave 60% of the time on record, but no share is told for Custom Training.
+			expect(await actions.edit(post({ examiner: 'HI' }, admin, keyed))).toEqual({
+				edited: 'TRK-9001'
+			});
+			expect(vatusa.calls).toEqual([]);
 		});
 	});
 

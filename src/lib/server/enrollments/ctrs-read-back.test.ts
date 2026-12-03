@@ -929,4 +929,32 @@ describe('the ctrs records job, by the 40% rule', () => {
 		expect(result.ratingExam).toMatchObject({ passed: 1, told: 0, errors: 0 });
 		expect((await row('1')).status).toBe('certification-update');
 	});
+
+	describe('Custom Training, where the shares can’t be told', () => {
+		it('moves the card on a pass by anyone but the student’s teacher, whatever they taught', async () => {
+			await addCard({ id: '1', cid: '1000001', course: 'CUSTOM' });
+			// CD taught every hour on record: on a rated course that would be 100%.
+			fakeServices({ '1000001': [lesson(601, 1000900, 3), pass()] });
+			const { env } = fakeEnv();
+
+			const result = await checkCtrsRecords(db, env, NOW);
+
+			expect(result.ratingExam).toMatchObject({ passed: 1, told: 0, errors: 0 });
+			expect((await row('1')).status).toBe('certification-update');
+		});
+
+		it("tells, and doesn't move, on the student's teacher's pass, whatever little they taught", async () => {
+			await addCard({ id: '1', cid: '1000001', course: 'CUSTOM', teacher: 'CD' });
+			// CD taught 1 hour of 5.
+			fakeServices({
+				'1000001': [lesson(601, 1000900, 1), lesson(602, 1000800, 4), pass()]
+			});
+			const { env } = fakeEnv();
+
+			const result = await checkCtrsRecords(db, env, NOW);
+
+			expect(result.ratingExam).toMatchObject({ passed: 0, told: 1, errors: 0 });
+			expect((await row('1')).status).toBe('rating-exam');
+		});
+	});
 });

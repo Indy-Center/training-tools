@@ -206,6 +206,14 @@ describe('decideRatingExam', () => {
 			});
 		});
 
+		it("can't tell: tells on the student's teacher's pass, and moves on anyone else's", async () => {
+			expect(await decide({ card: { ...custom, teacher: 'CD' } })).toMatchObject({
+				action: 'tell',
+				reason: 'teacher'
+			});
+			expect(await decide({ card: custom })).toMatchObject({ action: 'act', result: 'passed' });
+		});
+
 		it("with another open card, it tells and doesn't move", async () => {
 			expect(await decide({ card: custom, otherOpenCards: true })).toEqual({
 				action: 'tell',
