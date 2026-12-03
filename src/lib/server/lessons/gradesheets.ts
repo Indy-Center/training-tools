@@ -7,6 +7,8 @@ import { asc, desc, eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
 import type { FiledLesson } from '$lib/passing';
+import { getEnrollment } from '$lib/server/enrollments';
+import { getPeople } from '$lib/server/roster';
 import { getActiveTeacher, getCurrentQualifications } from '$lib/server/teachers';
 import { mayTeach } from '$lib/teachers';
 import { canManageStudents, isTrainingAdmin } from '$lib/utils/permissions';
@@ -15,6 +17,24 @@ import { canManageStudents, isTrainingAdmin } from '$lib/utils/permissions';
 export async function getGradesheet(db: Database, id: string): Promise<Gradesheet | null> {
 	const sheet = await db.query.gradesheetsTable.findFirst({ where: eq(gradesheetsTable.id, id) });
 	return sheet ?? null;
+}
+
+/** A gradesheet's student as people are named: the roster's name, else their request's, else the CID. */
+export async function gradesheetStudentNames(
+	db: Database,
+	sheets: readonly Pick<Gradesheet, 'cid' | 'enrollmentId'>[]
+): Promise<(sheet: Pick<Gradesheet, 'cid'>) => string> {
+	const names = new Map<string, string>();
+	if (sheets.length > 0) {
+		const people = await getPeople(db);
+		for (const sheet of sheets) {
+			if (names.has(sheet.cid)) continue;
+			const name =
+				people.get(sheet.cid)?.name ?? (await getEnrollment(db, sheet.enrollmentId))?.submittedName;
+			names.set(sheet.cid, name ?? sheet.cid);
+		}
+	}
+	return (sheet) => names.get(sheet.cid) ?? sheet.cid;
 }
 
 type Session = NonNullable<App.Locals['session']>;

@@ -1,7 +1,8 @@
 /**
  * A gradesheet on VATUSA: sending a saved one as a training record, and the
  * 10-minute job that tries again until it is there (decisions/0048, 0053).
- * The only code that writes a gradesheet's `vatusa…` columns. The record
+ * Writes a gradesheet's `vatusa…` columns, but for a correction's
+ * (`./vatusa-update`, `./corrections`). The record
  * itself is `$lib/gradesheet-ctrs`'s; the calls are `../vatusa-records`'s.
  *
  * A gradesheet is **on VATUSA** once it has VATUSA's record id, and a **test**
@@ -17,13 +18,12 @@ import { and, asc, eq, isNull, lte, or, sql } from 'drizzle-orm';
 import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
 import { gradesheetLink, gradesheetRecord } from '$lib/gradesheet-ctrs';
 import type { Database } from '$lib/server/db';
-import { getEnrollment } from '$lib/server/enrollments';
 import { notify } from '$lib/server/notify';
-import { getPeople } from '$lib/server/roster';
 import { fileTrainingRecord, findRecordByLink, type RecordsEnv } from '../vatusa-records';
 import { alertCardMovesRefused, moveOwedCards, type CardMovesRun } from './card-moves';
-import { getGradesheet } from './gradesheets';
+import { getGradesheet, gradesheetStudentNames } from './gradesheets';
 import { notOnVatusaNotice, type NotOnVatusaReason } from './notices';
+import { alertUpdatesNotOnVatusa, sendOwedUpdates, type UpdatesRun } from './vatusa-update';
 
 /** How many gradesheets one run of the job tries. */
 const TRIES_A_RUN = 10;
@@ -151,23 +151,7 @@ export async function gradesheetsNotOnVatusa(db: Database, now: Date): Promise<N
 	});
 }
 
-/** A gradesheet's student as people are named: the roster's name, else their request's, else the CID. */
-export async function gradesheetStudentNames(
-	db: Database,
-	sheets: readonly Pick<Gradesheet, 'cid' | 'enrollmentId'>[]
-): Promise<(sheet: Pick<Gradesheet, 'cid'>) => string> {
-	const names = new Map<string, string>();
-	if (sheets.length > 0) {
-		const people = await getPeople(db);
-		for (const sheet of sheets) {
-			if (names.has(sheet.cid)) continue;
-			const name =
-				people.get(sheet.cid)?.name ?? (await getEnrollment(db, sheet.enrollmentId))?.submittedName;
-			names.set(sheet.cid, name ?? sheet.cid);
-		}
-	}
-	return (sheet) => names.get(sheet.cid) ?? sheet.cid;
-}
+export { gradesheetStudentNames };
 
 /**
  * Alert the training admins to each gradesheet that needs one of them
@@ -212,9 +196,23 @@ export async function runGradesheetFiling(
 	db: Database,
 	env: Partial<Env> | undefined,
 	now: Date
-): Promise<(FilingRun & { alerted: number; cards?: CardMovesRun & { alerted: number } }) | null> {
+): Promise<
+	| (FilingRun & {
+			alerted: number;
+			updates?: UpdatesRun & { alerted: number };
+			cards?: CardMovesRun & { alerted: number };
+	  })
+	| null
+> {
 	const run = await sendUnfiledGradesheets(db, env, now);
 	const alerted = await alertGradesheetsNotOnVatusa(db, env, now);
+	// The corrections VATUSA is behind on, then the alert for one behind an hour.
+	const sent = await sendOwedUpdates(db, env, now);
+	const updatesAlerted = await alertUpdatesNotOnVatusa(db, env, now);
+	const updates =
+		sent.updated + sent.missing + sent.waiting + updatesAlerted > 0
+			? { ...sent, alerted: updatesAlerted }
+			: null;
 	// The card moves gradesheets owe, whether or not VATUSA has them.
 	const moves = await moveOwedCards(db, env, now);
 	const cardsAlerted = await alertCardMovesRefused(db, env, now);
@@ -222,10 +220,11 @@ export async function runGradesheetFiling(
 		moves || cardsAlerted > 0
 			? { ...(moves ?? { moved: 0, settled: 0, refused: 0 }), alerted: cardsAlerted }
 			: null;
-	if (!run && alerted === 0 && !cards) return null;
+	if (!run && alerted === 0 && !updates && !cards) return null;
 	return {
 		...(run ?? { filed: 0, found: 0, tests: 0, waiting: 0 }),
 		alerted,
+		...(updates ? { updates } : {}),
 		...(cards ? { cards } : {})
 	};
 }
@@ -290,7 +289,12 @@ async function attempt(
 			return waiting(error instanceof Error ? error.message : String(error));
 		}
 		if (record) {
-			await keep({ vatusaRecordId: record.id, vatusaMessage: null });
+			// Filed before it was corrected: what VATUSA holds is the earlier text.
+			await keep({
+				vatusaRecordId: record.id,
+				vatusaMessage: null,
+				...(sheet.revision > 0 ? { vatusaUpdateSince: now } : {})
+			});
 			return { tried: true, found: true, result: { outcome: 'filed', id: record.id } };
 		}
 	}
