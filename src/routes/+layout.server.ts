@@ -1,6 +1,5 @@
 import { readTimeZone } from '@indy-center/centerline-svelte/server';
-import { getHeldCredentials } from '$lib/server/certifications';
-import { getOwnOpenEnrollment } from '$lib/server/enrollments';
+import { getOwnStanding } from '$lib/server/enrollments/own-standing';
 import { getActiveTeacher } from '$lib/server/teachers';
 import { hasFinishedTraining } from '$lib/training-flow';
 import type { LayoutServerLoad } from './$types';
@@ -13,22 +12,15 @@ import type { LayoutServerLoad } from './$types';
 export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 	const session = locals.session;
 
-	const [teacher, openEnrollment] = session
-		? await Promise.all([
-				getActiveTeacher(locals.db, session.user.cid),
-				getOwnOpenEnrollment(locals)
-			])
-		: [null, null];
+	const teacher = session ? await getActiveTeacher(locals.db, session.user.cid) : null;
 
 	// Only teachers are ever sent from `/` to `/teach`, so only they need their
-	// credentials read here.
+	// standing read here. A request at Audit is closed to them, and its course
+	// counts as held (decisions/0050).
+	const standing = teacher ? await getOwnStanding(locals) : null;
 	const landsOnTeach =
-		session !== null &&
-		teacher !== null &&
-		hasFinishedTraining({
-			hasOpenRequest: openEnrollment !== null,
-			held: (await getHeldCredentials(locals.db, session.user.cid)).map((row) => row.code)
-		});
+		standing !== null &&
+		hasFinishedTraining({ hasOpenRequest: standing.open !== null, held: standing.heldForNext });
 
 	return {
 		user: session?.user,
