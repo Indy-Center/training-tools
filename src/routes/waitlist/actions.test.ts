@@ -21,6 +21,7 @@ describeNamedActions('/waitlist', actions, [
 	'changeTeacher',
 	'removeStudent',
 	'withdrawStudent',
+	'editAvailability',
 	'restoreNow',
 	'closeForGood',
 	'keepInLine',

@@ -74,7 +74,7 @@ part works, written for whoever maintains it.
 | Route                                    | Auth          | Purpose                                                                                                                                              |
 | ---------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /`                                  | public        | Sign-in CTA signed out; signed in, the view for their situation                                                                                      |
-| `POST /`                                 | required      | `?/enroll` submits an enrollment; `?/withdraw` withdraws an open one                                                                                 |
+| `POST /`                                 | required      | `?/enroll` submits an enrollment; `?/withdraw` withdraws an open one; `?/editAvailability` edits its availability                                    |
 | `GET /login`                             | public        | Starts signing in; `?return_url=` is the page to come back to                                                                                        |
 | `GET /login/callback`                    | public        | Where identity sends the browser back to, with a code for a token                                                                                    |
 | `GET /logout`                            | public        | Signs out here, then of every app through identity                                                                                                   |
@@ -90,7 +90,7 @@ part works, written for whoever maintains it.
 | `POST /students/{cid}/enrollments/{key}` | staff         | `/waitlist`'s actions on the request, as `POST /waitlist` takes them; `?/edit` (admin), as Edit card                                                 |
 | `GET /certifications`                    | required      | Redirects (308) to `/students`, keeping `q`                                                                                                          |
 | `GET /certifications/{cid}`              | required      | Redirects (308) to `/students/{cid}`                                                                                                                 |
-| `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/withdrawStudent`, `?/removeStudent`                                   |
+| `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/withdrawStudent`, `?/editAvailability`, `?/removeStudent`             |
 | `GET /teach`                             | teacher       | A teacher's assigned students (Teach, Resume a lesson), slots, qualifications and the teacher resources                                              |
 | `POST /teach`                            | teacher       | `?/completeTraining`, `?/claimExam`, `?/completeExam`                                                                                                |
 | `GET /teach/report/{id}`                 | teacher       | A training report form for one of their students                                                                                                     |
@@ -113,6 +113,17 @@ part works, written for whoever maintains it.
 | `GET /stats/courses`                     | admin         | The courses (not Custom Training): gradesheets on or off, current edition, requests In Training, requests waiting                                    |
 | `GET /stats/courses/{code}`              | admin         | One course: its gradesheets switch; 404 for Custom Training and a code that is no course                                                             |
 | `POST /stats/courses/{code}`             | admin         | `?/switch` switches the course on or off for gradesheets                                                                                             |
+
+`?/editAvailability` (a student's own, and training admins' on `/waitlist`, through
+one dialog, `$lib/components/AvailabilityDialog.svelte`) saves the availability
+text: required, 1,000 characters, at Waitlist, In Training and Needs CATP only.
+Any other status, a paused or closed request, or one not the caller's refuses with
+"That request is no longer open. Reload the page." (404). The Jira card is written
+first and read back onto the row (Jira refusing leaves everything as it was; a
+request with no card yet takes the row alone and the filing carries it); an admin's
+change is noted on the card with their name. The assigned teacher gets a Discord
+message of the new text; saving the same text tells nobody. Last save wins.
+`$lib/server/enrollments/availability.ts` holds it.
 
 `?/enroll` and `/enroll/tier-2` are open only to members `/` offers them to —
 both gate on `loadTrainingContext()`, the same call `/` renders from.

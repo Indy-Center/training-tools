@@ -29,7 +29,7 @@ export type EnrollmentIssueInput = {
  * `description` and for textarea custom fields. Plain text in, one paragraph per
  * line out.
  */
-function adf(text: string) {
+export function adf(text: string) {
 	const paragraphs = text
 		.split('\n')
 		.map((line) => line.trim())

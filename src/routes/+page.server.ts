@@ -1,6 +1,12 @@
 import { fail, redirect } from '@sveltejs/kit';
 import {
+	AVAILABILITY_CLOSED,
+	availabilitySaved,
+	saveAvailability
+} from '$lib/server/enrollments/availability';
+import {
 	getEnrollment,
+	getOpenEnrollment,
 	getWaitlistPosition,
 	submitEnrollment,
 	withdrawEnrollment
@@ -295,6 +301,31 @@ export const actions: Actions = {
 		// and the cron files anything that didn't make it. Post/redirect/get so a
 		// refresh can't submit twice.
 		redirect(303, '/');
+	},
+
+	/**
+	 * A student's own availability, until training ends. Scoped by CID, so a
+	 * guessed id changes nobody else's. Refusals answer `availabilityError`.
+	 */
+	editAvailability: async ({ locals, request, platform }) => {
+		const session = requireSession(locals);
+		const data = await request.formData();
+		const id = data.get('id');
+
+		const own = await getOpenEnrollment(locals.db, session.user.cid);
+		if (!own || own.id !== id) return fail(404, { availabilityError: AVAILABILITY_CLOSED });
+
+		const result = await saveAvailability(
+			locals.db,
+			platform?.env,
+			own,
+			data.get('availability'),
+			{ kind: 'student' },
+			requestReads({ locals, platform })
+		);
+		if (!result.ok) return fail(result.status, { availabilityError: result.message });
+
+		return { availabilitySaved: availabilitySaved(null, result.told) };
 	},
 
 	/**
