@@ -1453,10 +1453,12 @@ it is, it answers 503.
 `lesson_drafts` holds the drafts, one per teacher and request (a unique index);
 two teachers may each have one for the same student. Each row is the plan, where,
 the scenario and difficulty, when Start was pressed, the edition's `updatedAt`
-then, the plan and scale as they were then (`plan_as_started`), what has been
-done so far (`content`: the outline's ticks and the tasks' grades), and a
-`revision` that counts saves.
-`$lib/server/lessons/drafts.ts` is the only code that writes it.
+then, the plan and scale as they were then (`plan_as_started`) and as the
+edition last had them when the lesson was opened (`plan_last_seen`, written by
+`readLesson()` alone, never moving the revision), what has been done so far
+(`content`: the outline's ticks and the tasks' grades), and a `revision` that
+counts saves. `$lib/server/lessons/drafts.ts` writes it, and `readLesson()` in
+`open.ts` that one column.
 
 The lesson itself is `/teach/lesson/{id}`, opened only by the teacher who
 started it while they are on the teacher roster (anyone else, a removed teacher
@@ -1510,10 +1512,11 @@ Needs CATP, doesn't close it.
 - **Edition changes:** the plan is read from the kept edition as it is now, and
   the page lists what changed since Start (`planChanges()` in
   `$lib/lesson-draft.ts`). A retired scenario stays chosen. With the edition
-  unreadable, or the plan gone from it, the plan as it was at Start is shown,
-  and can still be graded. A task taken out of the plan takes its grade with it
-  (the list names it); one added arrives blank; a changed minimum applies at
-  once. While the edition can't be read, no grade is dropped.
+  unreadable, or the plan gone from it, the plan as it was when the lesson was
+  last opened with it (`plan_last_seen`, else Start's copy) is shown, and can
+  still be graded and filed. A task taken out of the plan takes its grade with
+  it (the list names it, a task added after Start included); one added arrives
+  blank; a changed minimum applies at once. While the edition can't be read, no grade is dropped.
 - **Discard this lesson** asks first, then deletes the draft and goes to
   `/teach`.
 - **Finish**, in the bar and under the tasks, sends what is waiting at once,
