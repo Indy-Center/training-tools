@@ -268,6 +268,24 @@ describe('planChanges', () => {
 		expect(planChanges(started, now(plan()), scenario)).toEqual([]);
 	});
 
+	it('names a task added after Start when the plan has left the edition, from the last-seen copy', () => {
+		const seenPlan = plan();
+		seenPlan.tasks.push({
+			...seenPlan.tasks[0],
+			id: 'added-later',
+			task: { id: 'task-1-3', number: '1.3', name: 'Cancel a made-up clearance' }
+		});
+		const seen = { ...started, plan: seenPlan };
+
+		expect(planChanges(started, now(null), scenario, seen)).toEqual([
+			'This lesson plan is no longer in the course edition. It is shown as it was when the lesson started.',
+			'Tasks added: 1.3 Cancel a made-up clearance.'
+		]);
+		expect(planChanges(started, now(null), scenario, started)).toEqual([
+			'This lesson plan is no longer in the course edition. It is shown as it was when the lesson started.'
+		]);
+	});
+
 	it('says a retired scenario stays chosen', () => {
 		const edited = plan();
 		edited.scenarios[0] = { ...edited.scenarios[0], retired: true };

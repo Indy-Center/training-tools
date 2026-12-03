@@ -203,8 +203,13 @@ export function planChanges(
 	const before = started.plan;
 	const after = now.plan;
 	if (!after) {
+		const startIds = new Set(before.tasks.map((t) => t.id));
+		const addedSince = (seen?.plan.tasks ?? []).filter((t) => !startIds.has(t.id));
 		return [
-			'This lesson plan is no longer in the course edition. It is shown as it was when the lesson started.'
+			'This lesson plan is no longer in the course edition. It is shown as it was when the lesson started.',
+			...(addedSince.length
+				? [`Tasks added: ${addedSince.map((t) => `${t.task.number} ${t.task.name}`).join(', ')}.`]
+				: [])
 		];
 	}
 	const changes: string[] = [];
