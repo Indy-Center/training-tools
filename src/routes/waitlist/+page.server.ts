@@ -7,7 +7,8 @@ import {
 } from '$lib/server/enrollments';
 import { getLeftTheRoster, getWaitlistSheet } from '$lib/server/enrollments/waitlist';
 import { closeRequestForGood, restoreRequestNow } from '$lib/server/enrollments/roster-admin';
-import { acting, answer, requestActions } from '$lib/server/enrollments/request-actions';
+import { acting, answer } from '$lib/server/enrollments/request-actions';
+import { staffActions } from '$lib/server/enrollments/student-actions';
 import { ADMIN_REMOVAL_REASON_CHOICES } from '$lib/server/jira/fields';
 import { requestReads } from '$lib/server/teachers';
 import type { Actions, PageServerLoad } from './$types';
@@ -67,10 +68,11 @@ export const actions: Actions = {
 	 * Named, like every action in this app — a `default` beside a named action
 	 * breaks every POST to the route. `actions.test.ts` pins it.
 	 *
-	 * Each row's actions, shared with a request's own page: the VATUSA course,
-	 * the teacher, withdrawing, removing and keeping in line.
+	 * Each row's actions, from the student-actions module and shared with a
+	 * request's own page: the VATUSA course, the teacher, withdrawing, removing
+	 * and keeping in line.
 	 */
-	...requestActions,
+	...staffActions,
 
 	/*
 	 * Left the roster: a request a roster removal took off, or one whose student

@@ -1,0 +1,271 @@
+import { error, fail, type RequestEvent } from '@sveltejs/kit';
+import {
+	afterTrainingOptions,
+	canCompleteTraining,
+	type AfterTraining
+} from '$lib/course-completion';
+import { canReport } from '$lib/ctrs';
+import { examResultNote } from '$lib/exam-result';
+import { mayTeachLesson } from '$lib/lesson-setup';
+import { trainingCompleteNote } from '$lib/mark-training-complete';
+import { isAssignedTo, type QualificationLevel } from '$lib/teachers';
+import { displayName } from '$lib/user';
+import type { Enrollment } from '$lib/db/schema/enrollments';
+import { requireSession } from '$lib/server/guards';
+import { toFacilityDate } from '$lib/server/jira/progress';
+import { INITIALS_UNAVAILABLE, readActiveTeacher, requestReads } from '$lib/server/teachers';
+import {
+	claimExam,
+	completeExam,
+	completeTraining,
+	failExam,
+	getEnrollment,
+	NOT_YOURS,
+	type FlowResult,
+	type TeacherActor
+} from './completion';
+import { mayClaimExam, mayExamine, mayRecordExam } from './examiners';
+import { requestActions } from './request-actions';
+
+/**
+ * What a person may do to a student's request, and the doing of it: the one
+ * place every page that offers actions on a student asks (decisions/0049: a
+ * student's page and their `/teach` row share one set of actions and rules).
+ *
+ * - **A teacher:** `teacherOffers()` says which actions their row or the
+ *   student's page shows; `examListed()` and `teachesAnother()` which students
+ *   a list holds. `teacherActions` carries the actions out, each asking the
+ *   step's own rule again (`completion.ts`), since a form action runs before
+ *   any load. A route spreads them into its `actions`.
+ * - **Staff:** `staffActions`, `/waitlist`'s actions on an open request
+ *   (`request-actions.ts`), shared by the waitlist and a request's page.
+ *
+ * Who may teach a course is `teachRefusal()` in `$lib/teachers`, shared with
+ * giving a student a teacher; who may examine is `examiners.ts`.
+ */
+
+/** What the rules read of a student's request. */
+export type StudentRequest = Pick<
+	Enrollment,
+	| 'id'
+	| 'cid'
+	| 'course'
+	| 'status'
+	| 'teacher'
+	| 'reInstructor'
+	| 'editionId'
+	| 'gradesheetsEndedOn'
+	| 'withdrawnAt'
+>;
+
+/** A teacher on the roster, as the rules read them. */
+export type ActingTeacher = {
+	cid: string;
+	initials: string | null;
+	status: string;
+	removedAt: Date | null;
+};
+
+/** Their qualifications, by course code. */
+export type Levels = ReadonlyMap<string, QualificationLevel>;
+
+/** The lesson this teacher has open for the student, if any. */
+export type OpenDraft = { id: string; planCode: string | null };
+
+/** The actions a teacher is offered on one student's request. */
+export type TeacherOffers = {
+	/** Teach: start a lesson (`/teach/lesson/new`). */
+	teach: boolean;
+	/** Resume the lesson they have open for the student, in place of Teach. */
+	resume: { id: string; code: string | null } | null;
+	/** File training report (`/teach/report/[id]`), today's rule. */
+	report: boolean;
+	/** Mark training complete, and where it may lead; null when not offered. */
+	completeTraining: AfterTraining[] | null;
+	/** Claim the rating exam. */
+	claim: boolean;
+	/** Passed and Not passed: the examiner on the card. */
+	result: boolean;
+};
+
+/**
+ * The actions a teacher is offered on a student's request. Resume whenever
+ * they have a lesson open for the student, whatever has changed since it was
+ * started; otherwise Teach when they may teach the student a lesson
+ * (`mayTeachLesson`: the assigned teacher, or anyone covering).
+ */
+export async function teacherOffers(
+	request: StudentRequest,
+	teacher: ActingTeacher,
+	levels: Levels,
+	draft: OpenDraft | null = null
+): Promise<TeacherOffers> {
+	return {
+		teach: !draft && mayTeachLesson(request, teacher, levels),
+		resume: draft ? { id: draft.id, code: draft.planCode } : null,
+		report: canReport(request, teacher),
+		completeTraining: canCompleteTraining(request, teacher)
+			? afterTrainingOptions(request.course)
+			: null,
+		claim: await mayClaimExam(request, teacher, levels),
+		result: await mayRecordExam(request, teacher)
+	};
+}
+
+/**
+ * Whether `/teach`'s Rating exams lists a student at Rating Exam: an exam this
+ * teacher could claim, or one they have claimed. Never their own student's:
+ * another evaluator examines those, and they stay under Your students.
+ */
+export async function examListed(
+	request: StudentRequest,
+	teacher: ActingTeacher,
+	levels: Levels
+): Promise<boolean> {
+	if (request.status !== 'rating-exam') return false;
+	if ((await mayExamine(request, { part: 'claimant', teacher, levels })).ok) return true;
+	return (
+		isAssignedTo(request.reInstructor, teacher) &&
+		(await mayExamine(request, { part: 'on-card', teacher })).ok
+	);
+}
+
+/**
+ * Whether Teach another student lists a student for this teacher: one they
+ * may teach a lesson (`mayTeachLesson`: a gradesheet student at In Training or
+ * Rating Exam, on a course they may teach, never themselves) who is not
+ * already their own.
+ */
+export function teachesAnother(
+	request: StudentRequest,
+	teacher: ActingTeacher,
+	levels: Levels
+): boolean {
+	return mayTeachLesson(request, teacher, levels) && !isAssignedTo(request.teacher, teacher);
+}
+
+type Event = Pick<RequestEvent, 'locals' | 'request' | 'platform'>;
+
+/**
+ * Who is acting, and on which request. A form action runs before any load, so
+ * being a teacher is checked again here; whether **this** teacher may take
+ * **this** step is the step's own check (`completion.ts`), refused as a 403.
+ */
+async function acting(event: Event) {
+	const session = requireSession(event.locals);
+	const { teacher, unavailable } = await readActiveTeacher(
+		event.locals.db,
+		requestReads(event),
+		session.user.cid
+	);
+	if (!teacher) error(403, 'Only teachers can do this.');
+
+	const form = await event.request.formData();
+	const id = form.get('id');
+	const enrollment = typeof id === 'string' && id ? await getEnrollment(event.locals.db, id) : null;
+	const actor: TeacherActor = {
+		kind: 'teacher',
+		cid: teacher.cid,
+		initials: teacher.initials,
+		name: displayName(session.user)
+	};
+
+	return { actor, unavailable, enrollment, form };
+}
+
+const GONE = 'That request is no longer open. Reload the page.';
+
+/**
+ * Every action's first answer while any teacher's initials can't be read:
+ * whose card it is goes by them, so nothing is checked or written until they can.
+ */
+const unreadable = () => fail(503, { flowError: INITIALS_UNAVAILABLE });
+
+/** A step's answer: refused as not theirs (403), or as Jira's or the card's (502). */
+function finish(result: FlowResult, done: string, enrollment: Enrollment) {
+	if (!result.ok) {
+		return fail(result.status ?? (result.refused ? 403 : 502), { flowError: result.message });
+	}
+	return { flowDone: `${done} for ${enrollment.submittedName}.` };
+}
+
+/** A teacher's buttons date the card with the day they are pressed. */
+const today = () => toFacilityDate(new Date());
+
+/**
+ * A teacher's actions on a student's request, each posting the request's `id`.
+ * Answers are `{ flowDone }`, or a failure with `{ flowError }`.
+ */
+export const teacherActions = {
+	/** The assigned teacher: the card is dated, and moves on. */
+	completeTraining: async (event: Event) => {
+		const { actor, unavailable, enrollment, form } = await acting(event);
+		if (unavailable) return unreadable();
+		if (!enrollment) return fail(404, { flowError: GONE });
+
+		// Only a course with a choice sends one; anything it does not allow is
+		// refused, so a standard course cannot be steered past its exam from here.
+		const next = form.get('next');
+		const options = afterTrainingOptions(enrollment.course);
+		const to = options.find((option) => option === next);
+		// Not theirs at all is the 403 the step would give, before the choice is judged.
+		if (next !== null && !to) {
+			return fail(canCompleteTraining(enrollment, actor) ? 400 : 403, { flowError: NOT_YOURS });
+		}
+
+		const result = await completeTraining(event.locals.db, event.platform?.env, enrollment, actor, {
+			to,
+			on: today(),
+			now: new Date(),
+			// Not the report form's note: from here nothing was filed with VATUSA, so
+			// the TA checks a CTRS record exists at audit (0038).
+			comment: trainingCompleteNote(actor.name)
+		});
+		return finish(result, 'Training marked complete', enrollment);
+	},
+
+	/** An evaluator on the course claims the exam: they go on the card. */
+	claimExam: async (event: Event) => {
+		const { actor, unavailable, enrollment } = await acting(event);
+		if (unavailable) return unreadable();
+		if (!enrollment) return fail(404, { flowError: GONE });
+
+		const result = await claimExam(event.locals.db, event.platform?.env, enrollment, actor);
+		return finish(result, 'Exam claimed', enrollment);
+	},
+
+	/** The examiner on the card, after a pass: the exam is dated, and the card moves on. */
+	completeExam: async (event: Event) => {
+		const { actor, unavailable, enrollment } = await acting(event);
+		if (unavailable) return unreadable();
+		if (!enrollment) return fail(404, { flowError: GONE });
+
+		const result = await completeExam(event.locals.db, event.platform?.env, enrollment, actor, {
+			on: today(),
+			comment: examResultNote('passed', actor.name)
+		});
+		return finish(result, 'Rating exam marked complete', enrollment);
+	},
+
+	/**
+	 * The examiner on the card, after a fail: the card goes to the TA as Needs
+	 * CATP, and the move stamps `RE Failed` with today.
+	 */
+	failExam: async (event: Event) => {
+		const { actor, unavailable, enrollment } = await acting(event);
+		if (unavailable) return unreadable();
+		if (!enrollment) return fail(404, { flowError: GONE });
+
+		const result = await failExam(event.locals.db, event.platform?.env, enrollment, actor, {
+			comment: examResultNote('not-passed', actor.name)
+		});
+		return finish(result, 'Rating exam marked not passed', enrollment);
+	}
+};
+
+/**
+ * Staff's actions on an open request: the VATUSA course, the teacher,
+ * withdrawing, removing and keeping in line. Each checks
+ * `training:students:manage` itself.
+ */
+export const staffActions = requestActions;

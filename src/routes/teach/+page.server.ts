@@ -1,21 +1,10 @@
-import { error, fail, redirect } from '@sveltejs/kit';
+import { redirect } from '@sveltejs/kit';
 import { canManageTeachers } from '$lib/utils/permissions';
 import { requireSession } from '$lib/server/guards';
 import { getPeople, getRosterEmails } from '$lib/server/roster';
 import { getTeacherResources } from '$lib/server/cms/teacher-resources';
+import { getEnrollment } from '$lib/server/enrollments';
 import {
-	completeExam,
-	completeTraining,
-	failExam,
-	getEnrollment,
-	claimExam,
-	NOT_YOURS,
-	type FlowResult,
-	type TeacherActor
-} from '$lib/server/enrollments';
-import { toFacilityDate } from '$lib/server/jira/progress';
-import {
-	INITIALS_UNAVAILABLE,
 	assignmentsFor,
 	getAssignedEnrollments,
 	getCurrentQualifications,
@@ -23,18 +12,12 @@ import {
 	requestReads,
 	studentRows
 } from '$lib/server/teachers';
-import { afterTrainingOptions, canCompleteTraining } from '$lib/course-completion';
-import { mayClaimExam, mayExamine, mayRecordExam } from '$lib/server/enrollments/examiners';
-import { examResultNote } from '$lib/exam-result';
-import { trainingCompleteNote } from '$lib/mark-training-complete';
-import { isAssignedTo, QUALIFICATION_CREDENTIALS, slotSummary } from '$lib/teachers';
-import { mayTeachLesson } from '$lib/lesson-setup';
+import { examListed, teacherActions, teacherOffers } from '$lib/server/enrollments/student-actions';
+import { QUALIFICATION_CREDENTIALS, slotSummary } from '$lib/teachers';
 import { teacherDrafts } from '$lib/server/lessons/drafts';
 import { owesCardMove } from '$lib/server/lessons/card-moves';
 import { getGradesheet } from '$lib/server/lessons/gradesheets';
-import { displayName } from '$lib/user';
-import type { Enrollment } from '$lib/db/schema/enrollments';
-import type { Actions, PageServerLoad, RequestEvent } from './$types';
+import type { Actions, PageServerLoad } from './$types';
 
 /**
  * A teacher's own dashboard: the students assigned to them, their slots, and
@@ -106,44 +89,24 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 	);
 	const byId = new Map(enrollments.map((enrollment) => [enrollment.id, enrollment]));
 
-	/**
-	 * A row's lesson button: Resume their open draft for the student, whatever
-	 * has changed since it was started; otherwise Teach, when they may teach the
-	 * student a lesson (`mayTeachLesson`).
-	 */
-	const lessonOffer = (enrollment: Enrollment, draft: (typeof drafts)[number] | undefined) => ({
-		teach: !draft && mayTeachLesson(enrollment, teacher, levels),
-		resume: draft ? { id: draft.id, code: draft.planCode } : null
-	});
-
-	// The exams this teacher could claim or has claimed. Never their own
-	// students': another evaluator examines those, and they are still under
-	// "Your students".
-	const atExam = enrollments.filter((enrollment) => enrollment.status === 'rating-exam');
-	const listed = await Promise.all(
-		atExam.map(async (enrollment) => {
-			const mine = isAssignedTo(enrollment.reInstructor, teacher);
-			return (
-				(await mayExamine(enrollment, { part: 'claimant', teacher, levels })).ok ||
-				(mine && (await mayExamine(enrollment, { part: 'on-card', teacher })).ok)
-			);
-		})
-	);
-	const exams = atExam.filter((_, index) => listed[index]);
-	const mayAct = new Map(
+	// What the student-actions module offers on each row.
+	const offers = new Map(
 		await Promise.all(
-			exams.map(
+			enrollments.map(
 				async (enrollment) =>
 					[
 						enrollment.id,
-						{
-							canClaim: await mayClaimExam(enrollment, teacher, levels),
-							canComplete: await mayRecordExam(enrollment, teacher)
-						}
+						await teacherOffers(enrollment, teacher, levels, draftFor.get(enrollment.id) ?? null)
 					] as const
 			)
 		)
 	);
+
+	// The exams this teacher could claim or has claimed (`examListed`).
+	const listed = await Promise.all(
+		enrollments.map((enrollment) => examListed(enrollment, teacher, levels))
+	);
+	const exams = enrollments.filter((_, index) => listed[index]);
 
 	return {
 		filed,
@@ -163,6 +126,7 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 		// practice sessions until the exam is done.
 		students: studentRows(assignments.students, people).map((row) => {
 			const enrollment = byId.get(row.enrollmentId)!;
+			const offer = offers.get(enrollment.id)!;
 			return {
 				...row,
 				notificationPreference: enrollment.notificationPreference,
@@ -173,19 +137,21 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 					enrollment.notificationPreference === 'email'
 						? (emails.get(enrollment.cid) ?? null)
 						: null,
-				canComplete: canCompleteTraining(enrollment, teacher),
-				lesson: lessonOffer(enrollment, draftFor.get(enrollment.id)),
+				canComplete: offer.completeTraining !== null,
+				lesson: { teach: offer.teach, resume: offer.resume },
 				// What "training complete" may lead to: one button each, saying so.
-				next: afterTrainingOptions(enrollment.course)
+				next: offer.completeTraining ?? []
 			};
 		}),
 		exams: studentRows(exams, people).map((row) => {
 			const enrollment = byId.get(row.enrollmentId)!;
+			const offer = offers.get(enrollment.id)!;
 			return {
 				...row,
 				taughtBy: enrollment.teacher,
 				examiner: enrollment.reInstructor,
-				...mayAct.get(enrollment.id)!
+				canClaim: offer.claim,
+				canComplete: offer.result
 			};
 		}),
 		// Whether to show the exams panel when it is empty: only to someone who examines.
@@ -200,121 +166,13 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 	};
 };
 
-/**
- * Who is acting, and on which request. A form action runs before any load, so
- * being a teacher is checked again here; whether **this** teacher may take
- * **this** step is the step's own check (`$lib/server/enrollments`), refused
- * as a 403.
- */
-async function acting(event: Pick<RequestEvent, 'locals' | 'request' | 'platform'>) {
-	const session = requireSession(event.locals);
-	const { teacher, unavailable } = await readActiveTeacher(
-		event.locals.db,
-		requestReads(event),
-		session.user.cid
-	);
-	if (!teacher) error(403, 'Only teachers can do this.');
-
-	const form = await event.request.formData();
-	const id = form.get('id');
-	const enrollment = typeof id === 'string' && id ? await getEnrollment(event.locals.db, id) : null;
-	const actor: TeacherActor = {
-		kind: 'teacher',
-		cid: teacher.cid,
-		initials: teacher.initials,
-		name: displayName(session.user)
-	};
-
-	return { actor, unavailable, enrollment, form };
-}
-
-const GONE = 'That request is no longer open. Reload the page.';
-
-/**
- * Every action's first answer while any teacher's initials can't be read:
- * whose card it is goes by them, so nothing is checked or written until they can.
- */
-const unreadable = () => fail(503, { flowError: INITIALS_UNAVAILABLE });
-
-/** A step's answer: refused as not theirs (403), or as Jira's or the card's (502). */
-function finish(result: FlowResult, done: string, enrollment: Enrollment) {
-	if (!result.ok) {
-		return fail(result.status ?? (result.refused ? 403 : 502), { flowError: result.message });
-	}
-	return { flowDone: `${done} for ${enrollment.submittedName}.` };
-}
-
-/** `/teach`'s buttons date the card with the day they are pressed. */
-const today = () => toFacilityDate(new Date());
-
 export const actions: Actions = {
 	/**
 	 * Named, like every action in this app — a `default` beside a named action
 	 * breaks every POST to the route. `actions.test.ts` pins it.
+	 *
+	 * Each row's actions, from the student-actions module: Mark training
+	 * complete, Claim, Passed and Not passed.
 	 */
-
-	/** The assigned teacher: the card is dated, and moves on. */
-	completeTraining: async (event) => {
-		const { actor, unavailable, enrollment, form } = await acting(event);
-		if (unavailable) return unreadable();
-		if (!enrollment) return fail(404, { flowError: GONE });
-
-		// Only a course with a choice sends one; anything it does not allow is
-		// refused, so a standard course cannot be steered past its exam from here.
-		const next = form.get('next');
-		const options = afterTrainingOptions(enrollment.course);
-		const to = options.find((option) => option === next);
-		// Not theirs at all is the 403 the step would give, before the choice is judged.
-		if (next !== null && !to) {
-			return fail(canCompleteTraining(enrollment, actor) ? 400 : 403, { flowError: NOT_YOURS });
-		}
-
-		const result = await completeTraining(event.locals.db, event.platform?.env, enrollment, actor, {
-			to,
-			on: today(),
-			now: new Date(),
-			// Not the report form's note: from here nothing was filed with VATUSA, so
-			// the TA checks a CTRS record exists at audit (0038).
-			comment: trainingCompleteNote(actor.name)
-		});
-		return finish(result, 'Training marked complete', enrollment);
-	},
-
-	/** An evaluator on the course claims the exam: they go on the card. */
-	claimExam: async (event) => {
-		const { actor, unavailable, enrollment } = await acting(event);
-		if (unavailable) return unreadable();
-		if (!enrollment) return fail(404, { flowError: GONE });
-
-		const result = await claimExam(event.locals.db, event.platform?.env, enrollment, actor);
-		return finish(result, 'Exam claimed', enrollment);
-	},
-
-	/** The examiner on the card, after a pass: the exam is dated, and the card moves on. */
-	completeExam: async (event) => {
-		const { actor, unavailable, enrollment } = await acting(event);
-		if (unavailable) return unreadable();
-		if (!enrollment) return fail(404, { flowError: GONE });
-
-		const result = await completeExam(event.locals.db, event.platform?.env, enrollment, actor, {
-			on: today(),
-			comment: examResultNote('passed', actor.name)
-		});
-		return finish(result, 'Rating exam marked complete', enrollment);
-	},
-
-	/**
-	 * The examiner on the card, after a fail: the card goes to the TA as Needs
-	 * CATP, and the move stamps `RE Failed` with today.
-	 */
-	failExam: async (event) => {
-		const { actor, unavailable, enrollment } = await acting(event);
-		if (unavailable) return unreadable();
-		if (!enrollment) return fail(404, { flowError: GONE });
-
-		const result = await failExam(event.locals.db, event.platform?.env, enrollment, actor, {
-			comment: examResultNote('not-passed', actor.name)
-		});
-		return finish(result, 'Rating exam marked not passed', enrollment);
-	}
+	...teacherActions
 };

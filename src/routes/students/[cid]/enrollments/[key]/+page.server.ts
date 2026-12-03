@@ -4,7 +4,7 @@ import { requireRole } from '$lib/server/guards';
 import { readEnrollmentPage } from '$lib/server/enrollment-page';
 import { getEnrollmentByIssueKey } from '$lib/server/enrollments/card-page';
 import { cardEditInput, editCard } from '$lib/server/enrollments/edit-card';
-import { requestActions } from '$lib/server/enrollments/request-actions';
+import { staffActions } from '$lib/server/enrollments/student-actions';
 import { ADMIN_REMOVAL_REASON_CHOICES } from '$lib/server/jira/fields';
 import { INITIALS_UNAVAILABLE, readTeachers, requestReads } from '$lib/server/teachers';
 import { displayName } from '$lib/user';
@@ -40,11 +40,12 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
 };
 
 /**
- * The header's actions: `/waitlist`'s for the request, each posting its `id`
- * and checking the role itself. And Enrollment details' save, `edit`.
+ * The header's actions: `/waitlist`'s for the request, from the
+ * student-actions module, each posting its `id` and checking the role itself.
+ * And Enrollment details' save, `edit`.
  */
 export const actions: Actions = {
-	...requestActions,
+	...staffActions,
 
 	/**
 	 * Enrollment details: the card's stage, dates and examiner in one save. The

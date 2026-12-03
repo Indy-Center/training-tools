@@ -1599,6 +1599,19 @@ naming nobody is refused while our copy still names an examiner. The step is als
 date the card: a training report's session day, today for `/teach`'s buttons,
 a CTRS record's own day for the read-back.
 
+**What a person may do to a student's request** is one module,
+`$lib/server/enrollments/student-actions.ts`, which every page that offers
+actions on a student asks. For a teacher, `teacherOffers()` says which actions a
+row shows (Teach or Resume, File training report, Mark training complete, Claim,
+Passed and Not passed), `examListed()` whether `/teach`'s Rating exams lists the
+student, and `teachesAnother()` whether a gradesheet student who is not theirs is
+one they may teach; `teacherActions` carries the actions out. For staff,
+`staffActions` are `/waitlist`'s, shared with a request's page. Who may teach a
+student is one rule, `teachRefusal()` in `$lib/teachers.ts` (active on the
+teacher roster, not the student, Teacher or Teacher and Evaluator on the course,
+any teacher for Custom Training), asked when staff give a student a teacher and
+whenever a teacher reaches a student (`mayOpenRequest()`).
+
 | Step                        | Who                                                                  | What happens on the card                                                                    |
 | --------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | Training report, ticked     | the teacher on the card (`/teach/report`)                            | `Training Completed` dated; moved to Rating Exam, or — for a course with no exam — to Audit |
