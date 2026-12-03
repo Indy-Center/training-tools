@@ -6,6 +6,7 @@ import { NOTIFICATION_LABELS, STATUS_LABELS } from '$lib/enrollment-status';
 import { formatCardDate } from '$lib/format';
 import type { DirectNotice, Notice } from '$lib/server/notify';
 import { academyDeadline, ACADEMY_COURSE_DAYS, type AcademyReminder } from '$lib/vatusa-reminders';
+import { MOST_PERCENT, shareText } from './training-share';
 
 /**
  * What the end of a course tells people, and when. Pure, so who is told what is
@@ -283,6 +284,22 @@ export function ctrsTeacherRecordNotice(
 		request,
 		record,
 		`${recordLine(request, record)}, filed by ${record.filedBy}, who is their teacher on the card. The card was not moved: the examiner can't be the student's teacher. ${CHECK_BY_HAND}`
+	);
+}
+
+/**
+ * A pass or fail at Rating Exam filed by someone who gave more than 40% of the
+ * student's training (decisions/0049): the card stays where it is.
+ */
+export function ctrsOverShareNotice(
+	request: NoticeRequest,
+	/** `filedBy`: the examiner's name, or their CID when nobody here has it; `percent`, their share. */
+	record: CtrsRecordNotice & { filedBy: string; percent: number }
+): Notice {
+	return ctrsNotice(
+		request,
+		record,
+		`${recordLine(request, record)}, filed by ${record.filedBy}, who gave ${shareText(record.percent)} of their training. The card was not moved: a teacher who gave more than ${MOST_PERCENT}% of the training can't examine. ${CHECK_BY_HAND}`
 	);
 }
 

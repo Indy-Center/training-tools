@@ -5,8 +5,16 @@ import { rosterMembersTable } from '$lib/db/schema/roster';
 import { teacherQualificationsTable, teachersTable } from '$lib/db/schema/teachers';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
-import { IDENTITY_ENV, fakeIdentity, usersWithInitials } from '$lib/testing/identity';
+import {
+	IDENTITY_ENV,
+	fakeIdentity,
+	identityBeside,
+	usersWithInitials
+} from '$lib/testing/identity';
+import { routeFetch } from '$lib/testing/fetch';
+import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { announceArrivals } from './announce';
+import { saveShares } from './training-share';
 
 /** The rating exam's post: who it pings, by CID, and what a change to it sends. */
 
@@ -146,5 +154,80 @@ describe('announceArrivals: the rating exam post', () => {
 		const { env: back, sent } = fakeLarry();
 		expect(await announceArrivals(db, back)).toMatchObject({ announced: 1 });
 		expect(sent[0].mentionCids).toEqual([EVALUATOR, ANOTHER]);
+	});
+});
+
+describe('announceArrivals: the rating exam post, by the 40% rule', () => {
+	const users = usersWithInitials({
+		[TEACHER]: 'QX',
+		[EVALUATOR]: 'QZ',
+		[ANOTHER]: null,
+		[ON_LOA]: 'QL',
+		[LEFT]: 'QG'
+	});
+
+	/** The student's records: the evaluator gave 3 hours on GND, their teacher 2. */
+	function withRecords() {
+		const vatusa = fakeVatusaRecords({
+			[STUDENT]: [
+				{ id: 83_001, instructor_id: Number(EVALUATOR), position: 'XXX_GND', duration: '03:00:00' },
+				{ id: 83_002, instructor_id: Number(TEACHER), position: 'XXX_GND', duration: '02:00:00' }
+			]
+		});
+		vi.stubGlobal('fetch', identityBeside(routeFetch(vatusa), { users }).fetch);
+		const larry = fakeLarry();
+		return { vatusa, ...larry, env: { ...larry.env, VATUSA_API_KEY: 'made-up-key' } };
+	}
+
+	it('pings the student’s teacher at 40%, and not an evaluator over it', async () => {
+		const { env, sent } = withRecords();
+
+		expect(await announceArrivals(db, env)).toMatchObject({ announced: 1 });
+
+		expect(sent[0].mentionCids).toEqual([TEACHER, ANOTHER]);
+	});
+
+	it('uses the saved shares while VATUSA is down', async () => {
+		const { env, sent, vatusa } = withRecords();
+		vatusa.answer('list', 'down');
+		await saveShares(
+			db,
+			{ id: 'exam' },
+			{
+				known: true,
+				totalSeconds: 5,
+				byTeacher: new Map([
+					[EVALUATOR, 3],
+					[TEACHER, 2]
+				])
+			},
+			new Date('2026-11-20T12:00:00Z')
+		);
+
+		await announceArrivals(db, env);
+
+		expect(sent[0].mentionCids).toEqual([TEACHER, ANOTHER]);
+	});
+
+	it('can’t tell while VATUSA is down with nothing saved: everyone but the teacher', async () => {
+		const { env, sent, vatusa } = withRecords();
+		vatusa.answer('list', 500);
+
+		await announceArrivals(db, env);
+
+		expect(sent[0].mentionCids).toEqual([EVALUATOR, ANOTHER]);
+	});
+
+	it('doesn’t ask VATUSA for Custom Training', async () => {
+		await db
+			.update(enrollmentsTable)
+			.set({ course: 'CUSTOM' })
+			.where(eq(enrollmentsTable.id, 'exam'));
+		const { env, sent, vatusa } = withRecords();
+
+		await announceArrivals(db, env);
+
+		expect(sent[0].mentionCids).toEqual([EVALUATOR, ANOTHER]);
+		expect(vatusa.calls).toEqual([]);
 	});
 });

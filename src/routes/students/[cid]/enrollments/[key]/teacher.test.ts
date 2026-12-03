@@ -3,7 +3,8 @@ import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
-import { teachersTable } from '$lib/db/schema/teachers';
+import { teacherQualificationsTable, teachersTable } from '$lib/db/schema/teachers';
+import { saveShares } from '$lib/server/enrollments/training-share';
 import { NOT_YOURS } from '$lib/server/enrollments/completion';
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
@@ -145,6 +146,47 @@ describe('who may open a request’s page, as a teacher', () => {
 	])('opens at %s', async (_, values) => {
 		await setRequest(values);
 		expect((await run(COVER.cid)).viewer).toBe('teacher');
+	});
+
+	it('says why an evaluator who gave more than 40% can’t claim, by the saved shares', async () => {
+		await setRequest({ status: 'rating-exam' });
+		await db
+			.update(teacherQualificationsTable)
+			.set({ level: 'evaluator' })
+			.where(eq(teacherQualificationsTable.cid, COVER.cid));
+		const byTeacher = new Map([
+			[COVER.cid, 5_000],
+			[TEACHER.cid, 5_000]
+		]);
+		await saveShares(db, { id: 'req-1' }, { known: true, totalSeconds: 10_000, byTeacher }, NOW);
+
+		expect((await run(COVER.cid)).offer).toMatchObject({
+			claim: false,
+			claimRefused: "You gave 50% of their training, so you can't examine."
+		});
+
+		byTeacher.set(COVER.cid, 4_000);
+		byTeacher.set(TEACHER.cid, 6_000);
+		await saveShares(db, { id: 'req-1' }, { known: true, totalSeconds: 10_000, byTeacher }, NOW);
+		expect((await run(COVER.cid)).offer).toMatchObject({ claim: true, claimRefused: null });
+	});
+
+	it('says why the assigned teacher who gave more than 40% can’t claim, as for anyone', async () => {
+		await setRequest({ status: 'rating-exam' });
+		await db
+			.update(teacherQualificationsTable)
+			.set({ level: 'evaluator' })
+			.where(eq(teacherQualificationsTable.cid, TEACHER.cid));
+		const byTeacher = new Map([
+			[TEACHER.cid, 6_000],
+			[COVER.cid, 4_000]
+		]);
+		await saveShares(db, { id: 'req-1' }, { known: true, totalSeconds: 10_000, byTeacher }, NOW);
+
+		expect((await run()).offer).toMatchObject({
+			claim: false,
+			claimRefused: "You gave 60% of their training, so you can't examine."
+		});
 	});
 
 	it.each<[string, Partial<InsertEnrollment>]>([

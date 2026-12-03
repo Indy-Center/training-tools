@@ -1,20 +1,31 @@
 import { findCourse } from '$lib/courses';
 import { findTeacher, isAssignedTo, type QualificationLevel } from '$lib/teachers';
 import { readTeachers, type IdentityReads } from '$lib/server/teachers';
+import { getPeople } from '$lib/server/roster';
 import type { Database } from '$lib/server/db';
+import type { RecordsEnv } from '$lib/server/vatusa-records';
+import {
+	examinerShare,
+	readTrainingShares,
+	shareText,
+	type ShareRequest,
+	type TrainingShares
+} from './training-share';
 
 /**
  * The one place that answers "may this teacher examine this student?".
  *
  * Asked wherever an examiner is named or acts: who the exam post pings,
  * `/teach`'s exam list, the claim, the result, Edit card's examiner and the
- * CTRS read-back's exam half. The answer is asynchronous and carries a reason,
- * so a rule that reads VATUSA can take the place of the qualification check
- * without any caller changing.
+ * CTRS read-back's exam half. Each caller hands in the request's shares
+ * (`./training-share.ts`), read live or saved as its place reads them; none
+ * works a share out itself.
  *
- * The exam is an independent check of the training: the student's assigned
- * teacher never examines them, whatever they are qualified for and whoever is
- * on the card. That is stated here and nowhere else.
+ * The exam is an independent check of the training (decisions/0049, VATUSA's
+ * 40% rule): a teacher who gave more than 40% of the student's training for
+ * the rating never examines them, whatever they are qualified for and whoever
+ * is on the card. Where the shares can't be told, the assigned teacher may
+ * not and everyone else may. That is stated here and nowhere else.
  */
 
 /** What the rule needs of the request: its student, its course and its teacher value. */
@@ -40,21 +51,36 @@ export type Person = { cid: string; initials: string | null };
 export type ExamineReason =
 	'off-roster' | 'on-leave' | 'is-student' | 'not-qualified' | 'assigned-teacher';
 
-export type ExamineAnswer = { ok: true } | { ok: false; reason: ExamineReason };
+/**
+ * `over`: the teacher gave more than 40% of the training (`percent`, their
+ * share). `assigned-teacher`: the shares can't be told, and they are the
+ * student's teacher.
+ */
+export type ExamineAnswer =
+	| { ok: true }
+	| { ok: false; reason: ExamineReason }
+	| { ok: false; reason: 'over'; percent: number };
+
+/**
+ * A claim's or a result's answer: as `ExamineAnswer`, or `not-theirs` when the
+ * step isn't open to them at all (not at Rating Exam, claimed already, or
+ * someone else's to record).
+ */
+export type ExamStepAnswer = ExamineAnswer | { ok: false; reason: 'not-theirs' };
 
 /**
  * Which parts of the rule a caller asks for.
  *
  * - `candidate`: someone who could be given the exam. On the teacher roster and
  *   active, not the student, evaluates the course (any course, for Custom
- *   Training), and not the assigned teacher.
+ *   Training), and the share allows them.
  * - `claimant`: a teacher the caller has already found on the roster, asking
  *   to see or claim the exam. As a candidate, but leave is not asked: `/teach`
  *   and the claim have always let a teacher on leave through. Only the exam
  *   post, who is pinged, asks it.
- * - `on-card`: someone already on the card, acting. Not the student and not
- *   the assigned teacher.
- * - `teacher-only`: only not the assigned teacher.
+ * - `on-card`: someone already on the card, acting. Not the student, and the
+ *   share allows them.
+ * - `teacher-only`: only the share.
  */
 export type ExamineAs =
 	| {
@@ -72,6 +98,7 @@ export type ExamineAs =
 
 const yes: ExamineAnswer = { ok: true };
 const no = (reason: ExamineReason): ExamineAnswer => ({ ok: false, reason });
+const notTheirs: ExamStepAnswer = { ok: false, reason: 'not-theirs' };
 
 /** Whether a teacher's levels make them an evaluator for this course. */
 function evaluates(
@@ -82,15 +109,22 @@ function evaluates(
 	return levels.get(course) === 'evaluator';
 }
 
-export async function mayExamine(exam: ExamFacts, as: ExamineAs): Promise<ExamineAnswer> {
+/** May this teacher examine, given the request's `shares` (live or saved, as the place reads them)? */
+export async function mayExamine(
+	exam: ExamFacts,
+	as: ExamineAs,
+	shares: TrainingShares
+): Promise<ExamineAnswer> {
 	if (as.part === 'candidate') {
 		if (as.teacher.removedAt !== null) return no('off-roster');
 		if (as.teacher.status !== 'active') return no('on-leave');
 	}
 	if (as.part !== 'teacher-only' && as.teacher.cid === exam.cid) return no('is-student');
 	if ('levels' in as && !evaluates(exam.course, as.levels)) return no('not-qualified');
-	if (isAssignedTo(exam.teacher, as.teacher)) return no('assigned-teacher');
-	return yes;
+	const share = examinerShare(shares, as.teacher, exam.teacher);
+	if (share.may) return yes;
+	if (share.reason === 'over') return { ok: false, reason: 'over', percent: share.percent };
+	return no('assigned-teacher');
 }
 
 type Request = ExamFacts & { status: string; reInstructor: string | null };
@@ -99,40 +133,68 @@ type Request = ExamFacts & { status: string; reInstructor: string | null };
 export async function mayClaimExam(
 	request: Request,
 	teacher: Person,
-	levels: ReadonlyMap<string, QualificationLevel | string>
-): Promise<boolean> {
-	if (request.status !== 'rating-exam' || request.reInstructor) return false;
-	return (await mayExamine(request, { part: 'claimant', teacher, levels })).ok;
+	levels: ReadonlyMap<string, QualificationLevel | string>,
+	shares: TrainingShares
+): Promise<ExamStepAnswer> {
+	if (request.status !== 'rating-exam' || request.reInstructor) return notTheirs;
+	return mayExamine(request, { part: 'claimant', teacher, levels }, shares);
 }
 
 /** The examiner on the card records the result, passed or not. */
-export async function mayRecordExam(request: Request, teacher: Person): Promise<boolean> {
-	if (request.status !== 'rating-exam') return false;
-	if (!isAssignedTo(request.reInstructor, teacher)) return false;
-	return (await mayExamine(request, { part: 'on-card', teacher })).ok;
+export async function mayRecordExam(
+	request: Request,
+	teacher: Person,
+	shares: TrainingShares
+): Promise<ExamStepAnswer> {
+	if (request.status !== 'rating-exam') return notTheirs;
+	if (!isAssignedTo(request.reInstructor, teacher)) return notTheirs;
+	return mayExamine(request, { part: 'on-card', teacher }, shares);
 }
 
 /**
- * Whether the examiner Edit card is given is the student's assigned teacher,
- * the two compared as people (initials or CID), not as dropdown text. A value
- * that matches no teacher (`VATUSA`, a name) is nobody's and is accepted.
+ * What a teacher refused a claim or a result is told, when it is the 40% rule
+ * that refuses them: "You gave 45% of their training, so you can't examine."
+ * Null for any other answer; the caller says what it always has.
+ */
+export function examRefusal(answer: ExamStepAnswer): string | null {
+	if (answer.ok || answer.reason !== 'over') return null;
+	return `You gave ${shareText(answer.percent)} of their training, so you can't examine.`;
+}
+
+/** Edit card's answer on its examiner: may, refused with what to say, or null when it can't be told now. */
+export type EditCardExaminer = { ok: true } | { ok: false; message: string } | null;
+
+/**
+ * Whether Edit card may name this examiner (`value`, as the dropdown has it),
+ * compared as people (initials or CID), not as dropdown text. A value that
+ * matches no teacher (`VATUSA`, a name) is nobody's and is accepted without
+ * asking VATUSA. Anyone else is asked the share, read live (with the saved
+ * fallback, `readTrainingShares`).
  *
  * Null when identity can't be asked for teachers' initials, so who the value
  * names can't be told.
  */
-export async function examinerIsAssignedTeacher(
+export async function editCardExaminer(
 	db: Database,
+	env: RecordsEnv,
 	reads: IdentityReads,
 	value: string,
-	exam: Pick<ExamFacts, 'teacher'>
-): Promise<boolean | null> {
+	request: ShareRequest & Pick<ExamFacts, 'teacher'>
+): Promise<EditCardExaminer> {
 	const { teachers, failed } = await readTeachers(db, reads);
 	if (failed.length > 0) return null;
 	const person = findTeacher(value, teachers);
-	if (!person) return false;
-	const answer = await mayExamine(
-		{ cid: '', course: '', teacher: exam.teacher },
-		{ part: 'teacher-only', teacher: person }
-	);
-	return !answer.ok;
+	if (!person) return { ok: true };
+
+	const { shares } = await readTrainingShares(db, env, request);
+	const answer = await mayExamine(request, { part: 'teacher-only', teacher: person }, shares);
+	if (answer.ok) return { ok: true };
+	if (answer.reason !== 'over') {
+		return { ok: false, message: "The examiner can't be the student's teacher." };
+	}
+	const name = (await getPeople(db)).get(person.cid)?.name || value;
+	return {
+		ok: false,
+		message: `${name} gave ${shareText(answer.percent)} of their training, so they can't examine.`
+	};
 }

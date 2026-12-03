@@ -11,6 +11,7 @@ import {
 } from '$lib/server/teachers';
 import { ownEdition, ownLessons } from '$lib/server/enrollments/own-request';
 import {
+	listedShares,
 	teacherActions,
 	teacherOffers,
 	teachesAnother
@@ -37,11 +38,12 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 	);
 	if (!teacher) redirect(303, canManageTeachers(session.roles) ? '/teachers' : '/');
 
-	const [enrollments, people, qualifications, drafts] = await Promise.all([
+	const [enrollments, people, qualifications, drafts, sharesOf] = await Promise.all([
 		getAssignedEnrollments(locals.db),
 		getPeople(locals.db),
 		getCurrentQualifications(locals.db, teacher.cid),
-		teacherDrafts(locals.db, teacher.cid)
+		teacherDrafts(locals.db, teacher.cid),
+		listedShares(locals.db)
 	]);
 	const levels = new Map<string, (typeof qualifications)[number]['level']>(
 		qualifications.map((row) => [row.code, row.level])
@@ -68,7 +70,13 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 			rows.map(async (row) => {
 				const enrollment = byId.get(row.enrollmentId)!;
 				const [offer, next] = await Promise.all([
-					teacherOffers(enrollment, teacher, levels, draftFor.get(enrollment.id) ?? null),
+					teacherOffers(
+						enrollment,
+						teacher,
+						levels,
+						sharesOf(enrollment),
+						draftFor.get(enrollment.id) ?? null
+					),
 					nextFor(enrollment)
 				]);
 				return { ...row, taughtBy: enrollment.teacher, ...next, offer };

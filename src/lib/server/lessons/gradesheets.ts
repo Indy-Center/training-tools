@@ -3,7 +3,7 @@
  * read. One is written only by `fileDraft()` in `./drafts`, in the step that
  * deletes its draft; where it stands with VATUSA is `./vatusa-filing`'s.
  */
-import { and, asc, desc, eq, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
 import type { FiledLesson } from '$lib/passing';
@@ -112,6 +112,21 @@ export async function studentGradesheets(
 		.select({ id: gradesheetsTable.id, vatusaRecordId: gradesheetsTable.vatusaRecordId })
 		.from(gradesheetsTable)
 		.where(eq(gradesheetsTable.cid, cid));
+}
+
+/**
+ * A student's voided gradesheets, on any request, as `studentGradesheets`
+ * gives them. A voided one counts towards nothing, its record on VATUSA
+ * included while that is still owed its delete.
+ */
+export async function voidedGradesheets(
+	db: Database,
+	cid: string
+): Promise<Pick<Gradesheet, 'id' | 'vatusaRecordId'>[]> {
+	return db
+		.select({ id: gradesheetsTable.id, vatusaRecordId: gradesheetsTable.vatusaRecordId })
+		.from(gradesheetsTable)
+		.where(and(eq(gradesheetsTable.cid, cid), isNotNull(gradesheetsTable.voidedAt)));
 }
 
 /** Each lesson's stored result of a request, by gradesheet id: what a recalculation is compared with. */

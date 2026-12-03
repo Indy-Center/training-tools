@@ -45,7 +45,13 @@ import {
 	type FlowResult,
 	type TeacherActor
 } from './completion';
-import { mayClaimExam, mayExamine, mayRecordExam } from './examiners';
+import { examRefusal, mayClaimExam, mayRecordExam } from './examiners';
+import {
+	CANT_TELL,
+	readAllSavedShares,
+	readSavedShares,
+	type TrainingShares
+} from './training-share';
 import { ownEdition, ownLessons } from './own-request';
 import { actingOnSheet, requestActions } from './request-actions';
 import { staffOffers } from '$lib/staff-actions';
@@ -132,6 +138,12 @@ export type TeacherOffers = {
 	completeTraining: AfterTraining[] | null;
 	/** Claim the rating exam. */
 	claim: boolean;
+	/**
+	 * Why an evaluator may not claim an exam nobody has claimed, when it is the
+	 * 40% rule: "You gave 45% of their training, so you can't examine." Null
+	 * otherwise.
+	 */
+	claimRefused: string | null;
 	/** Passed and Not passed: the examiner on the card. */
 	result: boolean;
 	/** VATUSA's evaluation form: the examiner on the card, as for the result. */
@@ -225,10 +237,12 @@ export async function teacherOffers(
 	request: StudentRequest,
 	teacher: ActingTeacher,
 	levels: Levels,
+	shares: TrainingShares,
 	draft: OpenDraft | null = null,
 	standing: Standing = UNREAD
 ): Promise<TeacherOffers> {
-	const result = await mayRecordExam(request, teacher);
+	const result = (await mayRecordExam(request, teacher, shares)).ok;
+	const claim = await mayClaimExam(request, teacher, levels, shares);
 	return {
 		teach: !draft && mayTeachLesson(request, teacher, levels),
 		resume: draft ? { id: draft.id, code: draft.planCode } : null,
@@ -238,10 +252,27 @@ export async function teacherOffers(
 			canCompleteTraining(request, teacher) && standing.courseEnds
 				? afterTrainingOptions(request.course)
 				: null,
-		claim: await mayClaimExam(request, teacher, levels),
+		claim: claim.ok,
+		claimRefused: examRefusal(claim),
 		result,
 		evaluation: result
 	};
+}
+
+/**
+ * Whether a training report offers this teacher the exam's result: the
+ * examiner on the card, as `teacherOffers()`'s `result`, by the saved shares;
+ * and, when the 40% rule alone keeps them from it, why (`examRefusal()`).
+ * Giving it reads them live again (`completeExam()`, `failExam()`).
+ */
+export async function reportResult(
+	db: Database,
+	request: StudentRequest,
+	teacher: Pick<ActingTeacher, 'cid' | 'initials'>
+): Promise<{ gives: boolean; refused: string | null }> {
+	const { shares } = await readSavedShares(db, request);
+	const answer = await mayRecordExam(request, teacher, shares);
+	return { gives: answer.ok, refused: examRefusal(answer) };
 }
 
 /**
@@ -306,13 +337,14 @@ export async function teacherOnRequest(
 	const { teacher } = await readActiveTeacher(db, reads, viewerCid);
 	if (!teacher) return null;
 
-	const [drafts, standing] = await Promise.all([
+	const [drafts, standing, saved] = await Promise.all([
 		teacherDrafts(db, teacher.cid),
-		courseStanding(env, db, enrollment, now)
+		courseStanding(env, db, enrollment, now),
+		readSavedShares(db, enrollment)
 	]);
 	const draft = drafts.find((row) => row.enrollmentId === enrollment.id) ?? null;
 	return {
-		offer: await teacherOffers(enrollment, teacher, levels, draft, standing),
+		offer: await teacherOffers(enrollment, teacher, levels, saved.shares, draft, standing),
 		choices: standing.choices,
 		nextCode: standing.next
 	};
@@ -320,20 +352,36 @@ export async function teacherOnRequest(
 
 /**
  * Whether `/teach`'s Rating exams lists a student at Rating Exam: an exam this
- * teacher could claim, or one they have claimed. Never their own student's:
- * another evaluator examines those, and they stay under Your students.
+ * teacher could claim, one nobody has claimed that the 40% rule alone keeps
+ * them from (their row says why), or one they have claimed and may record.
+ * Their own student's too, by the same rule (`mayExamine()`), so it shows
+ * under Your students and here. `shares` are the saved ones (`listedShares()`).
  */
 export async function examListed(
 	request: StudentRequest,
 	teacher: ActingTeacher,
-	levels: Levels
+	levels: Levels,
+	shares: TrainingShares
 ): Promise<boolean> {
 	if (request.status !== 'rating-exam') return false;
-	if ((await mayExamine(request, { part: 'claimant', teacher, levels })).ok) return true;
-	return (
-		isAssignedTo(request.reInstructor, teacher) &&
-		(await mayExamine(request, { part: 'on-card', teacher })).ok
-	);
+	if ((await mayRecordExam(request, teacher, shares)).ok) return true;
+	if (request.reInstructor) return false;
+	// One they may claim, or may not by the 40% alone: their row says why.
+	const claim = await mayClaimExam(request, teacher, levels, shares);
+	return claim.ok || examRefusal(claim) !== null;
+}
+
+/**
+ * The shares the CTRS read-back last saved, for a list of students: what
+ * `/teach`'s lists and a request's page judge the claim and the result by
+ * (the live checks are the steps' own, `completion.ts`). Can't tell for a
+ * request with none saved.
+ */
+export async function listedShares(
+	db: Database
+): Promise<(request: { id: string }) => TrainingShares> {
+	const saved = await readAllSavedShares(db);
+	return (request) => saved.get(request.id) ?? CANT_TELL;
 }
 
 /**
