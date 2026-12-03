@@ -10,11 +10,12 @@ import type { Grades } from '$lib/grading';
 import { planAsStarted } from '$lib/lesson-draft';
 import type { ToFix } from '$lib/lesson-finish';
 import { saveDraft, startDraft } from '$lib/server/lessons/drafts';
-import { CMS_ENV, fakeCms, fakeEdition, fakeLessonPlan } from '$lib/testing/cms';
+import { CMS_ENV, fakeCatalogue, fakeCms, fakeEdition, fakeLessonPlan } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
 import { testSession } from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { fakeVatsim } from '$lib/testing/vatsim';
 import { actions, load } from './+page.server';
 
 /**
@@ -81,10 +82,11 @@ let cms: ReturnType<typeof fakeCms>;
 async function teach(
 	code: 'X-GC-1' | 'X-GC-2' | 'X-GC-3',
 	given: Grades,
-	opts: { teacherCid?: string; startedAt?: Date } = {}
+	opts: { teacherCid?: string; startedAt?: Date; location?: 'live' | 'classroom' } = {}
 ) {
 	const ed = edition();
 	const planId = `plan-${code.toLowerCase()}`;
+	const sweatbox = opts.location === undefined;
 	const { draft } = await startDraft(
 		db,
 		{
@@ -92,9 +94,9 @@ async function teach(
 			teacherCid: opts.teacherCid ?? TEACHER.cid,
 			setup: {
 				planId,
-				location: 'sweatbox',
-				scenarioId: `${planId}-s1`,
-				difficulty: 'easy'
+				location: opts.location ?? 'sweatbox',
+				scenarioId: sweatbox ? `${planId}-s1` : null,
+				difficulty: sweatbox ? 'easy' : null
 			},
 			editionUpdatedAt: ed.version.updatedAt,
 			planAsStarted: planAsStarted(ed, planId)
@@ -156,6 +158,7 @@ type Loaded = {
 	plans: { id: string; code: string; title: string; isExam: boolean }[];
 	settled: string[];
 	positions: string[];
+	position: string | null;
 	duration: string;
 };
 
@@ -227,6 +230,8 @@ describe('/teach/lesson/[id]/finish load', () => {
 			'ZID_CTR',
 			'ZID_FSS'
 		]);
+		// The sweatbox scenario's student position.
+		expect(data.position).toBe('XXX_GND');
 		// From Start to now.
 		expect(data.duration).toBe('1:10');
 	});
@@ -574,5 +579,179 @@ describe('/teach/lesson/[id]/finish file', () => {
 			error: "This lesson can't be opened right now: the course can't be read."
 		});
 		expect(await sheets()).toEqual([]);
+	});
+});
+
+describe('/teach/lesson/[id]/finish position, by where the lesson was taught', () => {
+	/** The catalogue with one position's callsign changed, or retired. */
+	const catalogueWith = (id: string, change: { callsign?: string; retired?: boolean }) => {
+		const catalogue = fakeCatalogue();
+		return {
+			...catalogue,
+			positions: catalogue.positions.map((p) => (p.id === id ? { ...p, ...change } : p))
+		};
+	};
+	/** X-GC with its first plan's scenarios on these student positions. */
+	const editionOn = (studentPositions: string[]) => {
+		const ed = edition();
+		const plan = ed.modules[0].lessonPlans[0];
+		const [first] = plan.scenarios;
+		plan.scenarios = studentPositions.map((studentPosition, i) => ({
+			...first,
+			id: `plan-x-gc-1-s${i + 1}`,
+			studentPosition
+		}));
+		return ed;
+	};
+	const serve = (
+		vatsim: ReturnType<typeof fakeVatsim>,
+		options: Parameters<typeof fakeCms>[0] = { editions: [edition()] }
+	) => vi.stubGlobal('fetch', routeFetch(fakeCms(options), vatsim));
+	const position = async (id: string) => (await loadAs(TEACHER.cid, id)).position;
+
+	describe('in the sweatbox', () => {
+		it('is the scenario’s student position, its middle part dropped, with no call to VATSIM', async () => {
+			const vatsim = fakeVatsim({ connected: { [STUDENT.cid]: 'XXX_TWR' } });
+			serve(vatsim, {
+				editions: [edition()],
+				catalogue: catalogueWith('pos-xxx-gnd', { callsign: 'XXX_1_GND' })
+			});
+			expect(await position(await teach('X-GC-1', PASSING))).toBe('XXX_GND');
+			expect(vatsim.calls).toEqual([]);
+		});
+
+		it('is empty when the scenario’s position isn’t offered', async () => {
+			serve(fakeVatsim(), {
+				editions: [edition()],
+				catalogue: catalogueWith('pos-xxx-gnd', { retired: true })
+			});
+			expect(await position(await teach('X-GC-1', PASSING))).toBeNull();
+		});
+	});
+
+	describe('live', () => {
+		const live = () => teach('X-GC-1', PASSING, { location: 'live' });
+		const session = (callsign: string, end: string) => ({
+			callsign,
+			start: '2026-11-20T12:00:00Z',
+			end
+		});
+
+		it('is the student’s connection, from VATSIM’s member status, its middle part dropped', async () => {
+			const vatsim = fakeVatsim({
+				connected: { [STUDENT.cid]: 'XXX_1_TWR' },
+				sessions: { [STUDENT.cid]: [session('XXX_GND', '2026-11-20T14:30:00Z')] }
+			});
+			serve(vatsim);
+			expect(await position(await live())).toBe('XXX_TWR');
+			expect(vatsim.calls.map((call) => [call.read, call.cid])).toEqual([['status', STUDENT.cid]]);
+		});
+
+		it('is empty for a connection that isn’t offered, without falling back to a session', async () => {
+			const vatsim = fakeVatsim({
+				connected: { [STUDENT.cid]: 'YYY_CTR' },
+				sessions: { [STUDENT.cid]: [session('XXX_GND', '2026-11-20T14:30:00Z')] }
+			});
+			serve(vatsim);
+			expect(await position(await live())).toBeNull();
+			expect(vatsim.calls.map((call) => call.read)).toEqual(['status']);
+		});
+
+		it('is their last finished session when they are offline and it ended within an hour of the lesson', async () => {
+			// The lesson ran 15:00 to 16:10.
+			for (const end of ['2026-11-20T14:00:00Z', '2026-11-20T15:40:00Z']) {
+				const vatsim = fakeVatsim({
+					sessions: {
+						[STUDENT.cid]: [session('XXX_2_GND', end), session('XXX_TWR', '2026-11-19T15:30:00Z')]
+					}
+				});
+				serve(vatsim);
+				expect(await position(await live())).toBe('XXX_GND');
+				expect(vatsim.calls.map((call) => call.read)).toEqual(['status', 'atc']);
+				await db.delete(lessonDraftsTable);
+			}
+		});
+
+		it('is empty when the last session ended more than an hour before the lesson', async () => {
+			serve(
+				fakeVatsim({ sessions: { [STUDENT.cid]: [session('XXX_GND', '2026-11-20T13:59:00Z')] } })
+			);
+			expect(await position(await live())).toBeNull();
+		});
+
+		it('is empty when the last session isn’t on a position offered, or there is none', async () => {
+			serve(
+				fakeVatsim({ sessions: { [STUDENT.cid]: [session('YYY_GND', '2026-11-20T15:40:00Z')] } })
+			);
+			expect(await position(await live())).toBeNull();
+			await db.delete(lessonDraftsTable);
+
+			serve(fakeVatsim());
+			expect(await position(await live())).toBeNull();
+		});
+
+		it('is empty for a lesson Finish has no end for, started a day or more ago', async () => {
+			serve(
+				fakeVatsim({ sessions: { [STUDENT.cid]: [session('XXX_GND', '2026-11-18T15:30:00Z')] } })
+			);
+			const id = await teach('X-GC-1', PASSING, {
+				location: 'live',
+				startedAt: new Date('2026-11-18T15:00:00Z')
+			});
+			const data = await loadAs(TEACHER.cid, id);
+			expect(data.duration).toBe('');
+			expect(data.position).toBeNull();
+		});
+
+		it.each([
+			['is down', 'down' as const],
+			['answers 500', 500]
+		])('is empty, and Finish still opens, when VATSIM %s', async (_name, failure) => {
+			const vatsim = fakeVatsim({
+				connected: { [STUDENT.cid]: 'XXX_TWR' },
+				sessions: { [STUDENT.cid]: [session('XXX_GND', '2026-11-20T15:40:00Z')] }
+			});
+			vatsim.fail(failure);
+			serve(vatsim);
+			const data = await loadAs(TEACHER.cid, await live());
+			expect(data.position).toBeNull();
+			expect(data.positions).toContain('XXX_TWR');
+			// Whether they are connected isn't known, so no session is read.
+			expect(vatsim.calls.map((call) => call.read)).toEqual(['status']);
+		});
+
+		it('is empty when they are offline and their sessions can’t be read', async () => {
+			const vatsim = fakeVatsim({
+				sessions: { [STUDENT.cid]: [session('XXX_GND', '2026-11-20T15:40:00Z')] }
+			});
+			vatsim.fail('down', (call) => call.read === 'atc');
+			serve(vatsim);
+			expect(await position(await live())).toBeNull();
+		});
+	});
+
+	describe('in the classroom', () => {
+		const classroom = () => teach('X-GC-1', PASSING, { location: 'classroom' });
+
+		it('is ZID_ and the type when the plan’s scenarios all have one type, with no call to VATSIM', async () => {
+			const vatsim = fakeVatsim({ connected: { [STUDENT.cid]: 'XXX_TWR' } });
+			serve(vatsim, { editions: [editionOn(['pos-xxx-gnd', 'pos-xxx-gnd'])] });
+			expect(await position(await classroom())).toBe('ZID_GND');
+			expect(vatsim.calls).toEqual([]);
+		});
+
+		it('is empty when the scenarios have more than one type', async () => {
+			serve(fakeVatsim(), { editions: [editionOn(['pos-xxx-gnd', 'pos-xxx-twr'])] });
+			expect(await position(await classroom())).toBeNull();
+		});
+
+		it('is empty when the plan has no scenarios, or one on a position the catalogue lacks', async () => {
+			serve(fakeVatsim(), { editions: [editionOn([])] });
+			expect(await position(await classroom())).toBeNull();
+			await db.delete(lessonDraftsTable);
+
+			serve(fakeVatsim(), { editions: [editionOn(['pos-xxx-gnd', 'pos-made-up'])] });
+			expect(await position(await classroom())).toBeNull();
+		});
 	});
 });

@@ -101,6 +101,40 @@ export function positionChoices(
 	return [...[...choices].filter((choice) => !zid.includes(choice)), ...zid];
 }
 
+/**
+ * The position a callsign stands for, its middle part dropped (`IND_831_CTR`
+ * is `IND_CTR`), when Finish offers it; null for one it doesn't (another
+ * ARTCC's, an observer's, a pilot's), which presets nothing.
+ */
+export function positionOf(callsign: string, positions: readonly string[]): string | null {
+	const match = POSITION_PATTERN.exec(callsign);
+	const position = match ? `${match[1]}_${match[4]}` : null;
+	return position !== null && positions.includes(position) ? position : null;
+}
+
+/**
+ * A classroom lesson's position: `ZID_` and the type the plan's scenarios'
+ * student positions all share (`ZID_GND`). Null with no scenarios, with more
+ * than one type among them, or with a callsign that isn't known or has no type.
+ */
+export function classroomPosition(
+	callsigns: readonly (string | null)[],
+	positions: readonly string[]
+): string | null {
+	const types = new Set(callsigns.map((c) => (c ? POSITION_PATTERN.exec(c)?.[4] : null) ?? null));
+	const [type] = types;
+	if (types.size !== 1 || type === null) return null;
+	return positionOf(`ZID_${type}`, positions);
+}
+
+const HOUR_MS = 60 * 60_000;
+
+/** Whether a session that ended at `ended` did so within an hour of the lesson, start to end. */
+export function endedAroundLesson(ended: Date, start: Date, end: Date): boolean {
+	const at = ended.getTime();
+	return at >= start.getTime() - HOUR_MS && at <= end.getTime() + HOUR_MS;
+}
+
 /** The outline's titles, as a gradesheet copies them. */
 export function outlineTitles(
 	outline: readonly { title: string; items: readonly unknown[] }[]

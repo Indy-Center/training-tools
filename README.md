@@ -506,7 +506,7 @@ src/
 │   │   ├── vatusa-cache.ts    VATUSA reads kept 15 minutes, shared by every viewer
 │   │   ├── training-records.ts the Training records panel's records, and narrowing them to a request
 │   │   ├── ctrs-notes.ts      a CTRS record's notes, cleaned to VATUSA's own tags for showing
-│   │   ├── vatsim.ts          VATSIM v2 controlling history (no API key needed)
+│   │   ├── vatsim.ts          VATSIM v2 controlling history, and a member's connection now (no API key needed)
 │   │   ├── roster/            roster lookup, search, the reconciling sync, and the RPC's roster read
 │   │   ├── groups.ts          the RPC's groups read: the group plan's inputs, from D1 and identity
 │   │   ├── certifications/    grant/revoke, and the arrival pass
@@ -519,7 +519,8 @@ src/
 │   │   ├── enrollments/       submit, withdraw, waitlist position and stats, the Jira passes, and keeping a student's edition
 │   │   ├── courses/           the gradesheets switch: which courses are on, and switching one
 │   │   ├── lessons/           lesson drafts: starting, finding, saving (by revision), discarding and filing one;
-│   │   │                      opening one for its teacher; reading the gradesheets filed for a request
+│   │   │                      opening one for its teacher; the position Finish offers first; reading the
+│   │   │                      gradesheets filed for a request, and who may read one
 │   │   ├── scheduled.ts       the cron's job list, in order, and the runner that guards each
 │   │   ├── job-health.ts      records each job's last run, and alerts the tech team on a change
 │   │   ├── training-flow.ts   loadTrainingContext(): the one gate for / and /enroll/tier-2
@@ -1334,6 +1335,22 @@ answers 503 while the edition or the catalogue can't be read.
 - **Position** is a facility and type such as `IND_GND`, picked from
   `positionChoices()`: each of the catalogue's positions in use whose callsign
   VATUSA would take, its middle part dropped, then `ZID_` with each type.
+  One is offered first by where the lesson was taught (`presetPosition()` in
+  `$lib/server/lessons/position.ts`), and only ever one from that list:
+  - **Sweatbox:** the scenario's student position.
+  - **Live network:** the student's connection now, from VATSIM's member
+    status (`/v2/members/{cid}/status`); when they are offline (a 404), their
+    last finished session (`/v2/members/{cid}/atc?limit=1`) if it ended within
+    an hour of the lesson, from Start to the moment Finish opens. A lesson
+    started a day or more ago has no end there, so no session is offered.
+  - **Classroom:** `ZID_` and the type, when the student positions of the
+    plan's scenarios in use all have one type.
+
+  Anything else is left empty for the teacher to pick, because a wrong position
+  offered may be filed unnoticed: a callsign that isn't on the list (another
+  ARTCC's, an observer's; for a connection, no session is then looked at), and
+  VATSIM failing to answer, which never stops Finish opening. What the browser kept takes the place of what is offered.
+
 - **General comments.** These fields are kept in the browser's `localStorage`
   until the lesson is filed, not on the server.
 - **File** (`?/file`, `fileDraft()` in `$lib/server/lessons/drafts.ts`) saves

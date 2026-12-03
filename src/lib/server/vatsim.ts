@@ -1,6 +1,6 @@
 import type { AtcHoursByRating } from '$lib/certification-grant';
 import type { AtcSession } from '$lib/consolidation';
-import type { VatsimAtcResponse, VatsimMemberStats } from '$lib/types/vatsim';
+import type { VatsimAtcResponse, VatsimMemberStats, VatsimMemberStatus } from '$lib/types/vatsim';
 
 const VATSIM_API_BASE_URL = 'https://api.vatsim.net/v2';
 
@@ -132,5 +132,49 @@ export async function fetchAtcSessions(cid: string): Promise<AtcSession[] | null
 		return null;
 	} catch {
 		return null;
+	}
+}
+
+/**
+ * The callsign this member is connected under now, from their member status:
+ * one small call. Null when they are offline (VATSIM answers 404), and
+ * undefined when the lookup failed, which is not the same answer.
+ */
+export async function fetchConnectedCallsign(cid: string): Promise<string | null | undefined> {
+	const url = `${VATSIM_API_BASE_URL}/members/${cid}/status`;
+
+	try {
+		const response = await fetch(url, { signal: AbortSignal.timeout(STATS_TIMEOUT_MS) });
+		if (response.status === 404) return null;
+		if (!response.ok) return undefined;
+
+		const body = (await response.json()) as Partial<VatsimMemberStatus> | null;
+		return typeof body?.callsign === 'string' ? body.callsign : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * This member's last finished ATC session: the newest item of their history,
+ * which lists a session only once it has ended. Null when they have none, or
+ * the newest has no end; undefined when the lookup failed.
+ */
+export async function fetchLastAtcSession(cid: string): Promise<AtcSession | null | undefined> {
+	const url = `${VATSIM_API_BASE_URL}/members/${cid}/atc?limit=1`;
+
+	try {
+		const response = await fetch(url, { signal: AbortSignal.timeout(STATS_TIMEOUT_MS) });
+		if (!response.ok) return undefined;
+
+		const body = (await response.json()) as VatsimAtcResponse;
+		if (!Array.isArray(body?.items)) return undefined;
+		const latest = body.items[0]?.connection_id;
+		if (!latest) return null;
+		if (typeof latest.callsign !== 'string' || typeof latest.start !== 'string') return undefined;
+		if (typeof latest.end !== 'string') return null;
+		return { callsign: latest.callsign, start: latest.start, end: latest.end };
+	} catch {
+		return undefined;
 	}
 }

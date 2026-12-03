@@ -16,6 +16,7 @@ import { requireSession } from '$lib/server/guards';
 import { fileDraft } from '$lib/server/lessons/drafts';
 import { filedLessons, getGradesheet } from '$lib/server/lessons/gradesheets';
 import { openDraft, readLesson } from '$lib/server/lessons/open';
+import { presetPosition } from '$lib/server/lessons/position';
 import { getPeople } from '$lib/server/roster';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
@@ -60,6 +61,7 @@ async function finishing(
 	const plans = setupPlans(edition);
 	return {
 		edition,
+		catalogue,
 		plan,
 		tasks,
 		scale,
@@ -85,6 +87,18 @@ export const load: PageServerLoad = async (event) => {
 
 	// From Start to now, as the lesson's timer has it.
 	const elapsed = Math.round((now.getTime() - draft.startedAt.getTime()) / 60_000);
+	const timed = elapsed > 0 && elapsed < 24 * 60;
+	const position = await presetPosition({
+		location: draft.location,
+		cid: request.cid,
+		scenario: finish.scenario,
+		planScenarios: finish.plan.scenarios.filter((scenario) => !scenario.retired),
+		catalogue: finish.catalogue.positions,
+		positions: finish.positions,
+		start: draft.startedAt,
+		// The lesson's end is this moment only while that gives it a duration.
+		end: timed ? now : null
+	});
 	return {
 		draft: { id: draft.id, revision: draft.revision, startedAt: draft.startedAt },
 		student: {
@@ -104,7 +118,9 @@ export const load: PageServerLoad = async (event) => {
 		plans: finish.plans.map(({ id, code, title, isExam }) => ({ id, code, title, isExam })),
 		settled: finish.settled,
 		positions: finish.positions,
-		duration: elapsed > 0 && elapsed < 24 * 60 ? hm(elapsed) : ''
+		/** The position offered first, by where the lesson was taught; null to be picked. */
+		position,
+		duration: timed ? hm(elapsed) : ''
 	};
 };
 

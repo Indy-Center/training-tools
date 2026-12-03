@@ -29,7 +29,8 @@
 	let chosenNext = $state<string | null>(null);
 	let start = $state<string | undefined>(untrack(() => data.draft.startedAt.toISOString()));
 	let duration = $state(untrack(() => data.duration));
-	let position = $state<string | null>(null);
+	// Offered by where the lesson was taught; what the browser kept takes its place.
+	let position = $state<string | null>(untrack(() => data.position));
 	let generalComments = $state('');
 	let restored = $state(false);
 
