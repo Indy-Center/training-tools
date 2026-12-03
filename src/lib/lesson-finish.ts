@@ -4,6 +4,7 @@
  * what its gradesheet copies. Plain functions, for the page and the File
  * action alike. Its result and the next lesson plan are `$lib/passing`'s.
  */
+import type { AfterTraining } from '$lib/course-completion';
 import { POSITION_PATTERN } from '$lib/ctrs';
 import type { GradesheetLine, GradesheetOutlineItem } from '$lib/db/schema/gradesheets';
 import {
@@ -20,6 +21,7 @@ import {
 	linesOf,
 	mayBeNext,
 	nextPreset,
+	plansOutstanding,
 	type FiledLesson,
 	type LessonResult
 } from '$lib/passing';
@@ -39,6 +41,41 @@ export const RESULT_WORDS: Record<LessonResult, string> = {
 	'not-passed': 'not passed',
 	neutral: 'already passed'
 };
+
+/**
+ * The ends of a course Next offers, as Next's value: the course's place after
+ * training (`afterTrainingOptions`). A lesson plan's id is never one of them.
+ */
+export const ENDING_VALUES: Record<AfterTraining, string> = {
+	'rating-exam': 'end:rating-exam',
+	'certification-update': 'end:training-complete'
+};
+
+/** Each end of a course as Next names it. */
+export const ENDING_LABELS: Record<AfterTraining, string> = {
+	'rating-exam': 'Recommend for the rating exam',
+	'certification-update': 'Training complete'
+};
+
+/** The end of a course a Next value names; null for a lesson plan's id, or none. */
+export function endingOf(value: string): AfterTraining | null {
+	const found = Object.entries(ENDING_VALUES).find(([, v]) => v === value);
+	return found ? (found[0] as AfterTraining) : null;
+}
+
+/**
+ * What a cover is told once everything is passed: who can end the course,
+ * as the course ends (`endings`, its places after training).
+ */
+export function onlyTheirTeacher(name: string, endings: readonly AfterTraining[]): string {
+	const can =
+		endings.length > 1
+			? 'end their training'
+			: endings[0] === 'certification-update'
+				? 'mark their training complete'
+				: 'recommend them for the rating exam';
+	return `Every lesson plan is passed. Only ${name} can ${can}.`;
+}
 
 /** A plan task as Finish reads it. */
 export type FinishTask = {
@@ -190,6 +227,12 @@ export type FinishInput = {
 	settled: Iterable<string>;
 	/** The positions offered (`positionChoices`). */
 	positions: readonly string[];
+	/**
+	 * How the teacher finishing may end the course (`afterTrainingOptions`):
+	 * the assigned teacher's, while the request is In Training; none for a
+	 * cover. Offered only once this lesson leaves nothing to pass.
+	 */
+	endings?: readonly AfterTraining[];
 	fields: FinishFields;
 	now: Date;
 };
@@ -204,8 +247,18 @@ export type FinishCheck = {
 	result: LessonResult;
 	/** How many outstanding items the lesson leaves on its plan. */
 	outstanding: number;
-	/** The next lesson plan offered first, by id; null when there is none to offer. */
+	/**
+	 * What Next offers first: a lesson plan's id, or an end of the course
+	 * (`ENDING_VALUES`) when this lesson passed the last plan to pass and
+	 * the course ends one way; null when there is none to offer.
+	 */
 	preset: string | null;
+	/** Whether, with this lesson, every lesson plan that isn't an exam is passed or credited. */
+	allPassed: boolean;
+	/** The ends of the course Next offers (`input.endings`, once `allPassed`). */
+	endings: AfterTraining[];
+	/** The end of the course chosen as Next, if one offered was. */
+	ending: AfterTraining | null;
 	/** The Start field as an instant; null when it can't be read. */
 	startedAt: Date | null;
 	durationMinutes: number | null;
@@ -284,10 +337,21 @@ export function checkFinish(input: FinishInput): FinishCheck {
 		lines: linesOf(plan.tasks, grades)
 	};
 	const result = lessonResult(lesson, input.filed);
-	const preset = nextPreset(input.plans, plan.id, result, input.settled)?.id ?? null;
+	const settled = [...input.settled, ...(result === 'passed' ? [plan.id] : [])];
+	const allPassed = plansOutstanding(input.plans, settled).length === 0;
+	const endings = allPassed ? [...(input.endings ?? [])] : [];
+	const chosen = endingOf(fields.next);
+	const ending = chosen !== null && endings.includes(chosen) ? chosen : null;
+	// Preset once this lesson made everything passed, where the course ends one way.
+	const preset =
+		result === 'passed' && endings.length === 1
+			? ENDING_VALUES[endings[0]]
+			: (nextPreset(input.plans, plan.id, result, input.settled)?.id ?? null);
 	// With nothing to offer first, none may be chosen.
 	const noNext = fields.next === '' && preset === null;
-	if (!noNext && !mayBeNext(input.plans, fields.next)) problems.next = NEXT_UNKNOWN;
+	if (!noNext && ending === null && !mayBeNext(input.plans, fields.next)) {
+		problems.next = NEXT_UNKNOWN;
+	}
 
 	return {
 		ok: toFix.length === 0 && Object.keys(problems).length === 0,
@@ -297,6 +361,9 @@ export function checkFinish(input: FinishInput): FinishCheck {
 		result,
 		outstanding: outstandingItems(plan.tasks, grades, earlier, minimumPosition).length,
 		preset,
+		allPassed,
+		endings,
+		ending,
 		startedAt,
 		durationMinutes,
 		earlier,

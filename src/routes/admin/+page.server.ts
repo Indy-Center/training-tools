@@ -7,6 +7,7 @@ import {
 	MAX_JIRA_SYNC_ATTEMPTS,
 	retryFiling
 } from '$lib/server/enrollments';
+import { cardMovesRefused } from '$lib/server/lessons/card-moves';
 import { gradesheetsNotOnVatusa, gradesheetStudentNames } from '$lib/server/lessons/vatusa-filing';
 import {
 	clearRosterRelease,
@@ -32,6 +33,9 @@ import type { Actions, PageServerLoad } from './$types';
  * - **Gradesheets not on VATUSA.** Those the training admins are alerted to
  *   (`gradesheetsNotOnVatusa`): still unfiled an hour after it was saved, or
  *   too long to send. One goes when it is filed or marked as a test.
+ * - **Card moves Jira refused.** A gradesheet's card move Jira has refused
+ *   for an hour (`cardMovesRefused`), as the training admins are alerted. One
+ *   goes when the card moves or is read as no longer In Training.
  *
  * Failing jobs and unset settings are the tech team's, alerted in Discord
  * (`settings-check.ts`, `job-health.ts`), not shown here.
@@ -42,11 +46,13 @@ import type { Actions, PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ locals }) => {
 	requireRole(locals, isTrainingAdmin);
 
-	const [unfiled, hold, storedDrift, notOnVatusa] = await Promise.all([
+	const now = new Date();
+	const [unfiled, hold, storedDrift, notOnVatusa, refusedMoves] = await Promise.all([
 		getUnfiledEnrollments(locals.db),
 		readRosterHold(locals.db),
 		getStoredDropdownDrift(locals.db),
-		gradesheetsNotOnVatusa(locals.db, new Date())
+		gradesheetsNotOnVatusa(locals.db, now),
+		cardMovesRefused(locals.db, now)
 	]);
 	const studentName = await gradesheetStudentNames(
 		locals.db,
@@ -96,6 +102,16 @@ export const load: PageServerLoad = async ({ locals }) => {
 			plan: sheet.planCode,
 			startedAt: sheet.startedAt,
 			why
+		})),
+		// Refused by Jira for an hour, and alerted to the training admins.
+		cardMoves: refusedMoves.map((move) => ({
+			id: move.sheet.id,
+			student: move.student,
+			issueKey: move.issueKey,
+			to: move.to,
+			plan: move.sheet.planCode,
+			since: move.since,
+			message: move.message
 		})),
 		maxAttempts: MAX_JIRA_SYNC_ATTEMPTS,
 		dropdowns:

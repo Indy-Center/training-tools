@@ -5,6 +5,7 @@ import {
 	checkFinish,
 	endedAroundLesson,
 	gradesheetLines,
+	onlyTheirTeacher,
 	outlineTitles,
 	parseDuration,
 	positionChoices,
@@ -334,6 +335,99 @@ describe('checkFinish', () => {
 		expect(check.result).toBe('neutral');
 		expect(check.preset).toBe('p1');
 		expect(check.ok).toBe(true);
+	});
+
+	describe('ending the course', () => {
+		/** A pass on p2, the last plan, with p1 settled: everything is passed. */
+		const last = (over: Partial<FinishInput> = {}, fields: Partial<FinishFields> = {}) =>
+			checkFinish(
+				input(
+					{ plan: { id: 'p2', time: 60, tasks: TASKS }, settled: ['p1'], ...over },
+					{ next: '', ...fields }
+				)
+			);
+
+		it('offers the assigned teacher the course’s ending once this lesson passes the last plan, and presets it', () => {
+			const check = last({ endings: ['rating-exam'] }, { next: 'end:rating-exam' });
+			expect(check.allPassed).toBe(true);
+			expect(check.endings).toEqual(['rating-exam']);
+			expect(check.preset).toBe('end:rating-exam');
+			expect(check.ending).toBe('rating-exam');
+			expect(check.problems).toEqual({});
+			expect(check.ok).toBe(true);
+
+			const none = last({ endings: ['certification-update'] }, { next: 'end:training-complete' });
+			expect(none.preset).toBe('end:training-complete');
+			expect(none.ending).toBe('certification-update');
+			expect(none.ok).toBe(true);
+		});
+
+		it('offers both and presets neither on a course whose exam is optional', () => {
+			const check = last({ endings: ['rating-exam', 'certification-update'] });
+			expect(check.endings).toEqual(['rating-exam', 'certification-update']);
+			expect(check.preset).toBeNull();
+			expect(check.ending).toBeNull();
+		});
+
+		it('offers nothing while a plan is still to pass, and refuses an ending sent', () => {
+			const check = last({ endings: ['rating-exam'], settled: [] }, { next: 'end:rating-exam' });
+			expect(check.allPassed).toBe(false);
+			expect(check.endings).toEqual([]);
+			expect(check.preset).toBe('p1');
+			expect(check.ending).toBeNull();
+			expect(check.problems).toEqual({ next: 'Choose a lesson.' });
+		});
+
+		it('offers nothing to a cover, though everything is passed, and refuses an ending sent', () => {
+			const check = last({ endings: [] }, { next: 'end:rating-exam' });
+			expect(check.allPassed).toBe(true);
+			expect(check.endings).toEqual([]);
+			expect(check.preset).toBeNull();
+			expect(check.problems).toEqual({ next: 'Choose a lesson.' });
+		});
+
+		it('offers it, without presetting it, on a lesson that passes nothing new', () => {
+			const passed: FiledLesson = {
+				...EARLIER,
+				planId: 'p2',
+				lines: [
+					{ taskId: 't1', required: true, mark: point(3) },
+					{ taskId: 't2', required: true, mark: point(3) }
+				]
+			};
+			const check = last(
+				{
+					endings: ['rating-exam'],
+					filed: [passed],
+					settled: ['p1', 'p2'],
+					grades: {
+						marks: { t2: point(1) },
+						reasons: { t2: 'skill' },
+						comments: { t2: 'Crossed the hold line.' }
+					}
+				},
+				{ next: 'end:rating-exam' }
+			);
+			expect(check.result).toBe('neutral');
+			expect(check.endings).toEqual(['rating-exam']);
+			expect(check.preset).toBe('p2');
+			expect(check.ending).toBe('rating-exam');
+			expect(check.ok).toBe(true);
+		});
+	});
+});
+
+describe('onlyTheirTeacher', () => {
+	it('names who can end the course, as the course ends', () => {
+		expect(onlyTheirTeacher('Sam Teacher', ['rating-exam'])).toBe(
+			'Every lesson plan is passed. Only Sam Teacher can recommend them for the rating exam.'
+		);
+		expect(onlyTheirTeacher('Sam Teacher', ['certification-update'])).toBe(
+			'Every lesson plan is passed. Only Sam Teacher can mark their training complete.'
+		);
+		expect(onlyTheirTeacher('Sam Teacher', ['rating-exam', 'certification-update'])).toBe(
+			'Every lesson plan is passed. Only Sam Teacher can end their training.'
+		);
 	});
 });
 

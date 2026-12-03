@@ -21,7 +21,8 @@
 		mdiAccountMinusOutline,
 		mdiCheckCircleOutline,
 		mdiClipboardAlertOutline,
-		mdiFileAlertOutline
+		mdiFileAlertOutline,
+		mdiSwapHorizontal
 	} from '@mdi/js';
 	import { findCourse } from '$lib/courses';
 	import { healthSummary, summaryTitle } from '$lib/health';
@@ -34,6 +35,7 @@
 			held: data.rosterHold?.members.length ?? 0,
 			stuck: data.stuck.length,
 			unfiled: data.gradesheets.length,
+			cardMoves: data.cardMoves.length,
 			dropdowns: data.dropdowns !== null
 		})
 	);
@@ -234,6 +236,45 @@
 						<Button variant="secondary" size="sm" href="/gradesheets/{gradesheet.id}">
 							Open gradesheet
 						</Button>
+					</li>
+				{/each}
+			</ul>
+		</Panel>
+	{/if}
+
+	{#if data.cardMoves.length > 0}
+		<Panel title="Card moves Jira refused" level={2} flush id="card-moves">
+			{#snippet icon()}<Icon path={mdiSwapHorizontal} />{/snippet}
+			<ul class="divide-y divide-border">
+				{#each data.cardMoves as move (move.id)}
+					<li class="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+						<div class="min-w-0 flex-1">
+							<div class="flex flex-wrap items-center gap-2">
+								<Member
+									name={move.student.name}
+									cid={move.student.cid}
+									href="/students/{move.student.cid}"
+								/>
+								{#if move.issueKey}
+									<span class="font-mono text-sm text-muted-foreground">{move.issueKey}</span>
+								{/if}
+							</div>
+							<Text size="small" class="mt-1 text-muted-foreground">
+								To {move.to}, after {move.plan} · refused since
+								<Time value={move.since} show="datetime" />; retried every {CRON_INTERVAL_MINUTES}
+								minutes
+							</Text>
+							{#if move.message}
+								<Text size="small" class="mt-1 font-mono break-words text-destructive">
+									{move.message}
+								</Text>
+							{/if}
+						</div>
+						{#if move.issueKey}
+							<Button variant="secondary" size="sm" href="/admin/cards/{move.issueKey}">
+								Open card
+							</Button>
+						{/if}
 					</li>
 				{/each}
 			</ul>

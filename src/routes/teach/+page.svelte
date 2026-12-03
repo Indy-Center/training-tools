@@ -112,6 +112,11 @@
 		{#if data.filed.next}Next: {data.filed.next}.{/if}
 		<Link href="/gradesheets/{data.filed.id}">Gradesheet</Link>
 	</FiledAlert>
+	{#if data.filed.cardWaiting}
+		<FiledAlert level="caution" class="mb-6">
+			The card hasn't moved yet. The app will keep trying.
+		</FiledAlert>
+	{/if}
 {/if}
 
 <!-- After a training report: filed is the report's toast; these stay until read. -->

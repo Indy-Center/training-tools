@@ -30,6 +30,7 @@ import { trainingCompleteNote } from '$lib/mark-training-complete';
 import { isAssignedTo, QUALIFICATION_CREDENTIALS, slotSummary } from '$lib/teachers';
 import { mayTeachLesson } from '$lib/lesson-setup';
 import { teacherDrafts } from '$lib/server/lessons/drafts';
+import { owesCardMove } from '$lib/server/lessons/card-moves';
 import { getGradesheet } from '$lib/server/lessons/gradesheets';
 import { displayName } from '$lib/user';
 import type { Enrollment } from '$lib/db/schema/enrollments';
@@ -92,7 +93,9 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 						(await getEnrollment(locals.db, sheet.enrollmentId))?.submittedName ??
 						sheet.cid,
 					result: sheet.result,
-					next: sheet.nextPlanCode
+					next: sheet.nextPlanCode,
+					// The course it ended still owes the card its move (Jira refused it).
+					cardWaiting: owesCardMove(sheet)
 				}
 			: null;
 
@@ -235,7 +238,9 @@ const unreadable = () => fail(503, { flowError: INITIALS_UNAVAILABLE });
 
 /** A step's answer: refused as not theirs (403), or as Jira's or the card's (502). */
 function finish(result: FlowResult, done: string, enrollment: Enrollment) {
-	if (!result.ok) return fail(result.refused ? 403 : 502, { flowError: result.message });
+	if (!result.ok) {
+		return fail(result.status ?? (result.refused ? 403 : 502), { flowError: result.message });
+	}
 	return { flowDone: `${done} for ${enrollment.submittedName}.` };
 }
 
@@ -267,6 +272,7 @@ export const actions: Actions = {
 		const result = await completeTraining(event.locals.db, event.platform?.env, enrollment, actor, {
 			to,
 			on: today(),
+			now: new Date(),
 			// Not the report form's note: from here nothing was filed with VATUSA, so
 			// the TA checks a CTRS record exists at audit (0038).
 			comment: trainingCompleteNote(actor.name)

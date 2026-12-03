@@ -202,11 +202,11 @@ export function scheduledJobs(
 			}
 		},
 		{
-			// Waits on no other job. A gradesheet VATUSA keeps refusing is a count
-			// here, never a failed job: VATUSA being down fails nothing else.
+			// Waits on no other job. A gradesheet VATUSA keeps refusing, or whose
+			// card move Jira refuses, is a count here, never a failed job.
 			name: 'gradesheet filing',
 			description:
-				'Sends the gradesheets not on VATUSA yet, oldest first, ten a run, after looking for each there, and alerts the training admins to one unfiled after an hour or too long.',
+				'Sends the gradesheets not on VATUSA yet, oldest first, ten a run, after looking for each there, alerts the training admins to one unfiled after an hour or too long, and retries the card moves gradesheets owe.',
 			run: async () => runGradesheetFiling(db, env, new Date())
 		},
 		{

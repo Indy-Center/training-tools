@@ -12,6 +12,7 @@ import { getCataloguePositions } from '$lib/server/cms/positions';
 import {
 	completeExam,
 	completeTraining,
+	courseEndRefusal,
 	failExam,
 	getEnrollment,
 	type FlowResult,
@@ -52,7 +53,7 @@ import type { Actions, PageServerLoad, RequestEvent } from './$types';
  * asked for any teacher's, nobody is told the student isn't theirs: the answer
  * is `null`, for the load and the action to refuse in their own way.
  */
-async function reporting(event: Pick<RequestEvent, 'locals' | 'params' | 'platform'>) {
+async function reporting(event: Pick<RequestEvent, 'locals' | 'params' | 'platform'>, now: Date) {
 	const session = requireSession(event.locals);
 	const { teacher, unavailable } = await readActiveTeacher(
 		event.locals.db,
@@ -67,19 +68,28 @@ async function reporting(event: Pick<RequestEvent, 'locals' | 'params' | 'platfo
 		error(404, 'That student is not yours to report on, or their request has closed.');
 	}
 
+	// Theirs to end, and then only once the course may end: a gradesheet
+	// student's every lesson plan passed. The tick is hidden until it may.
+	const finish = finishChoices(enrollment, teacher);
+	const notYet =
+		finish.length > 0
+			? await courseEndRefusal(event.platform?.env, event.locals.db, enrollment, now)
+			: null;
+
 	return {
 		session,
 		teacher,
 		enrollment,
+		notYet,
 		allowed: {
 			examiner: await mayRecordExam(enrollment, teacher),
-			finish: finishChoices(enrollment, teacher)
+			finish: notYet ? [] : finish
 		}
 	};
 }
 
 export const load: PageServerLoad = async (event) => {
-	const who = await reporting(event);
+	const who = await reporting(event, new Date());
 	if (!who) error(503, INITIALS_UNAVAILABLE);
 	const { session, teacher, enrollment, allowed } = who;
 	const people = await getPeople(event.locals.db);
@@ -112,11 +122,16 @@ export const load: PageServerLoad = async (event) => {
 export const actions: Actions = {
 	/** Named, like every action in this app: see `$lib/testing/named-actions`. */
 	submit: async (event) => {
-		const who = await reporting(event);
+		const now = new Date();
+		const who = await reporting(event, now);
 		const values = readReport(await event.request.formData());
 		// Before anything goes to VATUSA or the card.
 		if (!who) return fail(503, { values, errors: [INITIALS_UNAVAILABLE] });
-		const { session, teacher, enrollment, allowed } = who;
+		const { session, teacher, enrollment, allowed, notYet } = who;
+		// A tick sent while the course can't end yet is refused whole, before VATUSA.
+		if (notYet && values.finish !== '') {
+			return fail(notYet.status, { values, errors: [notYet.message] });
+		}
 
 		// Each problem with the control it belongs to; `errors` is kept for a
 		// refusal of the whole report.
@@ -174,7 +189,11 @@ export const actions: Actions = {
 		// didn't move: the report is filed either way.
 		let result: FlowResult | null = null;
 		if (checked.finish) {
-			result = await completeTraining(db, env, enrollment, actor, { to: checked.finish, on });
+			result = await completeTraining(db, env, enrollment, actor, {
+				to: checked.finish,
+				on,
+				now
+			});
 		} else if (checked.examResult === 'passed') {
 			result = await completeExam(db, env, enrollment, actor, { on });
 		} else if (checked.examResult === 'not-passed') {

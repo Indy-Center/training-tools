@@ -168,11 +168,12 @@ export async function findRecordByLink(
 	link: string
 ): Promise<CtrsRecord | null> {
 	const records = await listTrainingRecords(env, cid);
-	return (
-		records.find(
-			(record) => record.facility === FACILITY_ID && holdsLink(record.notes ?? '', link)
-		) ?? null
-	);
+	return records.find((record) => recordHoldsLink(record, link)) ?? null;
+}
+
+/** Whether a record of this facility holds `link` whole in its notes, as `findRecordByLink` asks. */
+export function recordHoldsLink(record: CtrsRecord, link: string): boolean {
+	return record.facility === FACILITY_ID && holdsLink(record.notes ?? '', link);
 }
 
 /** Any character a URL may hold (RFC 3986, with `%`). */

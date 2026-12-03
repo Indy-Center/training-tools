@@ -3,6 +3,9 @@ import type { InferInsertModel, InferSelectModel } from 'drizzle-orm';
 import type { GradeMark, Reason } from '$lib/grading';
 import { LESSON_LOCATIONS, SCENARIO_DIFFICULTIES } from './lessons';
 
+/** Where a course goes when its training ends (`AfterTraining` in `$lib/course-completion`). */
+const AFTER_TRAINING = ['rating-exam', 'certification-update'] as const;
+
 export type Gradesheet = InferSelectModel<typeof gradesheetsTable>;
 export type InsertGradesheet = InferInsertModel<typeof gradesheetsTable>;
 
@@ -45,7 +48,7 @@ export type GradesheetPoint = {
  * with no foreign key, like the rest of our training data (0006). Written only
  * by `fileDraft()` in `$lib/server/lessons/drafts.ts`, in the step that
  * deletes the draft; read through `$lib/server/lessons/gradesheets.ts`. Only
- * its `vatusa…` columns change afterwards.
+ * its `vatusa…` and `card…` columns change afterwards.
  */
 export const gradesheetsTable = sqliteTable(
 	'gradesheets',
@@ -112,7 +115,28 @@ export const gradesheetsTable = sqliteTable(
 		/** Why the latest try didn't file it, in VATUSA's words where it gave any; null once it has. */
 		vatusaMessage: text('vatusa_message'),
 		/** When the training admins were alerted that it isn't on VATUSA: once per gradesheet. */
-		vatusaAlertedAt: integer('vatusa_alerted_at', { mode: 'timestamp_ms' })
+		vatusaAlertedAt: integer('vatusa_alerted_at', { mode: 'timestamp_ms' }),
+
+		/**
+		 * How its teacher ended the course at Finish: recommended for the rating
+		 * exam, or training complete (to Audit). Null for a lesson that didn't.
+		 * A recommendation is filed with `ots_status` 3.
+		 */
+		endsCourse: text('ends_course', { enum: AFTER_TRAINING }),
+		/**
+		 * The card's move for a course it ended, written only by
+		 * `$lib/server/lessons/card-moves.ts`. Owed while `endsCourse` is set and
+		 * neither of the first two is: done once Jira took the move or the card
+		 * was read as no longer In Training (`cardMovedAt`), never made in test
+		 * mode (`cardTestAt`).
+		 */
+		cardMovedAt: integer('card_moved_at', { mode: 'timestamp_ms' }),
+		cardTestAt: integer('card_test_at', { mode: 'timestamp_ms' }),
+		/** When Jira first refused the move, and why the latest try didn't make it, in Jira's words. */
+		cardRefusedAt: integer('card_refused_at', { mode: 'timestamp_ms' }),
+		cardMessage: text('card_message'),
+		/** When the training admins were alerted that Jira has refused the move for an hour: once per gradesheet. */
+		cardAlertedAt: integer('card_alerted_at', { mode: 'timestamp_ms' })
 	},
 	(table) => [index('gradesheets_enrollment_idx').on(table.enrollmentId)]
 );

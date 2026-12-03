@@ -10,9 +10,11 @@ import { issueUrl, resolveJiraConfig, type JiraConfig } from '$lib/server/jira/c
 import { findSelectOption, updateIssueFields } from '$lib/server/jira/progress';
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import { recordFacilityDay, type CtrsRecord } from '$lib/server/ctrs-records';
-import { listTrainingRecords } from '$lib/server/vatusa-records';
+import { listTrainingRecords, recordHoldsLink } from '$lib/server/vatusa-records';
+import { gradesheetLink } from '$lib/gradesheet-ctrs';
+import { studentGradesheets } from '$lib/server/lessons/gradesheets';
 import { notify, type Notice } from '$lib/server/notify';
-import { completeExam, completeTraining, failExam, type Actor } from './completion';
+import { completeExam, completeTraining, failExam, plansToPass, type Actor } from './completion';
 import {
 	decideRatingExam,
 	decideRecommend,
@@ -21,6 +23,7 @@ import {
 	type RosterTeacher
 } from './ctrs-decisions';
 import {
+	ctrsGradesheetRecommendNotice,
 	ctrsNoInstructorNotice,
 	ctrsRecommendNotice,
 	ctrsTeacherRecordNotice,
@@ -284,6 +287,7 @@ async function readBackRecommends(run: Run): Promise<CtrsInTrainingResult> {
 				const step = await completeTraining(run.db, run.env, card, BY, {
 					to: 'rating-exam',
 					on: completedOn,
+					now: run.now,
 					comment: `Recommended for a rating exam: ${found}`,
 					reads: run.reads
 				});
@@ -313,13 +317,26 @@ async function readBackRecommends(run: Run): Promise<CtrsInTrainingResult> {
 	return result;
 }
 
-/** The student's records. Throws on a VATUSA error, which the caller counts for this card. */
+/**
+ * The student's records, less those a gradesheet filed: its own steps moved
+ * the card (`$lib/server/lessons/card-moves.ts`). One is known by the id kept
+ * on the gradesheet, or by the gradesheet's link in its notes before that id
+ * is kept. Throws on a VATUSA error, which the caller counts for this card.
+ */
 async function readRecords(run: Run, card: Enrollment): Promise<CtrsRecord[]> {
+	let records: CtrsRecord[];
 	try {
-		return await listTrainingRecords(run.env, card.cid);
+		records = await listTrainingRecords(run.env, card.cid);
 	} catch (err) {
 		throw new Error(`could not read the CTRS records for ${card.jiraIssueKey}`, { cause: err });
 	}
+	const sheets = await studentGradesheets(run.db, card.cid);
+	if (sheets.length === 0) return records;
+	const ids = new Set(sheets.flatMap((sheet) => sheet.vatusaRecordId ?? []));
+	const links = sheets.map((sheet) => gradesheetLink(sheet.id));
+	return records.filter(
+		(record) => !ids.has(record.id) && !links.some((link) => recordHoldsLink(record, link))
+	);
 }
 
 /** Whether a Custom Training card's student had another card open In Training or at Rating Exam. */
@@ -382,6 +399,18 @@ async function noticeFor(
 	};
 
 	if (reason === 'unclear-course') return ctrsUnclearCourseNotice(request, about);
+	if (reason === 'gradesheets') {
+		const outstanding = await plansToPass(run.env, run.db, card, run.now);
+		// Nobody is told yet: the next run asks again.
+		if (outstanding === 'unreadable') {
+			throw new Error(`the edition could not be read for ${card.jiraIssueKey}`);
+		}
+		return ctrsGradesheetRecommendNotice(request, {
+			...about,
+			filedBy: instructorCid && ((await rosterName(run.db, instructorCid)) ?? instructorCid),
+			stillToPass: (outstanding ?? []).map((plan) => plan.code)
+		});
+	}
 	if (instructorCid === null) return ctrsNoInstructorNotice(request, about);
 
 	const filedBy = (await rosterName(run.db, instructorCid)) ?? instructorCid;

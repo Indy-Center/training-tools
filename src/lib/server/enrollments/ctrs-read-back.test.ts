@@ -13,6 +13,9 @@ import { routeFetch } from '$lib/testing/fetch';
 import { fakeBoard, JIRA_ENV, type BoardCard } from '$lib/testing/jira';
 import { fakeLarry } from '$lib/testing/larry';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
+import { CMS_ENV, fakeCms } from '$lib/testing/cms';
+import { seedGradesheet } from '$lib/testing/seed';
+import { gradesheetLink } from '$lib/gradesheet-ctrs';
 import { InitialsUnavailable } from '$lib/server/teachers';
 import { checkCtrsRecords } from './ctrs-read-back';
 
@@ -90,6 +93,7 @@ type Record = {
 	session_date: string;
 	position: string;
 	ots_status: number;
+	notes?: string | null;
 };
 
 const pass = (overrides: Partial<Record> = {}): Record => ({
@@ -126,9 +130,15 @@ function fakeServices(
 	for (const [cid, found] of Object.entries(records)) {
 		if (found === 'down') ctrs.answer('list', 500, cid);
 	}
-	vi.stubGlobal('fetch', identityBeside(routeFetch(trk, ctrs), { users }).fetch);
+	vi.stubGlobal('fetch', identityBeside(routeFetch(trk, ctrs, cms), { users }).fetch);
 	return trk;
 }
+
+/** The CMS, serving X-GC's edition `x-gc-v1` (X-GC-1 and X-GC-2 to pass, then the exam). */
+let cms: ReturnType<typeof fakeCms>;
+beforeEach(() => {
+	cms = fakeCms();
+});
 
 /** The env, with larry; `sent()` is each notice larry accepted. */
 function fakeEnv({ refuse = false } = {}) {
@@ -138,6 +148,7 @@ function fakeEnv({ refuse = false } = {}) {
 		VATUSA_API_KEY: 'made-up-key',
 		...JIRA_ENV,
 		...IDENTITY_ENV,
+		...CMS_ENV,
 		LARRY: larry.binding
 	} as unknown as Partial<Env>;
 	const sent = () => larry.notices() as { title: string; description: string }[];
@@ -667,5 +678,147 @@ describe('the ctrs records job, In Training half', () => {
 			expect((await row('1')).status).toBe('in-training');
 			expect((await row('2')).status).toBe('rating-exam');
 		});
+	});
+});
+
+describe('the ctrs records job, for a gradesheet student', () => {
+	const recommend = (overrides: Partial<Record> = {}) =>
+		pass({ ots_status: 3, instructor_id: 1000900, ...overrides });
+
+	/** In Training on gradesheets, edition x-gc-v1 kept, taught by CD; X-GC-1 passed unless told. */
+	const addStudent = (overrides: Partial<InsertEnrollment> = {}) =>
+		addCard({
+			id: '1',
+			cid: '1000001',
+			status: 'in-training',
+			teacher: 'CD',
+			editionId: 'x-gc-v1',
+			editionNumber: 1,
+			lessonPasses: { 'plan-x-gc-1': 'sheet-0' },
+			...overrides
+		});
+
+	/** A gradesheet of theirs that recommended them, filed in October. */
+	const addSheet = (overrides: Parameters<typeof seedGradesheet>[1] = {}) =>
+		seedGradesheet(db, {
+			id: 'sheet-9',
+			enrollmentId: '1',
+			cid: '1000001',
+			teacherCid: '1000900',
+			endsCourse: 'rating-exam',
+			startedAt: new Date('2026-10-25T19:00:00Z'),
+			filedAt: new Date('2026-10-25T20:00:00Z'),
+			...overrides
+		});
+
+	const ALL_PASSED = { 'plan-x-gc-1': 'sheet-0', 'plan-x-gc-2': 'sheet-9' };
+
+	it('skips the record its gradesheet filed, by the id kept', async () => {
+		await addStudent({ lessonPasses: ALL_PASSED });
+		await addSheet({ vatusaRecordId: 501 });
+		const jira = fakeServices({ '1000001': [recommend()] });
+		const { env, sent } = fakeEnv();
+
+		const result = await checkCtrsRecords(db, env, NOW);
+
+		expect(result.inTraining).toEqual({ checked: 1, moved: 0, told: 0, errors: 0 });
+		expect(sent()).toEqual([]);
+		expect(jira.calls).toEqual([]);
+		expect((await row('1')).ctrsNotice).toBeNull();
+	});
+
+	it('skips the record its gradesheet filed, by its link, before the id is kept', async () => {
+		await addStudent({ lessonPasses: ALL_PASSED });
+		await addSheet({ vatusaRecordId: null });
+		const jira = fakeServices({
+			'1000001': [
+				recommend({
+					notes: `<p>Made-up notes</p><p><a href="x">${gradesheetLink('sheet-9')}</a></p>`
+				})
+			]
+		});
+		const { env, sent } = fakeEnv();
+
+		const result = await checkCtrsRecords(db, env, NOW);
+
+		expect(result.inTraining).toEqual({ checked: 1, moved: 0, told: 0, errors: 0 });
+		expect(sent()).toEqual([]);
+		expect(jira.calls).toEqual([]);
+	});
+
+	it('skips a pass its gradesheet filed at Rating Exam', async () => {
+		await addStudent({ status: 'rating-exam', teacher: 'AB' });
+		await addSheet({ vatusaRecordId: 501, endsCourse: null });
+		const jira = fakeServices({ '1000001': [pass()] });
+		const { env, sent } = fakeEnv();
+
+		const result = await checkCtrsRecords(db, env, NOW);
+
+		expect(result.ratingExam).toEqual({ checked: 1, passed: 0, failed: 0, told: 0, errors: 0 });
+		expect(sent()).toEqual([]);
+		expect(jira.calls).toEqual([]);
+		expect((await row('1')).status).toBe('rating-exam');
+	});
+
+	it("moves nothing on someone else's Recommend, and tells the admins once what is still to pass", async () => {
+		await addStudent();
+		const jira = fakeServices({ '1000001': [recommend({ instructor_id: 1000555 })] });
+		const { env, sent } = fakeEnv();
+
+		const first = await checkCtrsRecords(db, env, NOW);
+		const second = await checkCtrsRecords(db, env, NOW);
+
+		expect(first.inTraining).toEqual({ checked: 1, moved: 0, told: 1, errors: 0 });
+		expect(second.inTraining).toEqual({ checked: 1, moved: 0, told: 0, errors: 0 });
+		expect(sent()).toHaveLength(1);
+		expect(sent()[0].description).toBe(
+			"Jo Rivera (1000001)'s Advanced Local Control (A-LC) has a CTRS record of October 25, 2026 recommending a rating exam, filed by 1000555. Jo Rivera still has gradesheets to pass: X-GC-2. The card was not moved."
+		);
+		expect((await row('1')).ctrsNotice).toBe('501');
+		expect((await row('1')).status).toBe('in-training');
+		expect(jira.calls).toEqual([]);
+	});
+
+	it("moves nothing on their teacher's Recommend with everything passed, and says the teacher can mark training complete", async () => {
+		await addStudent({ lessonPasses: ALL_PASSED });
+		const jira = fakeServices({ '1000001': [recommend()] });
+		const { env, sent } = fakeEnv();
+
+		const result = await checkCtrsRecords(db, env, NOW);
+
+		expect(result.inTraining).toEqual({ checked: 1, moved: 0, told: 1, errors: 0 });
+		expect(sent()[0].description).toBe(
+			"Jo Rivera (1000001)'s Advanced Local Control (A-LC) has a CTRS record of October 25, 2026 recommending a rating exam, filed by Casey Dunn. Jo Rivera has passed every lesson plan: their teacher can mark training complete on /teach. The card was not moved."
+		);
+		expect((await row('1')).status).toBe('in-training');
+		expect(jira.calls).toEqual([]);
+	});
+
+	it('tells nobody, and tries again next run, while the edition cannot be read', async () => {
+		await addStudent();
+		fakeServices({ '1000001': [recommend({ instructor_id: 1000555 })] });
+		cms.fail('down');
+		const { env, sent } = fakeEnv();
+
+		const first = await checkCtrsRecords(db, env, NOW);
+		expect(first.inTraining).toEqual({ checked: 1, moved: 0, told: 0, errors: 1 });
+		expect(sent()).toEqual([]);
+		expect((await row('1')).ctrsNotice).toBeNull();
+
+		cms.recover();
+		const second = await checkCtrsRecords(db, env, NOW);
+		expect(second.inTraining).toMatchObject({ told: 1, errors: 0 });
+	});
+
+	it("moves the card on their teacher's Recommend after Needs CATP, as for any student", async () => {
+		await addStudent({ gradesheetsEndedOn: '2026-10-21' });
+		fakeServices({ '1000001': [recommend()] });
+		const { env } = fakeEnv();
+
+		const result = await checkCtrsRecords(db, env, NOW);
+
+		expect(result.inTraining).toEqual({ checked: 1, moved: 1, told: 0, errors: 0 });
+		expect((await row('1')).status).toBe('rating-exam');
+		expect((await row('1')).ctrsNotice).toBeNull();
 	});
 });

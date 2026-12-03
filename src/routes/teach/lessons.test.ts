@@ -74,6 +74,7 @@ describe('/teach: after a lesson is filed', () => {
 		student: string;
 		result: string;
 		next: string | null;
+		cardWaiting: boolean;
 	} | null;
 
 	async function filedFor(filed: string | null, cid = TEACHER.cid): Promise<Filed> {
@@ -94,8 +95,24 @@ describe('/teach: after a lesson is filed', () => {
 			plan: 'X-GC-1',
 			student: 'Jo Rivera',
 			result: 'passed',
-			next: 'X-GC-2'
+			next: 'X-GC-2',
+			cardWaiting: false
 		});
+	});
+
+	it('says the card hasn’t moved yet when the course it ended still owes its move', async () => {
+		const SAVED = new Date('2026-11-10T16:05:00Z');
+		await seedGradesheet(db, {
+			endsCourse: 'rating-exam',
+			cardRefusedAt: SAVED,
+			cardMessage: 'Made-up refusal'
+		});
+		await seedGradesheet(db, { id: 'sheet-2', endsCourse: 'rating-exam', cardMovedAt: SAVED });
+		await seedGradesheet(db, { id: 'sheet-3', endsCourse: 'rating-exam', cardTestAt: SAVED });
+
+		expect(await filedFor('sheet-1')).toMatchObject({ cardWaiting: true });
+		expect(await filedFor('sheet-2')).toMatchObject({ cardWaiting: false });
+		expect(await filedFor('sheet-3')).toMatchObject({ cardWaiting: false });
 	});
 
 	it('names no next when none was chosen', async () => {

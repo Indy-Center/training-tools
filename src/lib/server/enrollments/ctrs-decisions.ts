@@ -13,6 +13,7 @@ import {
 	recordFacilityDay,
 	type CtrsRecord
 } from '$lib/server/ctrs-records';
+import { isGradesheetStudent } from '$lib/gradesheet-student';
 import { isAssignedTo } from '$lib/teachers';
 import { mayExamine } from './examiners';
 
@@ -175,14 +176,19 @@ export async function decideRatingExam(input: {
 }
 
 /** As much of a request as the In Training rule reads. */
-export type RecommendCard = Pick<Enrollment, 'course' | 'teacher' | 'statusSince' | 'ctrsNotice'>;
+export type RecommendCard = Pick<
+	Enrollment,
+	'course' | 'teacher' | 'statusSince' | 'ctrsNotice' | 'editionId' | 'gradesheetsEndedOn'
+>;
 
 /**
- * `not-teacher`: filed by someone else. `no-instructor`: VATUSA names nobody.
- * `no-teacher`: the card has no teacher. `unclear-course`: Custom Training with
- * another open card.
+ * `gradesheets`: the student is on gradesheets, whose course only their
+ * teacher ends, here. `not-teacher`: filed by someone else. `no-instructor`:
+ * VATUSA names nobody. `no-teacher`: the card has no teacher.
+ * `unclear-course`: Custom Training with another open card.
  */
-export type RecommendTellReason = 'not-teacher' | 'no-instructor' | 'no-teacher' | 'unclear-course';
+export type RecommendTellReason =
+	'gradesheets' | 'not-teacher' | 'no-instructor' | 'no-teacher' | 'unclear-course';
 
 export type RecommendDecision =
 	| { action: 'nothing' }
@@ -201,9 +207,16 @@ export type RecommendDecision =
  *
  * - Matched as for the exam half: the course's position type, or any type for
  *   Custom Training while it is the student's only open card.
+ * - A gradesheet student's Recommend moves nothing, whoever filed it: their
+ *   course ends only from here, once every lesson plan is passed
+ *   (decisions/0049). Told. After their gradesheets ended (Needs CATP), the
+ *   rest holds as for anyone.
  * - Only the card's own teacher's Recommend moves it. A record by anyone else,
  *   by nobody VATUSA names, or on a card with no teacher, is told.
  * - Each record is told once: not again while `ctrsNotice` holds its id.
+ *
+ * Records a gradesheet filed are left out before this is asked
+ * (`./ctrs-read-back.ts`).
  */
 export function decideRecommend(input: {
 	card: RecommendCard;
@@ -216,6 +229,9 @@ export function decideRecommend(input: {
 	if (!found) return NOTHING;
 	const { record, instructor } = found;
 
+	if (isGradesheetStudent(card) && card.gradesheetsEndedOn === null) {
+		return tellOnce(found, 'gradesheets');
+	}
 	if (card.course === 'CUSTOM' && otherOpenCards) return tellOnce(found, 'unclear-course');
 	if (!card.teacher?.trim()) return tellOnce(found, 'no-teacher');
 	if (!instructor) return tellOnce(found, 'no-instructor');

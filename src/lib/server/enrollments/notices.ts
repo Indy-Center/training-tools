@@ -287,6 +287,29 @@ export function ctrsRecommendNotice(
 }
 
 /**
+ * A Recommend for a gradesheet student, whoever filed it (decisions/0049):
+ * their course ends only once every lesson plan is passed, and only their
+ * teacher ends it here. `stillToPass` is the plans' codes; empty once every one
+ * is passed.
+ */
+export function ctrsGradesheetRecommendNotice(
+	request: NoticeRequest,
+	/** `filedBy`: the filer's name, their CID when nobody here has it, or null when VATUSA names nobody. */
+	record: CtrsRecordNotice & { filedBy: string | null; stillToPass: readonly string[] }
+): Notice {
+	const filed = record.filedBy ? `, filed by ${record.filedBy}` : '';
+	const standing =
+		record.stillToPass.length > 0
+			? `${request.name} still has gradesheets to pass: ${record.stillToPass.join(', ')}.`
+			: `${request.name} has passed every lesson plan: their teacher can mark training complete on /teach.`;
+	return ctrsNotice(
+		request,
+		record,
+		`${recordLine(request, record)}${filed}. ${standing} The card was not moved.`
+	);
+}
+
+/**
  * A record that names no instructor, so it can't be checked against the
  * card's teacher: the examiner must not be them, and a Recommend must be theirs.
  */

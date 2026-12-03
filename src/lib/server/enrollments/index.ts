@@ -37,6 +37,7 @@ export {
 	completeAudit,
 	completeExam,
 	completeTraining,
+	courseEndRefusal,
 	failExam,
 	getAuditQueue,
 	getEnrollment,

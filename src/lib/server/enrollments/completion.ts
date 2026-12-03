@@ -38,6 +38,12 @@ import { identityReads, type IdentityReads } from '$lib/server/teachers';
 import { mayClaimExam, mayRecordExam } from './examiners';
 import { getCurrentQualifications } from '$lib/server/teachers/qualifications';
 import { certificationHeldNotice } from './notices';
+import { getKeptEdition } from './edition';
+import { isGradesheetStudent } from '$lib/gradesheet-student';
+import { CMS_UNREADABLE } from '$lib/gradesheets-switch';
+import { plansOutstanding, stillToPass } from '$lib/passing';
+import { CmsError } from '$lib/server/cms';
+import type { CourseEdition } from '$lib/server/cms/courseware';
 
 /**
  * The end of a course of training, as writes.
@@ -61,8 +67,21 @@ import { certificationHeldNotice } from './notices';
  * See decisions/0021-end-of-course-flows.md
  */
 
-/** `refused`: the step wasn't the actor's to take, so nothing was tried. */
-export type FlowResult = { ok: true } | { ok: false; message: string; refused?: boolean };
+/**
+ * `refused`: the step wasn't the actor's to take, so nothing was tried.
+ * `status`: the answer a route gives, where the step says (a course that
+ * can't end yet, the CMS unreadable, Edit card's refusals). `detail`: what
+ * Jira said, when it refused a write; `message` is what a person is told.
+ */
+export type FlowResult =
+	| { ok: true }
+	| {
+			ok: false;
+			message: string;
+			refused?: boolean;
+			status?: 400 | 409 | 502 | 503;
+			detail?: string;
+	  };
 
 /**
  * How many one pass will attempt. A handful of courses finish in a week, so
@@ -115,7 +134,8 @@ export async function onCard(
 		console.error(`[training-tools] ${step} failed`, issueKey, detail);
 		return {
 			ok: false,
-			message: `Jira would not accept that for ${issueKey}, so nothing has changed. A training admin can see why on the card.`
+			message: `Jira would not accept that for ${issueKey}, so nothing has changed. A training admin can see why on the card.`,
+			detail
 		};
 	}
 
@@ -144,9 +164,13 @@ export async function note(config: JiraConfig, issueKey: string, text: string): 
 /**
  * Who takes a step. A teacher is held to `$lib/course-completion`'s rules by
  * the step itself, whoever calls it. A CTRS record found on VATUSA is not: the
- * read-back has already decided it (`ctrs-decisions.ts`).
+ * read-back has already decided it (`ctrs-decisions.ts`). Nor is a gradesheet
+ * that ended the course: its teacher was the assigned one when it was saved,
+ * and the move it owes is made whoever the card names by then
+ * (`$lib/server/lessons/card-moves.ts`); `name` is its teacher's.
  */
-export type Actor = TeacherActor | { kind: 'ctrs-record'; name: string };
+export type Actor =
+	TeacherActor | { kind: 'ctrs-record'; name: string } | { kind: 'gradesheet'; name: string };
 
 /** A teacher signed in here; `name` goes in the card's note. */
 export type TeacherActor = {
@@ -160,6 +184,57 @@ export const NOT_YOURS = 'That is not yours to do, or it has already been done. 
 
 /** A step refused because it isn't the actor's to take; nothing was written. */
 const refused = (): FlowResult => ({ ok: false, message: NOT_YOURS, refused: true });
+
+/**
+ * Whether a gradesheet student's course may end (decisions/0049): every
+ * lesson plan of their kept edition, as it is now, that is not an exam is
+ * passed. Placing's credits join the passes once there are any.
+ *
+ * Null when it may end, or when the rule doesn't hold the request: not a
+ * gradesheet student, or one whose gradesheets ended (after Needs CATP).
+ * Otherwise the refusal: "Still to pass: <codes>." (400), or the CMS's line
+ * while the edition can't be read (503).
+ */
+export async function courseEndRefusal(
+	env: Partial<Env> | undefined,
+	db: Database,
+	enrollment: Enrollment,
+	now: Date
+): Promise<{ message: string; status: 400 | 503 } | null> {
+	const outstanding = await plansToPass(env, db, enrollment, now);
+	if (outstanding === null) return null;
+	if (outstanding === 'unreadable') return { message: CMS_UNREADABLE, status: 503 };
+	const message = stillToPass(outstanding);
+	return message ? { message, status: 400 } : null;
+}
+
+/**
+ * The lesson plans a gradesheet student still has to pass before their course
+ * may end, as `courseEndRefusal()` reads them: empty once every one is.
+ * Null when the rule doesn't hold the request; `'unreadable'` while the
+ * edition can't be read.
+ */
+export async function plansToPass(
+	env: Partial<Env> | undefined,
+	db: Database,
+	enrollment: Enrollment,
+	now: Date
+): Promise<{ code: string }[] | 'unreadable' | null> {
+	if (!isGradesheetStudent(enrollment) || enrollment.gradesheetsEndedOn !== null) return null;
+
+	let edition: CourseEdition | null;
+	try {
+		edition = await getKeptEdition(env, db, enrollment, now);
+	} catch (err) {
+		if (!(err instanceof CmsError)) throw err;
+		console.error('[training-tools] the edition could not be read to end a course:', err.message);
+		edition = null;
+	}
+	if (!edition) return 'unreadable';
+
+	const plans = edition.modules.flatMap((module) => module.lessonPlans);
+	return plansOutstanding(plans, Object.keys(enrollment.lessonPasses ?? {}));
+}
 
 /** What each step says on the card, and the passes that follow it. */
 export type StepOptions = {
@@ -181,15 +256,22 @@ export type StepOptions = {
  * today for `/teach`'s button, a CTRS record's day for the read-back.
  * `comment` replaces the usual card note, for a step that has to say more than
  * who took it: `/teach`'s button says no training report was filed (0038).
+ *
+ * A gradesheet student's course ends only once `courseEndRefusal()` has
+ * nothing to say, whoever takes the step; who may act is asked first, so a
+ * teacher it isn't theirs to end is told that, not what is still to pass.
  */
 export async function completeTraining(
 	db: Database,
 	env: Partial<Env> | undefined,
 	enrollment: Enrollment,
 	actor: Actor,
-	{ to, on, comment, reads }: StepOptions & { to?: AfterTraining; on: string }
+	{ to, on, now, comment, reads }: StepOptions & { to?: AfterTraining; on: string; now: Date }
 ): Promise<FlowResult> {
 	if (actor.kind === 'teacher' && !canCompleteTraining(enrollment, actor)) return refused();
+
+	const notYet = await courseEndRefusal(env, db, enrollment, now);
+	if (notYet) return { ok: false, ...notYet };
 
 	const options = afterTrainingOptions(enrollment.course);
 	const chosen = to ?? (options.length === 1 ? options[0] : undefined);

@@ -14,6 +14,7 @@ import {
 	usersWithInitials,
 	type Reply
 } from '$lib/testing/identity';
+import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { actions } from './+page.server';
@@ -25,7 +26,7 @@ describeNamedActions('/teach', actions, [
 	'failExam'
 ]);
 
-const ENV = { ...JIRA_ENV, ...IDENTITY_ENV } as unknown as Partial<Env>;
+const ENV = { ...JIRA_ENV, ...IDENTITY_ENV, ...CMS_ENV } as unknown as Partial<Env>;
 
 let db: Database;
 
@@ -242,6 +243,92 @@ describe('/teach ?/completeTraining', () => {
 
 		expect(result).toEqual({ flowDone: 'Training marked complete for Jo Rivera.' });
 		expect(trk.moves()).toEqual([{ issue: 'TRK-1', id: '2', to: 'Audit' }]);
+	});
+});
+
+describe('/teach ?/completeTraining for a gradesheet student', () => {
+	/** A request on gradesheets with edition x-gc-v1 kept: X-GC-1 and X-GC-2 to pass, then the exam. */
+	const onGradesheets = (overrides: Partial<InsertEnrollment> = {}) =>
+		addRequest({ editionId: 'x-gc-v1', editionNumber: 1, ...overrides });
+
+	/** TRK and the CMS beside identity. */
+	function fakeServices() {
+		const trk = fakeBoard(
+			{ 'TRK-1': { status: 'In Training' } },
+			{ transitions: [{ id: '1', name: 'To Rating Exam', to: { id: '1', name: 'Rating Exam' } }] }
+		);
+		const cms = fakeCms();
+		vi.stubGlobal('fetch', identityBeside(routeFetch(trk, cms), { users }).fetch);
+		return { trk, cms };
+	}
+
+	it('refuses while a lesson plan is still to pass, and leaves the card alone', async () => {
+		await onGradesheets({ lessonPasses: { 'plan-x-gc-1': 'sheet-1' } });
+		const { trk } = fakeServices();
+
+		const result = await actions.completeTraining(post('1000001', { id: 'req-1' }));
+
+		expect(result).toMatchObject({ status: 400, data: { flowError: 'Still to pass: X-GC-2.' } });
+		expect(trk.calls).toEqual([]);
+	});
+
+	it('names every plan still to pass, in the course’s order, the exam never', async () => {
+		await onGradesheets();
+		const { trk } = fakeServices();
+
+		const result = await actions.completeTraining(post('1000001', { id: 'req-1' }));
+
+		expect(result).toMatchObject({
+			status: 400,
+			data: { flowError: 'Still to pass: X-GC-1, X-GC-2.' }
+		});
+		expect(trk.calls).toEqual([]);
+	});
+
+	it('moves the card once every lesson plan is passed', async () => {
+		await onGradesheets({ lessonPasses: { 'plan-x-gc-1': 'sheet-1', 'plan-x-gc-2': 'sheet-2' } });
+		const { trk } = fakeServices();
+
+		const result = await actions.completeTraining(post('1000001', { id: 'req-1' }));
+
+		expect(result).toEqual({ flowDone: 'Training marked complete for Jo Rivera.' });
+		expect(trk.moves()).toEqual([{ issue: 'TRK-1', id: '1', to: 'Rating Exam' }]);
+	});
+
+	it('refuses a cover as not theirs before saying what is still to pass', async () => {
+		await onGradesheets({ lessonPasses: { 'plan-x-gc-1': 'sheet-1' } });
+		const { trk, cms } = fakeServices();
+
+		const result = await actions.completeTraining(post('1000002', { id: 'req-1' }));
+
+		expect(result).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
+		expect(trk.calls).toEqual([]);
+		expect(cms.calls).toEqual([]);
+	});
+
+	it('holds a student whose gradesheets ended (after Needs CATP) to the rules as before', async () => {
+		await onGradesheets({ gradesheetsEndedOn: '2026-11-20' });
+		const { trk, cms } = fakeServices();
+
+		const result = await actions.completeTraining(post('1000001', { id: 'req-1' }));
+
+		expect(result).toEqual({ flowDone: 'Training marked complete for Jo Rivera.' });
+		expect(trk.moves()).toHaveLength(1);
+		expect(cms.calls).toEqual([]);
+	});
+
+	it('refuses while the edition can’t be read, and leaves the card alone', async () => {
+		await onGradesheets({ lessonPasses: { 'plan-x-gc-1': 'sheet-1', 'plan-x-gc-2': 'sheet-2' } });
+		const { trk, cms } = fakeServices();
+		cms.fail('down');
+
+		const result = await actions.completeTraining(post('1000001', { id: 'req-1' }));
+
+		expect(result).toMatchObject({
+			status: 503,
+			data: { flowError: "The CMS can't be read right now. Try again." }
+		});
+		expect(trk.calls).toEqual([]);
 	});
 });
 

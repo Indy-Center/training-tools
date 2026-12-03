@@ -16,7 +16,14 @@
 		Textarea
 	} from '@indy-center/centerline-svelte';
 	import { taskRowId } from '$lib/lesson-draft';
-	import { checkFinish, type FinishFields, type ToFix } from '$lib/lesson-finish';
+	import {
+		ENDING_LABELS,
+		ENDING_VALUES,
+		checkFinish,
+		onlyTheirTeacher,
+		type FinishFields,
+		type ToFix
+	} from '$lib/lesson-finish';
 
 	let { data, form } = $props();
 
@@ -75,6 +82,7 @@
 			plans: data.plans,
 			settled: data.settled,
 			positions: data.positions,
+			endings: data.endings,
 			fields: {
 				next,
 				start: start ?? '',
@@ -204,9 +212,19 @@
 									>{plan.code} {plan.title}{plan.id === preset ? ' (suggested)' : ''}</option
 								>
 							{/each}
+							{#each check.endings as ending (ending)}
+								<option value={ENDING_VALUES[ending]}
+									>{ENDING_LABELS[ending]}{ENDING_VALUES[ending] === preset
+										? ' (suggested)'
+										: ''}</option
+								>
+							{/each}
 						</Select>
 					{/snippet}
 				</Field>
+				{#if check.allPassed && data.endings.length === 0 && data.assignedTeacher}
+					<Alert level="info">{onlyTheirTeacher(data.assignedTeacher, data.courseEndings)}</Alert>
+				{/if}
 			</div>
 		</Panel>
 
