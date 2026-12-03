@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
+import { cmsCopiesTable } from '$lib/db/schema/cms-copies';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { lessonDraftsTable } from '$lib/db/schema/lessons';
 import { teachersTable, teacherQualificationsTable } from '$lib/db/schema/teachers';
@@ -493,6 +494,62 @@ describe('/teach/lesson/[id] grading', () => {
 		expect((await loadAs(TEACHER.cid)).tasks.map((t) => t.id)).toEqual([T1, 'plan-x-gc-2-t2']);
 		expect(await saveAs(TEACHER.cid, 0, {}, undefined, LOW)).toEqual({ revision: 1 });
 		expect((await loadAs(TEACHER.cid)).draft.content).toEqual({ outline: {}, grades: LOW });
+	});
+
+	describe('a task added after Start', () => {
+		const T3 = 'plan-x-gc-2-t3';
+		const ADDED_AT = '2026-11-20T16:00:00.000Z';
+		const withT3 = () => {
+			const edited = fakeEdition({ version: { updatedAt: ADDED_AT } });
+			const plan = edited.modules[0].lessonPlans[1];
+			plan.tasks.push({
+				...plan.tasks[0],
+				id: T3,
+				task: { id: 'task-1-3', number: '1.3', name: 'Cancel a made-up clearance' }
+			});
+			return edited;
+		};
+		/** The CMS is asked again at the next read, not answered from its copy. */
+		const expireCopies = () =>
+			db.update(cmsCopiesTable).set({ fetchedAt: new Date('2026-01-01T00:00:00Z') });
+		/** Opened with the task added and graded, which is what the last-seen copy is taken from. */
+		async function gradedWithT3() {
+			cms.editions[0] = withT3();
+			expect((await loadAs(TEACHER.cid)).tasks.map((t) => t.id)).toContain(T3);
+			expect(
+				await saveAs(TEACHER.cid, 0, {}, undefined, {
+					...NONE,
+					marks: { [T3]: 'not-observed' },
+					comments: { [T3]: 'Went well.' }
+				})
+			).toEqual({ revision: 1 });
+		}
+		const grades = (data: Loaded) => (data.draft.content as { grades: typeof NONE }).grades;
+
+		it('can still be graded and filed on its last copy once the plan leaves the edition', async () => {
+			await gradedWithT3();
+			await expireCopies();
+			const edited = fakeEdition({ version: { updatedAt: '2026-11-20T17:00:00.000Z' } });
+			edited.modules[0].lessonPlans.splice(1, 1);
+			cms.editions[0] = edited;
+
+			const data = await loadAs(TEACHER.cid);
+
+			expect(data.tasks.map((t) => t.id)).toEqual([T1, 'plan-x-gc-2-t2', T3]);
+			expect(grades(data).marks).toEqual({ [T3]: 'not-observed' });
+			expect(grades(data).comments).toEqual({ [T3]: 'Went well.' });
+		});
+
+		it('is named in the notice, with its mark taken with it, once it is taken out again', async () => {
+			await gradedWithT3();
+			await expireCopies();
+			cms.editions[0] = fakeEdition({ version: { updatedAt: '2026-11-20T17:00:00.000Z' } });
+
+			const data = await loadAs(TEACHER.cid);
+
+			expect(data.changes).toEqual(['Tasks taken out: 1.3 Cancel a made-up clearance.']);
+			expect(grades(data)).toEqual(NONE);
+		});
 	});
 
 	it('keeps every grade while the edition can’t be read', async () => {

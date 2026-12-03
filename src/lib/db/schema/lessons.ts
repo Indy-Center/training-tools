@@ -75,6 +75,14 @@ export const lessonDraftsTable = sqliteTable(
 		 * before it was kept.
 		 */
 		planAsStarted: text('plan_as_started', { mode: 'json' }).$type<PlanAsStarted>(),
+		/**
+		 * The same copy, as the edition last had it whenever the lesson was
+		 * opened: what a draft is shown and graded on once its plan leaves the
+		 * edition, and where a task added after Start and since taken out is
+		 * named. Null until the lesson is opened, and then it is read from
+		 * `planAsStarted`.
+		 */
+		planLastSeen: text('plan_last_seen', { mode: 'json' }).$type<PlanAsStarted>(),
 		updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull()
 	},
 	(table) => [

@@ -191,12 +191,14 @@ type Plan = Omit<LessonPlan, 'body'>;
  * What changed in the lesson plan since the lesson started, one sentence
  * each, in the page's order; none when nothing did. `now` is null when the
  * edition no longer has the plan. The chosen scenario, if any, is followed
- * too: retired or taken out, it stays chosen.
+ * too: retired or taken out, it stays chosen. `seen` is the copy the lesson
+ * last read, which names a task added after Start and since taken out.
  */
 export function planChanges(
 	started: PlanAsStarted,
 	now: { plan: Plan | null; defaultMinimum: GradePoint | null },
-	scenarioId: string | null
+	scenarioId: string | null,
+	seen: PlanAsStarted | null = null
 ): string[] {
 	const before = started.plan;
 	const after = now.plan;
@@ -229,7 +231,12 @@ export function planChanges(
 	const list = (tasks: Plan['tasks']) => tasks.map(named).join(', ');
 	const ids = (tasks: Plan['tasks']) => new Set(tasks.map((t) => t.id));
 	const added = after.tasks.filter((t) => !ids(before.tasks).has(t.id));
-	const removed = before.tasks.filter((t) => !ids(after.tasks).has(t.id));
+	// A task added after Start and taken out again is in no Start copy: the last-seen one names it.
+	const known = [
+		...before.tasks,
+		...(seen?.plan.tasks ?? []).filter((t) => !ids(before.tasks).has(t.id))
+	];
+	const removed = known.filter((t) => !ids(after.tasks).has(t.id));
 	const changed = after.tasks.filter((t) => {
 		const was = before.tasks.find((b) => b.id === t.id);
 		return was && !same(was, t);

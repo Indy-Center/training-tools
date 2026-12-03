@@ -36,7 +36,8 @@ export const load: PageServerLoad = async (event) => {
 		getPeople(event.locals.db),
 		filedLessons(event.locals.db, request.id)
 	]);
-	const { edition, catalogue, started, current, plan, scale, minimum, scenario, content } = lesson;
+	const { edition, catalogue, started, seen, current, plan, scale, minimum, scenario, content } =
+		lesson;
 	if (!plan) error(503, LESSON_UNREADABLE);
 
 	const changes =
@@ -44,7 +45,8 @@ export const load: PageServerLoad = async (event) => {
 			? planChanges(
 					started,
 					{ plan: current, defaultMinimum: edition.defaultMinimum },
-					draft.scenarioId
+					draft.scenarioId,
+					seen
 				)
 			: [];
 	const callsign = (id: string) =>
