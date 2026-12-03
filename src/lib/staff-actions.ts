@@ -12,6 +12,7 @@ import type { Enrollment } from '$lib/db/schema/enrollments';
 import { mayEditAvailability } from '$lib/enrollment';
 import { isGradesheetStudent } from '$lib/gradesheet-student';
 import { isAtAudit } from '$lib/own-standing';
+import { mayBePlaced, placeStageRefusal } from '$lib/placing';
 import { SHEET_STATUSES } from '$lib/waitlist';
 
 export const STAFF_ACTIONS = [
@@ -25,7 +26,8 @@ export const STAFF_ACTIONS = [
 	'withdrawStudent',
 	'editAvailability',
 	'keepInLine',
-	'stopKeepingInLine'
+	'stopKeepingInLine',
+	'place'
 ] as const;
 export type StaffAction = (typeof STAFF_ACTIONS)[number];
 
@@ -47,11 +49,12 @@ const GONE = 'That request is no longer open. Reload the page.';
  * The refusal of an action at a sheet stage it isn't for. The first two are
  * today's wording, from `assignTeacher()` and `changeTeacher()`.
  */
-const WRONG_STAGE: Partial<Record<StaffAction, string>> = {
+const WRONG_STAGE: Partial<Record<StaffAction, string | ((request: StaffRequest) => string)>> = {
 	assignTeacher: 'That request is no longer on the waitlist.',
 	changeTeacher: 'They have no teacher yet. Assign one instead.',
 	changeNextLesson: 'Change next lesson is for a student in training with gradesheets.',
-	changeCourse: 'Only a student on the waitlist can change course.'
+	changeCourse: 'Only a student on the waitlist can change course.',
+	place: placeStageRefusal
 };
 
 /** Open and on the sheet: not withdrawn, and at one of its stages. */
@@ -66,7 +69,8 @@ function onSheet(request: StaffRequest): boolean {
  * A teacher is assigned on the waitlist and changed after it; the next lesson
  * is changed for a gradesheet student in training, while their gradesheets
  * last; the course is changed on the waitlist alone; availability while
- * `mayEditAvailability()`.
+ * `mayEditAvailability()`; placing on the waitlist or In Training while
+ * gradesheets haven't ended (`mayBePlaced()`), with the switch on or off.
  */
 export function staffOffers(request: StaffRequest): StaffOffers {
 	const open = onSheet(request);
@@ -86,7 +90,8 @@ export function staffOffers(request: StaffRequest): StaffOffers {
 		withdrawStudent: open,
 		editAvailability: open && mayEditAvailability(request),
 		keepInLine: open,
-		stopKeepingInLine: open
+		stopKeepingInLine: open,
+		place: open && mayBePlaced(request)
 	};
 }
 
@@ -100,5 +105,5 @@ export function staffRefusal(
 	// Availability's stages are refused by saving it (`saveAvailability()`), as today.
 	const wrong = WRONG_STAGE[action];
 	if (staffOffers(request)[action] || !wrong) return null;
-	return { status: 409, message: wrong };
+	return { status: 409, message: typeof wrong === 'string' ? wrong : wrong(request) };
 }

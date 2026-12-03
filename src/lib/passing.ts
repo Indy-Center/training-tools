@@ -281,6 +281,20 @@ export function planStandings<P extends Plan>(
 		});
 }
 
+/**
+ * The lesson plans placing at `planId` credits as passed: every plan of the
+ * edition before it, in the course's order, that is not an exam. None when the
+ * plan is not in the edition.
+ */
+export function creditedBefore(plans: readonly Plan[], planId: string): string[] {
+	const place = plans.findIndex((p) => p.id === planId);
+	if (place === -1) return [];
+	return plans
+		.slice(0, place)
+		.filter((p) => !p.isExam)
+		.map((p) => p.id);
+}
+
 /** Whether a plan may be set as next: any lesson plan of the edition that is not an exam. */
 export function mayBeNext(plans: readonly Plan[], planId: string): boolean {
 	return plans.some((p) => p.id === planId && !p.isExam);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	countingPasses,
+	creditedBefore,
 	earlierOn,
 	latestGrades,
 	lessonResult,
@@ -467,5 +468,25 @@ describe('next', () => {
 		expect(mayBeNext(plans, 'p3')).toBe(true);
 		expect(mayBeNext(plans, 'exam')).toBe(false);
 		expect(mayBeNext(plans, 'gone')).toBe(false);
+	});
+});
+
+describe('credit, from placing', () => {
+	const plans = [
+		{ id: 'p1', isExam: false },
+		{ id: 'p2', isExam: false },
+		{ id: 'exam', isExam: true },
+		{ id: 'p3', isExam: false },
+		{ id: 'final-exam', isExam: true }
+	];
+
+	it('credits every lesson plan before the one placed at, exams left out', () => {
+		expect(creditedBefore(plans, 'p3')).toEqual(['p1', 'p2']);
+		expect(creditedBefore(plans, 'p2')).toEqual(['p1']);
+	});
+
+	it('credits nothing at the first plan, or at a plan not in the edition', () => {
+		expect(creditedBefore(plans, 'p1')).toEqual([]);
+		expect(creditedBefore(plans, 'gone')).toEqual([]);
 	});
 });
