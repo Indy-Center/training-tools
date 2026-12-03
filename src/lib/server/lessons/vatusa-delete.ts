@@ -208,9 +208,15 @@ export type DeleteState =
 	{ state: 'none' } | { state: 'deleted' } | { state: 'deleting'; message: string | null };
 
 export function vatusaDeleteState(
-	sheet: Pick<Gradesheet, 'voidedAt' | 'vatusaGoneAt' | 'vatusaTestAt' | 'vatusaMessage'>
+	sheet: Pick<
+		Gradesheet,
+		'voidedAt' | 'vatusaGoneAt' | 'vatusaTestAt' | 'vatusaMessage' | 'vatusaRecordId'
+	>
 ): DeleteState {
-	if (sheet.voidedAt === null || sheet.vatusaTestAt !== null) return { state: 'none' };
+	// No record: nothing on VATUSA to show, and its filing message is no longer news.
+	if (sheet.voidedAt === null || sheet.vatusaTestAt !== null || sheet.vatusaRecordId === null) {
+		return { state: 'none' };
+	}
 	if (sheet.vatusaGoneAt !== null) return { state: 'deleted' };
 	return { state: 'deleting', message: sheet.vatusaMessage };
 }

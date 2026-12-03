@@ -183,6 +183,17 @@ describe('deleteVoidedRecord', () => {
 		expect((await stored()).vatusaGoneAt).toBeNull();
 	});
 
+	it('shows no VATUSA state for a voided gradesheet that has no record', async () => {
+		await voided({
+			vatusaRecordId: null,
+			vatusaMessage: 'Made-up filing refusal',
+			vatusaGoneAt: VOIDED
+		});
+		expect(vatusaDeleteState(await stored())).toEqual({ state: 'none' });
+		await db.update(gradesheetsTable).set({ vatusaGoneAt: null });
+		expect(vatusaDeleteState(await stored())).toEqual({ state: 'none' });
+	});
+
 	it('has nothing to delete for a gradesheet VATUSA only checked, or one not voided', async () => {
 		await voided({ vatusaRecordId: null, vatusaTestAt: VOIDED });
 		expect(await deleteVoidedRecord(db, LIVE, 'sheet-1', VOIDED)).toEqual({ outcome: 'none' });

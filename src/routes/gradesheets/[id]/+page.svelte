@@ -357,8 +357,10 @@
 	>
 		<input type="hidden" name="revision" value={data.revision ?? ''} />
 		<p>
-			{sheet.planCode} on <Time value={sheet.startedAt} show="date" /> stops counting, the record on VATUSA
-			is deleted, and {data.student.name} and {data.teacher} are told.
+			{sheet.planCode} on <Time value={sheet.startedAt} show="date" /> stops counting,{data.onVatusa
+				? ' the record on VATUSA is deleted,'
+				: ''}
+			and {data.student.name} and {data.teacher} are told.
 		</p>
 		{#if refused}<Alert level="danger">{refused}</Alert>{/if}
 		<Fieldset legend="What was wrong" required error={errors.what}>

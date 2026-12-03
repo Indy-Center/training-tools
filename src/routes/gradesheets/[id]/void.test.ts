@@ -352,6 +352,20 @@ describe('who still reads a voided gradesheet', () => {
 		expect(page.vatusa).toEqual({ state: 'deleted' });
 	});
 
+	it('says it was filed for the wrong student once, even when the reason already says so', async () => {
+		await voided(true);
+		await db.update(gradesheetsTable).set({ voidReason: 'Made-up: filed for the wrong student.' });
+		const page = await loadAs(ADMIN, ['training:admin']);
+		expect(page.voided).toMatchObject({ wrongStudent: false });
+	});
+
+	it('says whether VATUSA holds a record of it, for the void dialog', async () => {
+		await sheetOne();
+		expect(await loadAs(ADMIN, ['training:admin'])).toMatchObject({ onVatusa: true });
+		await db.update(gradesheetsTable).set({ vatusaRecordId: null });
+		expect(await loadAs(ADMIN, ['training:admin'])).toMatchObject({ onVatusa: false });
+	});
+
 	it('shows its student that it doesn’t count, without the reason, who or anything for staff', async () => {
 		await voided(false);
 		const page = await loadAs(STUDENT.cid);

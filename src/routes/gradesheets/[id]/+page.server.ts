@@ -65,7 +65,10 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 						by: people.get(sheet.voidedByCid ?? '')?.name ?? sheet.voidedByCid,
 						at: sheet.voidedAt,
 						reason: sheet.voidReason,
-						wrongStudent: sheet.voidWrongStudent === true,
+						/** Filed for the wrong student, unless its reason already says so. */
+						wrongStudent:
+							sheet.voidWrongStudent === true &&
+							!sheet.voidReason?.toLowerCase().includes('filed for the wrong student'),
 						/** Whether it ended the course, so an admin moves the card. */
 						endedCourse: sheet.endsCourse !== null
 					}
@@ -89,6 +92,8 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 			href: studentPage ? `/students/${sheet.cid}` : null
 		},
 		teacher: people.get(sheet.teacherCid)?.name ?? sheet.teacherCid,
+		/** Whether VATUSA holds a record of it, which a void deletes. */
+		onVatusa: sheet.vatusaRecordId !== null,
 		/** Where it stands with VATUSA: for staff alone. */
 		vatusa: !reader.staff
 			? null
