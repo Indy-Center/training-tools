@@ -69,6 +69,11 @@
 
 	const canEditProfile = $derived(teacher.onRoster && (data.manager || data.self));
 	const canAdmin = $derived(teacher.onRoster && data.manager);
+	/** An instructor's: every qualification is automatic, so none can be set. */
+	const allAutomatic = $derived(
+		data.qualifications.length > 0 &&
+			data.qualifications.every((qualification) => qualification.automatic)
+	);
 
 	const crumbs = $derived([
 		data.manager ? { href: '/teachers', label: 'Teachers' } : { href: '/teach', label: 'Teach' },
@@ -335,14 +340,7 @@
 											<p class="text-sm font-medium">
 												{qualification.name} ({qualification.code})
 											</p>
-											<!-- The note at the right edge, so each sits in one column. -->
-											<p class="mt-1 flex flex-wrap items-center justify-between gap-2">
-												{@render level(qualification.automatic)}<Text
-													size="small"
-													as="span"
-													class="text-muted-foreground">Automatic for instructors</Text
-												>
-											</p>
+											<p class="mt-1">{@render level(qualification.automatic)}</p>
 										</div>
 									{:else}
 										<Field label="{qualification.name} ({qualification.code})">
@@ -364,8 +362,10 @@
 							</fieldset>
 						{/if}
 					{/each}
-					<!-- An instructor's are all automatic: nothing to save. -->
-					{#if data.qualifications.some((qualification) => !qualification.automatic)}
+					<!-- An instructor's are all automatic: nothing to save, so one line says so. -->
+					{#if allAutomatic}
+						<Text size="small" class="text-muted-foreground">Automatic for instructors.</Text>
+					{:else}
 						<div>
 							<Button
 								type="submit"
@@ -387,20 +387,15 @@
 							{#each rows as qualification (qualification.code)}
 								<div>
 									<dt>{qualification.name} ({qualification.code})</dt>
-									<dd class="flex flex-wrap items-center justify-between gap-2">
-										{@render level(
-											qualification.automatic ?? qualification.level
-										)}{#if qualification.automatic}<Text
-												size="small"
-												as="span"
-												class="text-muted-foreground">Automatic</Text
-											>{/if}
-									</dd>
+									<dd>{@render level(qualification.automatic ?? qualification.level)}</dd>
 								</div>
 							{/each}
 						</DescriptionList>
 					{/if}
 				{/each}
+				{#if allAutomatic}
+					<Text size="small" class="mt-5 text-muted-foreground">Automatic for instructors.</Text>
+				{/if}
 			{/if}
 		</Panel>
 
