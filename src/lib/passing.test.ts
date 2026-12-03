@@ -9,6 +9,7 @@ import {
 	nextPreset,
 	outstandingOn,
 	passChange,
+	planStandings,
 	plansOutstanding,
 	standing,
 	stillToPass,
@@ -379,6 +380,46 @@ describe('the passes that count', () => {
 			lesson('l3', 3, [line('a', 4)], { planId: 'gone' })
 		];
 		expect(countingPasses(plans, Object.keys(standing(filed).passedBy))).toEqual(new Set(['p1']));
+	});
+});
+
+describe('each lesson plan’s standing', () => {
+	const plans = [
+		{ id: 'p1', isExam: false },
+		{ id: 'p2', isExam: false },
+		{ id: 'exam', isExam: true },
+		{ id: 'p3', isExam: false }
+	];
+	const rows = (filed: FiledLesson[], passed: string[]) =>
+		planStandings(plans, filed, passed).map((row) => [row.plan.id, row.lessons, row.standing]);
+
+	it('is not started with no lessons, and leaves the exam out', () => {
+		expect(rows([], [])).toEqual([
+			['p1', 0, 'not-started'],
+			['p2', 0, 'not-started'],
+			['p3', 0, 'not-started']
+		]);
+	});
+
+	it('is passed once passed, after a worse repeat too, counting every lesson', () => {
+		const filed = [
+			lesson('l1', 1, [line('a', 3)], { planId: 'p1' }),
+			lesson('l2', 2, [line('a', 1)], { planId: 'p1' })
+		];
+		expect(rows(filed, ['p1'])[0]).toEqual(['p1', 2, 'passed']);
+	});
+
+	it('is the latest lesson’s result by start, otherwise', () => {
+		const filed = [
+			lesson('l2', 5, [line('a', 1)], { planId: 'p2' }),
+			lesson('l1', 2, [line('a', 1)], { planId: 'p2' })
+		];
+		expect(rows(filed, [])[1]).toEqual(['p2', 2, 'not-passed']);
+	});
+
+	it('takes passed from the passes kept, not the lessons alone', () => {
+		const filed = [lesson('l1', 1, [line('a', 1)], { planId: 'p3' })];
+		expect(rows(filed, ['p3'])[2]).toEqual(['p3', 1, 'passed']);
 	});
 });
 

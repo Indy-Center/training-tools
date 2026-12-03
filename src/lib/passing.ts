@@ -250,6 +250,37 @@ export function stillToPass(outstanding: readonly { code: string }[]): string | 
 	return `Still to pass: ${outstanding.map((p) => p.code).join(', ')}.`;
 }
 
+/** Where a student stands on one lesson plan: passed, else its latest lesson's result, else not started. */
+export type PlanStanding = LessonResult | 'not-started';
+
+/**
+ * Each lesson plan of the edition that is not an exam, in the course's order,
+ * with how many lessons were filed on it and where the student stands on it:
+ * passed when a counting pass is `passed` (`countingPasses()`), otherwise the
+ * result of its latest lesson by start, otherwise not started. `lessons` are
+ * the request's, voided ones left out.
+ */
+export function planStandings<P extends Plan>(
+	plans: readonly P[],
+	lessons: readonly FiledLesson[],
+	passed: Iterable<string>
+): { plan: P; lessons: number; standing: PlanStanding }[] {
+	const counted = countingPasses(plans, passed);
+	const { results } = standing(lessons);
+	const ordered = byStart(lessons);
+	return plans
+		.filter((plan) => !plan.isExam)
+		.map((plan) => {
+			const on = ordered.filter((lesson) => lesson.planId === plan.id);
+			const latest = on.at(-1);
+			return {
+				plan,
+				lessons: on.length,
+				standing: counted.has(plan.id) ? 'passed' : latest ? results[latest.id] : 'not-started'
+			};
+		});
+}
+
 /** Whether a plan may be set as next: any lesson plan of the edition that is not an exam. */
 export function mayBeNext(plans: readonly Plan[], planId: string): boolean {
 	return plans.some((p) => p.id === planId && !p.isExam);
