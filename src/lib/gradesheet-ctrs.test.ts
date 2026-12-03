@@ -53,6 +53,7 @@ const sheet = (overrides: Partial<RecordSheet> = {}): RecordSheet => ({
 	position: 'XXX_GND',
 	location: 'sweatbox',
 	scale: scaleOf(1, 2, 3, 4),
+	endsCourse: null,
 	...overrides
 });
 
@@ -333,6 +334,13 @@ describe('gradesheetRecord', () => {
 			bytes: notesBytes(gradesheetNotes(given)),
 			tooLongBy: 0
 		});
+	});
+
+	it('is a recommendation (ots_status 3) when it recommended the student for the rating exam, and 0 when it ended training without one', () => {
+		const status = (endsCourse: RecordSheet['endsCourse']) =>
+			gradesheetRecord(sheet({ endsCourse })).record.otsStatus;
+		expect(status('rating-exam')).toBe(3);
+		expect(status('certification-update')).toBe(0);
 	});
 
 	it('sends where it was taught as VATUSA numbers it', () => {

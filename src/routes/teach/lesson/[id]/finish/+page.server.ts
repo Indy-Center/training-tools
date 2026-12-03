@@ -20,7 +20,14 @@ import { filedLessons, getGradesheet } from '$lib/server/lessons/gradesheets';
 import { openDraft, readLesson } from '$lib/server/lessons/open';
 import { tellGradesheetSaved } from '$lib/server/lessons/told';
 import { sendGradesheet } from '$lib/server/lessons/vatusa-filing';
-import { requestReads } from '$lib/server/teachers';
+import { moveCardForGradesheet } from '$lib/server/lessons/card-moves';
+import { readTeachers, requestReads } from '$lib/server/teachers';
+import {
+	afterTrainingOptions,
+	canCompleteTraining,
+	type AfterTraining
+} from '$lib/course-completion';
+import { findTeacher } from '$lib/teachers';
 import { presetPosition } from '$lib/server/lessons/position';
 import { getPeople } from '$lib/server/roster';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
@@ -30,8 +37,10 @@ import type { Actions, PageServerLoad, RequestEvent } from './$types';
  * its start, duration, position and general comments, then File, which saves
  * the gradesheet and deletes the draft in one step (`fileDraft`), tells the
  * student and, on a cover, their teacher (`tellGradesheetSaved`), then sends
- * the gradesheet to VATUSA (`sendGradesheet`). The rules
- * are `$lib/lesson-finish`'s and `$lib/passing`'s.
+ * the gradesheet to VATUSA (`sendGradesheet`). Where its Next ended the course
+ * (only the assigned teacher's may, once nothing is left to pass), it then
+ * moves the card (`moveCardForGradesheet`). The rules are
+ * `$lib/lesson-finish`'s and `$lib/passing`'s.
  *
  * Opened, like the lesson, only by the teacher who started it while they are
  * on the teacher roster; anyone else gets a 404.
@@ -83,6 +92,38 @@ async function finishing(
 	};
 }
 
+/**
+ * How the course may end at Finish (decisions/0049): `courseEndings`, its
+ * places after training; `endings`, those the teacher finishing may choose,
+ * which is all of them for the assigned teacher while the request is In
+ * Training and none for anyone else; and for a cover, the assigned teacher's
+ * name, to be told who can. Whether everything is passed is `checkFinish`'s.
+ * Teachers are matched by identity's initials: while they can't be read,
+ * nothing is offered and nobody named.
+ */
+async function whoEnds(
+	event: Pick<RequestEvent, 'locals' | 'platform'>,
+	request: Enrollment,
+	cid: string,
+	people: Map<string, { name: string }>
+): Promise<{
+	courseEndings: AfterTraining[];
+	endings: AfterTraining[];
+	assignedTeacher: string | null;
+}> {
+	const courseEndings = afterTrainingOptions(request.course);
+	const none = { courseEndings, endings: [], assignedTeacher: null };
+	if (request.status !== 'in-training') return none;
+
+	const { teachers } = await readTeachers(event.locals.db, requestReads(event));
+	const me = teachers.find((teacher) => teacher.cid === cid);
+	if (me && canCompleteTraining(request, me)) return { ...none, endings: courseEndings };
+
+	const assigned = findTeacher(request.teacher, teachers);
+	if (!assigned || assigned.cid === cid) return none;
+	return { ...none, assignedTeacher: people.get(assigned.cid)?.name ?? assigned.cid };
+}
+
 export const load: PageServerLoad = async (event) => {
 	const { draft, request } = await openDraft(event);
 	const now = new Date();
@@ -91,6 +132,7 @@ export const load: PageServerLoad = async (event) => {
 		getPeople(event.locals.db)
 	]);
 	if (!finish) error(503, LESSON_UNREADABLE);
+	const ends = await whoEnds(event, request, draft.teacherCid, people);
 
 	// From Start to now, as the lesson's timer has it.
 	const elapsed = Math.round((now.getTime() - draft.startedAt.getTime()) / 60_000);
@@ -127,7 +169,8 @@ export const load: PageServerLoad = async (event) => {
 		positions: finish.positions,
 		/** The position offered first, by where the lesson was taught; null to be picked. */
 		position,
-		duration: timed ? hm(elapsed) : ''
+		duration: timed ? hm(elapsed) : '',
+		...ends
 	};
 };
 
@@ -167,6 +210,7 @@ export const actions: Actions = {
 		};
 		const { plan, minimum, scale, scenario } = finish;
 		const minimumPosition = minimum?.position ?? null;
+		const { endings } = await whoEnds(event, request, draft.teacherCid, new Map());
 		const check = checkFinish({
 			draftId: draft.id,
 			draftStartedAt: draft.startedAt,
@@ -177,6 +221,7 @@ export const actions: Actions = {
 			plans: finish.plans,
 			settled: finish.settled,
 			positions: finish.positions,
+			endings,
 			fields,
 			now
 		});
@@ -224,6 +269,7 @@ export const actions: Actions = {
 			nextLessonPlanId: next?.id ?? null,
 			nextPlanCode: next?.code ?? null,
 			nextPlanTitle: next?.title ?? null,
+			endsCourse: check.ending,
 			filedAt: now
 		} satisfies Omit<InsertGradesheet, 'id'>;
 		// VATUSA cuts notes that are too long without saying so: counted here, never trimmed.
@@ -253,6 +299,13 @@ export const actions: Actions = {
 			await sendGradesheet(db, event.platform?.env, draft.id, now).catch((err) =>
 				console.error('[training-tools] sending a gradesheet to VATUSA failed', err)
 			);
+			// A course it ended moves the card now, whatever VATUSA said; a move
+			// Jira refuses stays on the gradesheet, and the 10-minute job retries it.
+			if (result.saved && check.ending) {
+				await moveCardForGradesheet(db, event.platform?.env, draft.id, now).catch((err) =>
+					console.error('[training-tools] moving the card for a gradesheet failed', err)
+				);
+			}
 			redirect(303, filedAt(draft.id));
 		}
 		if (result.stale) return fail(409, { error: STALE_DRAFT });

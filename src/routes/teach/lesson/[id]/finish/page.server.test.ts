@@ -19,6 +19,8 @@ import {
 	testSession,
 	usersWithInitials
 } from '$lib/testing/identity';
+import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
+import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { fakeLarry } from '$lib/testing/larry';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { rosterMember, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
@@ -353,7 +355,13 @@ describe('/teach/lesson/[id]/finish file', () => {
 				vatusaFirstTriedAt: NOW,
 				vatusaLastTriedAt: NOW,
 				vatusaMessage: 'VATUSA_API_KEY is not set.',
-				vatusaAlertedAt: null
+				vatusaAlertedAt: null,
+				// It ended nothing, so it owes the card no move.
+				endsCourse: null,
+				cardMovedAt: null,
+				cardTestAt: null,
+				cardRefusedAt: null,
+				cardMessage: null
 			}
 		]);
 		expect(await request()).toMatchObject({ lessonPasses: {}, nextLessonPlanId: 'plan-x-gc-1' });
@@ -897,6 +905,176 @@ describe('/teach/lesson/[id]/finish file', () => {
 			error: "This lesson can't be opened right now: the course can't be read."
 		});
 		expect(await sheets()).toEqual([]);
+	});
+});
+
+describe('/teach/lesson/[id]/finish ending the course', () => {
+	let trk: ReturnType<typeof fakeBoard>;
+	/** X-GC-3 with every task at or above the minimum. */
+	const PASSING_3 = grades({ 'p3-t1': point(3), 'p3-t2': point(3) });
+	/** Late on the 20th, facility time: the 21st in Zulu. */
+	const LATE = '2026-11-21T02:00:00.000Z';
+
+	/** Identity knows both teachers' initials; TRK holds the card In Training. */
+	function services(status = 'In Training') {
+		trk = fakeBoard({ 'TRK-1': { status } });
+		const users = usersWithInitials({ [TEACHER.cid]: TEACHER.initials, [OTHER]: 'AC' });
+		vi.stubGlobal('fetch', identityBeside(routeFetch(cms, vatusa, trk), { users }).fetch);
+	}
+
+	beforeEach(async () => {
+		env = {
+			...ENV,
+			...IDENTITY_ENV,
+			...JIRA_ENV,
+			VATUSA_API_KEY: 'made-up-key',
+			CTRS_SUBMIT: 'live'
+		} as unknown as Partial<Env>;
+		services();
+		// X-GC-1 and X-GC-2 passed earlier: X-GC-3 is the last to pass.
+		await db.update(enrollmentsTable).set({
+			lessonPasses: { 'plan-x-gc-1': 'sheet-a', 'plan-x-gc-2': 'sheet-b' }
+		});
+	});
+
+	async function lastLesson(teacherCid = TEACHER.cid) {
+		return teach('X-GC-3', PASSING_3, { teacherCid, startedAt: new Date(LATE) });
+	}
+	const END = { next: 'end:rating-exam', start: LATE };
+
+	it('offers the assigned teacher the course’s ending, and tells them of no one else', async () => {
+		vi.setSystemTime(new Date('2026-11-21T03:00:00Z'));
+		const id = await lastLesson();
+		const data = (await loadAs(TEACHER.cid, id)) as Loaded & {
+			endings: string[];
+			assignedTeacher: string | null;
+		};
+		expect(data.endings).toEqual(['rating-exam']);
+		expect(data.assignedTeacher).toBeNull();
+	});
+
+	it('recommends for the rating exam: files it with ots_status 3 and moves the card, dated the lesson’s facility day', async () => {
+		vi.setSystemTime(new Date('2026-11-21T03:00:00Z'));
+		const id = await lastLesson();
+
+		expect(await filing(TEACHER.cid, id, END)).toMatchObject({
+			status: 303,
+			location: `/teach?filed=${id}`
+		});
+
+		expect((await sheets())[0]).toMatchObject({
+			result: 'passed',
+			endsCourse: 'rating-exam',
+			nextLessonPlanId: null,
+			cardMovedAt: new Date('2026-11-21T03:00:00Z'),
+			cardRefusedAt: null,
+			cardMessage: null
+		});
+		expect(vatusa.sent('file')[0].form).toMatchObject({ ots_status: '3' });
+		expect(trk.moves()).toEqual([expect.objectContaining({ issue: 'TRK-1', to: 'Rating Exam' })]);
+		expect(trk.writes('TRK-1')).toContainEqual({ [JIRA_FIELDS.trainingCompleted]: '2026-11-20' });
+		expect(await request()).toMatchObject({ status: 'rating-exam', nextLessonPlanId: null });
+	});
+
+	it('marks training complete on a course with no exam: ots_status 0, and the card to Audit', async () => {
+		vi.setSystemTime(new Date('2026-11-21T03:00:00Z'));
+		await db.update(enrollmentsTable).set({ course: 'A-GC' });
+		const id = await lastLesson();
+		const data = (await loadAs(TEACHER.cid, id)) as Loaded & { endings: string[] };
+		expect(data.endings).toEqual(['certification-update']);
+
+		expect(await filing(TEACHER.cid, id, { ...END, next: 'end:training-complete' })).toMatchObject({
+			status: 303
+		});
+
+		expect((await sheets())[0]).toMatchObject({ endsCourse: 'certification-update' });
+		expect(vatusa.sent('file')[0].form).toMatchObject({ ots_status: '0' });
+		expect(trk.moves()).toEqual([expect.objectContaining({ issue: 'TRK-1', to: 'Audit' })]);
+	});
+
+	it('refuses an ending while a lesson plan is still to pass, and files and moves nothing', async () => {
+		vi.setSystemTime(new Date('2026-11-21T03:00:00Z'));
+		await db.update(enrollmentsTable).set({ lessonPasses: { 'plan-x-gc-1': 'sheet-a' } });
+		const id = await lastLesson();
+
+		expect(await filing(TEACHER.cid, id, END)).toMatchObject({
+			status: 400,
+			problems: { next: 'Choose a lesson.' }
+		});
+		expect(await sheets()).toEqual([]);
+		expect(trk.moves()).toEqual([]);
+	});
+
+	it('offers a cover no ending, names who can, and refuses one sent', async () => {
+		vi.setSystemTime(new Date('2026-11-21T03:00:00Z'));
+		await db.insert(teachersTable).values({ cid: OTHER, roles: ['MTR'] });
+		await db
+			.insert(rosterMembersTable)
+			.values(rosterMember({ cid: OTHER, firstName: 'Alex', lastName: 'Cover' }));
+		const id = await lastLesson(OTHER);
+
+		const data = (await loadAs(OTHER, id)) as Loaded & {
+			endings: string[];
+			courseEndings: string[];
+			assignedTeacher: string | null;
+		};
+		expect(data.endings).toEqual([]);
+		expect(data.courseEndings).toEqual(['rating-exam']);
+		expect(data.assignedTeacher).toBe('Sam Teacher');
+
+		expect(await filing(OTHER, id, END)).toMatchObject({
+			status: 400,
+			problems: { next: 'Choose a lesson.' }
+		});
+		expect(await sheets()).toEqual([]);
+		expect(trk.moves()).toEqual([]);
+	});
+
+	it('keeps the move on the gradesheet with Jira’s message when Jira refuses it, and sends the teacher on', async () => {
+		vi.setSystemTime(new Date('2026-11-21T03:00:00Z'));
+		trk.refuseMoves('Made-up workflow refusal');
+		const id = await lastLesson();
+
+		expect(await filing(TEACHER.cid, id, END)).toMatchObject({ status: 303 });
+
+		const [sheet] = await sheets();
+		expect(sheet).toMatchObject({
+			endsCourse: 'rating-exam',
+			cardMovedAt: null,
+			cardRefusedAt: new Date('2026-11-21T03:00:00Z')
+		});
+		expect(sheet.cardMessage).toContain('Made-up workflow refusal');
+		expect(vatusa.sent('file')).toHaveLength(1);
+	});
+
+	it('moves the card all the same when VATUSA is down', async () => {
+		vi.setSystemTime(new Date('2026-11-21T03:00:00Z'));
+		vatusa.answer('file', 'down');
+		const id = await lastLesson();
+
+		expect(await filing(TEACHER.cid, id, END)).toMatchObject({ status: 303 });
+
+		expect((await sheets())[0]).toMatchObject({
+			vatusaRecordId: null,
+			vatusaMessage: 'VATUSA did not answer.',
+			cardMovedAt: new Date('2026-11-21T03:00:00Z')
+		});
+		expect(trk.moves()).toEqual([expect.objectContaining({ to: 'Rating Exam' })]);
+	});
+
+	it('moves nothing in test mode, and marks the move as a test', async () => {
+		vi.setSystemTime(new Date('2026-11-21T03:00:00Z'));
+		env = { ...env, CTRS_SUBMIT: 'test' } as unknown as Partial<Env>;
+		const id = await lastLesson();
+
+		expect(await filing(TEACHER.cid, id, END)).toMatchObject({ status: 303 });
+
+		expect((await sheets())[0]).toMatchObject({
+			endsCourse: 'rating-exam',
+			cardMovedAt: null,
+			cardTestAt: new Date('2026-11-21T03:00:00Z')
+		});
+		expect(trk.calls).toEqual([]);
 	});
 });
 

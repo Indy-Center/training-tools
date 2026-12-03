@@ -4,7 +4,7 @@
  * functions over a gradesheet; nothing here calls VATUSA
  * (`$lib/server/vatusa-records.ts` does).
  */
-import type { TrainingRecord } from '$lib/ctrs';
+import { OTS_RECOMMENDED, type TrainingRecord } from '$lib/ctrs';
 import type {
 	Gradesheet,
 	GradesheetLine,
@@ -177,7 +177,14 @@ const two = (n: number) => String(n).padStart(2, '0');
 export type RecordSheet = NotesSheet &
 	Pick<
 		Gradesheet,
-		'cid' | 'teacherCid' | 'startedAt' | 'durationMinutes' | 'position' | 'location' | 'scale'
+		| 'cid'
+		| 'teacherCid'
+		| 'startedAt'
+		| 'durationMinutes'
+		| 'position'
+		| 'location'
+		| 'scale'
+		| 'endsCourse'
 	>;
 
 /** A gradesheet's CTRS record, ready for `fileTrainingRecord`, and whether VATUSA can hold it. */
@@ -195,7 +202,8 @@ export type GradesheetRecord = {
 /**
  * The CTRS record a gradesheet is filed as: its teacher as instructor, the
  * lesson's start in Zulu, its position and duration, where it was taught (0
- * classroom, 1 live, 2 sweatbox), `ots_status` 0, the progress
+ * classroom, 1 live, 2 sweatbox), `ots_status` 3 when it recommended the
+ * student for the rating exam and otherwise 0, the progress
  * (`vatusaProgress`, sent as `score`, left out when null) and the notes
  * (`gradesheetNotes`), whole.
  */
@@ -210,7 +218,7 @@ export function gradesheetRecord(sheet: RecordSheet): GradesheetRecord {
 			position: sheet.position,
 			duration: `${two(Math.floor(sheet.durationMinutes / 60))}:${two(sheet.durationMinutes % 60)}`,
 			location: LOCATIONS[sheet.location],
-			otsStatus: 0,
+			otsStatus: sheet.endsCourse === 'rating-exam' ? OTS_RECOMMENDED : 0,
 			score: vatusaProgress(sheet.lines, sheet.scale),
 			notes
 		},
