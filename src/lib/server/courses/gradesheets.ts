@@ -60,6 +60,17 @@ async function readCurrentEdition(
 	}
 }
 
+/** The course's current edition's number, for the course list: null with none or none readable. */
+export async function getCurrentEditionNumber(
+	env: Partial<Env> | undefined,
+	db: Database,
+	code: string,
+	now: Date
+): Promise<{ state: EditionState; number: number | null }> {
+	const read = await readCurrentEdition(env, db, code, now);
+	return { state: read.state, number: read.state === 'ready' ? read.edition.version.number : null };
+}
+
 /** Whether the course's current edition can be read, for the page that offers the switch. */
 export async function getEditionState(
 	env: Partial<Env> | undefined,
