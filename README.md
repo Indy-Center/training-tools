@@ -93,6 +93,8 @@ part works, written for whoever maintains it.
 | `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/withdrawStudent`, `?/removeStudent`                                   |
 | `GET /teach`                             | teacher       | Lessons open for other teachers, a teacher's own students (next and last lesson, their actions), rating exams, slots, qualifications, resources      |
 | `POST /teach`                            | teacher       | `?/changeNext`, `?/completeTraining`, `?/claimExam`, `?/completeExam`, `?/failExam`                                                                  |
+| `GET /teach/students`                    | teacher       | Teach another student: gradesheet students they may teach who are not theirs, each with its actions; searched by name or CID on the page             |
+| `POST /teach/students`                   | teacher       | `/teach`'s actions, for the rows here                                                                                                                |
 | `GET /teach/report/{id}`                 | teacher       | A training report form for one of their students                                                                                                     |
 | `POST /teach/report/{id}`                | teacher       | `?/submit` files the report in VATUSA's CTRS                                                                                                         |
 | `GET /teach/lesson/new?student={cid}`    | teacher       | Set up a lesson for a gradesheet student; to their open draft if there is one; 404 for anyone else                                                   |
@@ -1564,7 +1566,11 @@ filed; a pass once kept is not taken away by a later filing), and
 
 On `/teach`, a student's row offers **Teach** (to setup) when the teacher may
 teach them a lesson, and **Resume** with the plan's code when the teacher has a
-draft open for them.
+draft open for them. Its Last line says whether that lesson passed, as the
+gradesheet kept it when filed. **Teach another student** (`/teach/students`)
+lists every gradesheet student at In Training or Rating Exam whom the teacher
+may teach a lesson and who is not their own (`teachesAnother()`), with the same
+controls, searched by name or CID on the page.
 
 A request's drafts, every teacher's, are deleted when it closes for good
 (`deleteClosedDrafts()`): completed or withdrawn, or removed and not

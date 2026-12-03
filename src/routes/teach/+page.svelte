@@ -44,6 +44,7 @@
 
 <PageHeader title="Teach" class="mb-6">
 	{#snippet actions()}
+		<Button variant="secondary" href="/teach/students">Teach another student</Button>
 		<Button variant="secondary" href="/teachers/{data.teacher.cid}">
 			Edit availability and slots
 		</Button>

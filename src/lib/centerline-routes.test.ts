@@ -9,6 +9,7 @@ describe('keepsDarkBackdrop', () => {
 		expect(keepsDarkBackdrop('/admin/audit')).toBe(false);
 		expect(keepsDarkBackdrop('/teach/report/[id]')).toBe(false);
 		expect(keepsDarkBackdrop('/teach')).toBe(false);
+		expect(keepsDarkBackdrop('/teach/students')).toBe(false);
 		expect(keepsDarkBackdrop('/teachers')).toBe(false);
 		expect(keepsDarkBackdrop('/teachers/[cid]')).toBe(false);
 		expect(keepsDarkBackdrop('/')).toBe(false);

@@ -30,7 +30,8 @@
 		student,
 		offer,
 		choices = [],
-		nextCode = null
+		nextCode = null,
+		variant = 'primary'
 	}: {
 		student: { enrollmentId: string; cid: string; name: string; course: string };
 		/** `TeacherOffers`, from the student-actions module. */
@@ -48,6 +49,8 @@
 		choices?: { id: string; code: string; title: string }[];
 		/** The student's next lesson plan, by code: chosen first in Change next lesson. */
 		nextCode?: string | null;
+		/** The main button and its arrow: secondary where they are not the page's main action. */
+		variant?: 'primary' | 'secondary';
 	} = $props();
 
 	let busy = $state(false);
@@ -170,6 +173,7 @@
 	{#if main}
 		<div class="flex">
 			<Button
+				{variant}
 				class={rest.length ? 'rounded-r-none' : undefined}
 				href={main.href}
 				target={main.newTab ? '_blank' : undefined}
@@ -178,7 +182,7 @@
 				{busy}>{main.label}</Button
 			>
 			{#if rest.length}
-				<DropdownMenu label="More actions for {student.name}" attached variant="primary">
+				<DropdownMenu label="More actions for {student.name}" attached {variant}>
 					{#each rest as entry (entry.label)}{@render item(entry)}{/each}
 				</DropdownMenu>
 			{/if}
