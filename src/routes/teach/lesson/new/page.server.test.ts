@@ -10,6 +10,7 @@ import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { startAction } from '$lib/lesson-setup';
 import { actions, load } from './+page.server';
 
 /**
@@ -239,6 +240,40 @@ describe('/teach/lesson/new load: who', () => {
 		expect(await thrown(() => loadAs(TEACHER.cid, '1000555'))).toMatchObject({ status: 404 });
 	});
 
+	/** Another open request of the student's, stored ahead of `req-1`. */
+	async function otherRequestFirst(values: Partial<InsertEnrollment>) {
+		const [own] = await db.select().from(enrollmentsTable).where(eq(enrollmentsTable.id, 'req-1'));
+		await db.delete(enrollmentsTable).where(eq(enrollmentsTable.id, 'req-1'));
+		await db.insert(enrollmentsTable).values({
+			...own,
+			id: 'req-0',
+			jiraIssueKey: 'TRK-0',
+			...values
+		});
+		await db.insert(enrollmentsTable).values(own);
+	}
+
+	it.each<[string, Partial<InsertEnrollment>]>([
+		['on a course the teacher may not teach', { course: 'A-LC' }],
+		['on the same course with no edition kept', { editionId: null, editionNumber: null }]
+	])('opens on the request a lesson can be taught on, past another %s', async (_, values) => {
+		await otherRequestFirst(values);
+
+		await thrown(() => startAs(TEACHER.cid, { plan: 'plan-x-gc-1' }));
+
+		expect((await drafts()).map((draft) => draft.enrollmentId)).toEqual(['req-1']);
+	});
+
+	it('is a 404 when two requests could each be taught, and says so in the log', async () => {
+		await otherRequestFirst({});
+
+		expect(await thrown(() => loadAs(TEACHER.cid))).toMatchObject({ status: 404 });
+		expect(console.error).toHaveBeenCalledWith(
+			'[training-tools] a student has more than one request a lesson could be taught on',
+			JSON.stringify({ cid: STUDENT.cid, requests: ['req-0', 'req-1'] })
+		);
+	});
+
 	it("is a 503 while identity can't be asked for teachers' initials", async () => {
 		users = { ...users, [COVER.cid]: 'down' };
 		stubFetch();
@@ -292,6 +327,29 @@ describe('/teach/lesson/new load: the edition', () => {
 });
 
 describe('/teach/lesson/new Start', () => {
+	it('makes the draft when posted as the page posts it', async () => {
+		// The form's action, resolved against the page's own URL as a browser does.
+		const page = new URL(`https://training.example.com/teach/lesson/new?student=${STUDENT.cid}`);
+		const url = new URL(startAction(STUDENT.cid), page);
+		// SvelteKit picks the named action by the query key that starts with "/".
+		expect([...url.searchParams.keys()].find((key) => key.startsWith('/'))).toBe('/start');
+
+		const body = new FormData();
+		body.set('plan', 'plan-x-gc-1');
+		body.set('location', 'classroom');
+		const result = await thrown(async () =>
+			actions.start({
+				locals: { db, session: testSession({ cid: TEACHER.cid }) },
+				url,
+				platform: { env: ENV },
+				request: new Request(url, { method: 'POST', body })
+			} as unknown as Parameters<typeof actions.start>[0])
+		);
+
+		const [draft] = await drafts();
+		expect(result).toMatchObject({ status: 303, location: `/teach/lesson/${draft?.id}` });
+	});
+
 	it('makes the draft and opens it', async () => {
 		const before = Date.now();
 		const result = await thrown(() =>

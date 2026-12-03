@@ -17,6 +17,14 @@ import {
 /** Shown instead of setup's form, and refusing Start, while the student's edition can't be read. */
 export const LESSONS_UNREADABLE = "Lessons can't be started right now: the course can't be read.";
 
+/**
+ * Where setup's form posts Start: the named action, keeping `?student=`, which
+ * says whose lesson it is (a bare `?/start` would drop it).
+ */
+export function startAction(student: string): string {
+	return `?${new URLSearchParams({ student })}&/start`;
+}
+
 /** The statuses a lesson is taught at. */
 export const LESSON_STATUSES = ['in-training', 'rating-exam'] as const satisfies EnrollmentStatus[];
 

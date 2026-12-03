@@ -19,6 +19,7 @@
 		checkSetup,
 		locationsOf,
 		setupNote,
+		startAction,
 		type SetupProblems
 	} from '$lib/lesson-setup';
 	import type { LessonLocationCode } from '$lib/db/schema/lessons';
@@ -109,7 +110,8 @@
 	{:else}
 		<form
 			method="POST"
-			action="?/start"
+			action={startAction(data.student.cid)}
+			novalidate
 			class="flex flex-col gap-6"
 			use:enhance={({ formData, cancel }) => {
 				const result = checkSetup(formData, data.plans);

@@ -55,12 +55,10 @@ async function settingUp(event: Pick<RequestEvent, 'locals' | 'platform' | 'url'
 	if (!teacher) notFound();
 
 	const student = event.url.searchParams.get('student');
-	const request = student ? await lessonRequest(db, student) : null;
-	if (!request) notFound();
-
 	const qualifications = await getCurrentQualifications(db, teacher.cid);
 	const levels = new Map(qualifications.map((row) => [row.code, row.level]));
-	if (!mayTeachLesson(request, teacher, levels)) notFound();
+	const request = student ? await lessonRequest(db, student, teacher, levels) : null;
+	if (!request) notFound();
 
 	const open = await findOpenDraft(db, request.id, teacher.cid);
 	if (open) redirect(303, `/teach/lesson/${open.id}`);
@@ -68,16 +66,33 @@ async function settingUp(event: Pick<RequestEvent, 'locals' | 'platform' | 'url'
 	return { teacher, teachers, request, initialsUnavailable: failed.length > 0 };
 }
 
-/** The student's request a lesson is taught on: open, at In Training or Rating Exam. */
-async function lessonRequest(db: App.Locals['db'], cid: string): Promise<Enrollment | null> {
-	const row = await db.query.enrollmentsTable.findFirst({
+/**
+ * The student's request this teacher may teach a lesson on (`mayTeachLesson`):
+ * of their open requests at In Training or Rating Exam, the one on a course
+ * the teacher may teach, with an edition kept and gradesheets not ended.
+ * None, or more than one, is null: which of two to teach isn't settled.
+ */
+async function lessonRequest(
+	db: App.Locals['db'],
+	cid: string,
+	teacher: Parameters<typeof mayTeachLesson>[1],
+	levels: Parameters<typeof mayTeachLesson>[2]
+): Promise<Enrollment | null> {
+	const rows = await db.query.enrollmentsTable.findMany({
 		where: and(
 			eq(enrollmentsTable.cid, cid),
 			inArray(enrollmentsTable.status, [...LESSON_STATUSES]),
 			isNull(enrollmentsTable.withdrawnAt)
 		)
 	});
-	return row ?? null;
+	const teachable = rows.filter((row) => mayTeachLesson(row, teacher, levels));
+	if (teachable.length > 1) {
+		console.error(
+			'[training-tools] a student has more than one request a lesson could be taught on',
+			JSON.stringify({ cid, requests: teachable.map((row) => row.id) })
+		);
+	}
+	return teachable.length === 1 ? teachable[0] : null;
 }
 
 /** The request's kept edition, or null when it can't be read: the CMS down with no copy. */
