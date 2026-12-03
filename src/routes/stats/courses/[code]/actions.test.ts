@@ -55,7 +55,8 @@ function open(code: string, session = admin, env: object = CMS_ENV) {
 	return load({
 		locals: { session, db },
 		params: { code },
-		platform: { env }
+		platform: { env },
+		url: new URL(`https://training.test/stats/courses/${code}`)
 	} as unknown as Parameters<typeof load>[0]);
 }
 
@@ -124,7 +125,10 @@ describe('/stats/courses/[code] load', () => {
 		expect(await open('A-GC')).toEqual({
 			course: { code: 'A-GC', label: 'Advanced Ground Control (A-GC)' },
 			on: false,
-			edition: 'ready'
+			edition: 'ready',
+			editions: [{ id: 'a-gc-v1', label: 'Edition 1 (current)' }],
+			chosen: 'a-gc-v1',
+			report: null
 		});
 	});
 

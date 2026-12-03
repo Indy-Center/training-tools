@@ -7,6 +7,7 @@ import { and, asc, desc, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
 import type { FiledLesson } from '$lib/passing';
+import type { ReportLesson } from '$lib/course-report';
 import { getEnrollment } from '$lib/server/enrollments';
 import { getPeople } from '$lib/server/roster';
 import { getActiveTeacher, getCurrentQualifications } from '$lib/server/teachers';
@@ -155,6 +156,82 @@ export async function filedLessons(db: Database, enrollmentId: string): Promise<
 				...lesson
 			}) => lesson
 		);
+}
+
+/**
+ * The gradesheets a report reads (`$lib/course-report`): a course's on one
+ * edition, or one request's, voided ones and tests too, which the report
+ * leaves out. Each is its request's lesson: a request is the report's student.
+ * In filing order, which settles two with the same start.
+ */
+export async function reportLessons(
+	db: Database,
+	of: { course: string; editionId: string } | { enrollmentId: string }
+): Promise<ReportLesson[]> {
+	const rows = await db
+		.select({
+			id: gradesheetsTable.id,
+			enrollmentId: gradesheetsTable.enrollmentId,
+			lessonPlanId: gradesheetsTable.lessonPlanId,
+			planCode: gradesheetsTable.planCode,
+			planTitle: gradesheetsTable.planTitle,
+			editionId: gradesheetsTable.editionId,
+			startedAt: gradesheetsTable.startedAt,
+			durationMinutes: gradesheetsTable.durationMinutes,
+			minimum: gradesheetsTable.minimum,
+			lines: gradesheetsTable.lines,
+			voidedAt: gradesheetsTable.voidedAt,
+			vatusaTestAt: gradesheetsTable.vatusaTestAt
+		})
+		.from(gradesheetsTable)
+		.where(
+			'enrollmentId' in of
+				? eq(gradesheetsTable.enrollmentId, of.enrollmentId)
+				: and(eq(gradesheetsTable.course, of.course), eq(gradesheetsTable.editionId, of.editionId))
+		)
+		.orderBy(asc(gradesheetsTable.filedAt));
+	return rows.map((row) => ({
+		id: row.id,
+		student: row.enrollmentId,
+		planId: row.lessonPlanId,
+		planCode: row.planCode,
+		planTitle: row.planTitle,
+		editionId: row.editionId,
+		startedAt: row.startedAt,
+		durationMinutes: row.durationMinutes,
+		minimumPosition: row.minimum?.position ?? null,
+		lines: row.lines.map(({ taskId, number, name, required, mark, reason }) => ({
+			taskId,
+			number,
+			name,
+			required,
+			mark,
+			reason
+		})),
+		voided: row.voidedAt !== null,
+		test: row.vatusaTestAt !== null
+	}));
+}
+
+/**
+ * The editions of a course that have gradesheets counting towards its report
+ * (neither voided nor tests): each edition's id and number, newest first.
+ */
+export async function reportEditions(
+	db: Database,
+	course: string
+): Promise<{ id: string; number: number | null }[]> {
+	return db
+		.selectDistinct({ id: gradesheetsTable.editionId, number: gradesheetsTable.editionNumber })
+		.from(gradesheetsTable)
+		.where(
+			and(
+				eq(gradesheetsTable.course, course),
+				isNull(gradesheetsTable.voidedAt),
+				isNull(gradesheetsTable.vatusaTestAt)
+			)
+		)
+		.orderBy(desc(gradesheetsTable.editionNumber));
 }
 
 /**

@@ -20,6 +20,7 @@
 	import { mdiFormatListChecks, mdiOpenInNew, mdiPencilOutline } from '@mdi/js';
 	import StudentControls from '$lib/components/teachers/StudentControls.svelte';
 	import TrainingRecords from '$lib/components/TrainingRecords.svelte';
+	import Report from '$lib/components/reports/Report.svelte';
 	import { CMS_UNREADABLE } from '$lib/gradesheets-switch';
 	import type { PlanStanding } from '$lib/passing';
 	import { REQUEST_STATUS } from '../../../status';
@@ -375,3 +376,8 @@
 		{/if}
 	</div>
 </div>
+
+{#if data.report}
+	<!-- A training admin's: averages, reasons and times for this student. -->
+	<div class="mt-6 flex flex-col gap-6"><Report report={data.report} student /></div>
+{/if}

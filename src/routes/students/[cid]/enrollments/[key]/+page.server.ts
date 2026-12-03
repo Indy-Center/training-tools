@@ -2,6 +2,7 @@ import { error, fail } from '@sveltejs/kit';
 import { canManageStudents, isTrainingAdmin } from '$lib/utils/permissions';
 import { requireRole, requireSession } from '$lib/server/guards';
 import { readEnrollmentPage } from '$lib/server/enrollment-page';
+import { readRequestReport } from '$lib/server/courses/report';
 import { getEnrollmentByIssueKey } from '$lib/server/enrollments/card-page';
 import { cardEditInput, editCard } from '$lib/server/enrollments/edit-card';
 import {
@@ -22,7 +23,8 @@ import type { Actions, PageServerLoad } from './$types';
  *
  * Staff who manage students (`training:students:manage`, or a training admin)
  * get its card read live from Jira and staff's actions; a training admin also
- * Enrollment details and other facilities' records. A teacher who may open it
+ * Enrollment details, other facilities' records and the request's report
+ * (`$lib/server/courses/report`). A teacher who may open it
  * (`teacherOnRequest()` in the student-actions module) gets `/teach`'s actions
  * for the student instead. Anyone else, and a key that
  * isn't this controller's request, is a 404. Checked here and in every action:
@@ -44,17 +46,23 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
 		: await teacherOnRequest(platform?.env, locals.db, reads, session.user.cid, enrollment!, now);
 	if (!staff && !teacher) missing();
 
-	const data = await readEnrollmentPage(
-		locals.db,
-		platform?.env,
-		reads,
-		enrollment!,
-		!staff ? 'teacher' : isTrainingAdmin(session.roles) ? 'admin' : 'staff',
-		now
-	);
+	const admin = staff && isTrainingAdmin(session.roles);
+	const [data, report] = await Promise.all([
+		readEnrollmentPage(
+			locals.db,
+			platform?.env,
+			reads,
+			enrollment!,
+			!staff ? 'teacher' : admin ? 'admin' : 'staff',
+			now
+		),
+		admin ? readRequestReport(platform?.env, locals.db, enrollment!, now) : Promise.resolve(null)
+	]);
 
 	return {
 		...data,
+		/** A training admin's: averages, reasons and times for this request; null before a lesson counts. */
+		report,
 		/** `/teach`'s actions for this student, as their row offers them; null for an admin. */
 		offer: teacher?.offer ?? null,
 		/** Edit availability and contact: a training admin's, and the assigned teacher's; never in the menu. */
