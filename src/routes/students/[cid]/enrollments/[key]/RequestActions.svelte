@@ -20,14 +20,16 @@
 	/**
 	 * `/waitlist`'s actions for one open request, in the page's header: giving
 	 * them a teacher or changing it, then the rest behind the arrow (the VATUSA
-	 * course, placing at a lesson plan, keeping in line, withdrawing, removing).
+	 * course, placing at a lesson plan, discarding an open lesson for a training
+	 * admin, keeping in line, withdrawing, removing).
 	 * The same named actions, posted to this page.
 	 */
 	let {
 		row,
 		removalReasons,
 		place = null,
-		placedCode = null
+		placedCode = null,
+		openLessons = []
 	}: {
 		row: WaitlistRow;
 		/** What Remove asks for. */
@@ -36,6 +38,8 @@
 		place?: { choices: { id: string; code: string; title: string }[]; revision: number } | null;
 		/** The plan the latest placing was at, which Start at begins on. */
 		placedCode?: string | null;
+		/** The lessons open on the request, each of which a training admin may discard; empty for anyone else. */
+		openLessons?: { id: string; code: string | null; teacher: string }[];
 	} = $props();
 
 	let busy = $state(false);
@@ -102,6 +106,18 @@
 		forms[action]?.requestSubmit();
 	}
 
+	/** Discard an open lesson, once confirmed: its teacher's grades and comments go. */
+	async function discardLesson(lesson: { id: string; code: string | null; teacher: string }) {
+		const on = lesson.code ? ` on ${lesson.code}` : '';
+		const confirmed = await confirmAction({
+			title: 'Discard this open lesson?',
+			message: `${lesson.teacher}’s grades and comments${on} are deleted, and they are told. Nothing is filed.`,
+			confirmLabel: 'Discard lesson',
+			danger: true
+		});
+		if (confirmed) forms[`discard-${lesson.id}`]?.requestSubmit();
+	}
+
 	function chooseTeacher() {
 		teacher = row.teachers.some((choice) => choice.cid === row.teacherCid)
 			? (row.teacherCid ?? '')
@@ -119,6 +135,19 @@
 		use:enhance={submitted}
 	>
 		<input type="hidden" name="id" value={row.id} />
+	</form>
+{/each}
+
+{#each openLessons as lesson (lesson.id)}
+	<form
+		method="POST"
+		action="?/discardLesson"
+		class="hidden"
+		bind:this={forms[`discard-${lesson.id}`]}
+		use:enhance={submitted}
+	>
+		<input type="hidden" name="id" value={row.id} />
+		<input type="hidden" name="lesson" value={lesson.id} />
 	</form>
 {/each}
 
@@ -161,6 +190,14 @@
 		{#if place}
 			<DropdownMenuItem onclick={choosePlace}>Place at a lesson plan</DropdownMenuItem>
 		{/if}
+		{#each openLessons as lesson (lesson.id)}
+			<!-- Several open: each its own item, saying whose. -->
+			<DropdownMenuItem onclick={() => discardLesson(lesson)}>
+				Discard the open lesson{#if openLessons.length > 1}: {lesson.code
+						? `${lesson.code}, `
+						: ''}{lesson.teacher}{/if}
+			</DropdownMenuItem>
+		{/each}
 		{#if row.keptInLineBy}
 			<DropdownMenuItem
 				onclick={() =>
