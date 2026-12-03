@@ -137,6 +137,24 @@ export function lessonResult(lesson: FiledLesson, filed: readonly FiledLesson[])
 }
 
 /**
+ * What a correction does to whether the student has the corrected lesson's
+ * plan passed: lost or gained across all the request's lessons, or null when
+ * it stays as it was (another lesson may still pass the plan).
+ */
+export function passChange(
+	filed: readonly FiledLesson[],
+	corrected: FiledLesson
+): 'lost' | 'gained' | null {
+	const was = corrected.planId in standing(filed).passedBy;
+	const is =
+		corrected.planId in
+		standing(filed.map((l) => (l.id === corrected.id ? corrected : l))).passedBy;
+	if (was && !is) return 'lost';
+	if (!was && is) return 'gained';
+	return null;
+}
+
+/**
  * The latest grade on each task of a plan, as marks: from the lesson that
  * started latest, or latest before `before`. Not observed and blanks are no
  * grade, so an earlier grade stands through them.

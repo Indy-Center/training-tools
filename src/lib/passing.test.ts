@@ -8,6 +8,7 @@ import {
 	mayBeNext,
 	nextPreset,
 	outstandingOn,
+	passChange,
 	plansOutstanding,
 	standing,
 	stillToPass,
@@ -188,6 +189,17 @@ describe('where a student stands', () => {
 		expect(standing([first, second]).passedBy).toEqual({ [PLAN]: 'l2' });
 		// Without the first, "a" was never met.
 		expect(standing([second])).toEqual({ results: { l2: 'not-passed' }, passedBy: {} });
+	});
+
+	it('loses no pass by correcting one of two passing lessons, and loses it with the only one', () => {
+		const first = lesson('l1', 1, [line('a', 3)]);
+		const second = lesson('l2', 2, [line('a', 4)]);
+		const worse = { ...first, lines: [line('a', 1)] };
+		expect(passChange([first, second], worse)).toBeNull();
+		expect(passChange([first], worse)).toBe('lost');
+		const worseSecond = { ...second, lines: [line('a', 1)] };
+		expect(passChange([first, second], worseSecond)).toBeNull();
+		expect(passChange([worse], first)).toBe('gained');
 	});
 
 	it('keeps each plan apart', () => {

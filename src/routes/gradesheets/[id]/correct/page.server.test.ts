@@ -248,6 +248,30 @@ describe('/gradesheets/[id]/correct save', () => {
 		expect(after.nextLessonPlanId).toBe('plan-x-gc-2');
 	});
 
+	it('keeps the pass when another gradesheet still passes the plan', async () => {
+		await sheetOne({ endsCourse: 'rating-exam' });
+		await sheetOne({
+			id: 'sheet-2',
+			result: 'neutral',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z')
+		});
+		await db.update(enrollmentsTable).set({ nextLessonPlanId: 'plan-x-gc-2' });
+
+		const result = await save(
+			ADMIN,
+			{ ...FIELDS, 'mark-t2': '1', 'reason-t2': 'skill', 'comment-t2': 'Missed.' },
+			['training:admin']
+		);
+
+		expect(result).toMatchObject({ status: 303 });
+		expect((await stored()).result).toBe('not-passed');
+		expect((await stored('sheet-2')).result).toBe('passed');
+		const after = await request();
+		expect(after.lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-2' });
+		expect(after.nextLessonPlanId).toBe('plan-x-gc-2');
+	});
+
 	it('gains a pass, and moves a later repeat’s result with it', async () => {
 		await sheetOne({ result: 'not-passed', lines: [line(1, 3), line(2, 1)] });
 		await sheetOne({

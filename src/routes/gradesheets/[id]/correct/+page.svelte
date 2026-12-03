@@ -18,7 +18,7 @@
 	} from '@indy-center/centerline-svelte';
 	import { REASONS, REASON_LABELS, isBelowMinimum, type Grades } from '$lib/grading';
 	import { checkCorrection, gradesFromForm } from '$lib/gradesheet-correction';
-	import { standing } from '$lib/passing';
+	import { passChange } from '$lib/passing';
 	import type { ToFix } from '$lib/lesson-finish';
 
 	let { data, form } = $props();
@@ -65,12 +65,7 @@
 	);
 
 	// What the request has passed before the correction and after it.
-	const wasPassed = $derived(standing(data.filed).passedBy[sheet.lessonPlanId] === sheet.id);
-	const isPassed = $derived(
-		standing(data.filed.map((l) => (l.id === sheet.id ? check.lesson : l))).passedBy[
-			sheet.lessonPlanId
-		] === sheet.id
-	);
+	const passChanged = $derived(passChange(data.filed, check.lesson));
 
 	const toFix = $derived<ToFix[]>(check.toFix);
 	const shown = 12;
@@ -258,11 +253,11 @@
 			{#if check.result !== sheet.result}
 				<Alert level="info">This changes the result: it was {wasWord[sheet.result]}.</Alert>
 			{/if}
-			{#if wasPassed && !isPassed}
+			{#if passChanged === 'lost'}
 				<Alert level="caution">
 					Only this lesson passed {sheet.planCode}, so {data.student.name} no longer has it passed.
 				</Alert>
-			{:else if !wasPassed && isPassed}
+			{:else if passChanged === 'gained'}
 				<Alert level="info">{data.student.name} will have {sheet.planCode} passed.</Alert>
 			{/if}
 			<p class="text-sm text-muted-foreground">
