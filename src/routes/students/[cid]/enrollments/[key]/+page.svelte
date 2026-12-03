@@ -94,6 +94,7 @@
 				removalReasons={data.removalReasons}
 				place={data.place}
 				placedCode={data.placed?.code ?? null}
+				allow={data.allow}
 				openLessons={data.openLessons}
 			/>
 		{:else if data.offer}
@@ -229,6 +230,13 @@
 						</dd>
 					</div>
 				{/if}
+				<!-- A training admin's: each teacher allowed to examine, as logged on the card. -->
+				{#each data.allow?.allowed ?? [] as allowed (allowed.cid)}
+					<div>
+						<dt>Allowed examiner</dt>
+						<dd>{allowed.name}, <Time value={allowed.at} show="date" /></dd>
+					</div>
+				{/each}
 				<!-- A training admin's: each lesson a teacher has open, never its content. -->
 				{#each data.openLessons as lesson (lesson.id)}
 					<div>

@@ -10,7 +10,10 @@ import { loadCardPage } from '$lib/server/enrollments/card-page';
 import { stageChoices } from '$lib/server/enrollments/edit-card';
 import { ownEdition, ownLessons } from '$lib/server/enrollments/own-request';
 import { openLessons, staffLessons, staffPlacing } from '$lib/server/enrollments/student-actions';
+import { examinerChoices } from '$lib/server/enrollments/allow-examiner';
+import { staffOffers } from '$lib/staff-actions';
 import {
+	CANT_TELL,
 	readTrainingShares,
 	shareText,
 	teacherShares
@@ -114,6 +117,23 @@ export async function readEnrollmentPage(
 		const teacher = findTeacher(value, teachers);
 		return (teacher && people.get(teacher.cid)?.name) || value;
 	};
+	// Allow an examiner is a training admin's, at Rating Exam: who may be chosen, and who is allowed.
+	const allow =
+		viewer === 'admin' && !closed && staffOffers(enrollment).allowExaminer
+			? {
+					choices: await examinerChoices(
+						db,
+						reads,
+						enrollment,
+						(shares ?? { shares: CANT_TELL }).shares
+					),
+					allowed: (enrollment.allowedExaminers ?? []).map((entry) => ({
+						cid: entry.cid,
+						name: people.get(entry.cid)?.name ?? entry.cid,
+						at: new Date(entry.at)
+					}))
+				}
+			: null;
 	// Open lessons are a training admin's to see and discard.
 	const open = viewer === 'admin' ? await openLessons(db, enrollment, people, plans.codeOf) : [];
 	const narrowed = records.readable
@@ -164,6 +184,12 @@ export async function readEnrollmentPage(
 		 * revision, for staff on an open request where it is offered; null otherwise.
 		 */
 		place: placing,
+		/**
+		 * Allow an examiner, for a training admin at Rating Exam: the teachers they
+		 * may choose (`examinerChoices()`) and those allowed already, each with
+		 * when; null otherwise.
+		 */
+		allow,
 		/** Training's Passed: the plans passed or credited of those to pass; null without lesson plans read. */
 		progress: plans.progress,
 		/** Training's Next: the next lesson plan as the student sees it; null when there is none to show. */

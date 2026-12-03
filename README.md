@@ -87,10 +87,10 @@ part works, written for whoever maintains it.
 | `GET /students/{cid}`                    | staff/teacher | One controller: timeline, every request, VATUSA training records, (staff) email and credentials                                                                                                                                                                                                                                                |
 | `POST /students/{cid}`                   | staff/teacher | `?/setCertification`, `?/toggleEndorsement` (staff); `?/comment` (whoever may open the page)                                                                                                                                                                                                                                                   |
 | `GET /students/{cid}/enrollments/{key}`  | staff/teacher | One request by its TRK key: its lesson plans and training records narrowed to it; (`training:students:manage`) the card read live, Enrollment details read only, and staff's actions while open; (admin) Enrollment details to change, other facilities' records, Who taught them and the lessons open on it too; (teacher) `/teach`'s actions |
-| `POST /students/{cid}/enrollments/{key}` | staff/teacher | `/waitlist`'s actions on the request (Change next lesson, `?/place` and `?/discardLesson` included), as `POST /waitlist` takes them; `?/edit` (admin), as Edit card; `/teach`'s actions (teacher), as `POST /teach` takes them                                                                                                                 |
+| `POST /students/{cid}/enrollments/{key}` | staff/teacher | `/waitlist`'s actions on the request (Change next lesson, `?/place`, `?/allowExaminer` and `?/discardLesson` included), as `POST /waitlist` takes them; `?/edit` (admin), as Edit card; `/teach`'s actions (teacher), as `POST /teach` takes them                                                                                              |
 | `GET /certifications`                    | required      | Redirects (308) to `/students`, keeping `q`                                                                                                                                                                                                                                                                                                    |
 | `GET /certifications/{cid}`              | required      | Redirects (308) to `/students/{cid}`                                                                                                                                                                                                                                                                                                           |
-| `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/changeNextLesson`, `?/place`, `?/discardLesson` (admin), `?/withdrawStudent`, `?/editAvailability`, `?/removeStudent`; each refused at Audit (409)                                                                                                              |
+| `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/changeNextLesson`, `?/place`, `?/allowExaminer` (admin), `?/discardLesson` (admin), `?/withdrawStudent`, `?/editAvailability`, `?/removeStudent`; each refused at Audit (409)                                                                                   |
 | `GET /waitlist/enroll`                   | staff         | Enroll a controller: anyone on the roster, in any course a student can enrol in; `?cid=&course=` shows an open request (refused) and the requirements not met (warned)                                                                                                                                                                         |
 | `POST /waitlist/enroll`                  | staff         | `?/enroll` files the request through `enrol()`, as `/`'s `?/enroll` does                                                                                                                                                                                                                                                                       |
 | `GET /teach`                             | teacher       | Lessons open for other teachers, a teacher's own students (next and last lesson, their actions), rating exams, slots, qualifications, resources                                                                                                                                                                                                |
@@ -1859,6 +1859,23 @@ report's form gives the examiner on the card over 40% the result's refusal in
 place of the result. A pass or fail filed on VATUSA by someone over 40% moves
 nothing and tells the training admins once.
 
+**Allowing an examiner** (decisions/0049) is `$lib/server/enrollments/allow-examiner.ts`.
+A training admin may allow one teacher who is refused by the rule for one exam,
+confirming the Deputy Director Training Services approved it: the request's page,
+at Rating Exam, "Allow an examiner" in the menu (`staffOffers().allowExaminer`;
+`?/allowExaminer`, a training admin's, posts `teacher` and `approved`; "Choose a
+teacher.", "Confirm the approval first."). The teachers offered
+(`examinerChoices()`) are active on the roster, evaluate the course, aren't the
+student, and are refused now, by the shares read live, and not already allowed.
+The allowance is kept on the request (`enrollments.allowed_examiners`: who and
+when, several allowed), noted on the card, and shown as "Allowed examiner" in
+the Training panel. The exam's post isn't sent again and the teacher isn't
+messaged. It can't be withdrawn here: Edit card changes the examiner. It is read
+in `mayExamine()` alone, in place of the share, so it reaches all six places
+above; the roster, leave, course and student checks still apply, so an allowed
+teacher who leaves the roster examines as no one. It is cleared, with the saved
+shares, when the card leaves Rating Exam (`clearAllowedExaminers()`).
+
 **What a person may do to a student's request** is one module,
 `$lib/server/enrollments/student-actions.ts`, which every page that offers
 actions on a student asks. For a teacher, `teacherOffers()` says which actions a
@@ -2117,7 +2134,7 @@ Jira's error and no form, and the rest of the page still loads.
 `training:students:manage` without admin sees Enrollment details read only
 ("Only a training admin can change these."), as `?/edit` is an admin's. The
 header's menu is `/waitlist`'s row menu (`rowActions()`), Change course and
-Change next lesson included, but Edit availability, plus Place and Discard. A
+Change next lesson included, but Edit availability, plus Place, Allow an examiner and Discard. A
 training admin also gets **Who taught them**: each teacher's time for the
 rating and share, by the 40% rule (`readTrainingShares()` and `teacherShares()`
 in `$lib/server/enrollments/training-share.ts`, worded by `shareText()`), from
