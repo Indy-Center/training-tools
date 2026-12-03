@@ -122,7 +122,7 @@ export type RefusedCardMove = {
 /**
  * The owed moves Jira has refused for an hour or more, whose card is still
  * read as In Training, oldest refusal first. One goes once the card moves,
- * is read as no longer In Training, or (#339) its gradesheet is voided.
+ * is read as no longer In Training, or its gradesheet is voided (add that to `owing`).
  */
 export async function cardMovesRefused(db: Database, now: Date): Promise<RefusedCardMove[]> {
 	const refused = await db
