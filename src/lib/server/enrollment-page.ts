@@ -3,13 +3,18 @@ import { CLOSED_ENROLLMENT_STATUSES, type Enrollment } from '$lib/db/schema/enro
 import { findCourse } from '$lib/courses';
 import { notificationLabel } from '$lib/enrollment-status';
 import { isGradesheetStudent } from '$lib/gradesheet-student';
-import { outstandingOn, planStandings, standing, type LessonResult } from '$lib/passing';
+import { outstandingOn, passedOf, planStandings, standing, type LessonResult } from '$lib/passing';
 import { findTeacher } from '$lib/teachers';
 import type { RecordLesson } from '$lib/training-records';
 import { loadCardPage } from '$lib/server/enrollments/card-page';
 import { stageChoices } from '$lib/server/enrollments/edit-card';
 import { ownEdition, ownLessons } from '$lib/server/enrollments/own-request';
-import { openLessons, staffPlacing } from '$lib/server/enrollments/student-actions';
+import { openLessons, staffLessons, staffPlacing } from '$lib/server/enrollments/student-actions';
+import {
+	readTrainingShares,
+	shareText,
+	teacherShares
+} from '$lib/server/enrollments/training-share';
 import { getWaitlistSheet } from '$lib/server/enrollments/waitlist';
 import { namedLessons } from '$lib/server/lessons/gradesheets';
 import { getPeople } from '$lib/server/roster';
@@ -75,23 +80,33 @@ export async function readEnrollmentPage(
 		)
 	);
 
-	const [card, people, teachers, sheet, records, plans, pronouns, placing] = await Promise.all([
-		admin ? loadCardPage(db, env, enrollment) : Promise.resolve(null),
-		getPeople(db),
-		// Identity is asked only when the card names someone.
-		enrollment.teacher || enrollment.reInstructor
-			? readTeachers(db, reads).then((read) => read.teachers)
-			: Promise.resolve([]),
-		// Staff's actions are the sheet's, on a request the sheet lists.
-		admin && !closed ? getWaitlistSheet(db, reads) : Promise.resolve([]),
-		readRecordsPanel(db, env, cid, { otherFacilities, now, lessons: recordLessons }),
-		lessonPlans(env, db, enrollment, filed, now),
-		reads.lookUp([cid]).then((answers) => {
-			const answer = answers.get(cid);
-			return typeof answer === 'object' ? answer.pronouns : null;
-		}),
-		admin && !closed ? staffPlacing(env, db, enrollment, now) : Promise.resolve(null)
-	]);
+	const [card, people, teachers, sheet, records, plans, pronouns, placing, shares] =
+		await Promise.all([
+			admin ? loadCardPage(db, env, enrollment) : Promise.resolve(null),
+			getPeople(db),
+			// Identity is asked only when the card names someone.
+			enrollment.teacher || enrollment.reInstructor
+				? readTeachers(db, reads).then((read) => read.teachers)
+				: Promise.resolve([]),
+			// Staff's actions are the sheet's, on a request the sheet lists, with
+			// Change next lesson's choices read for this request alone.
+			admin && !closed
+				? getWaitlistSheet(db, reads, (row) =>
+						row.id === enrollment.id
+							? staffLessons(env, db, row, now)
+							: Promise.resolve({ lesson: null, choices: [] })
+					)
+				: Promise.resolve([]),
+			readRecordsPanel(db, env, cid, { otherFacilities, now, lessons: recordLessons }),
+			lessonPlans(env, db, enrollment, filed, now),
+			reads.lookUp([cid]).then((answers) => {
+				const answer = answers.get(cid);
+				return typeof answer === 'object' ? answer.pronouns : null;
+			}),
+			admin && !closed ? staffPlacing(env, db, enrollment, now) : Promise.resolve(null),
+			// Who taught them: the 40% rule's shares, a training admin's, as they see other facilities' records.
+			otherFacilities ? readTrainingShares(db, env ?? {}, enrollment) : Promise.resolve(null)
+		]);
 
 	/** A board value (initials, or `VATUSA`) as the teacher's name, or as it is. */
 	const nameOf = (value: string | null) => {
@@ -149,6 +164,29 @@ export async function readEnrollmentPage(
 		 * revision, for staff on an open request where it is offered; null otherwise.
 		 */
 		place: placing,
+		/** Training's Passed: the plans passed or credited of those to pass; null without lesson plans read. */
+		progress: plans.progress,
+		/** Training's Next: the next lesson plan as the student sees it; null when there is none to show. */
+		next: plans.next,
+		/**
+		 * Who taught them, for a training admin: each teacher's time for the
+		 * rating and their share (`teacherShares()`, `shareText()`), from VATUSA
+		 * now or as last saved (`from`, `readAt`). Null for anyone else, and when
+		 * the rule can't tell.
+		 */
+		taught:
+			shares && shares.shares.known
+				? {
+						from: shares.from,
+						readAt: shares.readAt,
+						teachers: teacherShares(shares.shares).map((share) => ({
+							cid: share.cid,
+							name: people.get(share.cid)?.name ?? share.cid,
+							seconds: share.seconds,
+							share: shareText(share.percent)
+						}))
+					}
+				: null,
 		/**
 		 * The latest placing: the plan placed at, by code (null while the edition
 		 * can't be read or no longer has it), when, and why, which is for staff only.
@@ -191,20 +229,15 @@ async function lessonPlans(
 	now: Date
 ) {
 	const unknown = () => null;
+	const none = { progress: null, next: null, placedCode: null, codeOf: unknown };
 	if (!isGradesheetStudent(enrollment)) {
-		return { plans: null, outstanding: null, edition: null, placedCode: null, codeOf: unknown };
+		return { ...none, plans: null, outstanding: null, edition: null };
 	}
 
 	const read = await ownEdition(env, db, enrollment, now);
 	const edition = read.edition;
 	if (!edition) {
-		return {
-			plans: { unreadable: true, rows: [] },
-			outstanding: null,
-			edition: null,
-			placedCode: null,
-			codeOf: unknown
-		};
+		return { ...none, plans: { unreadable: true, rows: [] }, outstanding: null, edition: null };
 	}
 
 	const all = edition.modules.flatMap((module) => module.lessonPlans);
@@ -234,6 +267,8 @@ async function lessonPlans(
 		plans: { unreadable: false, rows },
 		outstanding: plan && items.length ? { code: plan.code, items } : null,
 		edition: `${edition.course.code} edition ${edition.version.number}`,
+		progress: passedOf(all, enrollment),
+		next: next ? { code: next.code, title: next.title } : null,
 		placedCode: enrollment.placedPlanId ? codeOf(enrollment.placedPlanId) : null,
 		codeOf
 	};

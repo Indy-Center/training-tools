@@ -3,6 +3,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import {
+		Alert,
 		Button,
 		DropdownMenu,
 		DropdownMenuItem,
@@ -14,15 +15,19 @@
 		toast
 	} from '@indy-center/centerline-svelte';
 	import type { RemovalReasonChoice } from '$lib/card-page';
+	import { COURSES } from '$lib/courses';
+	import { writtenCourseLost } from '$lib/course-change';
 	import { SAY_WHY } from '$lib/placing';
 	import { slotsLabel, type WaitlistRow } from '$lib/waitlist';
+	import { rowActions, type MenuAction } from '../../../../waitlist/row-actions';
 
 	/**
 	 * `/waitlist`'s actions for one open request, in the page's header: giving
 	 * them a teacher or changing it, then the rest behind the arrow (the VATUSA
-	 * course, placing at a lesson plan, discarding an open lesson for a training
-	 * admin, keeping in line, withdrawing, removing).
-	 * The same named actions, posted to this page.
+	 * course, keeping in line, Change course, Change next lesson, placing at a
+	 * lesson plan, discarding an open lesson for a training admin, withdrawing,
+	 * removing), each where `/waitlist`'s `rowActions()` offers it, but Edit
+	 * availability. The same named actions, posted to this page.
 	 */
 	let {
 		row,
@@ -53,11 +58,36 @@
 	let triedPlace = $state(false);
 	const forms: Record<string, HTMLFormElement> = $state({});
 
+	/** What `/waitlist` offers on the request's row, decided as the sheet decides it. */
+	const offered = $derived(rowActions(row));
 	/** On the waitlist they get a teacher; past it the one they have is changed. */
 	const teacherAction = $derived(row.status === 'waitlist' ? 'assignTeacher' : 'changeTeacher');
 	const mayChooseTeacher = $derived(
-		row.status !== 'waitlist' || (row.gate.open && row.teachers.length > 0)
+		offered.teacher?.kind === 'assign' || offered.teacher?.kind === 'change'
 	);
+	const offers = (action: MenuAction) => offered.menu.includes(action);
+
+	let changingCourse = $state(false);
+	let newCourse = $state('');
+	let changingNext = $state(false);
+	let nextPlan = $state('');
+	const losesDates = $derived(
+		newCourse !== '' &&
+			writtenCourseLost(
+				{
+					course: row.course,
+					vatusaAssignedOn: row.vatusaAssignedOn,
+					vatusaCompletedOn: row.vatusaCompletedOn
+				},
+				newCourse
+			)
+	);
+
+	function changeNext() {
+		nextPlan =
+			(row.choices.find((choice) => choice.code === row.lesson?.code) ?? row.choices[0])?.id ?? '';
+		changingNext = true;
+	}
 
 	const submitted: SubmitFunction = () => {
 		busy = true;
@@ -71,6 +101,8 @@
 			choosing = false;
 			removing = false;
 			placing = false;
+			changingCourse = false;
+			changingNext = false;
 			busy = false;
 		};
 	};
@@ -164,28 +196,54 @@
 		variant="secondary"
 		disabled={busy}
 	>
-		{#if row.exam && !row.vatusaCompletedOn}
-			{#if row.vatusaAssignedOn}
-				<DropdownMenuItem
-					onclick={() =>
-						post('completeVatusa', {
-							title: `Manually mark the VATUSA ${row.exam} course as passed for ${row.name}?`,
-							confirmLabel: 'Mark passed'
-						})}
-				>
-					Mark {row.exam} passed
-				</DropdownMenuItem>
-			{:else}
-				<DropdownMenuItem
-					onclick={() =>
-						post('assignVatusa', {
-							title: `Assign the VATUSA ${row.exam} course to ${row.name}?`,
-							confirmLabel: `Assign ${row.exam}`
-						})}
-				>
-					Assign {row.exam}
-				</DropdownMenuItem>
-			{/if}
+		{#if offered.vatusa === 'completeVatusa'}
+			<DropdownMenuItem
+				onclick={() =>
+					post('completeVatusa', {
+						title: `Manually mark the VATUSA ${row.exam} course as passed for ${row.name}?`,
+						confirmLabel: 'Mark passed'
+					})}
+			>
+				Mark {row.exam} passed
+			</DropdownMenuItem>
+		{:else if offered.vatusa === 'assignVatusa'}
+			<DropdownMenuItem
+				onclick={() =>
+					post('assignVatusa', {
+						title: `Assign the VATUSA ${row.exam} course to ${row.name}?`,
+						confirmLabel: `Assign ${row.exam}`
+					})}
+			>
+				Assign {row.exam}
+			</DropdownMenuItem>
+		{/if}
+		{#if offers('stopKeepingInLine')}
+			<DropdownMenuItem
+				onclick={() =>
+					post('stopKeepingInLine', {
+						title: `Stop keeping ${row.name} in line?`,
+						message:
+							'If they have been off the home roster for 24 hours, the next pass removes their request, and closes it for good if it has been 30 days.',
+						confirmLabel: 'Stop keeping in line'
+					})}
+			>
+				Stop keeping in line
+			</DropdownMenuItem>
+		{:else if offers('keepInLine')}
+			<DropdownMenuItem onclick={() => post('keepInLine')}>Keep in line</DropdownMenuItem>
+		{/if}
+		{#if offers('changeCourse')}
+			<DropdownMenuItem
+				onclick={() => {
+					newCourse = '';
+					changingCourse = true;
+				}}
+			>
+				Change course
+			</DropdownMenuItem>
+		{/if}
+		{#if offers('changeNextLesson')}
+			<DropdownMenuItem onclick={changeNext}>Change next lesson</DropdownMenuItem>
 		{/if}
 		{#if place}
 			<DropdownMenuItem onclick={choosePlace}>Place at a lesson plan</DropdownMenuItem>
@@ -198,38 +256,28 @@
 						: ''}{lesson.teacher}{/if}
 			</DropdownMenuItem>
 		{/each}
-		{#if row.keptInLineBy}
+		<!-- No Edit availability here, though `/waitlist`'s menu has it: the Training panel takes it. -->
+		{#if offers('withdrawStudent')}
 			<DropdownMenuItem
 				onclick={() =>
-					post('stopKeepingInLine', {
-						title: `Stop keeping ${row.name} in line?`,
-						message:
-							'If they have been off the home roster for 24 hours, the next pass removes their request, and closes it for good if it has been 30 days.',
-						confirmLabel: 'Stop keeping in line'
+					post('withdrawStudent', {
+						title: `Withdraw ${row.name} from ${row.courseName}?`,
+						confirmLabel: 'Withdraw'
 					})}
 			>
-				Stop keeping in line
+				Withdraw
 			</DropdownMenuItem>
-		{:else if row.mayKeepInLine}
-			<DropdownMenuItem onclick={() => post('keepInLine')}>Keep in line</DropdownMenuItem>
 		{/if}
-		<DropdownMenuItem
-			onclick={() =>
-				post('withdrawStudent', {
-					title: `Withdraw ${row.name} from ${row.courseName}?`,
-					confirmLabel: 'Withdraw'
-				})}
-		>
-			Withdraw
-		</DropdownMenuItem>
-		<DropdownMenuItem
-			onclick={() => {
-				reason = '';
-				removing = true;
-			}}
-		>
-			Remove
-		</DropdownMenuItem>
+		{#if offers('removeStudent')}
+			<DropdownMenuItem
+				onclick={() => {
+					reason = '';
+					removing = true;
+				}}
+			>
+				Remove
+			</DropdownMenuItem>
+		{/if}
 	</DropdownMenu>
 </div>
 
@@ -267,11 +315,13 @@
 </Modal>
 
 {#if place}
-	<Modal bind:open={placing} title="Place at a lesson plan">
+	<Modal bind:open={placing} title="Place at a lesson plan: {row.name}">
+		<!-- novalidate: an empty Why shows "Say why." rather than the browser's own bubble. -->
 		<form
 			id="place-form"
 			method="POST"
 			action="?/place"
+			novalidate
 			use:enhance={placeSubmitted}
 			class="flex flex-col gap-4"
 		>
@@ -300,6 +350,73 @@
 		{#snippet actions()}
 			<Button variant="secondary" onclick={() => (placing = false)}>Cancel</Button>
 			<Button type="submit" form="place-form" {busy} busyLabel="Placing">Place</Button>
+		{/snippet}
+	</Modal>
+{/if}
+
+{#if offers('changeCourse')}
+	<Modal bind:open={changingCourse} title="Change course: {row.name}" size="sm">
+		<form
+			id="course-form"
+			method="POST"
+			action="?/changeCourse"
+			use:enhance={submitted}
+			class="flex flex-col gap-6"
+		>
+			<input type="hidden" name="id" value={row.id} />
+			<Field
+				label="New course"
+				hint="{row.name} keeps their date joined and their place in line."
+				required
+			>
+				{#snippet children(control)}
+					<Select {...control} name="course" bind:value={newCourse}>
+						<option value="" disabled>Choose a course</option>
+						{#each COURSES.filter((course) => course.code !== row.course) as course (course.code)}
+							<option value={course.code}>{course.name} ({course.code})</option>
+						{/each}
+					</Select>
+				{/snippet}
+			</Field>
+			{#if losesDates}
+				<Alert level="caution"
+					>Their written-course dates are cleared: it has a different exam.</Alert
+				>
+			{/if}
+		</form>
+		{#snippet actions()}
+			<Button variant="secondary" onclick={() => (changingCourse = false)}>Cancel</Button>
+			<Button type="submit" form="course-form" {busy} busyLabel="Saving" disabled={!newCourse}>
+				Change course
+			</Button>
+		{/snippet}
+	</Modal>
+{/if}
+
+{#if offers('changeNextLesson')}
+	<Modal bind:open={changingNext} title="Change next lesson: {row.name}">
+		<form id="next-form" method="POST" action="?/changeNextLesson" use:enhance={submitted}>
+			<input type="hidden" name="id" value={row.id} />
+			<Field
+				label="Next lesson"
+				hint="{row.teacher
+					? `${row.name} and ${row.teacher} see this.`
+					: `${row.name} sees this.`} A lesson plan that wasn’t passed stays outstanding."
+			>
+				{#snippet children(control)}
+					<Select {...control} name="plan" bind:value={nextPlan}>
+						{#each row.choices as choice (choice.id)}
+							<option value={choice.id}>{choice.code} {choice.title}</option>
+						{/each}
+					</Select>
+				{/snippet}
+			</Field>
+		</form>
+		{#snippet actions()}
+			<Button variant="secondary" onclick={() => (changingNext = false)}>Cancel</Button>
+			<Button type="submit" form="next-form" {busy} busyLabel="Saving" disabled={!nextPlan}>
+				Save
+			</Button>
 		{/snippet}
 	</Modal>
 {/if}

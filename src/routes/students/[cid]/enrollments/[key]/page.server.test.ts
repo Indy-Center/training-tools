@@ -5,8 +5,9 @@ import type { InsertEnrollment } from '$lib/db/schema/enrollments';
 import { IDENTITY_ENV, identityBeside, testSession } from '$lib/testing/identity';
 import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
 import { routeFetch } from '$lib/testing/fetch';
-import { STUDENT, seedStudent } from '$lib/testing/seed';
-import { fakeVatusaRecords } from '$lib/testing/vatusa';
+import { STUDENT, TEACHER, seedStudent } from '$lib/testing/seed';
+import { saveShares } from '$lib/server/enrollments/training-share';
+import { fakeVatusaRecords, type SeededRecord } from '$lib/testing/vatusa';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { actions, load } from './+page.server';
 import { load as redirectLoad } from '../../../../admin/cards/[issueKey]/+page.server';
@@ -36,6 +37,7 @@ beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['Date'], now: NOW });
 	vi.spyOn(console, 'info').mockImplementation(() => {});
 	vi.spyOn(console, 'error').mockImplementation(() => {});
+	vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -44,7 +46,10 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-async function setUp(request: Partial<InsertEnrollment> = {}) {
+async function setUp(
+	request: Partial<InsertEnrollment> = {},
+	records: Record<string, SeededRecord[]> = RECORDS
+) {
 	const db = testDb();
 	const { users } = await seedStudent(db, {
 		request: {
@@ -58,7 +63,7 @@ async function setUp(request: Partial<InsertEnrollment> = {}) {
 	const trk = fakeBoard({
 		'TRK-1': { status: 'In Training', fields: { [JIRA_FIELDS.reAttempts]: 2 } }
 	});
-	const ctrs = fakeVatusaRecords(RECORDS);
+	const ctrs = fakeVatusaRecords(records);
 	vi.stubGlobal('fetch', identityBeside(routeFetch(trk, ctrs), { users }).fetch);
 	return { db, trk, ctrs };
 }
@@ -249,6 +254,67 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 
 		const staff = await run(db, { roles: ['training:students:manage'] });
 		expect(staff.records.map((record: any) => record.id)).toEqual([71]);
+	});
+
+	describe('Who taught them', () => {
+		// Made up: three hours by the seeded teacher, one by a teacher at another facility.
+		const TAUGHT = {
+			[STUDENT.cid]: [
+				{ id: 81, instructor_id: Number(TEACHER.cid), position: 'XXX_GND', duration: '03:00:00' },
+				{
+					id: 82,
+					instructor_id: 1000777,
+					position: 'YYY_DEL',
+					facility_id: 'ZXX',
+					duration: '01:00:00'
+				},
+				{ id: 83, instructor_id: 1000777, position: 'XXX_TWR', duration: '05:00:00' }
+			]
+		};
+
+		it('gives a training admin each teacher’s time and share by the 40% rule, read from VATUSA', async () => {
+			const { db } = await setUp({}, TAUGHT);
+			const data = await run(db);
+
+			expect(data.taught).toEqual({
+				from: 'live',
+				readAt: null,
+				teachers: [
+					{ cid: TEACHER.cid, name: 'Sam Teacher', seconds: 3 * 3600, share: '75%' },
+					{ cid: '1000777', name: '1000777', seconds: 3600, share: '25%' }
+				]
+			});
+		});
+
+		it('falls back to the shares last saved while VATUSA can’t be read, saying when they were read', async () => {
+			const { db, ctrs } = await setUp({}, TAUGHT);
+			ctrs.answer('list', 'down');
+			const readAt = new Date('2026-10-18T12:00:00Z');
+			await saveShares(
+				db,
+				{ id: 'req-1' },
+				{
+					known: true,
+					totalSeconds: 7200,
+					byTeacher: new Map([[TEACHER.cid, 7200]])
+				},
+				readAt
+			);
+
+			expect((await run(db)).taught).toEqual({
+				from: 'saved',
+				readAt,
+				teachers: [{ cid: TEACHER.cid, name: 'Sam Teacher', seconds: 7200, share: '100%' }]
+			});
+		});
+
+		it('is null when it can’t be told, and for staff who aren’t training admins', async () => {
+			const { db } = await setUp();
+			expect((await run(db)).taught).toBeNull();
+
+			const taught = await setUp({}, TAUGHT);
+			expect((await run(taught.db, { roles: ['training:students:manage'] })).taught).toBeNull();
+		});
 	});
 
 	it('is a 404 to anyone but staff who manage students or a teacher who may open it', async () => {

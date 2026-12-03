@@ -325,6 +325,23 @@ describe('the request page: Place and what placing shows', () => {
 		expect(data.placed).toBeNull();
 	});
 
+	it('gives /waitlist’s Change next lesson the kept edition’s lesson plans, and Training how far they are', async () => {
+		await setRequest({ lessonPasses: { 'plan-x-gc-1': 'sheet-1' } });
+		const data = await loadAs();
+		expect(data.row.offers.changeNextLesson).toBe(true);
+		expect(data.row.choices).toEqual(X_GC);
+		expect(data.progress).toEqual({ passed: 1, of: 2 });
+		expect(data.next).toEqual({ code: 'X-GC-2', title: 'Made-up lesson X-GC-2' });
+	});
+
+	it('gives /waitlist’s Change course on the waitlist, and no Next there', async () => {
+		await setRequest({ status: 'waitlist', teacher: null, editionId: null, editionNumber: null });
+		const data = await loadAs();
+		expect(data.row.offers.changeCourse).toBe(true);
+		expect(data.row.choices).toEqual([]);
+		expect(data.next).toBeNull();
+	});
+
 	it('offers Place on the waitlist with the switch off, on the current edition', async () => {
 		await setRequest({ status: 'waitlist', teacher: null, editionId: null, editionNumber: null });
 		const data = await loadAs();
@@ -363,6 +380,9 @@ describe('the request page: Place and what placing shows', () => {
 
 		expect(data.placed).toEqual({ code: 'X-GC-2', at: NOW, reason: WHY });
 		expect(data.place.revision).toBe(1);
+		// Training's Passed and Next count the credit.
+		expect(data.progress).toEqual({ passed: 1, of: 2 });
+		expect(data.next).toEqual({ code: 'X-GC-2', title: 'Made-up lesson X-GC-2' });
 		expect(
 			data.plans.rows.map((row: { code: string; standing: string }) => [row.code, row.standing])
 		).toEqual([
