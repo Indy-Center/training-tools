@@ -35,6 +35,9 @@ import {
 	type NextLesson,
 	type OwnLessons
 } from '$lib/own-request';
+import { gradesheetsTable } from '$lib/db/schema/gradesheets';
+import { filedBy } from '$lib/server/own-records';
+import { eq } from 'drizzle-orm';
 import { getKeptEdition } from './edition';
 
 export type OwnRequestPeople = {
@@ -191,7 +194,9 @@ export async function ownTimelineSteps(
 	const [lessons, records] = plans
 		? await Promise.all([
 				namedLessons(db, request.id),
-				request.status === 'waitlist' ? Promise.resolve(null) : readRecords(env, request.cid, now)
+				request.status === 'waitlist'
+					? Promise.resolve(null)
+					: readRecords(env, db, request.cid, now)
 			])
 		: [[], null];
 
@@ -219,21 +224,29 @@ export async function ownTimelineSteps(
 /** The student's VATUSA records as the timeline reads them, or null when VATUSA can't be read. */
 async function readRecords(
 	env: Partial<Env> | undefined,
+	db: Database,
 	cid: string,
 	now: Date
 ): Promise<TimelineRecord[] | null> {
 	try {
 		const records = await readTrainingRecords(env, cid, { now });
-		return records.map((record) => ({
-			id: record.id,
-			facility: record.facility,
-			day: recordFacilityDay(record),
-			at: new Date(
-				`${record.sessionDate.slice(0, 10)}T${record.sessionDate.slice(11, 19) || '00:00:00'}Z`
-			),
-			location: record.location,
-			otsStatus: record.otsStatus
-		}));
+		// Records a gradesheet of theirs filed are its lessons, as `/records` decides.
+		const sheets = await db
+			.select({ id: gradesheetsTable.id, vatusaRecordId: gradesheetsTable.vatusaRecordId })
+			.from(gradesheetsTable)
+			.where(eq(gradesheetsTable.cid, cid));
+		return records
+			.filter((record) => !filedBy(record, sheets))
+			.map((record) => ({
+				id: record.id,
+				facility: record.facility,
+				day: recordFacilityDay(record),
+				at: new Date(
+					`${record.sessionDate.slice(0, 10)}T${record.sessionDate.slice(11, 19) || '00:00:00'}Z`
+				),
+				location: record.location,
+				otsStatus: record.otsStatus
+			}));
 	} catch (error) {
 		console.error("[training-tools] a student's training records could not be read", error);
 		return null;

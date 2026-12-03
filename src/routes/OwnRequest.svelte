@@ -344,5 +344,8 @@
 			</p>
 		{/if}
 		<Steps {steps} aria-label="Your training request" />
+		<p class="mt-5 border-t border-border pt-4 text-sm">
+			<Link href="/records">All your training records</Link>
+		</p>
 	</Panel>
 {/snippet}

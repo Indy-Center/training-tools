@@ -222,8 +222,7 @@ function lessonSteps(input: TimelineInput, plans: readonly TimelinePlan[]): Time
 		});
 
 	// What was taught with no lesson plan: VATUSA's records of ours since the
-	// request that no gradesheet filed, exams left out. "Training record" will
-	// link to `/records`, which isn't built yet.
+	// request that no gradesheet filed, exams left out, each linking to its page.
 	const filed = new Set(input.lessons.map((lesson) => lesson.vatusaRecordId));
 	const records = (input.records ?? [])
 		.filter(
@@ -239,7 +238,7 @@ function lessonSteps(input: TimelineInput, plans: readonly TimelinePlan[]): Time
 				`record:${record.id}`,
 				record.location === 1 ? 'Network monitoring' : 'Extra training',
 				'note',
-				{ date: record.day }
+				{ date: record.day, link: { href: `/records/${record.id}`, text: 'Training record' } }
 			)
 		}));
 

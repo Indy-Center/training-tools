@@ -142,7 +142,7 @@ function rowOf(
 }
 
 /** `HH:MM:SS` as whole minutes; null for none or one that can't be read. */
-function minutesOf(duration: string | null): number | null {
+export function minutesOf(duration: string | null): number | null {
 	const match = duration?.match(/^(\d+):(\d{2})(?::(\d{2}))?$/);
 	if (!match) return null;
 	return Number(match[1]) * 60 + Number(match[2]) + Math.round(Number(match[3] ?? 0) / 60);

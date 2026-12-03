@@ -17,7 +17,9 @@ export const CENTERLINE_ROUTES: ReadonlySet<string> = new Set([
 	'/teachers',
 	'/teachers/[cid]',
 	'/enroll/tier-2',
-	'/waitlist'
+	'/waitlist',
+	'/records',
+	'/records/[id]'
 ]);
 
 /** Whether a page keeps the old dark backdrop under it: every page not yet moved. The error page is Centerline's and never does, though it has no route id. */
