@@ -23,7 +23,7 @@ import { inRestoreWindow } from './restore-window';
 
 export { reconcileEnrollments, type EnrollmentReconcileResult } from './reconcile';
 export { importBoardIssues, type ImportResult } from './import';
-export { getWaitlistStats, type CourseWaitlist } from './stats';
+export { getInTrainingCounts, getWaitlistStats, type CourseWaitlist } from './stats';
 export { announceArrivals, type AnnounceResult } from './announce';
 export { sendVatusaReminders, type ReminderPassResult } from './reminders';
 export { announcePairings, type PairingPassResult } from './pairings';

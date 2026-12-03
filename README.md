@@ -103,6 +103,7 @@ part works, written for whoever maintains it.
 | `GET /admin/audit`                       | admin         | Finished courses waiting on the TA                                                                                 |
 | `POST /admin/audit`                      | admin         | `?/complete` moves the card to Completed                                                                           |
 | `GET /admin/cards/{key}`                 | admin         | Redirects (308) to `/students/{cid}/enrollments/{key}`, the request filed as `key`; 404 for a key no request has   |
+| `GET /stats/courses`                     | admin         | The courses (not Custom Training): gradesheets on or off, current edition, requests In Training, requests waiting  |
 | `GET /stats/courses/{code}`              | admin         | One course: its gradesheets switch; 404 for Custom Training and a code that is no course                           |
 | `POST /stats/courses/{code}`             | admin         | `?/switch` switches the course on or off for gradesheets                                                           |
 
@@ -1384,6 +1385,12 @@ what the student now holds and when the certification was applied; a held or
 not-yet-applied row says why under it. **Audit complete** stays disabled until
 the certification is applied, asks first, and on success moves the card to
 Completed and says so in a toast. A refusal shows above the list and takes focus.
+
+**The course list**, `/stats/courses`, has a row per course (Custom Training has
+no page, so none): its switch, its current edition and two counts of requests,
+In Training alone, and waiting (the count `/waitlist` gives). A course with no
+published edition shows "No published edition" for the switch. With the CMS
+unreadable and no copy kept, Edition shows "—" and an alert says so.
 
 **A course's page**, `/stats/courses/{code}`, holds its **gradesheets switch**:
 whether teachers grade the course's lessons with gradesheets. Every course is
