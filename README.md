@@ -1309,8 +1309,9 @@ Needs CATP, doesn't close it.
   once. While the edition can't be read, no grade is dropped.
 - **Discard this lesson** asks first, then deletes the draft and goes to
   `/teach`.
-- **Finish**, in the bar and under the tasks, waits for the last save and opens
-  `/teach/lesson/{id}/finish`.
+- **Finish**, in the bar and under the tasks, sends what is waiting at once,
+  waits until the server has it (`DraftSaver.settle()`, through saves that
+  fail), and opens `/teach/lesson/{id}/finish` read afresh.
 
 **Finish** is `/teach/lesson/{id}/finish`, opened like the lesson only by its
 teacher. Its rules are plain functions in `$lib/lesson-finish.ts`

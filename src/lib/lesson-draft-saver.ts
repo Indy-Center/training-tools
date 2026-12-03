@@ -26,6 +26,8 @@ export class DraftSaver {
 	#sending = false;
 	#timer: ReturnType<typeof setTimeout> | null = null;
 	#state: SaveState = 'saved';
+	/** Those waiting on `settle()`. */
+	#waiting: (() => void)[] = [];
 
 	constructor(
 		private readonly options: {
@@ -55,6 +57,25 @@ export class DraftSaver {
 		this.#latest = content;
 		this.options.copy.write({ revision: this.#revision, content });
 		this.#schedule(this.options.delay ?? SAVE_DELAY_MS);
+	}
+
+	/**
+	 * Done once the server has every change, or saving has stopped as stale.
+	 * What is waiting goes now instead of after the delay; a save that fails is
+	 * waited through until one goes.
+	 */
+	settle(): Promise<void> {
+		if (!this.#latest) return Promise.resolve();
+		// While retrying, the next try keeps its time.
+		if (!this.#sending && this.#state !== 'retrying') this.#schedule(0);
+		return new Promise((resolve) => this.#waiting.push(resolve));
+	}
+
+	/** Nothing is waiting any more. */
+	#settled() {
+		this.#latest = null;
+		this.options.copy.clear();
+		for (const resolve of this.#waiting.splice(0)) resolve();
 	}
 
 	#set(state: SaveState) {
@@ -87,9 +108,8 @@ export class DraftSaver {
 		if (result === 'stale') {
 			if (this.#timer) clearTimeout(this.#timer);
 			this.#timer = null;
-			this.#latest = null;
-			this.options.copy.clear();
 			this.#set('stale');
+			this.#settled();
 			return;
 		}
 		if (result === 'failed') {
@@ -100,9 +120,8 @@ export class DraftSaver {
 
 		this.#revision = result.revision;
 		if (this.#latest === content) {
-			this.#latest = null;
-			this.options.copy.clear();
 			this.#set('saved');
+			this.#settled();
 		} else {
 			// Changed while it was saving: the copy now builds on the new revision.
 			this.options.copy.write({ revision: this.#revision, content: this.#latest! });

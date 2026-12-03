@@ -220,13 +220,17 @@
 
 	const finishHref = $derived(`/teach/lesson/${data.draft.id}/finish`);
 
-	/** To Finish once the server has every change, so it opens at the draft's latest revision. */
+	/**
+	 * To Finish once the server has every change, so it opens at the draft's
+	 * latest revision and grades. Read afresh: hovering the button may already
+	 * have loaded Finish as the draft was before the last save.
+	 */
 	async function finish(event: MouseEvent) {
 		event.preventDefault();
-		while (saver.pending && (saver.state === 'saved' || saver.state === 'saving')) {
-			await new Promise((resolve) => setTimeout(resolve, 100));
-		}
-		await goto(finishHref);
+		// A grade just given reaches the saver in an effect.
+		await tick();
+		await saver.settle();
+		await goto(finishHref, { invalidateAll: true });
 	}
 
 	const statusText: Record<SaveState, string> = {

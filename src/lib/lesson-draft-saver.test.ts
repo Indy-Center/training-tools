@@ -131,4 +131,79 @@ describe('DraftSaver', () => {
 		expect(sent).toEqual([ticks('a'), ticks('a', 'b')]);
 		expect(saver.state).toBe('saved');
 	});
+
+	describe('settle', () => {
+		/** Whether `promise` has resolved, without waiting on a timer. */
+		async function settled(promise: Promise<void>) {
+			let done = false;
+			void promise.then(() => (done = true));
+			await vi.advanceTimersByTimeAsync(0);
+			return done;
+		}
+
+		it('is done at once with nothing waiting', async () => {
+			const { saver, sent } = setup([]);
+			expect(await settled(saver.settle())).toBe(true);
+			expect(sent).toEqual([]);
+		});
+
+		it('sends a change just made without waiting out the delay, and is done once the server has it', async () => {
+			const { saver, sent } = setup([{ revision: 5 }]);
+
+			saver.change(ticks('a'));
+			const done = saver.settle();
+			await vi.advanceTimersByTimeAsync(0);
+			await done;
+
+			expect(sent).toEqual([{ content: ticks('a'), revision: 4 }]);
+			expect(saver.pending).toBe(false);
+		});
+
+		it('waits for a change made during a save as well', async () => {
+			let release: (r: SendResult) => void = () => {};
+			const sent: DraftContent[] = [];
+			const saver = new DraftSaver({
+				revision: 4,
+				send: (content) => {
+					sent.push(content);
+					return sent.length === 1
+						? new Promise((resolve) => (release = resolve))
+						: Promise.resolve({ revision: 6 });
+				},
+				copy: { write: () => {}, clear: () => {} },
+				onState: () => {}
+			});
+
+			saver.change(ticks('a'));
+			await vi.advanceTimersByTimeAsync(600);
+			saver.change(ticks('a', 'b'));
+			const done = saver.settle();
+			expect(await settled(done)).toBe(false);
+
+			release({ revision: 5 });
+			expect(await settled(done)).toBe(true);
+			expect(sent).toEqual([ticks('a'), ticks('a', 'b')]);
+		});
+
+		it('waits through saves that fail, until one goes', async () => {
+			const { saver, sent } = setup(['failed', { revision: 5 }]);
+
+			saver.change(ticks('a'));
+			const done = saver.settle();
+			expect(await settled(done)).toBe(false);
+			expect(saver.state).toBe('retrying');
+
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(await settled(done)).toBe(true);
+			expect(sent).toHaveLength(2);
+		});
+
+		it('is done when the save is refused as stale', async () => {
+			const { saver } = setup(['stale']);
+
+			saver.change(ticks('a'));
+			expect(await settled(saver.settle())).toBe(true);
+			expect(saver.state).toBe('stale');
+		});
+	});
 });
