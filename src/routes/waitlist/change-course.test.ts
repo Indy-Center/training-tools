@@ -159,6 +159,28 @@ describe('/waitlist ?/changeCourse', () => {
 		});
 	});
 
+	it('clears a placing and the plans it credited, as another course’s', async () => {
+		await setRequest({
+			editionId: 'x-gc-v1',
+			editionNumber: 1,
+			placedPlanId: 'plan-x-gc-2',
+			placedReason: 'Made-up reason.',
+			placedBy: '3000001',
+			placedAt: new Date('2026-11-01T00:00:00Z'),
+			creditedPlanIds: ['plan-x-gc-1'],
+			nextLessonPlanId: 'plan-x-gc-2'
+		});
+		await post({ id: 'req-1', course: 'T-RC' });
+		expect(await onFile()).toMatchObject({
+			placedPlanId: null,
+			placedReason: null,
+			placedBy: null,
+			placedAt: null,
+			creditedPlanIds: null,
+			nextLessonPlanId: null
+		});
+	});
+
 	it('deletes an open lesson draft left from training', async () => {
 		await db.insert(lessonDraftsTable).values({
 			id: 'draft-1',

@@ -586,8 +586,9 @@ export async function changeTeacher(
  * has accepted, since a card read doesn't apply the course. Jira refusing
  * changes nothing. A request not filed yet has no card: the row alone.
  *
- * The kept edition and what it earned go with the old course, and so does a
- * lesson draft left from training. The student isn't messaged, and
+ * The kept edition and what it earned go with the old course (its passes, a
+ * placing and the plans it credited), and so does a lesson draft left from
+ * training. The student isn't messaged, and
  * requirements aren't checked.
  *
  * Refused (409) while the student has another open request for the course
@@ -645,6 +646,11 @@ export async function changeCourse(
 			editionOwedAt: null,
 			lessonPasses: null,
 			nextLessonPlanId: null,
+			placedPlanId: null,
+			placedReason: null,
+			placedBy: null,
+			placedAt: null,
+			creditedPlanIds: null,
 			updatedAt: now
 		})
 		.where(eq(enrollmentsTable.id, enrollment.id));
