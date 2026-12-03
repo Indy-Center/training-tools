@@ -10,6 +10,7 @@
 		SearchInput
 	} from '@indy-center/centerline-svelte';
 	import StudentControls from '$lib/components/teachers/StudentControls.svelte';
+	import { studentLink } from '$lib/card-page';
 	import { STATUS_COLORS, STATUS_LABELS } from '$lib/enrollment-status';
 	import { CMS_UNREADABLE } from '$lib/gradesheets-switch';
 	import { searchStudents } from '$lib/student-search';
@@ -68,7 +69,11 @@
 					<li class="flex flex-wrap items-center justify-between gap-3 px-4 py-4">
 						<div class="min-w-0">
 							<div class="flex flex-wrap items-center gap-2">
-								<Member name={student.name} cid={student.cid} href="/students/{student.cid}" />
+								<Member
+									name={student.name}
+									cid={student.cid}
+									href={studentLink(student.cid, student.key)}
+								/>
 								<Badge size="sm">{student.course}</Badge>
 								<Badge size="sm" pill variant={statusVariant(student.status)}>
 									{STATUS_LABELS[student.status] ?? student.status}

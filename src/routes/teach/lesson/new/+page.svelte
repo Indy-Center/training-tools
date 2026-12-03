@@ -23,6 +23,7 @@
 		type SetupProblems
 	} from '$lib/lesson-setup';
 	import type { LessonLocationCode } from '$lib/db/schema/lessons';
+	import { studentLink } from '$lib/card-page';
 
 	let { data, form } = $props();
 
@@ -107,7 +108,11 @@
 	/>
 	<PageHeader title="Teach a lesson" class="mb-2" />
 	<div class="mb-6 flex flex-wrap items-center gap-2">
-		<Member name={data.student.name} cid={data.student.cid} href="/students/{data.student.cid}" />
+		<Member
+			name={data.student.name}
+			cid={data.student.cid}
+			href={studentLink(data.student.cid, data.student.key)}
+		/>
 		<Badge size="sm">{data.student.course}</Badge>
 	</div>
 

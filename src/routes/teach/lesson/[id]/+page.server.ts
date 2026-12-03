@@ -60,6 +60,7 @@ export const load: PageServerLoad = async (event) => {
 		},
 		student: {
 			cid: request.cid,
+			key: request.jiraIssueKey,
 			name: people.get(request.cid)?.name ?? request.submittedName,
 			course: request.course
 		},

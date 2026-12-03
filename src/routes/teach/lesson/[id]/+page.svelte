@@ -22,6 +22,7 @@
 		Timer,
 		confirmAction
 	} from '@indy-center/centerline-svelte';
+	import { studentLink } from '$lib/card-page';
 	import TaskRows from '$lib/components/lessons/TaskRows.svelte';
 	import TeacherNote from '$lib/components/lessons/TeacherNote.svelte';
 	import { isLinkable, type TaskArea, type TaskRow } from '$lib/components/lessons/task-rows';
@@ -516,7 +517,8 @@
 			>
 			<p class="truncate text-sm text-muted-foreground">
 				<span class="max-sm:hidden"
-					><Link href="/students/{data.student.cid}">{data.student.name}</Link>{' '}·{' '}</span
+					><Link href={studentLink(data.student.cid, data.student.key)}>{data.student.name}</Link
+					>{' '}·{' '}</span
 				><span role="status" class={saveState === 'saved' ? 'max-sm:hidden' : undefined}
 					>{statusText[saveState]}</span
 				>

@@ -141,6 +141,7 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 				draftId: draft.id,
 				plan: draft.planCode,
 				cid: enrollment.cid,
+				key: enrollment.jiraIssueKey,
 				name: people.get(enrollment.cid)?.name ?? enrollment.submittedName ?? enrollment.cid,
 				taughtBy: enrollment.teacher
 			}

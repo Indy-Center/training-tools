@@ -184,6 +184,7 @@ describe('/teach/lesson/new load: who', () => {
 
 		expect(data.student).toEqual({
 			cid: STUDENT.cid,
+			key: 'TRK-1',
 			name: 'Jo Rivera',
 			course: 'S-GC',
 			status: 'in-training'

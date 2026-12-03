@@ -161,7 +161,12 @@ describe('/teach/lesson/[id] load', () => {
 			startedAt: '2026-11-20T15:00:00.000Z',
 			location: 'sweatbox'
 		});
-		expect(data.student).toEqual({ cid: STUDENT.cid, name: 'Jo Rivera', course: 'S-GC' });
+		expect(data.student).toEqual({
+			cid: STUDENT.cid,
+			key: 'TRK-1',
+			name: 'Jo Rivera',
+			course: 'S-GC'
+		});
 		expect(data.plan).toEqual({
 			code: 'X-GC-2',
 			title: 'Made-up lesson X-GC-2',
