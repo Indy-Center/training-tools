@@ -47,9 +47,11 @@
 		signInHref={loginUrl(page.url.href)}
 		signOutHref={LOGOUT_URL}
 	/>
-	<!-- Page bodies keep today's dark backdrop until each is restyled. -->
+	<!-- Page bodies keep today's dark backdrop until each is restyled, in Centerline's
+	     dark scheme so its parts there (Link) take their dark colours. -->
 	<main
 		id="main"
+		data-theme={keepsDarkBackdrop(page.route.id, page.error !== null) ? 'dark' : undefined}
 		class={[
 			'flex w-full flex-1 flex-col',
 			keepsDarkBackdrop(page.route.id, page.error !== null) && 'bg-gray-900'

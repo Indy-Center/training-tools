@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { Link } from '@indy-center/centerline-svelte';
 	import { enrollmentPagePath } from '$lib/card-page';
 	import { isTrainingAdmin } from '$lib/utils/permissions';
 	import IconOpen from '~icons/mdi/open-in-new';
@@ -27,30 +28,22 @@
 
 {#if issueKey && admin}
 	<span class="inline-flex items-center gap-1">
-		<a href={enrollmentPagePath(cid, issueKey)} class="text-sky-400 hover:text-sky-300"
-			>{issueKey}</a
-		>
+		<Link href={enrollmentPagePath(cid, issueKey)}>{issueKey}</Link>
 		{#if url}
-			<a
+			<Link
 				href={url}
 				target="_blank"
 				rel="noopener noreferrer"
-				class="text-sky-400 hover:text-sky-300"
 				aria-label="{issueKey} on Jira"
 				title="Open on Jira"
 			>
 				<IconOpen class="h-3 w-3" />
-			</a>
+			</Link>
 		{/if}
 	</span>
 {:else if url && issueKey}
-	<a
-		href={url}
-		target="_blank"
-		rel="noopener noreferrer"
-		class="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300"
-	>
+	<Link href={url} target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1">
 		{issueKey}
 		<IconOpen class="h-3 w-3" />
-	</a>
+	</Link>
 {/if}

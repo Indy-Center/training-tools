@@ -28,6 +28,7 @@
 	import IconBookshelf from '~icons/mdi/bookshelf';
 	import TeacherResourceIcon from '$lib/components/teachers/TeacherResourceIcon.svelte';
 	import { page } from '$app/state';
+	import { Link } from '@indy-center/centerline-svelte';
 
 	let { data, form } = $props();
 
@@ -209,9 +210,7 @@
 									Preferred contact: {notificationLabel(student.notificationPreference)}
 									{#if student.contactEmail}
 										·
-										<a href="mailto:{student.contactEmail}" class="text-sky-400 hover:text-sky-300">
-											{student.contactEmail}
-										</a>
+										<Link href="mailto:{student.contactEmail}">{student.contactEmail}</Link>
 									{/if}
 								</p>
 							{/if}
@@ -350,17 +349,17 @@
 										class="mt-0.5 h-5 w-5 shrink-0 text-sky-400"
 									/>
 									<div class="min-w-0">
-										<a
+										<Link
 											href={resource.url}
 											target={resource.newTab ? '_blank' : undefined}
 											rel={resource.newTab ? 'noopener noreferrer' : undefined}
-											class="inline-flex items-center gap-1 text-sm font-medium text-sky-400 hover:text-sky-300"
+											class="inline-flex items-center gap-1 text-sm font-medium"
 										>
 											{resource.title}
 											{#if resource.newTab}
 												<IconOpen class="h-3.5 w-3.5 opacity-60" />
 											{/if}
-										</a>
+										</Link>
 										<!-- Admin-supplied plain text: always as text, never {@html} (decisions/0036). -->
 										{#if resource.description}
 											<!-- One line: pre-line keeps the CMS's line breaks, and would draw any Prettier adds. -->
