@@ -7,9 +7,17 @@
  *
  * See decisions/0014-enrollment-status-from-jira.md
  */
-import type { EnrollmentStatus } from '$lib/db/schema/enrollments';
+import type { EnrollmentStatus, NotificationPreference } from '$lib/db/schema/enrollments';
 import { isOpenEnrollmentStatus } from '$lib/training-flow';
-import { JIRA_FIELDS } from './fields';
+import { JIRA_FIELDS, JIRA_NOTIFICATION_OPTIONS } from './fields';
+
+/** The contact option a card's select holds, by its option id. */
+function notificationOf(option: { id?: string | null } | null | undefined) {
+	return (
+		(Object.entries(JIRA_NOTIFICATION_OPTIONS).find(([, id]) => id === option?.id)?.[0] as
+			NotificationPreference | undefined) ?? null
+	);
+}
 
 /** `Teacher` on the Student Enrollment issue type: a select of instructor initials. */
 export const TEACHER_FIELD = 'customfield_10250';
@@ -23,6 +31,7 @@ export const STATUS_FIELDS = [
 	TEACHER_FIELD,
 	RE_INSTRUCTOR_FIELD,
 	JIRA_FIELDS.availability,
+	JIRA_FIELDS.notificationPreference,
 	JIRA_FIELDS.vatusaAssigned,
 	JIRA_FIELDS.vatusaCompleted,
 	JIRA_FIELDS.teacherAssigned,
@@ -155,6 +164,8 @@ export type JiraStatusIssue = {
 		[RE_INSTRUCTOR_FIELD]?: { value?: string | null } | null;
 		/** A textarea: Atlassian's document format from the REST API, plain text in a webhook. */
 		[JIRA_FIELDS.availability]?: unknown;
+		/** A select: Discord or Email. */
+		[JIRA_FIELDS.notificationPreference]?: { id?: string | null } | null;
 		/** Date only, "YYYY-MM-DD". */
 		[JIRA_FIELDS.vatusaAssigned]?: string | null;
 		[JIRA_FIELDS.vatusaCompleted]?: string | null;
@@ -205,6 +216,8 @@ export type StatusUpdate = {
 	reInstructor: string | null;
 	/** What the card says, or null when it says nothing — which never erases ours. */
 	availability: string | null;
+	/** The card's contact option, or null when it has none we know — which never erases ours. */
+	notificationPreference: NotificationPreference | null;
 	vatusaAssignedOn: string | null;
 	vatusaCompletedOn: string | null;
 	/** The card's `Teacher Assigned`, or null while it is empty. */
@@ -264,6 +277,7 @@ export function resolveStatusUpdate(issue: JiraStatusIssue): StatusResolution {
 			teacher: issue.fields?.[TEACHER_FIELD]?.value?.trim() || null,
 			reInstructor: issue.fields?.[RE_INSTRUCTOR_FIELD]?.value?.trim() || null,
 			availability: textareaText(issue.fields?.[JIRA_FIELDS.availability]),
+			notificationPreference: notificationOf(issue.fields?.[JIRA_FIELDS.notificationPreference]),
 			vatusaAssignedOn: dateOnly(issue.fields?.[JIRA_FIELDS.vatusaAssigned]),
 			vatusaCompletedOn: dateOnly(issue.fields?.[JIRA_FIELDS.vatusaCompleted]),
 			teacherAssignedOn: dateOnly(issue.fields?.[JIRA_FIELDS.teacherAssigned])
