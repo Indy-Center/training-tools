@@ -10,6 +10,7 @@ import {
 	isGraded,
 	markRest,
 	outstandingItems,
+	reachesMinimum,
 	setAll,
 	setAllChanges,
 	setAllTasks,
@@ -79,6 +80,16 @@ describe('below the minimum', () => {
 
 	it('is never so when the plan has no minimum', () => {
 		expect(isBelowMinimum(point(1), null)).toBe(false);
+	});
+
+	it('is reached by a grade at or above it, never by not observed or a blank', () => {
+		expect(reachesMinimum(point(2), MIN)).toBe(false);
+		expect(reachesMinimum(point(3), MIN)).toBe(true);
+		expect(reachesMinimum(point(1), null)).toBe(true);
+		expect(reachesMinimum('not-observed', MIN)).toBe(false);
+		expect(reachesMinimum('not-observed', null)).toBe(false);
+		expect(reachesMinimum(null, MIN)).toBe(false);
+		expect(reachesMinimum(undefined, null)).toBe(false);
 	});
 
 	it('keeps the reason and the comment while the grade stays below', () => {

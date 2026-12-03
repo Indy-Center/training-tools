@@ -1,0 +1,254 @@
+/**
+ * Passing, outstanding and next: the one place that decides whether a lesson
+ * passes its lesson plan, which plans a student has passed, what is still
+ * outstanding and which lesson plan comes next. Plain functions over filed
+ * lessons, for every page and job that needs an answer; nothing else compares
+ * a grade with a minimum to decide any of it.
+ *
+ * - A lesson passes its plan when every required task reached the minimum in
+ *   that lesson or, with no grade there, by its latest grade in an earlier
+ *   one. Not observed is no grade.
+ * - Earlier and latest go by the lesson's start, never by when it was filed.
+ * - A pass is earned once and stands after a worse repeat, which is then
+ *   neither passed nor not passed. Each lesson is judged on the lines and the
+ *   minimum it was filed with, so an edit to the edition changes no result.
+ * - Only the edition's own lesson plans count, and never an exam.
+ *
+ * A voided gradesheet counts towards nothing: leave it out of what is passed
+ * in. Tasks are named by plan task id (`LessonPlanTask.id`), plans by id.
+ */
+import type { LessonPlan, LessonPlanTask } from '$lib/server/cms/courseware-schema';
+import {
+	NO_GRADES,
+	gradedTasks,
+	isGrade,
+	outstandingItems,
+	reachesMinimum,
+	type Earlier,
+	type GradeMark,
+	type Grades
+} from '$lib/grading';
+
+/**
+ * One task of a lesson as its gradesheet holds it: whether the plan required
+ * it then, and its mark. Null is a task left blank, which like not observed
+ * is no grade: on a repeat, a required one stands on an earlier lesson.
+ */
+export type FiledLine = { taskId: string; required: boolean; mark: GradeMark | null };
+
+/** What passing reads of a lesson: a filed gradesheet, or the one about to be filed. */
+export type FiledLesson = {
+	id: string;
+	/** The lesson plan taught, by its id in the edition. */
+	planId: string;
+	/** The lesson's start, as Finish has it: what orders lessons. */
+	startedAt: Date;
+	/** The minimum's place on the scale as the gradesheet copied it; null when the plan had none. */
+	minimumPosition: number | null;
+	lines: readonly FiledLine[];
+};
+
+/**
+ * A lesson's result. Neutral is a repeat that falls short of a plan already
+ * passed: neither passed nor not passed.
+ */
+export type LessonResult = 'passed' | 'not-passed' | 'neutral';
+
+type Task = Pick<LessonPlanTask, 'id' | 'required' | 'statements'>;
+type Plan = Pick<LessonPlan, 'id' | 'isExam'>;
+type Grade = Exclude<GradeMark, string>;
+
+/**
+ * A lesson's lines from its draft: one for each task of the plan as it is
+ * now that takes a grade, blank (null) where it has no mark. A grade on a
+ * task no longer in the plan is left out.
+ */
+export function linesOf(tasks: readonly Task[], grades: Grades): FiledLine[] {
+	return gradedTasks(tasks).map((t) => ({
+		taskId: t.id,
+		required: t.required,
+		mark: grades.marks[t.id] ?? null
+	}));
+}
+
+/** Lessons by start, earliest first; those with the same start stay in the order given. */
+function byStart(lessons: readonly FiledLesson[]): FiledLesson[] {
+	return lessons
+		.map((lesson, place) => ({ lesson, place }))
+		.sort(
+			(a, b) => a.lesson.startedAt.getTime() - b.lesson.startedAt.getTime() || a.place - b.place
+		)
+		.map(({ lesson }) => lesson);
+}
+
+/** Where a student stands on the lessons filed for one request. */
+export type Standing = {
+	/** Each lesson's result, by its id. */
+	results: Record<string, LessonResult>;
+	/** The lesson plans passed, by plan id: each with the id of the lesson that first earned it. */
+	passedBy: Record<string, string>;
+};
+
+/**
+ * Every lesson's result and the plans passed, worked out afresh from the
+ * lessons of one request (voided ones left out; in filing order, which
+ * settles two with the same start). What a correction, a void or a start
+ * typed in earlier changes shows here: record what this says.
+ */
+export function standing(lessons: readonly FiledLesson[]): Standing {
+	const results: Record<string, LessonResult> = {};
+	const passedBy: Record<string, string> = {};
+	/** Each plan's latest grades so far, by task. */
+	const latestOn = new Map<string, Map<string, Grade>>();
+
+	for (const lesson of byStart(lessons)) {
+		const latest = latestOn.get(lesson.planId) ?? new Map<string, Grade>();
+		latestOn.set(lesson.planId, latest);
+
+		const met = lesson.lines
+			.filter((line) => line.required)
+			.every((line) =>
+				reachesMinimum(
+					isGrade(line.mark) ? line.mark : latest.get(line.taskId),
+					lesson.minimumPosition
+				)
+			);
+		if (met) {
+			results[lesson.id] = 'passed';
+			passedBy[lesson.planId] ??= lesson.id;
+		} else {
+			results[lesson.id] = lesson.planId in passedBy ? 'neutral' : 'not-passed';
+		}
+
+		for (const line of lesson.lines) {
+			if (isGrade(line.mark)) latest.set(line.taskId, line.mark);
+		}
+	}
+	return { results, passedBy };
+}
+
+/**
+ * The result of one lesson among the others filed for its request: the
+ * lesson being finished, or a correction, which stands in for the lesson
+ * with its id.
+ */
+export function lessonResult(lesson: FiledLesson, filed: readonly FiledLesson[]): LessonResult {
+	return standing([...filed.filter((other) => other.id !== lesson.id), lesson]).results[lesson.id];
+}
+
+/**
+ * The latest grade on each task of a plan, as marks: from the lesson that
+ * started latest, or latest before `before`. Not observed and blanks are no
+ * grade, so an earlier grade stands through them.
+ */
+export function latestGrades(
+	lessons: readonly FiledLesson[],
+	planId: string,
+	before?: Date
+): Record<string, GradeMark> {
+	const marks: Record<string, GradeMark> = {};
+	for (const lesson of byStart(lessons)) {
+		if (lesson.planId !== planId) continue;
+		if (before && lesson.startedAt.getTime() >= before.getTime()) continue;
+		for (const line of lesson.lines) {
+			if (isGrade(line.mark)) marks[line.taskId] = line.mark;
+		}
+	}
+	return marks;
+}
+
+/**
+ * What earlier lessons say to a lesson on this plan, for grading it
+ * (`$lib/grading`): a repeat when the plan has been taught, and the tasks of
+ * the plan as it is now whose latest grade reaches the minimum as it is now.
+ * `before` is the lesson's start: only lessons that started earlier count.
+ */
+export function earlierOn(
+	plan: { id: string; tasks: readonly Task[] },
+	minimumPosition: number | null,
+	lessons: readonly FiledLesson[],
+	before?: Date
+): Earlier {
+	const earlier = lessons.filter(
+		(lesson) =>
+			lesson.planId === plan.id && (!before || lesson.startedAt.getTime() < before.getTime())
+	);
+	const latest = latestGrades(earlier, plan.id);
+	return {
+		repeat: earlier.length > 0,
+		metBefore: gradedTasks(plan.tasks)
+			.filter((t) => reachesMinimum(latest[t.id], minimumPosition))
+			.map((t) => t.id)
+	};
+}
+
+/**
+ * A student's outstanding items on a plan: the required tasks of the plan as
+ * it is now whose latest grade is below the minimum as it is now, or that
+ * have none. A passed plan can have some, after a worse repeat or an edit.
+ */
+export function outstandingOn<T extends Task>(
+	plan: { id: string; tasks: readonly T[] },
+	minimumPosition: number | null,
+	lessons: readonly FiledLesson[]
+): T[] {
+	return outstandingItems(
+		plan.tasks,
+		NO_GRADES,
+		earlierOn(plan, minimumPosition, lessons),
+		minimumPosition
+	);
+}
+
+/**
+ * The passes that count: those on a lesson plan of the edition as it is now
+ * that is not an exam. A plan added to the edition has none until it is
+ * passed; one taken out no longer counts; an exam plan never does.
+ */
+export function countingPasses(plans: readonly Plan[], passed: Iterable<string>): Set<string> {
+	const earned = new Set(passed);
+	return new Set(plans.filter((p) => !p.isExam && earned.has(p.id)).map((p) => p.id));
+}
+
+/**
+ * The lesson plans still to pass, in the course's order: every plan of the
+ * edition that is not an exam and not settled (passed, or credited by
+ * placing). The course can end when there are none.
+ */
+export function plansOutstanding<P extends Plan>(
+	plans: readonly P[],
+	settled: Iterable<string>
+): P[] {
+	const done = new Set(settled);
+	return plans.filter((p) => !p.isExam && !done.has(p.id));
+}
+
+/** Whether a plan may be set as next: any lesson plan of the edition that is not an exam. */
+export function mayBeNext(plans: readonly Plan[], planId: string): boolean {
+	return plans.some((p) => p.id === planId && !p.isExam);
+}
+
+/**
+ * The next lesson plan Finish offers first. On a pass, the plan that follows
+ * the one taught, exams skipped, or after the last the first still
+ * outstanding. Otherwise the one taught again. Null when a pass leaves
+ * nothing to teach, or the plan taught is no longer in the edition.
+ *
+ * `plans` is the edition's in the course's order; `settled` the plans passed
+ * or credited before this lesson.
+ */
+export function nextPreset<P extends Plan>(
+	plans: readonly P[],
+	taughtPlanId: string,
+	result: LessonResult,
+	settled: Iterable<string>
+): P | null {
+	const place = plans.findIndex((p) => p.id === taughtPlanId);
+	if (place === -1) return null;
+	if (result !== 'passed') return plans[place].isExam ? null : plans[place];
+	return (
+		plans.slice(place + 1).find((p) => !p.isExam) ??
+		plansOutstanding(plans, [...settled, taughtPlanId])[0] ??
+		null
+	);
+}

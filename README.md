@@ -1267,6 +1267,23 @@ Needs CATP, doesn't close it.
   The heading counts the tasks graded, and on a repeat the outstanding items,
   with an "Already passed" chip that hides the tasks met before and not graded
   now. Until gradesheets are filed every lesson is a first one.
+- **Passing, outstanding and next** (`$lib/passing.ts`, plain functions) is the
+  one place that decides them; nothing else compares a grade with a minimum to
+  say what passed. A lesson passes its plan when every required task reached
+  the minimum in it or, with no grade there (blank or not observed), by its
+  latest grade in an earlier lesson. Earlier and latest go by the lesson's
+  start, not by when it was filed. A pass is earned once and stands after a
+  worse repeat, which is then neither passed nor not passed. Each lesson is
+  judged on the lines and minimum it was filed with, so an edit to the edition
+  changes no result (`standing()`, `lessonResult()`). Outstanding items are the
+  required tasks of the plan as it is now whose latest grade is below the
+  minimum as it is now, or that have none (`outstandingOn()`, and `earlierOn()`
+  for grading a repeat). Only the edition's own lesson plans count, never an
+  exam: a plan added must be passed, one taken out no longer counts
+  (`countingPasses()`, `plansOutstanding()`). Next is preset to the following
+  lesson plan on a pass, or after the last the first still outstanding, and to
+  the same plan otherwise (`nextPreset()`); any lesson plan that is not an exam
+  may be chosen (`mayBeNext()`).
 - **Saving:** each change goes to the server within half a second through
   `?/save`, with the revision the page last had; a copy waits in the browser's
   `localStorage` until the server has it, and a failed save is tried again every
