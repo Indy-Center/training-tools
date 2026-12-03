@@ -5,6 +5,8 @@ import { readEnrollmentPage } from '$lib/server/enrollment-page';
 import { getEnrollmentByIssueKey } from '$lib/server/enrollments/card-page';
 import { cardEditInput, editCard } from '$lib/server/enrollments/edit-card';
 import {
+	availabilityActions,
+	mayEditAvailabilityAndContact,
 	staffActions,
 	teacherActions,
 	teacherOnRequest
@@ -55,6 +57,10 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
 		...data,
 		/** `/teach`'s actions for this student, as their row offers them; null for an admin. */
 		offer: teacher?.offer ?? null,
+		/** Edit availability and contact: a training admin's, and the assigned teacher's; never in the menu. */
+		mayEditAvailability: isTrainingAdmin(session.roles)
+			? mayEditAvailabilityAndContact(enrollment!, { admin: true, teacher: null })
+			: (teacher?.editsAvailability ?? false),
 		choices: teacher?.choices ?? [],
 		nextCode: teacher?.nextCode ?? null,
 		// Remove's reasons, and Enrollment details' on a move to Removed: the four
@@ -67,11 +73,16 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
  * The header's actions. Staff's: `/waitlist`'s for the request, each posting
  * its `id` and checking the role itself; and Enrollment details' save,
  * `edit`. A teacher's: `/teach`'s, each asking the step's own rule
- * (`teacherActions`).
+ * (`teacherActions`). Availability and contact are saved by the Training
+ * panel's dialog (`availabilityActions`), not the menu: staff's
+ * `editAvailability` is `/waitlist`'s alone.
  */
+const { editAvailability: _menuEditAvailability, ...menuActions } = staffActions;
+
 export const actions: Actions = {
-	...staffActions,
+	...menuActions,
 	...teacherActions,
+	...availabilityActions,
 
 	/**
 	 * Enrollment details: the card's stage, dates and examiner in one save. The

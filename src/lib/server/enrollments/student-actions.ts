@@ -59,6 +59,7 @@ import { editionToPlaceOn, placeStudent } from './placing';
 import { isPlaceable } from '$lib/placing';
 import { actingOnSheet, requestActions } from './request-actions';
 import { staffOffers } from '$lib/staff-actions';
+import { AVAILABILITY_CLOSED, saveAvailability, type AvailabilityActor } from './availability';
 
 /**
  * What a person may do to a student's request, and the doing of it: the one
@@ -319,7 +320,22 @@ export type TeacherOnRequest = {
 	choices: PlanChoice[];
 	/** The student's next lesson plan, by code: chosen first in Change next lesson. */
 	nextCode: string | null;
+	/** Edit availability and contact: the assigned teacher, at the statuses staff may edit them. */
+	editsAvailability: boolean;
 };
+
+/**
+ * Whether this person may edit the student's availability and contact from
+ * their request's page: a training admin, or the request's assigned teacher,
+ * while `staffOffers()` allows availability at its stage.
+ */
+export function mayEditAvailabilityAndContact(
+	request: StudentRequest,
+	who: { admin: boolean; teacher: ActingTeacher | null }
+): boolean {
+	if (!staffOffers(request).editAvailability) return false;
+	return who.admin || (who.teacher !== null && isAssignedTo(request.teacher, who.teacher));
+}
 
 /**
  * A teacher on a student's request page (`/students/[cid]/enrollments/[key]`):
@@ -351,7 +367,8 @@ export async function teacherOnRequest(
 	return {
 		offer: await teacherOffers(enrollment, teacher, levels, saved.shares, draft, standing),
 		choices: standing.choices,
-		nextCode: standing.next
+		nextCode: standing.next,
+		editsAvailability: mayEditAvailabilityAndContact(enrollment, { admin: false, teacher })
 	};
 }
 
@@ -556,6 +573,50 @@ export const teacherActions = {
 };
 
 export { AT_AUDIT, staffOffers, staffRefusal, type StaffOffers } from '$lib/staff-actions';
+
+/**
+ * Edit availability and contact, for a training admin and the request's
+ * assigned teacher. Answers `{ sheetDone }`, or a failure with
+ * `{ availabilityError }` (the dialog's): anyone else, and a stage that does
+ * not allow it, is a 404.
+ */
+export const availabilityActions = {
+	editAvailabilityAndContact: async (event: Event) => {
+		const session = requireSession(event.locals);
+		const form = await event.request.formData();
+		const id = form.get('id');
+		const refused = () => fail(404, { availabilityError: AVAILABILITY_CLOSED });
+
+		const enrollment =
+			typeof id === 'string' && id ? await getEnrollment(event.locals.db, id) : null;
+		if (!enrollment) return refused();
+
+		const admin = isTrainingAdmin(session.roles);
+		const { teacher } = admin
+			? { teacher: null }
+			: await readActiveTeacher(event.locals.db, requestReads(event), session.user.cid);
+		if (!mayEditAvailabilityAndContact(enrollment, { admin, teacher })) return refused();
+
+		const name = displayName(session.user);
+		const actor: AvailabilityActor = {
+			kind: admin ? 'admin' : 'teacher',
+			name,
+			cid: session.user.cid
+		};
+		const result = await saveAvailability(
+			event.locals.db,
+			event.platform?.env,
+			enrollment,
+			form.get('availability'),
+			actor,
+			requestReads(event),
+			form.get('notificationPreference')
+		);
+		if (!result.ok) return fail(result.status, { availabilityError: result.message });
+
+		return { sheetDone: `Saved ${enrollment.submittedName}’s availability and contact.` };
+	}
+};
 
 /** What a row of the staff sheet shows of a gradesheet student's lessons. */
 export type StaffLessons = {

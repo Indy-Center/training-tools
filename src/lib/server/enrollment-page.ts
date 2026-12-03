@@ -142,7 +142,9 @@ export async function readEnrollmentPage(
 			since: enrollment.statusSince,
 			// Only on an open request.
 			availability: closed ? null : enrollment.availability,
-			contact: closed ? null : notificationLabel(enrollment.notificationPreference)
+			contact: closed ? null : notificationLabel(enrollment.notificationPreference),
+			/** The contact option as saved, for the edit dialog's select. */
+			contactOption: closed ? null : enrollment.notificationPreference
 		},
 		/** The fields a held card lacks, as labels; empty when not held. */
 		hold: card?.hold ?? [],

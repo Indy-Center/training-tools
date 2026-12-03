@@ -3,6 +3,7 @@
 		Alert,
 		Badge,
 		Breadcrumbs,
+		Button,
 		DescriptionList,
 		Icon,
 		Link,
@@ -11,8 +12,10 @@
 		Table,
 		Th,
 		Time,
+		toast,
 		type BadgeVariant
 	} from '@indy-center/centerline-svelte';
+	import AvailabilityDialog from '$lib/components/AvailabilityDialog.svelte';
 	import { CARD_DATE_FIELDS } from '$lib/card-page';
 	import { mdiFormatListChecks, mdiOpenInNew, mdiPencilOutline } from '@mdi/js';
 	import StudentControls from '$lib/components/teachers/StudentControls.svelte';
@@ -24,6 +27,8 @@
 	import RequestActions from './RequestActions.svelte';
 
 	let { data, form } = $props();
+
+	let editingAvailability = $state(false);
 
 	const person = $derived(data.person);
 	const request = $derived(data.request);
@@ -263,6 +268,24 @@
 					</div>
 				{/if}
 			</DescriptionList>
+			<!-- A training admin's and the assigned teacher's, not in the menu: one dialog, `AvailabilityDialog`. -->
+			{#if data.mayEditAvailability}
+				<div class="mt-4">
+					<Button size="sm" variant="secondary" onclick={() => (editingAvailability = true)}>
+						Edit availability and contact
+					</Button>
+				</div>
+				<AvailabilityDialog
+					bind:open={editingAvailability}
+					title="Availability and contact"
+					label="Availability"
+					value={request.availability}
+					contact={request.contactOption}
+					action="?/editAvailabilityAndContact"
+					fields={{ id: request.id }}
+					onsaved={() => toast('success', `Saved ${person.name}’s availability and contact.`)}
+				/>
+			{/if}
 		</Panel>
 
 		{#if data.outstanding}

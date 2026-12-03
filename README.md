@@ -87,7 +87,7 @@ part works, written for whoever maintains it.
 | `GET /students/{cid}`                    | staff/teacher | One controller: timeline, every request, VATUSA training records, (staff) email and credentials                                                                                                                                                                                                                                                |
 | `POST /students/{cid}`                   | staff/teacher | `?/setCertification`, `?/toggleEndorsement` (staff); `?/comment` (whoever may open the page)                                                                                                                                                                                                                                                   |
 | `GET /students/{cid}/enrollments/{key}`  | staff/teacher | One request by its TRK key: its lesson plans and training records narrowed to it; (`training:students:manage`) the card read live, Enrollment details read only, and staff's actions while open; (admin) Enrollment details to change, other facilities' records, Who taught them and the lessons open on it too; (teacher) `/teach`'s actions |
-| `POST /students/{cid}/enrollments/{key}` | staff/teacher | `/waitlist`'s actions on the request (Change next lesson, `?/place` and `?/discardLesson` included), as `POST /waitlist` takes them; `?/edit` (admin), as Edit card; `/teach`'s actions (teacher), as `POST /teach` takes them                                                                                                                 |
+| `POST /students/{cid}/enrollments/{key}` | staff/teacher | `/waitlist`'s actions on the request (Change next lesson, `?/place` and `?/discardLesson` included), as `POST /waitlist` takes them; `?/edit` (admin), as Edit card; `?/editAvailabilityAndContact` (admin, and the request's assigned teacher; others 404); `/teach`'s actions (teacher), as `POST /teach` takes them                         |
 | `GET /certifications`                    | required      | Redirects (308) to `/students`, keeping `q`                                                                                                                                                                                                                                                                                                    |
 | `GET /certifications/{cid}`              | required      | Redirects (308) to `/students/{cid}`                                                                                                                                                                                                                                                                                                           |
 | `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/changeNextLesson`, `?/place`, `?/discardLesson` (admin), `?/withdrawStudent`, `?/editAvailability`, `?/removeStudent`; each refused at Audit (409)                                                                                                              |
@@ -132,6 +132,17 @@ request with no card yet takes the row alone and the filing carries it); an admi
 change is noted on the card with their name. The assigned teacher gets a Discord
 message of the new text; saving the same text tells nobody. Last save wins.
 `$lib/server/enrollments/availability.ts` holds it.
+
+On a request's page the same dialog, with a "Contact by" select (Discord or Email),
+is opened by the Training panel's "Edit availability and contact" for a training
+admin and the request's assigned teacher
+(`?/editAvailabilityAndContact`, `availabilityActions` in the student-actions
+module; the stages are `staffOffers()`'s). Contact is written to the card's
+`Notification Prefrence` in the same Jira call as the availability, then both are
+read back onto the row (the status read takes the card's contact option, and an
+empty or unknown one never erases ours). The card is noted with the editor's
+name. The teacher is told of a changed availability unless they made the change;
+a change of contact alone tells nobody.
 
 `?/enroll` and `/enroll/tier-2` are open only to members `/` offers them to —
 both gate on `loadTrainingContext()`, the same call `/` renders from.
@@ -2117,7 +2128,8 @@ Jira's error and no form, and the rest of the page still loads.
 `training:students:manage` without admin sees Enrollment details read only
 ("Only a training admin can change these."), as `?/edit` is an admin's. The
 header's menu is `/waitlist`'s row menu (`rowActions()`), Change course and
-Change next lesson included, but Edit availability, plus Place and Discard. A
+Change next lesson included, but Edit availability (the Training panel's "Edit
+availability and contact" takes it), plus Place and Discard. A
 training admin also gets **Who taught them**: each teacher's time for the
 rating and share, by the 40% rule (`readTrainingShares()` and `teacherShares()`
 in `$lib/server/enrollments/training-share.ts`, worded by `shareText()`), from
