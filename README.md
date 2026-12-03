@@ -91,7 +91,7 @@ part works, written for whoever maintains it.
 | `GET /certifications`                    | required      | Redirects (308) to `/students`, keeping `q`                                                                        |
 | `GET /certifications/{cid}`              | required      | Redirects (308) to `/students/{cid}`                                                                               |
 | `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/withdrawStudent`, `?/removeStudent` |
-| `GET /teach`                             | teacher       | A teacher's assigned students, slots, qualifications and the teacher resources                                     |
+| `GET /teach`                             | teacher       | A teacher's assigned students (Teach, Resume a lesson), slots, qualifications and the teacher resources            |
 | `POST /teach`                            | teacher       | `?/completeTraining`, `?/claimExam`, `?/completeExam`                                                              |
 | `GET /teach/report/{id}`                 | teacher       | A training report form for one of their students                                                                   |
 | `POST /teach/report/{id}`                | teacher       | `?/submit` files the report in VATUSA's CTRS                                                                       |
@@ -234,6 +234,7 @@ Every 10 minutes (`*/10 * * * *`), in this order:
 | enrollment status sweep   | Reads TRK status, Teacher and RE Instructor back (`sweepEnrollmentStatuses`), then dates up to 20 open rows from the changelog (`backfillStatusSince`)                                      |
 | owed editions             | Keeps the course's current edition for requests owed one since the CMS could not be read; asks the CMS nothing when none is owed (`fillOwedEditions`)                                       |
 | roster removals           | Removes requests whose student left the home roster, restores them on return (`processRosterRemovals`)                                                                                      |
+| lesson drafts             | Deletes the lesson drafts of requests closed for good, such as a restore window that ran out (`deleteClosedDrafts`)                                                                         |
 | examiner cleanup          | Removes RE Instructor from cards back in training (`clearReturnedExaminers`)                                                                                                                |
 | ctrs records              | Moves a Rating Exam card on a pass or fail, and an In Training card on a Recommend, filed on VATUSA's own form (`checkCtrsRecords`)                                                         |
 | certification updates     | Applies what a finished course earns (`applyPendingCertificationUpdates`)                                                                                                                   |
@@ -1263,6 +1264,19 @@ Needs CATP, doesn't close it.
   unreadable, or the plan gone from it, the plan as it was at Start is shown.
 - **Discard this lesson** asks first, then deletes the draft and goes to
   `/teach`.
+
+On `/teach`, a student's row offers **Teach** (to setup) when the teacher may
+teach them a lesson, and **Resume** with the plan's code when the teacher has a
+draft open for them.
+
+A request's drafts, every teacher's, are deleted when it closes for good
+(`deleteClosedDrafts()`): completed or withdrawn, or removed and not
+restorable. A roster removal in its restore window keeps them, and so does a
+card read back as Removed before the window is stamped while the student is off
+the home roster, since a roster removal looks like that in between. They go as
+the close is seen (the Jira read-back in `applyIssueMove()`, a withdrawal,
+Close for good), and the `lesson drafts` job catches the rest, a window that
+ran out among them.
 
 ### The end of a course
 

@@ -2,11 +2,77 @@
  * Lesson drafts: a lesson a teacher has started and not yet filed or
  * discarded (`lesson_drafts`). The one place that writes them.
  */
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, exists, inArray, isNotNull, isNull, not, or, sql, type SQL } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { lessonDraftsTable, type LessonDraft } from '$lib/db/schema/lessons';
+import { enrollmentsTable } from '$lib/db/schema/enrollments';
+import { rosterMembersTable } from '$lib/db/schema/roster';
 import type { Setup } from '$lib/lesson-setup';
 import type { DraftContent, PlanAsStarted } from '$lib/lesson-draft';
+
+/**
+ * Delete the drafts of requests closed for good: completed, withdrawn, or
+ * removed and not restorable. With `enrollmentId`, only that request's.
+ * Whoever started them, they go: nothing is kept. How many went.
+ *
+ * Run where a request closes (a card read back, a withdrawal, Close for good)
+ * and by the `lesson drafts` job, which catches restore windows that ran out.
+ */
+export async function deleteClosedDrafts(db: Database, enrollmentId?: string): Promise<number> {
+	const closed = db
+		.select({ id: enrollmentsTable.id })
+		.from(enrollmentsTable)
+		.where(and(enrollmentId ? eq(enrollmentsTable.id, enrollmentId) : undefined, closedForGood()));
+	const deleted = await db
+		.delete(lessonDraftsTable)
+		.where(inArray(lessonDraftsTable.enrollmentId, closed))
+		.returning({ id: lessonDraftsTable.id });
+	return deleted.length;
+}
+
+/**
+ * Closed for good, as a condition on `enrollments`. A roster removal in its
+ * restore window is not (decisions/0037), and neither is a card read back as
+ * Removed before its window is opened while its student is off the home
+ * roster and not kept in line: that is how a roster removal looks between
+ * moving the card and stamping the row (`processRosterRemovals()`).
+ */
+function closedForGood(): SQL {
+	const offHomeRoster = exists(
+		sql`(select 1 from ${rosterMembersTable} where ${rosterMembersTable.cid} = ${enrollmentsTable.cid} and ${rosterMembersTable.leftHomeAt} is not null)`
+	);
+	const removalBeingMade = and(isNull(enrollmentsTable.keptInLineAt), offHomeRoster)!;
+	return or(
+		inArray(enrollmentsTable.status, ['completed', 'withdrawn']),
+		and(
+			eq(enrollmentsTable.status, 'removed'),
+			or(
+				isNotNull(enrollmentsTable.restoreClosedAt),
+				and(isNull(enrollmentsTable.rosterRemovedAt), not(removalBeingMade))
+			)
+		)
+	)!;
+}
+
+/** A teacher's open drafts: which request, and the code of the lesson plan as it was started. */
+export async function teacherDrafts(
+	db: Database,
+	teacherCid: string
+): Promise<{ id: string; enrollmentId: string; planCode: string | null }[]> {
+	const rows = await db
+		.select({
+			id: lessonDraftsTable.id,
+			enrollmentId: lessonDraftsTable.enrollmentId,
+			planAsStarted: lessonDraftsTable.planAsStarted
+		})
+		.from(lessonDraftsTable)
+		.where(eq(lessonDraftsTable.teacherCid, teacherCid));
+	return rows.map(({ id, enrollmentId, planAsStarted }) => ({
+		id,
+		enrollmentId,
+		planCode: planAsStarted?.plan.code ?? null
+	}));
+}
 
 /** What a save came to: saved at a new revision, refused as stale, or no such draft of theirs. */
 export type SaveResult = { saved: true; revision: number } | { saved: false; stale: boolean };
