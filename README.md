@@ -1787,7 +1787,9 @@ nothing while VATUSA still holds it. Custom Training, any other course, or no
 counted time is "can't tell": then everyone but the assigned teacher may
 (`examinerShare()`). `readTrainingShares()` reads VATUSA live (no answer in ten
 seconds is a failed read), and otherwise the shares the CTRS read-back saved
-(`examiner_shares`), which it saves for every card at Rating Exam each run.
+(`examiner_shares`), which it saves for every card at Rating Exam each run, and
+which go when the card leaves Rating Exam (`forgetShares()`, as the move is read
+back or the student withdraws).
 
 Where each place reads the shares: the exam post, the claim and the result read
 them live (`readTrainingShares()`); Edit card's examiner too, unless it names no

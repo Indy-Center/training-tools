@@ -4,8 +4,11 @@ import { testDb } from '$lib/server/test-db';
 import type { CtrsRecord } from '$lib/server/ctrs-records';
 import { gradesheetLink } from '$lib/gradesheet-ctrs';
 import { routeFetch } from '$lib/testing/fetch';
-import { seedGradesheet } from '$lib/testing/seed';
+import { seedGradesheet, seedStudent, STUDENT as SEEDED, TEACHER } from '$lib/testing/seed';
 import { fakeVatusaRecords, type SeededRecord } from '$lib/testing/vatusa';
+import { TEACHER_FIELD, type JiraStatusIssue } from '$lib/server/jira/status';
+import { applyIssueMove } from './status-sync';
+import { withdrawEnrollment } from '.';
 import {
 	examinerShare,
 	forgetShares,
@@ -389,5 +392,51 @@ describe('saved shares', () => {
 				['req-b', { known: false }]
 			])
 		);
+	});
+});
+
+describe('saved shares go when the card leaves Rating Exam', () => {
+	const NOW = new Date('2026-11-20T15:00:00Z');
+	let db: Database;
+
+	const card = (status: string): JiraStatusIssue => ({
+		key: 'TRK-1',
+		fields: { status: { name: status }, [TEACHER_FIELD]: { value: TEACHER.initials } }
+	});
+	const saved = async () => (await readSavedShares(db, { id: 'req-1' })).from;
+
+	beforeEach(async () => {
+		db = testDb();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		await seedStudent(db, { request: { status: 'rating-exam' } });
+		await saveShares(
+			db,
+			{ id: 'req-1' },
+			{ known: true, totalSeconds: 10, byTeacher: new Map([[String(AB), 10]]) },
+			NOW
+		);
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it('stays while the card is read back at Rating Exam', async () => {
+		await applyIssueMove(db, card('Rating Exam'), null, NOW);
+		expect(await saved()).toBe('saved');
+	});
+
+	it.each(['Audit', 'Needs CATP', 'In Training', 'Removed'])(
+		'goes when the card is read back at %s',
+		async (status) => {
+			await applyIssueMove(db, card(status), null, NOW);
+			expect(await saved()).toBe('none');
+		}
+	);
+
+	it('goes when the student withdraws', async () => {
+		expect(await withdrawEnrollment(db, undefined, 'req-1', SEEDED.cid)).toBe('withdrawn');
+		expect(await saved()).toBe('none');
 	});
 });

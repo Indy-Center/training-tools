@@ -878,6 +878,18 @@ describe('the ctrs records job, saving each teacher’s share', () => {
 
 		expect(await saved('1')).toBeNull();
 	});
+
+	it('forgets the saved shares once the card leaves Rating Exam', async () => {
+		await addCard({ id: '1', cid: '1000001' });
+		fakeServices({ '1000001': [lesson(601, 1000800), pass()] });
+		const { env } = fakeEnv();
+
+		const result = await checkCtrsRecords(db, env, NOW);
+
+		expect(result.ratingExam).toMatchObject({ passed: 1 });
+		expect((await row('1')).status).toBe('certification-update');
+		expect(await saved('1')).toBeNull();
+	});
 });
 
 describe('the ctrs records job, by the 40% rule', () => {
