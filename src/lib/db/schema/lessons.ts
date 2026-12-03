@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import type { InferInsertModel, InferSelectModel } from 'drizzle-orm';
+import type { DraftContent, PlanAsStarted } from '$lib/lesson-draft';
 
 export type LessonDraft = InferSelectModel<typeof lessonDraftsTable>;
 export type InsertLessonDraft = InferInsertModel<typeof lessonDraftsTable>;
@@ -57,6 +58,22 @@ export const lessonDraftsTable = sqliteTable(
 		 * overwrite the first.
 		 */
 		revision: integer('revision').notNull().default(0),
+		/**
+		 * What the teacher has done in the lesson so far, saved as it changes
+		 * (`$lib/lesson-draft`'s `DraftContent`): the outline's ticks. Seen by
+		 * nobody else and never filed.
+		 */
+		content: text('content', { mode: 'json' })
+			.$type<DraftContent>()
+			.notNull()
+			.default({ outline: {} }),
+		/**
+		 * The lesson plan (without its body) and the edition's scale as they were
+		 * at Start, so the draft can say what an edit to the edition changed, and
+		 * still show the plan if the edition can't be read. Null on drafts started
+		 * before it was kept.
+		 */
+		planAsStarted: text('plan_as_started', { mode: 'json' }).$type<PlanAsStarted>(),
 		updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull()
 	},
 	(table) => [

@@ -10,6 +10,7 @@ import {
 	setupPlans,
 	type SetupPlan
 } from '$lib/lesson-setup';
+import { planAsStarted } from '$lib/lesson-draft';
 import { CmsError } from '$lib/server/cms';
 import type { CourseEdition } from '$lib/server/cms/courseware';
 import { getKeptEdition } from '$lib/server/enrollments/edition';
@@ -158,7 +159,8 @@ export const actions: Actions = {
 				enrollmentId: request.id,
 				teacherCid: teacher.cid,
 				setup: checked.setup,
-				editionUpdatedAt: edition.version.updatedAt
+				editionUpdatedAt: edition.version.updatedAt,
+				planAsStarted: planAsStarted(edition, checked.setup.planId)
 			},
 			now
 		);

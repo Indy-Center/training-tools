@@ -313,8 +313,12 @@ describe('/teach/lesson/new Start', () => {
 			scenarioId: 's-busy',
 			difficulty: 'hard',
 			editionUpdatedAt: '2026-10-01T12:00:00.000Z',
-			revision: 0
+			revision: 0,
+			content: { outline: {} }
 		});
+		// Kept so the lesson can say what an edit to the edition changes.
+		expect(draft.planAsStarted?.plan.code).toBe('X-GC-2');
+		expect(draft.planAsStarted?.scale?.points).toHaveLength(4);
 		expect(draft.startedAt.getTime()).toBeGreaterThanOrEqual(before);
 	});
 
