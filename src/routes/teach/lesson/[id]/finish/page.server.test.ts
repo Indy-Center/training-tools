@@ -361,7 +361,8 @@ describe('/teach/lesson/[id]/finish file', () => {
 				cardMovedAt: null,
 				cardTestAt: null,
 				cardRefusedAt: null,
-				cardMessage: null
+				cardMessage: null,
+				cardAlertedAt: null
 			}
 		]);
 		expect(await request()).toMatchObject({ lessonPasses: {}, nextLessonPlanId: 'plan-x-gc-1' });

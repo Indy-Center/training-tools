@@ -1,15 +1,18 @@
 /**
- * What a gradesheet tells people, as notices: the training admins' alert that
- * one isn't on VATUSA, and the private messages sent when one is saved. Pure;
- * who is told, and when, is `./vatusa-filing` (the alert) and `./told` (the
+ * What a gradesheet tells people, as notices: the training admins' alerts that
+ * one isn't on VATUSA or that Jira refused its card's move, and the private
+ * messages sent when one is saved. Pure; who is told, and when, is
+ * `./vatusa-filing` and `./card-moves` (the alerts) and `./told` (the
  * messages).
  */
+import { SITE_URL } from '$lib/config';
 import type { Gradesheet } from '$lib/db/schema/gradesheets';
 import { formatCardDate } from '$lib/format';
 import { RESULT_LABELS, gradesheetLink } from '$lib/gradesheet-ctrs';
 import { CRON_INTERVAL_MINUTES } from '$lib/job-health';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import type { DirectNotice, Notice } from '$lib/server/notify';
+import type { RefusedCardMove } from './card-moves';
 
 /** Why a gradesheet not on VATUSA needs a training admin. */
 export type NotOnVatusaReason =
@@ -68,6 +71,31 @@ export function notOnVatusaNotice(
 			{ label: 'Lesson plan', value: plan(sheet) },
 			{ label: 'Lesson', value: formatCardDate(toFacilityDate(sheet.startedAt), 'long') },
 			...(why.is === 'unfiled' && why.message ? [{ label: 'VATUSA said', value: why.message }] : [])
+		]
+	};
+}
+
+/**
+ * The training admins' alert for a card move Jira has refused for an hour:
+ * the student, the card, the lesson plan, the lesson's facility day, Jira's
+ * message, and the card's page.
+ */
+export function cardMoveRefusedNotice(move: RefusedCardMove): Notice {
+	const { sheet, student, issueKey } = move;
+	return {
+		audience: 'training-admins',
+		tone: 'warning',
+		title: `Card move Jira refused: ${student.name}, ${issueKey ?? sheet.planCode}`,
+		summary: `To ${move.to}, after ${sheet.planCode}; refused for an hour, retried every ${CRON_INTERVAL_MINUTES} minutes.`,
+		...(issueKey
+			? { link: `${SITE_URL}/admin/cards/${encodeURIComponent(issueKey)}` }
+			: open(sheet)),
+		fields: [
+			{ label: 'Student', value: `${student.name} (${student.cid})` },
+			...(issueKey ? [{ label: 'Card', value: issueKey }] : []),
+			{ label: 'Lesson plan', value: plan(sheet) },
+			{ label: 'Lesson', value: formatCardDate(toFacilityDate(sheet.startedAt), 'long') },
+			...(move.message ? [{ label: 'Jira said', value: move.message }] : [])
 		]
 	};
 }

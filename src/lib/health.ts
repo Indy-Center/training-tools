@@ -14,6 +14,8 @@ export type HealthCounts = {
 	stuck: number;
 	/** Gradesheets not on VATUSA that need a training admin: one line, whatever the count. */
 	unfiled: number;
+	/** Card moves Jira has refused for an hour: one line, whatever the count. */
+	cardMoves: number;
 	/** TRK's teacher dropdowns have lines to change: one thing, however many lines. */
 	dropdowns: boolean;
 };
@@ -23,7 +25,13 @@ export type SummaryLine = { href: string; text: string };
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
 /** The summary's lines, in panel order; none when nothing needs a training admin. */
-export function healthSummary({ held, stuck, unfiled, dropdowns }: HealthCounts): SummaryLine[] {
+export function healthSummary({
+	held,
+	stuck,
+	unfiled,
+	cardMoves,
+	dropdowns
+}: HealthCounts): SummaryLine[] {
 	const lines: SummaryLine[] = [];
 	if (held > 0) {
 		lines.push({
@@ -41,6 +49,12 @@ export function healthSummary({ held, stuck, unfiled, dropdowns }: HealthCounts)
 		lines.push({
 			href: '#gradesheets',
 			text: `${unfiled} ${plural(unfiled, 'gradesheet is', 'gradesheets are')} not on VATUSA.`
+		});
+	}
+	if (cardMoves > 0) {
+		lines.push({
+			href: '#card-moves',
+			text: `${cardMoves} ${plural(cardMoves, 'card move', 'card moves')} Jira refused.`
 		});
 	}
 	if (dropdowns) {

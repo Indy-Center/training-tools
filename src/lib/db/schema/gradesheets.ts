@@ -134,7 +134,9 @@ export const gradesheetsTable = sqliteTable(
 		cardTestAt: integer('card_test_at', { mode: 'timestamp_ms' }),
 		/** When Jira first refused the move, and why the latest try didn't make it, in Jira's words. */
 		cardRefusedAt: integer('card_refused_at', { mode: 'timestamp_ms' }),
-		cardMessage: text('card_message')
+		cardMessage: text('card_message'),
+		/** When the training admins were alerted that Jira has refused the move for an hour: once per gradesheet. */
+		cardAlertedAt: integer('card_alerted_at', { mode: 'timestamp_ms' })
 	},
 	(table) => [index('gradesheets_enrollment_idx').on(table.enrollmentId)]
 );

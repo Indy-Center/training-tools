@@ -30,6 +30,7 @@ import { trainingCompleteNote } from '$lib/mark-training-complete';
 import { isAssignedTo, QUALIFICATION_CREDENTIALS, slotSummary } from '$lib/teachers';
 import { mayTeachLesson } from '$lib/lesson-setup';
 import { teacherDrafts } from '$lib/server/lessons/drafts';
+import { owesCardMove } from '$lib/server/lessons/card-moves';
 import { getGradesheet } from '$lib/server/lessons/gradesheets';
 import { displayName } from '$lib/user';
 import type { Enrollment } from '$lib/db/schema/enrollments';
@@ -92,7 +93,9 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 						(await getEnrollment(locals.db, sheet.enrollmentId))?.submittedName ??
 						sheet.cid,
 					result: sheet.result,
-					next: sheet.nextPlanCode
+					next: sheet.nextPlanCode,
+					// The course it ended still owes the card its move (Jira refused it).
+					cardWaiting: owesCardMove(sheet)
 				}
 			: null;
 

@@ -6,9 +6,10 @@ import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { routeFetch } from '$lib/testing/fetch';
 import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
+import { fakeLarry } from '$lib/testing/larry';
 import { seedGradesheet, seedStudent } from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
-import { moveOwedCards } from './card-moves';
+import { cardMovesRefused, moveOwedCards } from './card-moves';
 import { getGradesheet } from './gradesheets';
 import { runGradesheetFiling } from './vatusa-filing';
 
@@ -155,8 +156,123 @@ describe('runGradesheetFiling', () => {
 			tests: 0,
 			waiting: 0,
 			alerted: 0,
-			cards: { moved: 1, settled: 0, refused: 0 }
+			cards: { moved: 1, settled: 0, refused: 0, alerted: 0 }
 		});
 		expect(trk.moves()).toHaveLength(1);
+	});
+});
+
+describe('the hour’s alert', () => {
+	/** An hour after Jira first refused the seeded move (`SAVED`). */
+	const AN_HOUR_ON = new Date(SAVED.getTime() + 60 * 60_000);
+	const CARD_LINK = 'https://training.flyindycenter.com/admin/cards/TRK-1';
+
+	let larry: ReturnType<typeof fakeLarry>;
+	const withLarry = () => ({ ...ENV, LARRY: larry.binding }) as unknown as Partial<Env>;
+
+	beforeEach(() => {
+		larry = fakeLarry();
+	});
+
+	it('tells the training admins once, with Jira’s message, after an hour of refusal', async () => {
+		await owed();
+		refusing = true;
+
+		// Ten minutes short of the hour: retried, nobody told.
+		const before = new Date(AN_HOUR_ON.getTime() - 10 * 60_000);
+		expect((await runGradesheetFiling(db, withLarry(), before))?.cards).toEqual({
+			moved: 0,
+			settled: 0,
+			refused: 1,
+			alerted: 0
+		});
+		expect(larry.channel).toEqual([]);
+
+		expect((await runGradesheetFiling(db, withLarry(), AN_HOUR_ON))?.cards).toEqual({
+			moved: 0,
+			settled: 0,
+			refused: 1,
+			alerted: 1
+		});
+		expect(larry.channel).toHaveLength(1);
+		expect(larry.channel[0].channel).toBe('training-admin-alerts');
+		const [notice] = larry.notices();
+		expect(notice).toMatchObject({
+			title: 'Card move Jira refused: Jo Rivera, TRK-1',
+			description: 'To Rating Exam, after X-GC-1; refused for an hour, retried every 10 minutes.',
+			url: CARD_LINK,
+			fields: [
+				{ name: 'Student', value: 'Jo Rivera (1000100)' },
+				{ name: 'Card', value: 'TRK-1' },
+				{ name: 'Lesson plan', value: 'X-GC-1 Made-up lesson X-GC-1' },
+				{ name: 'Lesson', value: 'November 10, 2026' },
+				{ name: 'Jira said', value: expect.stringContaining('Made-up workflow refusal') }
+			]
+		});
+		expect(await sheet()).toMatchObject({ cardAlertedAt: AN_HOUR_ON, cardMovedAt: null });
+
+		// Still refused: tried again, nobody told twice.
+		const next = new Date(AN_HOUR_ON.getTime() + 10 * 60_000);
+		expect((await runGradesheetFiling(db, withLarry(), next))?.cards?.alerted).toBe(0);
+		expect(larry.channel).toHaveLength(1);
+	});
+
+	it('tells nobody once an admin has moved the card meanwhile', async () => {
+		await owed();
+		await db.update(enrollmentsTable).set({ status: 'rating-exam' });
+
+		expect((await runGradesheetFiling(db, withLarry(), AN_HOUR_ON))?.cards).toEqual({
+			moved: 0,
+			settled: 1,
+			refused: 0,
+			alerted: 0
+		});
+		expect(larry.channel).toEqual([]);
+	});
+
+	it('tries the alert again next run when larry refuses it', async () => {
+		await owed();
+		refusing = true;
+		larry.refuse('enqueue');
+
+		expect((await runGradesheetFiling(db, withLarry(), AN_HOUR_ON))?.cards?.alerted).toBe(0);
+		expect((await sheet()).cardAlertedAt).toBeNull();
+
+		larry = fakeLarry();
+		const next = new Date(AN_HOUR_ON.getTime() + 10 * 60_000);
+		expect((await runGradesheetFiling(db, withLarry(), next))?.cards?.alerted).toBe(1);
+		expect(await sheet()).toMatchObject({ cardAlertedAt: next });
+	});
+});
+
+describe('cardMovesRefused', () => {
+	it('lists a move refused for an hour, oldest first, until the card is read as no longer In Training', async () => {
+		await owed({ cardMessage: 'Made-up refusal' });
+		const under = new Date(SAVED.getTime() + 59 * 60_000);
+		const hour = new Date(SAVED.getTime() + 60 * 60_000);
+
+		expect(await cardMovesRefused(db, under)).toEqual([]);
+		expect(await cardMovesRefused(db, hour)).toEqual([
+			{
+				sheet: expect.objectContaining({ id: 'sheet-1', planCode: 'X-GC-1' }),
+				issueKey: 'TRK-1',
+				student: { cid: '1000100', name: 'Jo Rivera' },
+				to: 'Rating Exam',
+				since: SAVED,
+				message: 'Made-up refusal'
+			}
+		]);
+
+		// An admin moved the card on the board; the sweep read it back.
+		await db.update(enrollmentsTable).set({ status: 'rating-exam' });
+		expect(await cardMovesRefused(db, hour)).toEqual([]);
+	});
+
+	it('lists none moved, a test, or never refused', async () => {
+		const at = new Date(SAVED.getTime() - 2 * 60 * 60_000);
+		await owed({ id: 'sheet-1', cardMovedAt: SAVED, cardRefusedAt: at });
+		await owed({ id: 'sheet-2', cardTestAt: SAVED, cardRefusedAt: at });
+		await owed({ id: 'sheet-3', cardRefusedAt: null, cardMessage: null });
+		expect(await cardMovesRefused(db, LATEST)).toEqual([]);
 	});
 });

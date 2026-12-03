@@ -12,16 +12,22 @@
  * one saved in test mode is marked as a test and never moved later, and the
  * job moves nothing while in test mode.
  *
- * A refusal keeps when Jira first refused and its latest message.
+ * A refusal keeps when Jira first refused and its latest message. One Jira
+ * has refused for an hour while the card is still In Training is **refused**
+ * (`cardMovesRefused`): Health (`/admin`) lists it, and the training admins
+ * are alerted to it once.
  */
-import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
+import { advancedTo } from '$lib/mark-training-complete';
 import type { Database } from '$lib/server/db';
 import { completeTraining, getEnrollment } from '$lib/server/enrollments';
 import { toFacilityDate } from '$lib/server/jira/progress';
+import { notify } from '$lib/server/notify';
 import { getPeople } from '$lib/server/roster';
 import { recordsSettings } from '../vatusa-records';
 import { getGradesheet } from './gradesheets';
+import { cardMoveRefusedNotice } from './notices';
 
 /** How many owed moves one run of the job tries. */
 const MOVES_A_RUN = 10;
@@ -94,6 +100,78 @@ export async function moveOwedCards(
 		else if (move.outcome === 'refused') run.refused++;
 	}
 	return run;
+}
+
+/** How long Jira refuses a move before it needs a training admin. */
+const REFUSED_ALERT_MS = 60 * 60_000;
+
+/** A card move Jira has refused for an hour, as Health lists it and the alert tells it. */
+export type RefusedCardMove = {
+	sheet: Gradesheet;
+	/** The card's key; null only for a request never filed on the board. */
+	issueKey: string | null;
+	student: { cid: string; name: string };
+	/** The TRK column it is to move to. */
+	to: string;
+	/** When Jira first refused it. */
+	since: Date;
+	/** Jira's latest words. */
+	message: string | null;
+};
+
+/**
+ * The owed moves Jira has refused for an hour or more, whose card is still
+ * read as In Training, oldest refusal first. One goes once the card moves,
+ * is read as no longer In Training, or (#339) its gradesheet is voided.
+ */
+export async function cardMovesRefused(db: Database, now: Date): Promise<RefusedCardMove[]> {
+	const refused = await db
+		.select()
+		.from(gradesheetsTable)
+		.where(
+			and(owing, lte(gradesheetsTable.cardRefusedAt, new Date(now.getTime() - REFUSED_ALERT_MS)))
+		)
+		.orderBy(asc(gradesheetsTable.cardRefusedAt), asc(gradesheetsTable.id));
+	if (refused.length === 0) return [];
+
+	const people = await getPeople(db);
+	const moves: RefusedCardMove[] = [];
+	for (const sheet of refused) {
+		const request = await getEnrollment(db, sheet.enrollmentId);
+		if (!request || request.status !== 'in-training') continue;
+		moves.push({
+			sheet,
+			issueKey: request.jiraIssueKey,
+			student: {
+				cid: sheet.cid,
+				name: people.get(sheet.cid)?.name ?? request.submittedName ?? sheet.cid
+			},
+			to: advancedTo(sheet.endsCourse),
+			since: sheet.cardRefusedAt!,
+			message: sheet.cardMessage
+		});
+	}
+	return moves;
+}
+
+/**
+ * Alert the training admins to each move in `cardMovesRefused`, once per
+ * gradesheet, with Jira's message. One whose notice larry didn't take is
+ * left unmarked, so the next run tries again. How many were told of.
+ */
+export async function alertCardMovesRefused(
+	db: Database,
+	env: Partial<Env> | undefined,
+	now: Date
+): Promise<number> {
+	const due = (await cardMovesRefused(db, now)).filter(({ sheet }) => sheet.cardAlertedAt === null);
+	let alerted = 0;
+	for (const move of due) {
+		if ((await notify(env, cardMoveRefusedNotice(move))) !== 'sent') continue;
+		await keep(db, move.sheet.id, { cardAlertedAt: now });
+		alerted++;
+	}
+	return alerted;
 }
 
 const owing = and(
