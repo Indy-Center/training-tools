@@ -117,9 +117,11 @@
 										<span class="font-mono text-sm">{record.lesson.plan}</span>
 										{record.lesson.title}
 									</span>
-									<Badge size="sm" variant={record.lesson.result.variant}>
-										{record.lesson.result.label}
-									</Badge>
+									{#if record.lesson.result}
+										<Badge size="sm" variant={record.lesson.result.variant}>
+											{record.lesson.result.label}
+										</Badge>
+									{/if}
 								{:else}
 									<span class="font-mono">{record.position}</span>
 								{/if}

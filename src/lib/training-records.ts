@@ -24,8 +24,8 @@ export type RecordLesson = {
 	/** The lesson plan's code, e.g. `S-GC-3`. */
 	plan: string;
 	title: string;
-	/** The gradesheet's result, as its badge. */
-	result: { label: string; variant: BadgeVariant };
+	/** The gradesheet's result, as its badge; null for a repeat neither passed nor not passed. */
+	result: { label: string; variant: BadgeVariant } | null;
 };
 
 export type TrainingRecordRow = {

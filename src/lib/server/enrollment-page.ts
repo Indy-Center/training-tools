@@ -1,43 +1,90 @@
 import type { Database } from '$lib/server/db';
-import { CLOSED_ENROLLMENT_STATUSES } from '$lib/db/schema/enrollments';
+import { CLOSED_ENROLLMENT_STATUSES, type Enrollment } from '$lib/db/schema/enrollments';
 import { findCourse } from '$lib/courses';
 import { notificationLabel } from '$lib/enrollment-status';
+import { isGradesheetStudent } from '$lib/gradesheet-student';
+import { outstandingOn, planStandings, standing, type LessonResult } from '$lib/passing';
 import { findTeacher } from '$lib/teachers';
-import { getEnrollmentByIssueKey, loadCardPage } from '$lib/server/enrollments/card-page';
+import type { RecordLesson } from '$lib/training-records';
+import { loadCardPage } from '$lib/server/enrollments/card-page';
 import { stageChoices } from '$lib/server/enrollments/edit-card';
+import { ownEdition, ownLessons } from '$lib/server/enrollments/own-request';
 import { getWaitlistSheet } from '$lib/server/enrollments/waitlist';
+import { namedLessons } from '$lib/server/lessons/gradesheets';
 import { getPeople } from '$lib/server/roster';
 import { readTeachers, type IdentityReads } from '$lib/server/teachers';
 import { narrowToRequest, readRecordsPanel } from '$lib/server/training-records';
 
 /**
- * Everything `/students/[cid]/enrollments/[key]` shows: one request, its TRK
- * card read live, its training records, and staff's actions on it while it is
- * open. Null where the page is a 404: no request filed as `key`, or one that
- * isn't this controller's. Who may open it is the route's to check.
+ * Who is looking at a request's page: a training admin, who gets its card and
+ * staff's actions, or a teacher who may open it (the student-actions module
+ * says who), who gets neither. Both see the request, its lesson plans and its
+ * training records. Who may open it is the route's to check.
+ */
+export type PageViewer = 'admin' | 'teacher';
+
+/** A lesson's result as a gradesheet row in Training records shows it; none for a neutral repeat. */
+const RESULT_BADGE: Record<LessonResult, RecordLesson['result']> = {
+	passed: { label: 'Passed', variant: 'green' },
+	'not-passed': { label: 'Not passed', variant: 'orange' },
+	neutral: null
+};
+
+/**
+ * Everything `/students/[cid]/enrollments/[key]` shows of one request: the
+ * request, its TRK card read live and staff's actions on it while it is open
+ * (an admin only), its lesson plans rolled up, and its training records, each
+ * gradesheet's record shown as its lesson.
  */
 export async function readEnrollmentPage(
 	db: Database,
 	env: Partial<Env> | undefined,
 	reads: IdentityReads,
-	cid: string,
-	key: string,
+	enrollment: Enrollment,
+	viewer: PageViewer,
 	now: Date
 ) {
-	const enrollment = await getEnrollmentByIssueKey(db, key);
-	if (!enrollment || enrollment.cid !== cid) return null;
-
+	const { cid } = enrollment;
+	const key = enrollment.jiraIssueKey!;
+	const admin = viewer === 'admin';
 	const closed = (CLOSED_ENROLLMENT_STATUSES as readonly string[]).includes(enrollment.status);
-	const [card, people, teachers, sheet, records] = await Promise.all([
-		loadCardPage(db, env, enrollment),
+	const lessons = await namedLessons(db, enrollment.id);
+	const filed = lessons.filter((lesson) => lesson.voided === null);
+	const { results } = standing(filed);
+	// Each gradesheet's VATUSA record, shown as its lesson.
+	const recordLessons = new Map<number, RecordLesson>(
+		filed.flatMap((lesson) =>
+			lesson.vatusaRecordId === null
+				? []
+				: [
+						[
+							lesson.vatusaRecordId,
+							{
+								id: lesson.id,
+								plan: lesson.planCode,
+								title: lesson.planTitle,
+								result: RESULT_BADGE[results[lesson.id]]
+							}
+						] as const
+					]
+		)
+	);
+
+	const [card, people, teachers, sheet, records, plans, pronouns] = await Promise.all([
+		admin ? loadCardPage(db, env, enrollment) : Promise.resolve(null),
 		getPeople(db),
 		// Identity is asked only when the card names someone.
 		enrollment.teacher || enrollment.reInstructor
 			? readTeachers(db, reads).then((read) => read.teachers)
 			: Promise.resolve([]),
 		// Staff's actions are the sheet's, on a request the sheet lists.
-		closed ? Promise.resolve([]) : getWaitlistSheet(db, reads),
-		readRecordsPanel(db, env, cid, { otherFacilities: false, now })
+		admin && !closed ? getWaitlistSheet(db, reads) : Promise.resolve([]),
+		readRecordsPanel(db, env, cid, { otherFacilities: false, now, lessons: recordLessons }),
+		lessonPlans(env, db, enrollment, filed, now),
+		reads.lookUp([cid]).then((answers) => {
+			const answer = answers.get(cid);
+			return typeof answer === 'object' ? answer.pronouns : null;
+		})
 	]);
 
 	/** A board value (initials, or `VATUSA`) as the teacher's name, or as it is. */
@@ -49,7 +96,12 @@ export async function readEnrollmentPage(
 	const narrowed = records.readable ? narrowToRequest(records.records, enrollment, now) : null;
 
 	return {
-		person: { cid, name: card.enrollment.name },
+		viewer,
+		person: {
+			cid,
+			name: people.get(cid)?.name ?? enrollment.submittedName,
+			pronouns
+		},
 		request: {
 			id: enrollment.id,
 			key,
@@ -59,6 +111,8 @@ export async function readEnrollmentPage(
 			closed,
 			teacher: nameOf(enrollment.teacher),
 			examiner: nameOf(enrollment.reInstructor),
+			/** The kept edition, as "S-GC edition 2"; null without gradesheets or while it can't be read. */
+			edition: plans.edition,
 			requestedAt: enrollment.createdAt,
 			since: enrollment.statusSince,
 			// Only on an open request.
@@ -66,23 +120,69 @@ export async function readEnrollmentPage(
 			contact: closed ? null : notificationLabel(enrollment.notificationPreference)
 		},
 		/** The fields a held card lacks, as labels; empty when not held. */
-		hold: card.hold,
-		jiraUrl: card.jiraUrl,
-		/** The card as Jira has it now; null when it couldn't be read (`jiraError`). */
-		card: card.card,
-		jiraError: card.jiraError,
+		hold: card?.hold ?? [],
+		jiraUrl: card?.jiraUrl ?? null,
+		/** The card as Jira has it now; null when it couldn't be read (`jiraError`), and for a teacher. */
+		card: card?.card ?? null,
+		jiraError: card?.jiraError ?? null,
 		// Enrollment details' choices: the card's stage and each move but
 		// Completed, and RE Instructor's options.
-		stages: card.card ? stageChoices(card.card.status, card.transitions) : [],
-		examiners: card.examiners,
+		stages: card?.card ? stageChoices(card.card.status, card.transitions) : [],
+		examiners: card?.examiners ?? [],
 		/**
-		 * The request as `/waitlist`'s sheet has it, for its actions; null when it
-		 * is closed or at Audit, where the page offers no actions.
+		 * The request as `/waitlist`'s sheet has it, for staff's actions; null for
+		 * a teacher, and when it is closed or at Audit, where staff get none.
 		 */
 		row: sheet.find((row) => row.id === enrollment.id) ?? null,
+		/** Lesson plans: null for a student without gradesheets. */
+		plans: plans.plans,
+		/** What is outstanding on the next lesson, when it is a repeat; null otherwise. */
+		outstanding: plans.outstanding,
 		vatusaKeySet: Boolean(env?.VATUSA_API_KEY?.trim()),
 		/** Null: VATUSA can't be read. */
 		records: narrowed?.records ?? null,
 		lead: narrowed?.lead ?? null
+	};
+}
+
+/**
+ * A gradesheet student's lesson plans from their kept edition, each with its
+ * standing and how many lessons it took (`planStandings()`), and the items
+ * outstanding on their next lesson when it is a repeat (`outstandingOn()`).
+ * `filed` is the request's lessons, voided ones left out.
+ */
+async function lessonPlans(
+	env: Partial<Env> | undefined,
+	db: Database,
+	enrollment: Enrollment,
+	filed: Awaited<ReturnType<typeof namedLessons>>,
+	now: Date
+) {
+	if (!isGradesheetStudent(enrollment)) return { plans: null, outstanding: null, edition: null };
+
+	const read = await ownEdition(env, db, enrollment, now);
+	const edition = read.edition;
+	if (!edition) return { plans: { unreadable: true, rows: [] }, outstanding: null, edition: null };
+
+	const all = edition.modules.flatMap((module) => module.lessonPlans);
+	const rows = planStandings(all, filed, Object.keys(enrollment.lessonPasses ?? {})).map((row) => ({
+		code: row.plan.code,
+		title: row.plan.title,
+		lessons: row.lessons,
+		standing: row.standing
+	}));
+
+	const { next } = await ownLessons(db, enrollment, read);
+	const plan = next?.repeat ? all.find((p) => p.code === next.code) : undefined;
+	const items = plan
+		? outstandingOn(plan, (plan.minimum ?? edition.defaultMinimum)?.position ?? null, filed).map(
+				(t) => ({ number: t.task.number, name: t.task.name })
+			)
+		: [];
+
+	return {
+		plans: { unreadable: false, rows },
+		outstanding: plan && items.length ? { code: plan.code, items } : null,
+		edition: `${edition.course.code} edition ${edition.version.number}`
 	};
 }
