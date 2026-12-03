@@ -8,29 +8,35 @@ import {
 	isGradesheetsOn,
 	setGradesheets
 } from '$lib/server/courses/gradesheets';
+import { readCourseReport } from '$lib/server/courses/report';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * One course, for training admins: its gradesheets switch.
+ * One course, for training admins: its gradesheets switch, and its report
+ * (averages, reasons and times) on the edition `?edition=` names.
  *
  * Training admins only. `handle` turns anyone else away from everything under
  * `/stats/courses`; the load and the action check again, as every admin page
  * does. Custom Training and a code that is no course are a 404.
  */
-export const load: PageServerLoad = async ({ locals, params, platform }) => {
+export const load: PageServerLoad = async ({ locals, params, platform, url }) => {
 	requireRole(locals, isTrainingAdmin);
 	const course = findGradesheetsCourse(params.code);
 	if (!course) error(404, 'Not found');
+	const now = new Date();
 
-	const [on, edition] = await Promise.all([
+	const [on, edition, report] = await Promise.all([
 		isGradesheetsOn(locals.db, course.code),
-		getEditionState(platform?.env, locals.db, course.code, new Date())
+		getEditionState(platform?.env, locals.db, course.code, now),
+		readCourseReport(platform?.env, locals.db, course, url.searchParams.get('edition'), now)
 	]);
 
 	return {
 		course: { code: course.code, label: course.label },
 		on,
-		edition
+		edition,
+		/** The report's edition picker, the edition shown, and the report: null with no gradesheets. */
+		...report
 	};
 };
 

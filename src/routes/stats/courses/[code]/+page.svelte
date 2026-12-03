@@ -1,16 +1,20 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
 	import { tick } from 'svelte';
 	import {
 		Alert,
 		Breadcrumbs,
+		EmptyState,
+		Field,
 		PageHeader,
 		Panel,
+		Select,
 		Switch,
 		Text
 	} from '@indy-center/centerline-svelte';
 	import { CMS_UNREADABLE, NO_PUBLISHED_EDITION } from '$lib/gradesheets-switch';
+	import Report from '$lib/components/reports/Report.svelte';
 
 	let { data, form } = $props();
 
@@ -84,4 +88,30 @@
 			{/if}
 		</div>
 	</Panel>
+
+	{#if data.editions.length}
+		<Field label="Edition" class="max-w-64">
+			{#snippet children(control)}
+				<Select
+					{...control}
+					value={data.chosen ?? ''}
+					onchange={(event) =>
+						goto(`?edition=${encodeURIComponent(event.currentTarget.value)}`, {
+							keepFocus: true,
+							noScroll: true
+						})}
+				>
+					{#each data.editions as edition (edition.id)}
+						<option value={edition.id}>{edition.label}</option>
+					{/each}
+				</Select>
+			{/snippet}
+		</Field>
+	{/if}
+
+	{#if data.report}
+		<Report report={data.report} />
+	{:else}
+		<EmptyState size="inline">No gradesheets yet.</EmptyState>
+	{/if}
 </div>
