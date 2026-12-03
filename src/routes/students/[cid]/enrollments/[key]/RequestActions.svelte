@@ -5,6 +5,7 @@
 	import {
 		Alert,
 		Button,
+		Checkbox,
 		DropdownMenu,
 		DropdownMenuItem,
 		Field,
@@ -34,6 +35,7 @@
 		removalReasons,
 		place = null,
 		placedCode = null,
+		allow = null,
 		openLessons = []
 	}: {
 		row: WaitlistRow;
@@ -43,6 +45,8 @@
 		place?: { choices: { id: string; code: string; title: string }[]; revision: number } | null;
 		/** The plan the latest placing was at, which Start at begins on. */
 		placedCode?: string | null;
+		/** Allow an examiner: the teachers to choose from, where a training admin is offered it. */
+		allow?: { choices: { cid: string; name: string }[] } | null;
 		/** The lessons open on the request, each of which a training admin may discard; empty for anyone else. */
 		openLessons?: { id: string; code: string | null; teacher: string }[];
 	} = $props();
@@ -56,6 +60,10 @@
 	let startAt = $state('');
 	let why = $state('');
 	let triedPlace = $state(false);
+	let allowing = $state(false);
+	let allowTeacher = $state('');
+	let approved = $state(false);
+	let triedAllow = $state(false);
 	const forms: Record<string, HTMLFormElement> = $state({});
 
 	/** What `/waitlist` offers on the request's row, decided as the sheet decides it. */
@@ -103,6 +111,7 @@
 			placing = false;
 			changingCourse = false;
 			changingNext = false;
+			allowing = false;
 			busy = false;
 		};
 	};
@@ -116,6 +125,23 @@
 		}
 		return submitted(input);
 	};
+
+	/** Allow an examiner: a teacher and the confirmation are asked for before anything is posted. */
+	const allowSubmitted: SubmitFunction = (input) => {
+		triedAllow = true;
+		if (!allowTeacher || !approved) {
+			input.cancel();
+			return;
+		}
+		return submitted(input);
+	};
+
+	function chooseAllow() {
+		allowTeacher = '';
+		approved = false;
+		triedAllow = false;
+		allowing = true;
+	}
 
 	/** Start at begins on the plan of the latest placing, else the second plan, as drawn. */
 	function choosePlace() {
@@ -248,6 +274,9 @@
 		{#if place}
 			<DropdownMenuItem onclick={choosePlace}>Place at a lesson plan</DropdownMenuItem>
 		{/if}
+		{#if allow}
+			<DropdownMenuItem onclick={chooseAllow}>Allow an examiner</DropdownMenuItem>
+		{/if}
 		{#each openLessons as lesson (lesson.id)}
 			<!-- Several open: each its own item, saying whose. -->
 			<DropdownMenuItem onclick={() => discardLesson(lesson)}>
@@ -350,6 +379,52 @@
 		{#snippet actions()}
 			<Button variant="secondary" onclick={() => (placing = false)}>Cancel</Button>
 			<Button type="submit" form="place-form" {busy} busyLabel="Placing">Place</Button>
+		{/snippet}
+	</Modal>
+{/if}
+
+{#if allow}
+	<Modal bind:open={allowing} title="Allow an examiner: {row.name}">
+		<!-- novalidate: empty fields show their own words rather than the browser's bubble. -->
+		<form
+			id="allow-form"
+			method="POST"
+			action="?/allowExaminer"
+			novalidate
+			use:enhance={allowSubmitted}
+			class="flex flex-col gap-4"
+		>
+			<input type="hidden" name="id" value={row.id} />
+			{#if allow.choices.length > 0}
+				<Field
+					label="Teacher"
+					required
+					error={triedAllow && !allowTeacher ? 'Choose a teacher.' : undefined}
+				>
+					{#snippet children(control)}
+						<Select {...control} name="teacher" bind:value={allowTeacher}>
+							<option value="">Choose a teacher</option>
+							{#each allow.choices as choice (choice.cid)}
+								<option value={choice.cid}>{choice.name}</option>
+							{/each}
+						</Select>
+					{/snippet}
+				</Field>
+				<Checkbox
+					label="The Deputy Director Training Services approved this, for this exam"
+					name="approved"
+					bind:checked={approved}
+					error={triedAllow && !approved ? 'Confirm the approval first.' : undefined}
+				/>
+			{:else}
+				<p>No teacher needs allowing: everyone who may be asked can examine.</p>
+			{/if}
+		</form>
+		{#snippet actions()}
+			<Button variant="secondary" onclick={() => (allowing = false)}>Cancel</Button>
+			{#if allow.choices.length > 0}
+				<Button type="submit" form="allow-form" {busy} busyLabel="Saving">Allow</Button>
+			{/if}
 		{/snippet}
 	</Modal>
 {/if}

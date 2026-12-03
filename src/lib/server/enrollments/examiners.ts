@@ -2,7 +2,9 @@ import { findCourse } from '$lib/courses';
 import { findTeacher, isAssignedTo, type QualificationLevel } from '$lib/teachers';
 import { readTeachers, type IdentityReads } from '$lib/server/teachers';
 import { getPeople } from '$lib/server/roster';
+import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
+import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import type { RecordsEnv } from '$lib/server/vatusa-records';
 import {
 	examinerShare,
@@ -25,8 +27,21 @@ import {
  * 40% rule): a teacher who gave more than 40% of the student's training for
  * the rating never examines them, whatever they are qualified for and whoever
  * is on the card. Where the shares can't be told, the assigned teacher may
- * not and everyone else may. That is stated here and nowhere else.
+ * not and everyone else may. A teacher a training admin allowed for this exam
+ * (`allow-examiner.ts`, `exam.allowedExaminers`) passes whatever their share.
+ * That is stated here and nowhere else.
  */
+
+/**
+ * Forget a request's allowed examiners (`./allow-examiner.ts`): its card left
+ * Rating Exam, so the allowance for that exam is over.
+ */
+export async function clearAllowedExaminers(db: Database, enrollmentId: string): Promise<void> {
+	await db
+		.update(enrollmentsTable)
+		.set({ allowedExaminers: null })
+		.where(eq(enrollmentsTable.id, enrollmentId));
+}
 
 /** What the rule needs of the request: its student, its course and its teacher value. */
 export type ExamFacts = {
@@ -35,6 +50,8 @@ export type ExamFacts = {
 	course: string;
 	/** The card's `Teacher` value: initials, a CID, or something that is nobody's. */
 	teacher: string | null;
+	/** The teachers a training admin allowed to examine this request (`enrollments.allowedExaminers`). */
+	allowedExaminers?: readonly { cid: string }[] | null;
 };
 
 /** A teacher as the roster has them. */
@@ -121,6 +138,8 @@ export async function mayExamine(
 	}
 	if (as.part !== 'teacher-only' && as.teacher.cid === exam.cid) return no('is-student');
 	if ('levels' in as && !evaluates(exam.course, as.levels)) return no('not-qualified');
+	// A training admin's allowance for this teacher stands in for the share, whatever it is.
+	if (exam.allowedExaminers?.some((allowed) => allowed.cid === as.teacher.cid)) return yes;
 	const share = examinerShare(shares, as.teacher, exam.teacher);
 	if (share.may) return yes;
 	if (share.reason === 'over') return { ok: false, reason: 'over', percent: share.percent };
@@ -179,7 +198,7 @@ export async function editCardExaminer(
 	env: RecordsEnv,
 	reads: IdentityReads,
 	value: string,
-	request: ShareRequest & Pick<ExamFacts, 'teacher'>
+	request: ShareRequest & Pick<ExamFacts, 'teacher' | 'allowedExaminers'>
 ): Promise<EditCardExaminer> {
 	const { teachers, failed } = await readTeachers(db, reads);
 	if (failed.length > 0) return null;

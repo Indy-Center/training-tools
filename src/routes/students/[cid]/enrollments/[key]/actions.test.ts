@@ -287,6 +287,17 @@ describe('/students/[cid]/enrollments/[key] ?/edit refusals', () => {
 			expectNoWrites(board);
 		});
 
+		it('accepts an examiner who gave more than 40% once a training admin allowed them', async () => {
+			const { board } = await withRecords({
+				allowedExaminers: [{ cid: HI, by: '3000001', at: 1_760_000_000_000 }]
+			});
+
+			expect(await actions.edit(post({ examiner: 'HI' }, admin, keyed))).toEqual({
+				edited: 'TRK-9001'
+			});
+			expect(board.writes()).toEqual([{ [RE_INSTRUCTOR_FIELD]: { id: '100' } }]);
+		});
+
 		it('accepts the student’s teacher who gave 40%', async () => {
 			const { board } = await withRecords();
 

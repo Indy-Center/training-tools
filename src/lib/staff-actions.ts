@@ -28,6 +28,7 @@ export const STAFF_ACTIONS = [
 	'keepInLine',
 	'stopKeepingInLine',
 	'place',
+	'allowExaminer',
 	'discardLesson'
 ] as const;
 export type StaffAction = (typeof STAFF_ACTIONS)[number];
@@ -55,7 +56,8 @@ const WRONG_STAGE: Partial<Record<StaffAction, string | ((request: StaffRequest)
 	changeTeacher: 'They have no teacher yet. Assign one instead.',
 	changeNextLesson: 'Change next lesson is for a student in training with gradesheets.',
 	changeCourse: 'Only a student on the waitlist can change course.',
-	place: placeStageRefusal
+	place: placeStageRefusal,
+	allowExaminer: 'Allow an examiner is for a request at Rating Exam.'
 };
 
 /** Open and on the sheet: not withdrawn, and at one of its stages. */
@@ -93,6 +95,8 @@ export function staffOffers(request: StaffRequest): StaffOffers {
 		keepInLine: open,
 		stopKeepingInLine: open,
 		place: open && mayBePlaced(request),
+		// Who may (a training admin) is the action's check.
+		allowExaminer: open && request.status === 'rating-exam',
 		// Who may (a training admin) is the action's check; a lesson open at any open stage.
 		discardLesson: open
 	};

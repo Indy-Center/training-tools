@@ -327,6 +327,34 @@ describe('/teach load: exams', () => {
 			});
 		});
 
+		it('offers the claim over 40% once a training admin allowed them, with nothing to explain', async () => {
+			const teachers = await import('$lib/server/teachers');
+			vi.mocked(teachers.getAssignedEnrollments).mockReset();
+			vi.mocked(teachers.getAssignedEnrollments).mockResolvedValueOnce([
+				{
+					...waiting,
+					allowedExaminers: [{ cid: '1000001', by: '3000001', at: 1_760_000_000_000 }]
+				}
+			] as never);
+			saved.shares = new Map([
+				[
+					'e1',
+					{
+						known: true,
+						totalSeconds: 10_000,
+						byTeacher: new Map([
+							['1000001', 4_500],
+							['1000777', 5_500]
+						])
+					}
+				]
+			]);
+
+			const data = (await loaded(event())) as unknown as { exams: Record<string, unknown>[] };
+
+			expect(data.exams[0]).toMatchObject({ offer: { claim: true, claimRefused: null } });
+		});
+
 		it('offers the claim to an evaluator who gave 40%', async () => {
 			saved.shares = new Map([
 				[

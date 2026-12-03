@@ -47,6 +47,7 @@ import {
 	type FlowResult,
 	type TeacherActor
 } from './completion';
+import { allowExaminer } from './allow-examiner';
 import { examRefusal, mayClaimExam, mayRecordExam } from './examiners';
 import {
 	CANT_TELL,
@@ -96,7 +97,8 @@ export type StudentRequest = Pick<
 	| 'editionId'
 	| 'gradesheetsEndedOn'
 	| 'withdrawnAt'
->;
+> &
+	Partial<Pick<Enrollment, 'allowedExaminers'>>;
 
 /** A teacher on the roster, as the rules read them. */
 export type ActingTeacher = {
@@ -683,6 +685,36 @@ export const staffActions = {
 		if (!result.ok) return fail(result.status, { sheetError: result.message });
 		return {
 			sheetDone: `${enrollment.submittedName} is placed at ${result.plan.code} ${result.plan.title}. The lesson plans before it are credited.`
+		};
+	},
+
+	/**
+	 * A training admin allows one teacher to examine this request's exam
+	 * (`allowExaminer()`), confirming the Deputy Director Training Services
+	 * approved it: `teacher`, a CID, and `approved`, the confirmation.
+	 */
+	allowExaminer: async (event: Event) => {
+		requireRole(event.locals, isTrainingAdmin);
+		const acted = await actingOnSheet(event, 'allowExaminer');
+		if (acted.refused) return fail(acted.refused.status, { sheetError: acted.refused.message });
+		const { by, byCid, form, enrollment } = acted;
+
+		const teacher = form.get('teacher');
+		const result = await allowExaminer(
+			event.platform?.env,
+			event.locals.db,
+			requestReads(event),
+			enrollment,
+			{
+				teacherCid: typeof teacher === 'string' ? teacher : '',
+				confirmed: Boolean(form.get('approved')),
+				by: { cid: byCid, name: by },
+				now: new Date()
+			}
+		);
+		if (!result.ok) return fail(result.status, { sheetError: result.message });
+		return {
+			sheetDone: `${result.teacher} may examine ${enrollment.submittedName} for this exam. It’s logged on the card.`
 		};
 	},
 

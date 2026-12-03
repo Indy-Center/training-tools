@@ -272,6 +272,74 @@ describe('mayRecordExam', () => {
 	});
 });
 
+// A training admin's allowance (decisions/0049): the one place the rule says yes over 40%.
+describe('mayExamine, for a teacher a training admin allowed', () => {
+	const allowed = (cid = examiner.cid) => ({
+		...exam,
+		allowedExaminers: [{ cid, by: '1000900', at: 1_700_000_000_000 }]
+	});
+
+	it('passes whatever their share, as a candidate, claimant, on the card and teacher-only', async () => {
+		const facts = allowed();
+		const levels = evaluates('T-RC');
+		for (const as of [
+			{ part: 'candidate', teacher: examiner, levels },
+			{ part: 'claimant', teacher: examiner, levels },
+			{ part: 'on-card', teacher: examiner },
+			{ part: 'teacher-only', teacher: examiner }
+		] as const) {
+			expect(await mayExamine(facts, as, overForty)).toEqual({ ok: true });
+		}
+	});
+
+	it('passes the assigned teacher when it can’t tell, and over 40%', async () => {
+		const facts = { ...allowed(), teacher: 'JR' };
+		expect(await candidate(examiner, evaluates('T-RC'), facts, CANT_TELL)).toEqual({ ok: true });
+		expect(await candidate(examiner, evaluates('T-RC'), facts, overForty)).toEqual({ ok: true });
+	});
+
+	it('allows only the teacher named: another over 40% is still refused', async () => {
+		const other = { ...examiner, cid: '1000300', initials: 'KL' };
+		const shares = known({ '1000300': 60 * 60, '1000900': 40 * 60 });
+		expect(await candidate(other, evaluates('T-RC'), allowed(), shares)).toMatchObject({
+			ok: false,
+			reason: 'over'
+		});
+	});
+
+	it('still asks the rest: the course, the student, the roster and leave', async () => {
+		const facts = allowed();
+		expect(await candidate(examiner, evaluates('S-GC'), facts, overForty)).toEqual({
+			ok: false,
+			reason: 'not-qualified'
+		});
+		expect(
+			await candidate({ ...examiner, cid: exam.cid }, evaluates('T-RC'), allowed(exam.cid))
+		).toEqual({
+			ok: false,
+			reason: 'is-student'
+		});
+		const left = { ...examiner, removedAt: new Date('2026-09-01T00:00:00Z') };
+		expect(await candidate(left, evaluates('T-RC'), facts, overForty)).toEqual({
+			ok: false,
+			reason: 'off-roster'
+		});
+		expect(await candidate({ ...examiner, status: 'loa' }, evaluates('T-RC'), facts)).toEqual({
+			ok: false,
+			reason: 'on-leave'
+		});
+	});
+
+	it('reaches claiming and recording the result', async () => {
+		const waiting = { ...allowed(), status: 'rating-exam', reInstructor: null as string | null };
+		expect(await mayClaimExam(waiting, examiner, evaluates('T-RC'), overForty)).toEqual({
+			ok: true
+		});
+		const scheduled = { ...waiting, reInstructor: 'JR' as string | null };
+		expect(await mayRecordExam(scheduled, examiner, overForty)).toEqual({ ok: true });
+	});
+});
+
 describe('examRefusal', () => {
 	it('says the share of a teacher over 40%, rounded', async () => {
 		expect(examRefusal({ ok: false, reason: 'over', percent: 66.6 })).toBe(
