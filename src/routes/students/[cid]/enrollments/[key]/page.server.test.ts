@@ -158,7 +158,7 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 
 	it('narrows the records to the request: its days, its positions, Indy Center', async () => {
 		const { db } = await setUp();
-		const data = await run(db);
+		const data = await run(db, { roles: ['training:students:manage'] });
 
 		expect(data.records.map((record: any) => record.id)).toEqual([71]);
 		expect(data.lead).toEqual({ types: ['DEL', 'GND'], from: '2026-10-01', to: null });
@@ -216,10 +216,45 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 		expect(thrown.body?.message).toBe('No enrollment in the app for TRK-404.');
 	});
 
-	it('is a 404 to anyone but a training admin or a teacher who may open it', async () => {
+	it('gives training:students:manage the request, its card and its actions, but not Enrollment details', async () => {
+		const { db } = await setUp();
+		const data = await run(db, { roles: ['training:students:manage'] });
+
+		expect(data.viewer).toBe('staff');
+		expect(data.offer).toBeNull();
+		expect(data.card.reAttempts).toBe(2);
+		expect(data.jiraUrl).toBe('https://jira.test/browse/TRK-1');
+		expect(data.row).toMatchObject({ id: 'req-1', status: 'in-training' });
+		expect(data.request.contact).toBe('Discord message');
+		expect(data.removalReasons.map((reason: { name: string }) => reason.name)).toEqual([
+			'no-response',
+			'not-eligible',
+			'duplicate',
+			'other'
+		]);
+	});
+
+	it('offers training:students:manage no actions on a closed request, or at Audit', async () => {
+		for (const status of ['withdrawn', 'certification-update'] as const) {
+			const { db } = await setUp({ status });
+			expect((await run(db, { roles: ['training:students:manage'] })).row).toBeNull();
+		}
+	});
+
+	it('shows other facilities’ records on the request’s positions to a training admin only', async () => {
 		const { db } = await setUp();
 
-		for (const roles of [['training:certifications:edit'], ['training:students:manage'], []]) {
+		const admin = await run(db);
+		expect(admin.records.map((record: any) => record.id)).toEqual([74, 71]);
+
+		const staff = await run(db, { roles: ['training:students:manage'] });
+		expect(staff.records.map((record: any) => record.id)).toEqual([71]);
+	});
+
+	it('is a 404 to anyone but staff who manage students or a teacher who may open it', async () => {
+		const { db } = await setUp();
+
+		for (const roles of [['training:certifications:edit'], []]) {
 			const thrown = await refusal(run(db, { roles }));
 			expect(thrown.status).toBe(404);
 			expect(thrown.body?.message).toBe('No enrollment in the app for TRK-1.');

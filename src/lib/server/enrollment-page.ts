@@ -16,12 +16,14 @@ import { readTeachers, type IdentityReads } from '$lib/server/teachers';
 import { narrowToRequest, readRecordsPanel } from '$lib/server/training-records';
 
 /**
- * Who is looking at a request's page: a training admin, who gets its card and
- * staff's actions, or a teacher who may open it (the student-actions module
- * says who), who gets neither. Both see the request, its lesson plans and its
- * training records. Who may open it is the route's to check.
+ * Who is looking at a request's page: a training admin, who gets its card,
+ * Enrollment details, staff's actions and other facilities' records;
+ * `training:students:manage` (`staff`), who gets the card and staff's actions;
+ * or a teacher who may open it (the student-actions module says who), who gets
+ * none of them. All see the request, its lesson plans and its training
+ * records. Who may open it is the route's to check.
  */
-export type PageViewer = 'admin' | 'teacher';
+export type PageViewer = 'admin' | 'staff' | 'teacher';
 
 /** A lesson's result as a gradesheet row in Training records shows it; none for a neutral repeat. */
 const RESULT_BADGE: Record<LessonResult, RecordLesson['result']> = {
@@ -46,7 +48,9 @@ export async function readEnrollmentPage(
 ) {
 	const { cid } = enrollment;
 	const key = enrollment.jiraIssueKey!;
-	const admin = viewer === 'admin';
+	// Staff's view: the card and staff's actions. Only a training admin sees other facilities' records.
+	const admin = viewer !== 'teacher';
+	const otherFacilities = viewer === 'admin';
 	const closed = (CLOSED_ENROLLMENT_STATUSES as readonly string[]).includes(enrollment.status);
 	const lessons = await namedLessons(db, enrollment.id);
 	const filed = lessons.filter((lesson) => lesson.voided === null);
@@ -79,7 +83,7 @@ export async function readEnrollmentPage(
 			: Promise.resolve([]),
 		// Staff's actions are the sheet's, on a request the sheet lists.
 		admin && !closed ? getWaitlistSheet(db, reads) : Promise.resolve([]),
-		readRecordsPanel(db, env, cid, { otherFacilities: false, now, lessons: recordLessons }),
+		readRecordsPanel(db, env, cid, { otherFacilities, now, lessons: recordLessons }),
 		lessonPlans(env, db, enrollment, filed, now),
 		reads.lookUp([cid]).then((answers) => {
 			const answer = answers.get(cid);
@@ -93,7 +97,9 @@ export async function readEnrollmentPage(
 		const teacher = findTeacher(value, teachers);
 		return (teacher && people.get(teacher.cid)?.name) || value;
 	};
-	const narrowed = records.readable ? narrowToRequest(records.records, enrollment, now) : null;
+	const narrowed = records.readable
+		? narrowToRequest(records.records, enrollment, now, otherFacilities)
+		: null;
 
 	return {
 		viewer,

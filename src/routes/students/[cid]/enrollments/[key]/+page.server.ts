@@ -1,5 +1,5 @@
 import { error, fail } from '@sveltejs/kit';
-import { isTrainingAdmin } from '$lib/utils/permissions';
+import { canManageStudents, isTrainingAdmin } from '$lib/utils/permissions';
 import { requireRole, requireSession } from '$lib/server/guards';
 import { readEnrollmentPage } from '$lib/server/enrollment-page';
 import { getEnrollmentByIssueKey } from '$lib/server/enrollments/card-page';
@@ -18,9 +18,11 @@ import type { Actions, PageServerLoad } from './$types';
  * One request for training, by its TRK key, under the controller who made it:
  * the request, its lesson plans and its training records.
  *
- * A training admin gets its card read live from Jira and staff's actions; a
- * teacher who may open it (`teacherOnRequest()` in the student-actions module)
- * gets `/teach`'s actions for the student instead. Anyone else, and a key that
+ * Staff who manage students (`training:students:manage`, or a training admin)
+ * get its card read live from Jira and staff's actions; a training admin also
+ * Enrollment details and other facilities' records. A teacher who may open it
+ * (`teacherOnRequest()` in the student-actions module) gets `/teach`'s actions
+ * for the student instead. Anyone else, and a key that
  * isn't this controller's request, is a 404. Checked here and in every action:
  * `handle` only checks for a session, and a form action runs before any load.
  */
@@ -33,18 +35,19 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
 	const enrollment = await getEnrollmentByIssueKey(locals.db, params.key);
 	if (!enrollment || enrollment.cid !== params.cid) missing();
 
-	const admin = isTrainingAdmin(session.roles);
-	const teacher = admin
+	// Staff who manage students get staff's page, even if they also teach the student.
+	const staff = canManageStudents(session.roles);
+	const teacher = staff
 		? null
 		: await teacherOnRequest(platform?.env, locals.db, reads, session.user.cid, enrollment!, now);
-	if (!admin && !teacher) missing();
+	if (!staff && !teacher) missing();
 
 	const data = await readEnrollmentPage(
 		locals.db,
 		platform?.env,
 		reads,
 		enrollment!,
-		admin ? 'admin' : 'teacher',
+		!staff ? 'teacher' : isTrainingAdmin(session.roles) ? 'admin' : 'staff',
 		now
 	);
 
@@ -55,8 +58,8 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
 		choices: teacher?.choices ?? [],
 		nextCode: teacher?.nextCode ?? null,
 		// Remove's reasons, and Enrollment details' on a move to Removed: the four
-		// an admin may choose.
-		removalReasons: admin ? ADMIN_REMOVAL_REASON_CHOICES : []
+		// staff may choose, as on `/waitlist`.
+		removalReasons: staff ? ADMIN_REMOVAL_REASON_CHOICES : []
 	};
 };
 

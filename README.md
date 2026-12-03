@@ -86,7 +86,7 @@ part works, written for whoever maintains it.
 | `GET /students`                          | staff         | Find a controller: the roster and anyone with a request, by CID or name; `?open=1` keeps those with an open one                                                                                                                                                                         |
 | `GET /students/{cid}`                    | staff/teacher | One controller: timeline, every request, VATUSA training records, (staff) email and credentials                                                                                                                                                                                         |
 | `POST /students/{cid}`                   | staff/teacher | `?/setCertification`, `?/toggleEndorsement` (staff); `?/comment` (whoever may open the page)                                                                                                                                                                                            |
-| `GET /students/{cid}/enrollments/{key}`  | admin/teacher | One request by its TRK key: its lesson plans and training records narrowed to it; (admin) the card read live and staff's actions while open; (teacher) `/teach`'s actions                                                                                                               |
+| `GET /students/{cid}/enrollments/{key}`  | staff/teacher | One request by its TRK key: its lesson plans and training records narrowed to it; (`training:students:manage`) the card read live and staff's actions while open; (admin) Enrollment details and other facilities' records too; (teacher) `/teach`'s actions                            |
 | `POST /students/{cid}/enrollments/{key}` | staff/teacher | `/waitlist`'s actions on the request (Change next lesson included), as `POST /waitlist` takes them; `?/edit` (admin), as Edit card; `/teach`'s actions (teacher), as `POST /teach` takes them                                                                                           |
 | `GET /certifications`                    | required      | Redirects (308) to `/students`, keeping `q`                                                                                                                                                                                                                                             |
 | `GET /certifications/{cid}`              | required      | Redirects (308) to `/students/{cid}`                                                                                                                                                                                                                                                    |
@@ -156,7 +156,10 @@ controls. Anyone else, and a CID with no roster row and no request, is a 404.
 Training admins open each request with a card, a teacher those they may open.
 A request's page, `/students/{cid}/enrollments/{key}`, opens to the same
 teacher for that request alone (`teacherOnRequest()` in the student-actions
-module), and to training admins; it is a 404 to anyone else, staff included.
+module), and to `training:students:manage` (training admins included), who get
+staff's page there even if they also teach the student; it is a 404 to anyone
+else, certification staff included. Only training admins see Enrollment details
+and other facilities' records on it.
 Roles are assigned in identity, not here.
 
 `/teach` is for anyone on the **teacher roster** — derived from VATUSA's `ZID:INS`

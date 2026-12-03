@@ -26,14 +26,21 @@
 	const request = $derived(data.request);
 	const status = $derived(REQUEST_STATUS[request.status] ?? [request.status, 'gray' as const]);
 	const admin = $derived(data.viewer === 'admin');
-	const crumbs = $derived([
-		admin ? { href: '/students', label: 'Students' } : { href: '/teach', label: 'Teach' },
-		{ href: `/students/${person.cid}`, label: person.name },
-		{
-			href: `/students/${person.cid}/enrollments/${request.key}`,
-			label: `${request.course}, ${request.key}`
-		}
-	]);
+	/** `training:students:manage` without admin: `/students` and the controller's page are closed to them. */
+	const staff = $derived(data.viewer === 'staff');
+	const here = $derived({
+		href: `/students/${person.cid}/enrollments/${request.key}`,
+		label: `${request.course}, ${request.key}`
+	});
+	const crumbs = $derived(
+		staff
+			? [{ href: '/waitlist', label: 'Waitlist' }, here]
+			: [
+					admin ? { href: '/students', label: 'Students' } : { href: '/teach', label: 'Teach' },
+					{ href: `/students/${person.cid}`, label: person.name },
+					here
+				]
+	);
 
 	/** A lesson plan's standing as its badge. A neutral repeat stands on a pass. */
 	const STANDING: Record<PlanStanding, [string, BadgeVariant]> = {
@@ -51,7 +58,9 @@
 <Breadcrumbs items={crumbs} class="mb-4" />
 <PageHeader title={request.courseName} class="mb-6">
 	<span class="flex flex-wrap items-center gap-x-2 gap-y-1">
-		<Link href="/students/{person.cid}">{person.name}</Link><span aria-hidden="true">·</span>
+		{#if staff}<span>{person.name}</span>{:else}<Link href="/students/{person.cid}"
+				>{person.name}</Link
+			>{/if}<span aria-hidden="true">·</span>
 		{#if person.pronouns}<span>{person.pronouns}</span><span aria-hidden="true">·</span>{/if}
 		<Badge size="sm">{request.course}</Badge>
 		<Badge size="sm" pill variant={status[1]}>{status[0]}</Badge>

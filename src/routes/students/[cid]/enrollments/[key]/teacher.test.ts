@@ -193,8 +193,15 @@ describe('who may open a request’s page, as a teacher', () => {
 		expect(thrown.status).toBe(404);
 	});
 
-	it('is a 404 to anyone else: staff who aren’t training admins, and members', async () => {
-		for (const roles of [['training:certifications:edit'], ['training:students:manage'], []]) {
+	it('gives staff who manage students and also teach the staff’s page', async () => {
+		const data = await run(COVER.cid, ['training:students:manage']);
+
+		expect(data.viewer).toBe('staff');
+		expect(data.offer).toBeNull();
+	});
+
+	it('is a 404 to anyone else: other staff, and members', async () => {
+		for (const roles of [['training:certifications:edit'], []]) {
 			const thrown = await refusal(run('1000999', roles));
 			expect(thrown.status).toBe(404);
 			expect(thrown.body?.message).toBe('No enrollment in the app for TRK-1.');
