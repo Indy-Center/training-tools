@@ -118,33 +118,6 @@
 	const wide = new MediaQuery('min-width: 48rem', true);
 	let selected = $state('tasks');
 	let barHeight = $state(0);
-
-	// Each phone tab keeps its scroll place. ContentTabs keeps places too, but
-	// here it put them back while the tab left was still the one laid out, so a
-	// long tab came back stopped at a short one's end. So the place is read
-	// before the switch and put back once the next frame has the new panel.
-	let tabsStart = $state<HTMLElement>();
-	const places = new Map<string, number>();
-	let onScreen: string | undefined;
-	$effect.pre(() => {
-		const next = selected;
-		untrack(() => {
-			const from = onScreen;
-			onScreen = next;
-			if (wide.current || !tabsStart || from === undefined || from === next) return;
-			const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-			// Where the page is scrolled when the tab row reaches its stop under the bar.
-			const stop = tabsStart.getBoundingClientRect().top + scrollY - (4 * rem + barHeight);
-			const past = scrollY - stop;
-			places.set(from, past);
-			const place = places.get(next) ?? 0;
-			// The row still below its stop, and nowhere further down to go back to: stay.
-			if (past <= 0 && place <= 0) return;
-			requestAnimationFrame(() =>
-				scrollTo({ top: stop + Math.max(place, 0), behavior: 'instant' })
-			);
-		});
-	});
 	let grades = $state(false);
 
 	const events = $derived(data.scenario?.events ?? []);
@@ -331,8 +304,8 @@
 			>
 			<p class="truncate text-sm text-muted-foreground">
 				<span class="max-sm:hidden"
-					><Link href="/students/{data.student.cid}">{data.student.name}</Link> ·
-				</span><span role="status" class={saveState === 'saved' ? 'max-sm:hidden' : undefined}
+					><Link href="/students/{data.student.cid}">{data.student.name}</Link>{' '}·{' '}</span
+				><span role="status" class={saveState === 'saved' ? 'max-sm:hidden' : undefined}
 					>{statusText[saveState]}</span
 				>
 			</p>
@@ -408,8 +381,7 @@
 		{@render tasksPane()}
 	</div>
 {:else}
-	<!-- Where the tabs start, for their scroll places. -->
-	<div bind:this={tabsStart}></div>
+	<!-- Each tab keeps its own scroll place: ContentTabs does it. -->
 	<ContentTabs
 		label="Lesson"
 		items={phoneTabs}
