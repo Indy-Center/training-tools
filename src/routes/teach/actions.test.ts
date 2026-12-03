@@ -17,6 +17,8 @@ import {
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
 import { describeNamedActions } from '$lib/testing/named-actions';
+import { fakeVatusaRecords } from '$lib/testing/vatusa';
+import { saveShares } from '$lib/server/enrollments/training-share';
 import { actions } from './+page.server';
 
 describeNamedActions('/teach', actions, [
@@ -517,5 +519,145 @@ describe('/teach ?/claimExam', () => {
 		expect(await run('1000002')).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
 		expect(trk.writes()).toEqual([]);
 		expect(trk.comments()).toEqual([]);
+	});
+});
+
+describe('/teach, the claim and the result by the 40% rule', () => {
+	const KEYED = { ...ENV, VATUSA_API_KEY: 'made-up-key' } as unknown as Partial<Env>;
+	const OVER = "You gave 60% of their training, so you can't examine.";
+
+	/** A POST to `action` by `cid`, with VATUSA's key set. */
+	const run = (action: 'claimExam' | 'completeExam' | 'failExam', cid: string) => {
+		const event = post(cid, { id: 'req-1' });
+		return actions[action]({ ...event, platform: { env: KEYED } } as typeof event);
+	};
+
+	/** The student's VATUSA records: OT gave 3 hours on GND, ST (their teacher) 2. */
+	function lessons() {
+		return fakeVatusaRecords({
+			'1000100': [
+				{ id: 81_001, instructor_id: 1000002, position: 'XXX_GND', duration: '03:00:00' },
+				{ id: 81_002, instructor_id: 1000001, position: 'XXX_GND', duration: '02:00:00' }
+			]
+		});
+	}
+
+	/** TRK at Rating Exam with `fields`, beside `vatusa`. */
+	function board(vatusa: ReturnType<typeof fakeVatusaRecords>, fields = {}) {
+		const trk = fakeBoard(
+			{ 'TRK-1': { status: 'Rating Exam', fields } },
+			{
+				options: { [RE_INSTRUCTOR_FIELD]: ['OT', 'ST'] },
+				transitions: [
+					{ id: '2', name: 'To Audit', to: { id: '2', name: 'Audit' } },
+					{ id: '3', name: 'To Needs CATP', to: { id: '3', name: 'Needs CATP' } }
+				]
+			}
+		);
+		vi.stubGlobal('fetch', identityBeside(routeFetch(trk, vatusa), { users }).fetch);
+		return trk;
+	}
+
+	beforeEach(async () => {
+		await db.insert(teacherQualificationsTable).values([
+			{ id: 'q-ot', cid: '1000002', code: 'S-GC', level: 'evaluator', basis: 'manual' },
+			{ id: 'q-st', cid: '1000001', code: 'S-GC', level: 'evaluator', basis: 'manual' }
+		]);
+	});
+
+	it('refuses a claim by an evaluator who gave more than 40%, saying their share', async () => {
+		await addRequest({ status: 'rating-exam' });
+		const trk = board(lessons());
+
+		expect(await run('claimExam', '1000002')).toMatchObject({
+			status: 403,
+			data: { flowError: OVER }
+		});
+		expect(trk.calls).toEqual([]);
+	});
+
+	it('lets the assigned teacher who gave 40% claim it', async () => {
+		await addRequest({ status: 'rating-exam' });
+		const trk = board(lessons());
+
+		expect(await run('claimExam', '1000001')).toEqual({ flowDone: 'Exam claimed for Jo Rivera.' });
+		expect(trk.writes('TRK-1')[0]).toEqual({ [RE_INSTRUCTOR_FIELD]: { id: '101' } });
+	});
+
+	it.each(['completeExam', 'failExam'] as const)(
+		'%s: refuses the examiner on the card who gave more than 40%',
+		async (action) => {
+			await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+			const trk = board(lessons());
+
+			expect(await run(action, '1000002')).toMatchObject({
+				status: 403,
+				data: { flowError: OVER }
+			});
+			expect(trk.calls).toEqual([]);
+		}
+	);
+
+	it.each(['completeExam', 'failExam'] as const)(
+		'%s: lets the assigned teacher on the card who gave 40% record it',
+		async (action) => {
+			await addRequest({ status: 'rating-exam', reInstructor: 'ST' });
+			const trk = board(lessons());
+
+			expect(await run(action, '1000001')).toHaveProperty('flowDone');
+			expect(trk.moves()).toHaveLength(1);
+		}
+	);
+
+	it('uses the saved shares while VATUSA is down', async () => {
+		await addRequest({ status: 'rating-exam' });
+		const vatusa = lessons();
+		vatusa.answer('list', 'down');
+		const trk = board(vatusa);
+		await saveShares(
+			db,
+			{ id: 'req-1' },
+			{
+				known: true,
+				totalSeconds: 100,
+				byTeacher: new Map([
+					['1000002', 60],
+					['1000001', 40]
+				])
+			},
+			new Date('2026-11-20T12:00:00Z')
+		);
+
+		expect(await run('claimExam', '1000002')).toMatchObject({
+			status: 403,
+			data: { flowError: OVER }
+		});
+		expect(trk.calls).toEqual([]);
+	});
+
+	it('can’t tell while VATUSA is down with nothing saved: everyone but the assigned teacher', async () => {
+		await addRequest({ status: 'rating-exam' });
+		const vatusa = lessons();
+		vatusa.answer('list', 500);
+		board(vatusa);
+
+		expect(await run('claimExam', '1000001')).toMatchObject({
+			status: 403,
+			data: { flowError: NOT_YOURS }
+		});
+		expect(await run('claimExam', '1000002')).toEqual({ flowDone: 'Exam claimed for Jo Rivera.' });
+	});
+
+	it('doesn’t ask VATUSA for Custom Training: only the assigned teacher may not', async () => {
+		await addRequest({ status: 'rating-exam', course: 'CUSTOM' });
+		const vatusa = lessons();
+		board(vatusa);
+
+		expect(await run('claimExam', '1000001')).toMatchObject({
+			status: 403,
+			data: { flowError: NOT_YOURS }
+		});
+		expect(await run('claimExam', '1000002')).toEqual({ flowDone: 'Exam claimed for Jo Rivera.' });
+		expect(vatusa.calls).toEqual([]);
 	});
 });

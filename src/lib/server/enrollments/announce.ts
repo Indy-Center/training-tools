@@ -4,6 +4,7 @@ import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { highestCertification } from '$lib/certifications';
 import { findTeacher } from '$lib/teachers';
 import { mayExamine } from './examiners';
+import { readTrainingShares } from './training-share';
 import { getLiveCredentialsByCid } from '$lib/server/certifications';
 import { issueUrl } from '$lib/server/jira/client';
 import { notify, notifyDelete, notifyEdit, notifyTracked, type Notice } from '$lib/server/notify';
@@ -62,7 +63,11 @@ type People = {
 };
 
 /** Throws while any teacher's initials can't be read: who a card names would be a guess. */
-async function loadPeople(db: Database, reads: IdentityReads): Promise<People> {
+async function loadPeople(
+	db: Database,
+	env: Partial<Env> | undefined,
+	reads: IdentityReads
+): Promise<People> {
 	// Whole tables, not `IN (...)` over the requests: D1's 100-parameter limit.
 	const [people, teachers, levels, credentials] = await Promise.all([
 		getPeople(db),
@@ -73,15 +78,17 @@ async function loadPeople(db: Database, reads: IdentityReads): Promise<People> {
 
 	return {
 		names: new Map([...people].map(([cid, person]) => [cid, person.name])),
-		// Whoever could be given the exam.
+		// Whoever could be given the exam, by the request's shares read live: a
+		// read with no answer in ten seconds fails, and the saved ones stand in.
 		evaluators: async (request) => {
+			const { shares } = await readTrainingShares(db, env, request);
 			const answers = await Promise.all(
 				teachers.map((teacher) =>
-					mayExamine(request, {
-						part: 'candidate',
-						teacher,
-						levels: levels.get(teacher.cid) ?? new Map()
-					})
+					mayExamine(
+						request,
+						{ part: 'candidate', teacher, levels: levels.get(teacher.cid) ?? new Map() },
+						shares
+					)
 				)
 			);
 			return teachers.filter((_, index) => answers[index].ok).map((teacher) => teacher.cid);
@@ -191,7 +198,7 @@ export async function announceArrivals(
 
 		// Before the claim: this throws while identity can't be asked for
 		// teachers' initials, and an arrival claimed by then would never be told.
-		if (announces) people ??= await loadPeople(db, reads);
+		if (announces) people ??= await loadPeople(db, env, reads);
 
 		// Claim the arrival first, so a concurrent pass does not announce it too.
 		if (!(await mark(db, enrollment, previous, enrollment.status))) continue;
@@ -258,7 +265,7 @@ async function updateExamPosts(
 		const messageId = enrollment.examMessageId!;
 		const shown = enrollment.examMessageStatus;
 
-		people ??= await loadPeople(db, reads);
+		people ??= await loadPeople(db, env, reads);
 		const status = examStatus({
 			status: enrollment.status,
 			withdrawn: enrollment.withdrawnAt !== null,

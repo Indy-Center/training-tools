@@ -9,6 +9,7 @@ import { fakeVatusaRecords, type SeededRecord } from '$lib/testing/vatusa';
 import {
 	examinerShare,
 	forgetShares,
+	readAllSavedShares,
 	readSavedShares,
 	readTrainingShares,
 	saveShares,
@@ -370,5 +371,23 @@ describe('saved shares', () => {
 			from: 'none',
 			readAt: null
 		});
+	});
+
+	it('reads every request’s saved shares at once, for a list', async () => {
+		const at = new Date('2026-11-20T12:00:00Z');
+		await saveShares(
+			db,
+			{ id: 'req-a' },
+			{ known: true, totalSeconds: 10, byTeacher: new Map([[String(AB), 10]]) },
+			at
+		);
+		await saveShares(db, { id: 'req-b' }, { known: false }, at);
+
+		expect(await readAllSavedShares(db)).toEqual(
+			new Map([
+				['req-a', { known: true, totalSeconds: 10, byTeacher: new Map([[String(AB), 10]]) }],
+				['req-b', { known: false }]
+			])
+		);
 	});
 });

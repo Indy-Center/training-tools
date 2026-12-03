@@ -4,6 +4,7 @@ import { testDb } from '$lib/server/test-db';
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession } from '$lib/testing/identity';
 import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { saveShares } from '$lib/server/enrollments/training-share';
 import { load } from './+page.server';
 
 const CMS_URL = 'https://cms.example.com';
@@ -62,6 +63,41 @@ describe('/teach/report/[id] load: who may file', () => {
 			status: 403,
 			body: { message: 'Only teachers can file a training report.' }
 		});
+	});
+});
+
+describe('/teach/report/[id] load: the exam result, by the saved shares', () => {
+	/** The examiner on the card, `share` seconds in 10,000 of the student's training theirs. */
+	async function examinerWith(share: number) {
+		db = testDb();
+		const { users } = await seedStudent(db, {
+			request: { status: 'rating-exam', teacher: 'ZZ', reInstructor: TEACHER.initials }
+		});
+		vi.stubGlobal(
+			'fetch',
+			identityBeside(routeFetch({ origin: CMS_URL, fetch: cms }), { users }).fetch
+		);
+		cms.mockResolvedValue(Response.json({ positions: [] }));
+		const byTeacher = new Map([
+			[TEACHER.cid, share],
+			['1000777', 10_000 - share]
+		]);
+		await saveShares(
+			db,
+			{ id: 'req-1' },
+			{ known: true, totalSeconds: 10_000, byTeacher },
+			new Date()
+		);
+		const data = (await loaded()) as unknown as { otsChoices: { value: number }[] };
+		return data.otsChoices.map((choice) => choice.value);
+	}
+
+	it('offers the result to the examiner on the card who gave 40%', async () => {
+		expect(await examinerWith(4_000)).toEqual([0, 1, 2]);
+	});
+
+	it('offers only a lesson to the examiner on the card who gave more', async () => {
+		expect(await examinerWith(4_001)).toEqual([0]);
 	});
 });
 

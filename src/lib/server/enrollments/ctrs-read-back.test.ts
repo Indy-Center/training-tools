@@ -593,9 +593,11 @@ describe('the ctrs records job, In Training half', () => {
 		it('judges the other card as the run found it, though the Rating Exam half moves it first', async () => {
 			await addCard({ id: 's', cid: '1000001', course: 'S-GC' });
 			await addTraining({ id: 'c', cid: '1000001', course: 'CUSTOM' });
+			// The pass is by someone who didn't teach them: CD's Recommend is S-GC
+			// lesson time, so by the 40% rule CD couldn't examine.
 			fakeServices({
 				'1000001': [
-					pass({ id: 501, position: 'XXX_GND' }),
+					pass({ id: 501, position: 'XXX_GND', instructor_id: 1000555 }),
 					recommend({ id: 502, position: 'XXX_GND' })
 				]
 			});
@@ -875,5 +877,44 @@ describe('the ctrs records job, saving each teacher’s share', () => {
 		await checkCtrsRecords(db, env, NOW);
 
 		expect(await saved('1')).toBeNull();
+	});
+});
+
+describe('the ctrs records job, by the 40% rule', () => {
+	/** A lesson on TWR before the exam, `hours` long. */
+	const lesson = (id: number, instructor: number, hours: number) => ({
+		...pass({ id, instructor_id: instructor, ots_status: 0, session_date: '2026-10-10 19:00:00' }),
+		duration: `0${hours}:00:00`
+	});
+
+	it("tells the training admins once when the examiner gave more than 40%, and doesn't move the card", async () => {
+		await addCard({ id: '1', cid: '1000001' });
+		const jira = fakeServices({
+			'1000001': [lesson(601, 1000900, 3), lesson(602, 1000800, 2), pass()]
+		});
+		const { env, sent } = fakeEnv();
+
+		const first = await checkCtrsRecords(db, env, NOW);
+		const second = await checkCtrsRecords(db, env, NOW);
+
+		expect(first.ratingExam).toMatchObject({ told: 1, passed: 0, errors: 0 });
+		expect(second.ratingExam).toMatchObject({ told: 0, passed: 0, errors: 0 });
+		expect(sent()).toHaveLength(1);
+		expect(sent()[0].description).toEqual(
+			"Jo Rivera (1000001)'s Advanced Local Control (A-LC) has a CTRS record of October 25, 2026 giving a pass, filed by Casey Dunn, who gave 60% of their training. The card was not moved: a teacher who gave more than 40% of the training can't examine. Check the record on VATUSA, and move the card by hand if it stands."
+		);
+		expect(jira.comments('TRK-1')).toEqual([]);
+		expect((await row('1')).status).toBe('rating-exam');
+	});
+
+	it("moves the card on the student's teacher's pass when they gave 40%", async () => {
+		await addCard({ id: '1', cid: '1000001', teacher: 'CD' });
+		fakeServices({ '1000001': [lesson(601, 1000900, 2), lesson(602, 1000800, 3), pass()] });
+		const { env } = fakeEnv();
+
+		const result = await checkCtrsRecords(db, env, NOW);
+
+		expect(result.ratingExam).toMatchObject({ passed: 1, told: 0, errors: 0 });
+		expect((await row('1')).status).toBe('certification-update');
 	});
 });

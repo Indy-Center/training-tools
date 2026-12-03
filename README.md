@@ -836,7 +836,7 @@ being down is logged and nothing else.
 | Audience          | Channel                 | Told about                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ----------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `training-admins` | `training-admin-alerts` | a new enrollment through the form; teacher availability/slot changes; a teacher going on LOA, or leaving the teacher roster, with students assigned; qualifications the rules lowered or ended; a student withdrawing; an arrival's certification that needs review; finished courses to audit; a certification held because its card is incomplete; a card at Needs CATP; a request removed because its student left the home roster; a pass, fail or Recommend filed on VATUSA that the app did not act on (a pass or fail filed by the student's teacher; a Recommend filed by someone else, or on a card with no teacher; any Recommend for a gradesheet student, with what they still have to pass; any of them naming no instructor; or a record for a Custom Training course that could be either of two); a gradesheet not on VATUSA an hour after it was saved, or too long to send; a gradesheet's card move Jira has refused for an hour |
-| `instructors`     | `instructor-actions`    | a rating exam waiting to be claimed, pinging the evaluators on that course — never the student's own teacher                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `instructors`     | `instructor-actions`    | a rating exam waiting to be claimed, pinging the evaluators on that course the 40% rule lets examine (read live)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `tech-team`       | `tech-team-alerts`      | things only the tech team can fix: a background job failing and recovering; a request stuck before TRK; TRK dropdown drift; cards on the board the app cannot read, including a status it does not know                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 The rating exam post is the one notice this app goes on looking after. It
@@ -936,7 +936,7 @@ a POST naming it (`boardOnly` in `$lib/courses.ts`). It earns no credential, and
 is the teacher's choice**, made on `/teach` as they mark the training complete:
 to Rating Exam, or straight to Audit. Having no qualification of its own, its
 exam may be claimed by anyone who evaluates any course — still never the
-student's own teacher.
+student's own teacher, since the 40% rule can't tell shares for it.
 
 One open enrollment per CID — you train one course at a time. Students can
 withdraw, which comments on the Jira issue **and** transitions it to `Withdrawn`
@@ -1269,8 +1269,9 @@ plain line breaks would be lost); the report is filed in VATUSA's training recor
   report on VATUSA's own site instead uses **Mark training complete** on
   `/teach` (below).
 - **A rating exam result** (passed / not passed) is offered only to the
-  examiner on the card, at the exam stage, and never to the student's own
-  teacher. Filing one **moves the card**: passed to Audit (`completeExam`), not
+  examiner on the card, at the exam stage, and only when the 40% rule lets them
+  examine (by the saved shares; the step reads them live again). Filing one
+  **moves the card**: passed to Audit (`completeExam`), not
   passed to Needs CATP (`failExam`).
 - **The card is dated with the session's facility day**, worked out from the
   report's `start`, not the day it was filed: a session at 02:30 Zulu is dated
@@ -1756,9 +1757,10 @@ How a course finishes, and who moves it. The rules are pure functions in
 `$lib/server/enrollments/completion.ts`. Who may examine a student is asked of
 one module, `$lib/server/enrollments/examiners.ts` (`mayExamine`: asynchronous,
 and an answer carries a reason): by the exam post, `/teach`'s exam list, the
-claim, the result, Edit card's examiner and the CTRS read-back. A candidate (who
+claim, the result, Edit card's examiner and the CTRS read-back. Each hands it the
+student's shares (the 40% rule, below); none works one out itself. A candidate (who
 the exam post pings) is active on the teacher roster, not the student, evaluates
-the course (any course, for Custom Training) and is not the assigned teacher;
+the course (any course, for Custom Training) and the 40% rule allows them;
 `/teach` and the claim ask the same of a teacher already found on the roster,
 but not whether they are on leave; someone already on the card is judged only on the last two, and Edit card on the last alone, with
 teacher and examiner compared as people (initials or CID). Each step there that ends training or
@@ -1786,6 +1788,21 @@ counted time is "can't tell": then everyone but the assigned teacher may
 (`examinerShare()`). `readTrainingShares()` reads VATUSA live (no answer in ten
 seconds is a failed read), and otherwise the shares the CTRS read-back saved
 (`examiner_shares`), which it saves for every card at Rating Exam each run.
+
+Where each place reads the shares: the exam post, the claim and the result read
+them live (`readTrainingShares()`); Edit card's examiner too, unless it names no
+teacher (`VATUSA` always passes, without asking); the CTRS read-back judges a
+pass or fail by the shares it has just read from the same records; `/teach`'s
+lists, Teach another student, a request's page and the training report's form
+use the saved ones (`listedShares()`, `readSavedShares()`). The refusals: a
+claim or result, "You gave 45% of their training, so you can't examine." (403;
+"more than 40%" where it would round to 40); Edit card, "Sam Teacher gave 45%
+of their training, so they can't examine.", or "The examiner can't be the
+student's teacher." where the shares can't be told. `/teach`'s Rating exams
+lists an unclaimed exam an evaluator may not claim by the 40% rule alone, and
+its row, like a request's page, says the claim's refusal instead of a Claim
+button. A pass or fail filed on VATUSA by someone over 40% moves nothing and
+tells the training admins once.
 
 **What a person may do to a student's request** is one module,
 `$lib/server/enrollments/student-actions.ts`, which every page that offers
@@ -1871,8 +1888,9 @@ record's instructor (initials, then CID), or `VATUSA`; a different examiner
 already on the card is named in the comment, not replaced. The card comment
 gives the record's id and date and who filed it. Nothing moves when:
 
-- the record was filed by the student's own teacher on the card (the examiner
-  is never the teacher), or
+- the record was filed by someone who gave more than 40% of the student's
+  training (the 40% rule, by the shares the job has just read and saved), or,
+  where that can't be told, by the student's own teacher on the card, or
 - the card is Custom Training — which matches a record of any position type —
   and the student has another card In Training or at Rating Exam, so the record
   could be for either. "Another card" is judged from the cards' statuses as they

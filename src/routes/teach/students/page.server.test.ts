@@ -79,6 +79,7 @@ const OFFERED_A_COVER = {
 	report: true,
 	completeTraining: null,
 	claim: false,
+	claimRefused: null,
 	result: false,
 	evaluation: false
 };

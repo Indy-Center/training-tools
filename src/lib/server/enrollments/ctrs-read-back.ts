@@ -14,7 +14,7 @@ import { listTrainingRecords, recordHoldsLink } from '$lib/server/vatusa-records
 import { gradesheetLink } from '$lib/gradesheet-ctrs';
 import { studentGradesheets } from '$lib/server/lessons/gradesheets';
 import { notify, type Notice } from '$lib/server/notify';
-import { saveShares, sharesOf } from './training-share';
+import { saveShares, sharesOf, type TrainingShares } from './training-share';
 import { completeExam, completeTraining, failExam, plansToPass, type Actor } from './completion';
 import {
 	decideRatingExam,
@@ -26,6 +26,7 @@ import {
 import {
 	ctrsGradesheetRecommendNotice,
 	ctrsNoInstructorNotice,
+	ctrsOverShareNotice,
 	ctrsRecommendNotice,
 	ctrsTeacherRecordNotice,
 	ctrsUnclearCourseNotice,
@@ -176,13 +177,17 @@ async function readBackRatingExams(run: Run): Promise<CtrsHalfResult> {
 		result.checked += 1;
 		try {
 			const all = await listRecords(run, card);
-			await saveTeachersShares(run, card, all);
+			// Every record counts towards the shares, a gradesheet's lessons too; read
+			// here once, saved, and judged by.
+			const shares = await sharesOf(run.db, card, all);
+			await saveTeachersShares(run, card, shares);
 			const records = await withoutGradesheets(run, card, all);
 			const decision = await decideRatingExam({
 				card,
 				records,
 				teachers: run.teachers,
-				otherOpenCards: hasOtherOpenCard(run, card)
+				otherOpenCards: hasOtherOpenCard(run, card),
+				shares
 			});
 			if (decision.action === 'tell') {
 				if (await tell(run, card, decision)) result.told += 1;
@@ -332,16 +337,16 @@ async function listRecords(run: Run, card: Enrollment): Promise<CtrsRecord[]> {
 /**
  * Save each teacher's share of a Rating Exam student's training, for `/teach`'s
  * list and the live checks when VATUSA can't be read (the 40% rule,
- * `./training-share.ts`). Every record counts, a gradesheet's lessons too. A
- * save that fails is logged and doesn't stop the card being read back.
+ * `./training-share.ts`). A save that fails is logged and doesn't stop the
+ * card being read back.
  */
 async function saveTeachersShares(
 	run: Run,
 	card: Enrollment,
-	records: readonly CtrsRecord[]
+	shares: TrainingShares
 ): Promise<void> {
 	try {
-		await saveShares(run.db, card, await sharesOf(run.db, card, records), run.now);
+		await saveShares(run.db, card, shares, run.now);
 	} catch (err) {
 		console.error(
 			'[training-tools] ctrs records: could not save shares for',
@@ -411,7 +416,7 @@ async function tell(run: Run, card: Enrollment, decision: TellDecision): Promise
 async function noticeFor(
 	run: Run,
 	card: Enrollment,
-	{ reason, record, instructorCid }: TellDecision
+	{ reason, record, instructorCid, percent }: TellDecision
 ): Promise<Notice> {
 	const request = {
 		name: card.submittedName,
@@ -446,6 +451,9 @@ async function noticeFor(
 	if (instructorCid === null) return ctrsNoInstructorNotice(request, about);
 
 	const filedBy = (await rosterName(run.db, instructorCid)) ?? instructorCid;
+	if (reason === 'over') {
+		return ctrsOverShareNotice(request, { ...about, filedBy, percent: percent! });
+	}
 	return reason === 'teacher'
 		? ctrsTeacherRecordNotice(request, { ...about, filedBy })
 		: ctrsRecommendNotice(request, { ...about, filedBy });

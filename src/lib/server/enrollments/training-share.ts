@@ -46,7 +46,7 @@ const RATING_POSITIONS: Readonly<Record<string, { own: string[]; below: string[]
 export type TrainingShares =
 	{ known: true; totalSeconds: number; byTeacher: ReadonlyMap<string, number> } | { known: false };
 
-const CANT_TELL: TrainingShares = { known: false };
+export const CANT_TELL: TrainingShares = { known: false };
 
 /** The type a record's position ends in, as `GND` for `XXX_N_GND`. */
 function positionType(record: Pick<CtrsRecord, 'position'>): string {
@@ -196,13 +196,24 @@ export async function readSavedShares(
 		.from(examinerSharesTable)
 		.where(eq(examinerSharesTable.enrollmentId, request.id));
 	if (!row) return { shares: CANT_TELL, from: 'none', readAt: null };
-	const byTeacher = new Map(Object.entries(row.seconds));
+	return { shares: savedAsShares(row.seconds), from: 'saved', readAt: row.readAt };
+}
+
+/**
+ * Every request's saved shares, by request id: for a list. The whole table, not
+ * `IN (...)` over the requests (D1's 100-parameter limit); it holds only cards
+ * at Rating Exam.
+ */
+export async function readAllSavedShares(db: Database): Promise<Map<string, TrainingShares>> {
+	const rows = await db.select().from(examinerSharesTable);
+	return new Map(rows.map((row) => [row.enrollmentId, savedAsShares(row.seconds)]));
+}
+
+/** Saved seconds by teacher as shares: can't tell when none were counted. */
+function savedAsShares(seconds: Record<string, number>): TrainingShares {
+	const byTeacher = new Map(Object.entries(seconds));
 	const totalSeconds = [...byTeacher.values()].reduce((sum, s) => sum + s, 0);
-	return {
-		shares: totalSeconds > 0 ? { known: true, totalSeconds, byTeacher } : CANT_TELL,
-		from: 'saved',
-		readAt: row.readAt
-	};
+	return totalSeconds > 0 ? { known: true, totalSeconds, byTeacher } : CANT_TELL;
 }
 
 /** Save a request's shares as read now, over any saved before. Can't tell saves none counted. */

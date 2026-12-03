@@ -6,6 +6,7 @@ import {
 	type ExamCard,
 	type RecommendCard
 } from './ctrs-decisions';
+import { CANT_TELL, type TrainingShares } from './training-share';
 
 /** Entered Rating Exam on the facility day 2026-10-20. */
 const SINCE = new Date('2026-10-20T16:00:00Z');
@@ -45,14 +46,26 @@ const decide = (
 		card?: Partial<ExamCard>;
 		records?: CtrsRecord[];
 		otherOpenCards?: boolean;
+		shares?: TrainingShares;
 	} = {}
 ) =>
 	decideRatingExam({
 		card: card(overrides.card),
 		records: overrides.records ?? [record()],
 		teachers,
-		otherOpenCards: overrides.otherOpenCards ?? false
+		otherOpenCards: overrides.otherOpenCards ?? false,
+		shares: overrides.shares ?? CANT_TELL
 	});
+
+/** CD (the record's instructor) gave `cd` seconds of 100, AB the rest. */
+const sharesOfCd = (cd: number): TrainingShares => ({
+	known: true,
+	totalSeconds: 100,
+	byTeacher: new Map([
+		['1000900', cd],
+		['1000800', 100 - cd]
+	])
+});
 
 describe('decideRatingExam', () => {
 	it('moves a pass, dated from the session', async () => {
@@ -100,6 +113,30 @@ describe('decideRatingExam', () => {
 			action: 'tell',
 			reason: 'teacher',
 			record: record(),
+			instructorCid: '1000900'
+		});
+	});
+
+	it("tells, and doesn't move, when the instructor gave more than 40%, with their share", async () => {
+		expect(await decide({ shares: sharesOfCd(41) })).toEqual({
+			action: 'tell',
+			reason: 'over',
+			record: record(),
+			instructorCid: '1000900',
+			percent: 41
+		});
+	});
+
+	it('tells about a share over 40% once per record', async () => {
+		expect(await decide({ card: { ctrsNotice: '501' }, shares: sharesOfCd(41) })).toEqual({
+			action: 'nothing'
+		});
+	});
+
+	it("moves on the student's teacher's result when they gave 40%", async () => {
+		expect(await decide({ card: { teacher: 'CD' }, shares: sharesOfCd(40) })).toMatchObject({
+			action: 'act',
+			result: 'passed',
 			instructorCid: '1000900'
 		});
 	});

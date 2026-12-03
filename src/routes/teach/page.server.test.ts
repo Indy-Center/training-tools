@@ -30,6 +30,15 @@ vi.mock('$lib/server/roster', () => ({
 	getRosterEmails: vi.fn(async () => new Map())
 }));
 
+// The shares the CTRS read-back saved, by request id: none unless a test sets them.
+const saved = vi.hoisted(() => ({
+	shares: new Map<string, { known: true; totalSeconds: number; byTeacher: Map<string, number> }>()
+}));
+vi.mock('$lib/server/enrollments/training-share', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$lib/server/enrollments/training-share')>()),
+	readAllSavedShares: vi.fn(async () => saved.shares)
+}));
+
 // No copy is kept unless a test sets one, so most loads ask the faked CMS. The
 // copy rule has its own tests in `$lib/server/cms/read.test.ts`.
 const copies = vi.hoisted(() => ({ kept: null as { document: unknown; fetchedAt: Date } | null }));
@@ -276,6 +285,66 @@ describe('/teach load: exams', () => {
 		expect(data.exams[0]).toMatchObject({
 			enrollmentId: 'e1',
 			offer: { claim: true, result: false, evaluation: false }
+		});
+	});
+
+	describe('by the saved shares (the 40% rule)', () => {
+		beforeEach(async () => {
+			const teachers = await import('$lib/server/teachers');
+			vi.mocked(teachers.getAssignedEnrollments).mockResolvedValueOnce([waiting] as never);
+			vi.mocked(teachers.getCurrentQualifications).mockResolvedValueOnce([
+				{ code: 'S-GC', level: 'evaluator' }
+			] as never);
+		});
+		afterEach(() => {
+			saved.shares = new Map();
+		});
+
+		it('lists an unclaimed exam for an evaluator who gave more than 40%, saying why they can’t claim', async () => {
+			saved.shares = new Map([
+				[
+					'e1',
+					{
+						known: true,
+						totalSeconds: 10_000,
+						byTeacher: new Map([
+							['1000001', 4_500],
+							['1000777', 5_500]
+						])
+					}
+				]
+			]);
+
+			const data = (await loaded(event())) as unknown as { exams: Record<string, unknown>[] };
+
+			expect(data.exams).toHaveLength(1);
+			expect(data.exams[0]).toMatchObject({
+				enrollmentId: 'e1',
+				offer: {
+					claim: false,
+					claimRefused: "You gave 45% of their training, so you can't examine."
+				}
+			});
+		});
+
+		it('offers the claim to an evaluator who gave 40%', async () => {
+			saved.shares = new Map([
+				[
+					'e1',
+					{
+						known: true,
+						totalSeconds: 10_000,
+						byTeacher: new Map([
+							['1000001', 4_000],
+							['1000777', 6_000]
+						])
+					}
+				]
+			]);
+
+			const data = (await loaded(event())) as unknown as { exams: Record<string, unknown>[] };
+
+			expect(data.exams[0]).toMatchObject({ offer: { claim: true, claimRefused: null } });
 		});
 	});
 });

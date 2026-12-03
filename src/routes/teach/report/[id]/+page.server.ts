@@ -12,8 +12,7 @@ import {
 	type TeacherActor
 } from '$lib/server/enrollments';
 import { tellCoverReport } from '$lib/server/enrollments/cover-report';
-import { mayRecordExam } from '$lib/server/enrollments/examiners';
-import { reportRole } from '$lib/server/enrollments/student-actions';
+import { reportGivesResult, reportRole } from '$lib/server/enrollments/student-actions';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import { requireSession } from '$lib/server/guards';
 import { getPeople } from '$lib/server/roster';
@@ -90,7 +89,7 @@ async function reporting(event: Pick<RequestEvent, 'locals' | 'params' | 'platfo
 		role,
 		notYet,
 		allowed: {
-			examiner: await mayRecordExam(enrollment, teacher),
+			examiner: await reportGivesResult(event.locals.db, enrollment, teacher),
 			finish: notYet ? [] : finish
 		}
 	};
