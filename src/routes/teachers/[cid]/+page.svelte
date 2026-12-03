@@ -335,7 +335,8 @@
 											<p class="text-sm font-medium">
 												{qualification.name} ({qualification.code})
 											</p>
-											<p class="mt-1 flex flex-wrap items-center gap-2">
+											<!-- The note at the right edge, so each sits in one column. -->
+											<p class="mt-1 flex flex-wrap items-center justify-between gap-2">
 												{@render level(qualification.automatic)}<Text
 													size="small"
 													as="span"
@@ -363,16 +364,19 @@
 							</fieldset>
 						{/if}
 					{/each}
-					<div>
-						<Button
-							type="submit"
-							busy={saving === 'qualifications'}
-							busyLabel="Saving"
-							disabled={saving !== null && saving !== 'qualifications'}
-						>
-							Save qualifications
-						</Button>
-					</div>
+					<!-- An instructor's are all automatic: nothing to save. -->
+					{#if data.qualifications.some((qualification) => !qualification.automatic)}
+						<div>
+							<Button
+								type="submit"
+								busy={saving === 'qualifications'}
+								busyLabel="Saving"
+								disabled={saving !== null && saving !== 'qualifications'}
+							>
+								Save qualifications
+							</Button>
+						</div>
+					{/if}
 				</form>
 			{:else}
 				{#each CREDENTIAL_KIND_HEADINGS as group (group.kind)}
@@ -383,13 +387,13 @@
 							{#each rows as qualification (qualification.code)}
 								<div>
 									<dt>{qualification.name} ({qualification.code})</dt>
-									<dd>
+									<dd class="flex flex-wrap items-center justify-between gap-2">
 										{@render level(
 											qualification.automatic ?? qualification.level
 										)}{#if qualification.automatic}<Text
 												size="small"
 												as="span"
-												class="ml-2 text-muted-foreground">Automatic</Text
+												class="text-muted-foreground">Automatic</Text
 											>{/if}
 									</dd>
 								</div>
