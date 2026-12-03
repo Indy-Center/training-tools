@@ -6,7 +6,7 @@ import {
 	type Enrollment,
 	type InsertEnrollment
 } from '$lib/db/schema/enrollments';
-import { JIRA_FIELDS } from '$lib/server/jira/fields';
+import { JIRA_FIELDS, JIRA_NOTIFICATION_OPTIONS } from '$lib/server/jira/fields';
 import { identityReads } from '$lib/server/teachers';
 import { testDb } from '$lib/server/test-db';
 import { routeFetch } from '$lib/testing/fetch';
@@ -72,10 +72,129 @@ async function save(
 	env: Partial<Env>,
 	text: unknown,
 	actor: AvailabilityActor = STUDENT_ACTOR,
-	enrollment?: Enrollment
+	enrollment?: Enrollment,
+	contact?: unknown
 ) {
-	return saveAvailability(db, env, enrollment ?? (await row()), text, actor, identityReads(env));
+	return saveAvailability(
+		db,
+		env,
+		enrollment ?? (await row()),
+		text,
+		actor,
+		identityReads(env),
+		contact
+	);
 }
+
+describe('saveAvailability: contact', () => {
+	const email = { id: JIRA_NOTIFICATION_OPTIONS.email };
+
+	it('changes contact alone: one card write, the row read back, nobody told', async () => {
+		const { env, trk, larry } = await setUp({ notificationPreference: 'discord' });
+
+		const result = await save(env, 'Weekends', ADMIN_ACTOR, undefined, 'email');
+
+		expect(result).toEqual({ ok: true, changed: true, told: null });
+		expect(trk.writes('TRK-1')).toEqual([{ [JIRA_FIELDS.notificationPreference]: email }]);
+		expect((await row()).notificationPreference).toBe('email');
+		expect((await row()).availability).toBe('Weekends');
+		expect(larry.direct).toHaveLength(0);
+		expect(trk.comments('TRK-1')).toEqual([
+			'Contact edited by Pat Admin. (through training.flyindycenter.com)'
+		]);
+	});
+
+	it('changes both in the same card write, and tells the teacher the availability', async () => {
+		const { env, trk, larry } = await setUp({ notificationPreference: 'discord' });
+
+		const result = await save(env, 'Weeknights', ADMIN_ACTOR, undefined, 'email');
+
+		expect(result).toMatchObject({ ok: true, told: 'Sam Teacher' });
+		expect(trk.writes('TRK-1')).toHaveLength(1);
+		expect(trk.writes('TRK-1')[0]).toMatchObject({
+			[JIRA_FIELDS.availability]: { type: 'doc' },
+			[JIRA_FIELDS.notificationPreference]: email
+		});
+		expect((await row()).availability).toBe('Weeknights');
+		expect((await row()).notificationPreference).toBe('email');
+		expect(larry.direct).toHaveLength(1);
+		expect(trk.comments('TRK-1')).toEqual([
+			'Availability and contact edited by Pat Admin. (through training.flyindycenter.com)'
+		]);
+	});
+
+	it('changes availability alone when contact is as it was, writing no contact', async () => {
+		const { env, trk } = await setUp({ notificationPreference: 'discord' });
+
+		await save(env, 'Weeknights', ADMIN_ACTOR, undefined, 'discord');
+
+		expect(Object.keys(trk.writes('TRK-1')[0])).toEqual([JIRA_FIELDS.availability]);
+		expect((await row()).notificationPreference).toBe('discord');
+	});
+
+	it('changes nothing when both are as they were', async () => {
+		const { env, trk } = await setUp({ notificationPreference: 'discord' });
+
+		expect(await save(env, 'Weekends', ADMIN_ACTOR, undefined, 'discord')).toMatchObject({
+			ok: true,
+			changed: false
+		});
+		expect(trk.calls).toHaveLength(0);
+	});
+
+	it('refuses a contact that is neither Discord nor Email', async () => {
+		const { env, trk } = await setUp({ notificationPreference: 'discord' });
+
+		expect(await save(env, 'Weekends', ADMIN_ACTOR, undefined, 'carrier pigeon')).toEqual({
+			ok: false,
+			status: 400,
+			message: 'Choose Discord or Email.'
+		});
+		expect(trk.calls).toHaveLength(0);
+	});
+
+	it('changes neither when Jira is down', async () => {
+		const { env, trk } = await setUp({ notificationPreference: 'discord' });
+		trk.fail(() => true, 'down');
+
+		expect(await save(env, 'Weeknights', ADMIN_ACTOR, undefined, 'email')).toMatchObject({
+			ok: false,
+			status: 502
+		});
+		expect((await row()).availability).toBe('Weekends');
+		expect((await row()).notificationPreference).toBe('discord');
+	});
+
+	it('saves both on the row alone when there is no card', async () => {
+		const { env, trk } = await setUp({ jiraIssueKey: null, notificationPreference: 'discord' });
+
+		await save(env, 'Weeknights', ADMIN_ACTOR, undefined, 'email');
+
+		expect(trk.calls).toHaveLength(0);
+		expect((await row()).notificationPreference).toBe('email');
+		expect((await row()).availability).toBe('Weeknights');
+	});
+
+	it('does not tell the teacher when they made the change, but notes it by name', async () => {
+		const { env, trk, larry } = await setUp();
+		const teacher: AvailabilityActor = { kind: 'teacher', name: 'Sam Teacher', cid: TEACHER.cid };
+
+		expect(await save(env, 'Weeknights', teacher)).toMatchObject({ ok: true, told: null });
+
+		expect(larry.direct).toHaveLength(0);
+		expect(trk.comments('TRK-1')).toEqual([
+			'Availability edited by Sam Teacher. (through training.flyindycenter.com)'
+		]);
+	});
+
+	it('does not tell the teacher when an admin who is that teacher made it', async () => {
+		const { env, larry } = await setUp();
+		const both: AvailabilityActor = { kind: 'admin', name: 'Sam Teacher', cid: TEACHER.cid };
+
+		expect(await save(env, 'Weeknights', both)).toMatchObject({ ok: true, told: null });
+		expect(larry.direct).toHaveLength(0);
+	});
+});
 
 describe('saveAvailability: which statuses', () => {
 	for (const status of ['waitlist', 'in-training', 'needs-catp'] as const) {
