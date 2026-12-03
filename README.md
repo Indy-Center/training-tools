@@ -864,7 +864,12 @@ sent privately, a roster removal or restore, sent privately to the student,
 their teacher and their examiner (see [Enrollments](#enrollments)), and a
 gradesheet being saved, sent privately to the student and, on a cover, their
 teacher (see "Who is told when a gradesheet is saved"). Those do not use
-an audience from the table above.
+an audience from the table above. In a message to teachers that names a
+student (the exam post, a cover's gradesheet or report, a voided gradesheet, a
+restore), the student's name links to the request's page
+(`teacherLinkedName()` in `$lib/server/enrollments/notices.ts`); a request with
+no card names them unlinked. The pairing post, which the student reads too, and
+a removal, after which the page is closed, are not linked.
 
 **Arrivals are announced once.** `enrollments.announced_status` records the last
 status a request was announced at; `announceArrivals()` handles any request

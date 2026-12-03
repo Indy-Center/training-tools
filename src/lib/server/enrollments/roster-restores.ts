@@ -511,14 +511,25 @@ async function announceRestore(
 		await tell(
 			`teacher ${request.teacher}`,
 			cidOf(request.teacher),
-			rosterRestoreTeacherMessage({ name: described.name, course: request.course })
+			rosterRestoreTeacherMessage({
+				name: described.name,
+				cid: request.cid,
+				course: request.course,
+				issueKey: request.jiraIssueKey
+			})
 		);
 	}
 	if (request.reInstructor) {
 		await tell(
 			`examiner ${request.reInstructor}`,
 			cidOf(request.reInstructor),
-			rosterRestoreExaminerMessage({ name: described.name, course: request.course, stage })
+			rosterRestoreExaminerMessage({
+				name: described.name,
+				cid: request.cid,
+				course: request.course,
+				issueKey: request.jiraIssueKey,
+				stage
+			})
 		);
 	}
 

@@ -540,7 +540,12 @@ describe('/teach/lesson/[id]/finish file', () => {
 							'Alex Cover covered a lesson with your student Jo Rivera and filed its gradesheet.',
 						url: link(id),
 						fields: [
-							{ name: 'Student', value: 'Jo Rivera (1000100)', inline: false },
+							{
+								name: 'Student',
+								value:
+									'[Jo Rivera](https://training.flyindycenter.com/students/1000100/enrollments/TRK-1) (1000100)',
+								inline: false
+							},
 							{ name: 'Lesson plan', value: 'X-GC-1 Made-up lesson X-GC-1', inline: false },
 							{ name: 'Teacher', value: 'Alex Cover', inline: false },
 							{ name: 'Result', value: 'Passed', inline: false },

@@ -56,6 +56,22 @@ function student(request: Pick<NoticeRequest, 'name' | 'cid'>): string {
 }
 
 /**
+ * A student's name for a message to a teacher: linked, in Discord's markdown,
+ * to the request's page, or plain when the request has no card. Brackets in
+ * the name are escaped so they can't end the link early.
+ */
+export function teacherLinkedName(name: string, cid: string, issueKey: string | null): string {
+	if (!issueKey) return name;
+	const text = name.replace(/[[\]\\]/g, (char) => `\\${char}`);
+	return `[${text}](${SITE_URL}${enrollmentPagePath(cid, issueKey)})`;
+}
+
+/** The `Student` field of a message to teachers: the linked name, then the CID. */
+export function teacherStudentField(name: string, cid: string, issueKey: string | null): string {
+	return `${teacherLinkedName(name, cid, issueKey)} (${cid})`;
+}
+
+/**
  * The request's page (`/students/{cid}/enrollments/{key}`), where a training
  * admin edits its card, absolute, or null when it has no card. For a notice
  * whose next step is an admin's on the card; the card on Jira stays in the
@@ -139,7 +155,7 @@ export function examReadyNotice(
 		buttons: [{ label: 'Open Teach', url: `${SITE_URL}/teach` }],
 		fields: [
 			{ label: 'Status', value: status },
-			{ label: 'Student', value: student(request) },
+			{ label: 'Student', value: teacherStudentField(request.name, request.cid, request.issueKey) },
 			{ label: 'Taught by', value: request.teacher ?? 'not set' },
 			...(request.availability ? [{ label: 'Availability', value: request.availability }] : [])
 			// No TRK card: the people this goes to have no access to the board.
@@ -665,23 +681,29 @@ export function rosterRestoreStudentMessage(request: {
 /** What the teacher a request was restored to is told, privately. */
 export function rosterRestoreTeacherMessage(request: {
 	name: string;
+	cid: string;
 	course: string;
+	issueKey: string | null;
 }): DirectNotice {
+	const linked = teacherLinkedName(request.name, request.cid, request.issueKey);
 	return {
 		title: `${request.name} is back in training with you`,
-		summary: `${request.name}'s ${course(request.course)} training has been restored, so they are your student again and take one of your slots.`
+		summary: `${linked}'s ${course(request.course)} training has been restored, so they are your student again and take one of your slots.`
 	};
 }
 
 /** What the examiner still named on a restored card is told, privately. */
 export function rosterRestoreExaminerMessage(request: {
 	name: string;
+	cid: string;
 	course: string;
+	issueKey: string | null;
 	stage: string;
 }): DirectNotice {
+	const linked = teacherLinkedName(request.name, request.cid, request.issueKey);
 	return {
 		title: `${request.name}'s request is back`,
-		summary: `${request.name}'s ${course(request.course)} request has been restored to ${request.stage}, and you are still named on it as examiner.`
+		summary: `${linked}'s ${course(request.course)} request has been restored to ${request.stage}, and you are still named on it as examiner.`
 	};
 }
 

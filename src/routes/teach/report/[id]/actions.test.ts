@@ -576,7 +576,10 @@ describe('/teach/report/[id] a teacher covering', () => {
 			url: `https://www.vatusa.net/legacy/mgt/controller/${STUDENT.cid}`
 		});
 		expect((embed.fields ?? []).map((field) => [field.name, field.value])).toEqual([
-			['Student', `Jo Rivera (${STUDENT.cid})`],
+			[
+				'Student',
+				`[Jo Rivera](https://training.flyindycenter.com/students/${STUDENT.cid}/enrollments/TRK-1) (${STUDENT.cid})`
+			],
 			['Teacher', 'Ola Cover'],
 			['When', '2026-11-21 18:00 Zulu'],
 			['Position', 'XXX_GND']

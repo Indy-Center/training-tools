@@ -10,6 +10,7 @@ import type { Gradesheet } from '$lib/db/schema/gradesheets';
 import { formatCardDate } from '$lib/format';
 import { RESULT_LABELS, gradesheetLink } from '$lib/gradesheet-ctrs';
 import { CRON_INTERVAL_MINUTES } from '$lib/job-health';
+import { teacherStudentField } from '$lib/server/enrollments/notices';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import type { DirectNotice, Notice } from '$lib/server/notify';
 import type { RefusedCardMove } from './card-moves';
@@ -116,18 +117,22 @@ export function gradesheetVoidedMessage(sheet: Sheet, voidedByName: string): Dir
 	};
 }
 
-/** What the teacher who filed a gradesheet is told when it is voided, naming the student. */
+/**
+ * What the teacher who filed a gradesheet is told when it is voided, naming
+ * the student, linked to the request's page (`issueKey`, null with no card).
+ */
 export function gradesheetVoidedTeacherMessage(
 	sheet: Sheet,
 	studentName: string,
-	voidedByName: string
+	voidedByName: string,
+	issueKey: string | null
 ): DirectNotice {
 	return {
 		title: `Your gradesheet for ${studentName}, ${sheet.planCode}, was voided`,
 		summary: `${voidedByName} voided the gradesheet you filed for ${studentName}: ${plan(sheet)}. It doesn't count.`,
 		...open(sheet),
 		fields: [
-			{ label: 'Student', value: `${studentName} (${sheet.cid})` },
+			{ label: 'Student', value: teacherStudentField(studentName, sheet.cid, issueKey) },
 			{ label: 'Lesson plan', value: plan(sheet) },
 			{ label: 'Voided by', value: voidedByName }
 		]
@@ -173,14 +178,23 @@ export function gradesheetSavedMessage(sheet: Sheet, teacherName: string): Direc
 	};
 }
 
-/** What a student's assigned teacher is told when another teacher covered a lesson: with the result. */
-export function coverMessage(sheet: Sheet, studentName: string, teacherName: string): DirectNotice {
+/**
+ * What a student's assigned teacher is told when another teacher covered a
+ * lesson: with the result, and the student linked to the request's page
+ * (`issueKey`, null with no card).
+ */
+export function coverMessage(
+	sheet: Sheet,
+	studentName: string,
+	teacherName: string,
+	issueKey: string | null
+): DirectNotice {
 	return {
 		title: `${studentName} was taught ${sheet.planCode} by ${teacherName}`,
 		summary: `${teacherName} covered a lesson with your student ${studentName} and filed its gradesheet.`,
 		...open(sheet),
 		fields: [
-			{ label: 'Student', value: `${studentName} (${sheet.cid})` },
+			{ label: 'Student', value: teacherStudentField(studentName, sheet.cid, issueKey) },
 			{ label: 'Lesson plan', value: plan(sheet) },
 			{ label: 'Teacher', value: teacherName },
 			{ label: 'Result', value: RESULT_LABELS[sheet.result] },

@@ -69,7 +69,9 @@ describe('examReadyNotice', () => {
 
 	it('names the course, the student, who taught them, and where to claim it', () => {
 		expect(notice.title).toContain('Terminal Radar Control (T-RC)');
-		expect(field(notice, 'Student')).toBe('Jo Rivera (1234567)');
+		expect(field(notice, 'Student')).toBe(
+			'[Jo Rivera](https://training.flyindycenter.com/students/1234567/enrollments/TRK-42) (1234567)'
+		);
 		expect(field(notice, 'Taught by')).toBe('SW');
 		expect(field(notice, 'Availability')).toBe('Weeknights');
 		expect(notice.link).toMatch(/\/teach$/);
@@ -90,6 +92,18 @@ describe('examReadyNotice', () => {
 	// Evaluators have no access to the board.
 	it('does not link the TRK card', () => {
 		expect(field(notice, 'TRK card')).toBeUndefined();
+	});
+
+	it('escapes brackets in a name so the link stays whole', () => {
+		const odd = examReadyNotice({ ...request, name: 'Jo [JR] Rivera', availability: null }, []);
+		expect(field(odd, 'Student')).toBe(
+			'[Jo \\[JR\\] Rivera](https://training.flyindycenter.com/students/1234567/enrollments/TRK-42) (1234567)'
+		);
+	});
+
+	it('names a student whose request has no card without a link', () => {
+		const bare = examReadyNotice({ ...request, issueKey: null, availability: null }, []);
+		expect(field(bare, 'Student')).toBe('Jo Rivera (1234567)');
 	});
 
 	it('leaves out availability the student did not give', () => {
@@ -565,23 +579,42 @@ describe('roster restore notices', () => {
 		);
 	});
 
-	it('tells the teacher their student is back with them', () => {
-		const message = rosterRestoreTeacherMessage({ name: 'Jo Rivera', course: 'T-RC' });
+	it('tells the teacher their student is back with them, the name linking to the request', () => {
+		const message = rosterRestoreTeacherMessage({
+			name: 'Jo Rivera',
+			cid: '1234567',
+			course: 'T-RC',
+			issueKey: 'TRK-42'
+		});
 		expect(message.title).toBe('Jo Rivera is back in training with you');
 		expect(message.summary).toBe(
-			"Jo Rivera's Terminal Radar Control (T-RC) training has been restored, so they are your student again and take one of your slots."
+			"[Jo Rivera](https://training.flyindycenter.com/students/1234567/enrollments/TRK-42)'s Terminal Radar Control (T-RC) training has been restored, so they are your student again and take one of your slots."
 		);
 	});
 
-	it('tells the examiner they are still on the card', () => {
+	it('tells the examiner they are still on the card, the name linking to the request', () => {
 		const message = rosterRestoreExaminerMessage({
 			name: 'Jo Rivera',
+			cid: '1234567',
 			course: 'T-RC',
+			issueKey: 'TRK-42',
 			stage: 'Rating Exam'
 		});
 		expect(message.title).toBe("Jo Rivera's request is back");
 		expect(message.summary).toBe(
-			"Jo Rivera's Terminal Radar Control (T-RC) request has been restored to Rating Exam, and you are still named on it as examiner."
+			"[Jo Rivera](https://training.flyindycenter.com/students/1234567/enrollments/TRK-42)'s Terminal Radar Control (T-RC) request has been restored to Rating Exam, and you are still named on it as examiner."
+		);
+	});
+
+	it('names a restored student without a link when the request has no card', () => {
+		const message = rosterRestoreTeacherMessage({
+			name: 'Jo Rivera',
+			cid: '1234567',
+			course: 'T-RC',
+			issueKey: null
+		});
+		expect(message.summary).toBe(
+			"Jo Rivera's Terminal Radar Control (T-RC) training has been restored, so they are your student again and take one of your slots."
 		);
 	});
 
