@@ -1,6 +1,6 @@
 <script lang="ts">
 	// `/` for a student with an open request, in every status but Audit (decision 0051): what
-	// to do now in the main column, and where they are beside it. Drawn from prototype 2's Home.
+	// to do now in the main column, and where they are beside it.
 	import { enhance } from '$app/forms';
 	import {
 		Alert,

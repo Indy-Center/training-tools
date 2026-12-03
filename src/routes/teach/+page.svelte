@@ -31,7 +31,7 @@
 		return cid && /^\d+$/.test(cid) ? cid : null;
 	});
 
-	/** In training green, the rating exam yellow, as the prototype drew them; the rest as everywhere. */
+	/** In training green, the rating exam yellow; the rest as everywhere. */
 	function statusVariant(status: string) {
 		if (status === 'in-training') return 'green';
 		if (status === 'rating-exam') return 'yellow';
