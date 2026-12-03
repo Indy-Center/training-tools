@@ -97,6 +97,8 @@ part works, written for whoever maintains it.
 | `POST /teach/report/{id}`                | teacher       | `?/submit` files the report in VATUSA's CTRS                                                                       |
 | `GET /teach/lesson/new?student={cid}`    | teacher       | Set up a lesson for a gradesheet student; to their open draft if there is one; 404 for anyone else                 |
 | `POST /teach/lesson/new?student={cid}`   | teacher       | `?/start` makes the lesson's draft and opens it                                                                    |
+| `GET /teach/lesson/{id}`                 | teacher       | Teach from a lesson's draft; only its own teacher, on the roster; 404 for anyone else                              |
+| `POST /teach/lesson/{id}`                | teacher       | `?/save` saves the outline's ticks (409 from an older revision); `?/discard` deletes the draft                     |
 | `GET /teachers`                          | admin         | The teacher roster, open slots                                                                                     |
 | `GET /teachers/{cid}`                    | admin/self    | One teacher's profile, students and timeline                                                                       |
 | `POST /teachers/{cid}`                   | admin/self    | `?/updateProfile` (self too), `?/updateAdmin`, `?/setQualifications`, `?/comment` (admin, never on their own page) |
@@ -511,7 +513,7 @@ src/
 │   │   ├── activity.ts        activity_log writes
 │   │   ├── enrollments/       submit, withdraw, waitlist position and stats, the Jira passes, and keeping a student's edition
 │   │   ├── courses/           the gradesheets switch: which courses are on, and switching one
-│   │   ├── lessons/           lesson drafts: starting one, and finding a teacher's open draft
+│   │   ├── lessons/           lesson drafts: starting, finding, saving (by revision) and discarding one
 │   │   ├── scheduled.ts       the cron's job list, in order, and the runner that guards each
 │   │   ├── job-health.ts      records each job's last run, and alerts the tech team on a change
 │   │   ├── training-flow.ts   loadTrainingContext(): the one gate for / and /enroll/tier-2
@@ -1235,8 +1237,32 @@ it is, it answers 503.
 `lesson_drafts` holds the drafts, one per teacher and request (a unique index);
 two teachers may each have one for the same student. Each row is the plan, where,
 the scenario and difficulty, when Start was pressed, the edition's `updatedAt`
-then, and a `revision` that counts saves. `$lib/server/lessons/drafts.ts` is the
-only code that writes it.
+then, the plan and scale as they were then (`plan_as_started`), what has been
+done so far (`content`: the outline's ticks), and a `revision` that counts saves.
+`$lib/server/lessons/drafts.ts` is the only code that writes it.
+
+The lesson itself is `/teach/lesson/{id}`, opened only by the teacher who
+started it while they are on the teacher roster (anyone else, a removed teacher
+included, gets a 404). A teacher taken off the student, or the student reaching
+Needs CATP, doesn't close it.
+
+- **The bar:** the lesson plan, the student, a timer from Start against the
+  plan's time, and the Grading Scale. On a wide screen the plan (the scenario,
+  then Outline, Scenario and Resources) sits beside the tasks, read-only until
+  grading; below `md` they are four tabs, Tasks first.
+- **Saving:** each change goes to the server within half a second through
+  `?/save`, with the revision the page last had; a copy waits in the browser's
+  `localStorage` until the server has it, and a failed save is tried again every
+  five seconds (`$lib/lesson-draft-saver.ts`). A save from an older revision, as
+  from a second tab, is refused with "This lesson was changed in another tab.
+  Reload to carry on." Opening the page with a copy made from the latest
+  revision that says something else restores it and says so.
+- **Edition changes:** the plan is read from the kept edition as it is now, and
+  the page lists what changed since Start (`planChanges()` in
+  `$lib/lesson-draft.ts`). A retired scenario stays chosen. With the edition
+  unreadable, or the plan gone from it, the plan as it was at Start is shown.
+- **Discard this lesson** asks first, then deletes the draft and goes to
+  `/teach`.
 
 ### The end of a course
 
