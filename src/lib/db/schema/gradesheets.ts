@@ -165,7 +165,26 @@ export const gradesheetsTable = sqliteTable(
 		/** When the training admins were told VATUSA no longer holds its record; it is not filed again. */
 		vatusaMissingAt: integer('vatusa_missing_at', { mode: 'timestamp_ms' }),
 		/** What VATUSA can't take and so still shows, from the latest update. */
-		vatusaStill: text('vatusa_still', { mode: 'json' }).$type<VatusaStill[]>()
+		vatusaStill: text('vatusa_still', { mode: 'json' }).$type<VatusaStill[]>(),
+
+		/**
+		 * Voiding, written only by `$lib/server/lessons/voiding.ts`. A voided
+		 * gradesheet stays, counting towards nothing. Who voided it, when, what
+		 * was wrong (`voidWrongStudent`: filed for the wrong student, whose
+		 * student then sees none of it) and why are for staff.
+		 */
+		voidedAt: integer('voided_at', { mode: 'timestamp_ms' }),
+		voidedByCid: text('voided_by_cid'),
+		voidWrongStudent: integer('void_wrong_student', { mode: 'boolean' }),
+		voidReason: text('void_reason'),
+		/**
+		 * Its record on VATUSA is owed a delete from the void until this is set,
+		 * written by `./vatusa-delete.ts`: when VATUSA was seen to hold none
+		 * (deleted, already gone, or never filed). `vatusaDeleteAlertedAt` is when
+		 * the training admins were told it still wasn't, an hour after the void.
+		 */
+		vatusaGoneAt: integer('vatusa_gone_at', { mode: 'timestamp_ms' }),
+		vatusaDeleteAlertedAt: integer('vatusa_delete_alerted_at', { mode: 'timestamp_ms' })
 	},
 	(table) => [index('gradesheets_enrollment_idx').on(table.enrollmentId)]
 );
