@@ -22,6 +22,7 @@ import { findCredential, highestCertification } from '$lib/certifications';
 import { TERMS_VERSION } from '$lib/content/enrollment';
 import { asksForStudentView, hasFinishedTraining, isDueTier2 } from '$lib/training-flow';
 import { displayName } from '$lib/user';
+import { settledPlans } from '$lib/passing';
 import type { ExtraCourse } from '$lib/home-panels';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -99,7 +100,13 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 					},
 					now
 				);
-				return { people, lessons, timeline };
+				// Credit counts as a pass does; with no edition read, the passes and credits as kept.
+				const plans = read.edition?.modules.flatMap((module) => module.lessonPlans);
+				const passed = plans
+					? settledPlans(plans, openEnrollment).size > 0
+					: Object.keys(openEnrollment.lessonPasses ?? {}).length > 0 ||
+						(openEnrollment.creditedPlanIds ?? []).length > 0;
+				return { people, lessons, timeline, passed };
 			})()
 		: null;
 
@@ -142,7 +149,7 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 						// "Your training request": its steps, with a line per lesson.
 						timeline: own.timeline,
 						// Whether withdrawing gives up a lesson plan passed: the confirmation says so.
-						passedLessons: Object.keys(openEnrollment.lessonPasses ?? {}).length > 0
+						passedLessons: own.passed
 					}
 				: null,
 		enroll:

@@ -226,6 +226,18 @@ describe('/ in training on gradesheets', () => {
 		expect((await request()).passedLessons).toBe(true);
 	});
 
+	it('says passed lessons are at stake once a plan is credited, as a pass is', async () => {
+		await student({ ...IN_TRAINING, creditedPlanIds: ['plan-x-gc-1'] });
+
+		expect((await request()).passedLessons).toBe(true);
+	});
+
+	it('says none are at stake for a pass on a plan the edition no longer has', async () => {
+		await student({ ...IN_TRAINING, lessonPasses: { 'plan-gone': 'sheet-1' } });
+
+		expect((await request()).passedLessons).toBe(false);
+	});
+
 	it("names the teacher, their initials and pronouns, and never anyone's CID", async () => {
 		await student({ ...IN_TRAINING, nextLessonPlanId: 'plan-x-gc-2' });
 		await twoLessons();
