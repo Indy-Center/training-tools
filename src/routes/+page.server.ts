@@ -4,17 +4,9 @@ import {
 	availabilitySaved,
 	saveAvailability
 } from '$lib/server/enrollments/availability';
-import {
-	getEnrollment,
-	getWaitlistPosition,
-	submitEnrollment,
-	withdrawEnrollment
-} from '$lib/server/enrollments';
+import { getWaitlistPosition, withdrawEnrollment } from '$lib/server/enrollments';
+import { enrol } from '$lib/server/enrollments/enrol';
 import { getOwnStanding } from '$lib/server/enrollments/own-standing';
-import { newEnrollmentNotice } from '$lib/server/enrollments/notices';
-import { recordEarlierVatusaPass } from '$lib/server/enrollments/waitlist';
-import { notifyInBackground } from '$lib/server/notify';
-import { issueUrl } from '$lib/server/jira/client';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import { requireSession } from '$lib/server/guards';
 import {
@@ -258,7 +250,9 @@ export const actions: Actions = {
 			});
 		}
 
-		const { enrollment } = await submitEnrollment(locals.db, platform?.env, {
+		// The row, the card, the earlier-pass check and the training admins' notice:
+		// shared with staff's `/waitlist/enroll`. It reads their standing again.
+		const result = await enrol(locals.db, platform, {
 			cid: session.user.cid,
 			course,
 			submittedName: displayName(session.user),
@@ -268,34 +262,9 @@ export const actions: Actions = {
 			agreedAt: new Date(),
 			agreedTermsVersion: TERMS_VERSION
 		});
-
-		// Tell the training admins. Read back first, for the card's key if the
-		// filing went through; sent either way, and never awaited by the student.
-		const saved = (await getEnrollment(locals.db, enrollment.id)) ?? enrollment;
-
-		// Someone who has already passed the VATUSA exam this course needs is
-		// marked as done with it now, rather than shown as waiting on it. Off the
-		// response path: it is a call to VATUSA and one to Jira.
-		platform?.ctx?.waitUntil(
-			recordEarlierVatusaPass(locals.db, platform?.env, saved).catch((err) =>
-				console.error('[training-tools] earlier VATUSA pass check failed', saved.cid, err)
-			)
-		);
-		notifyInBackground(
-			platform,
-			newEnrollmentNotice({
-				name: saved.submittedName,
-				cid: saved.cid,
-				course: saved.course,
-				teacher: null,
-				examiner: null,
-				issueKey: saved.jiraIssueKey,
-				issueUrl: issueUrl(platform?.env.JIRA_BASE_URL, saved.jiraIssueKey),
-				rating: saved.submittedRating,
-				availability: saved.availability,
-				notificationPreference: saved.notificationPreference
-			})
-		);
+		if (!result.ok) {
+			return fail(409, { formError: 'You already have an open training request.' });
+		}
 
 		// Redirect regardless of whether Jira accepted it: the request is recorded,
 		// and the cron files anything that didn't make it. Post/redirect/get so a

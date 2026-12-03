@@ -372,6 +372,8 @@ export function newEnrollmentNotice(
 		rating: string | null;
 		availability: string | null;
 		notificationPreference: string | null;
+		/** Who enrolled them, when staff did it for them. */
+		enrolledBy?: string | null;
 	}
 ): Notice {
 	const contact = request.notificationPreference
@@ -382,10 +384,13 @@ export function newEnrollmentNotice(
 	return {
 		audience: 'training-admins',
 		title: `New enrollment: ${request.name}`,
-		summary: `${request.name} has enrolled in ${course(request.course)} and is on the waitlist.`,
+		summary: request.enrolledBy
+			? `${request.enrolledBy} enrolled ${request.name} in ${course(request.course)}, and they are on the waitlist.`
+			: `${request.name} has enrolled in ${course(request.course)} and is on the waitlist.`,
 		link: request.issueUrl ?? undefined,
 		fields: [
 			{ label: 'Student', value: student(request) },
+			...(request.enrolledBy ? [{ label: 'Enrolled by', value: request.enrolledBy }] : []),
 			{ label: 'Course', value: course(request.course) },
 			...(request.rating ? [{ label: 'Rating', value: request.rating }] : []),
 			...(contact ? [{ label: 'Contact by', value: contact }] : []),

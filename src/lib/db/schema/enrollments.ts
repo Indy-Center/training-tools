@@ -132,6 +132,12 @@ export const enrollmentsTable = sqliteTable(
 		agreedTermsVersion: text('agreed_terms_version'),
 
 		/**
+		 * Who enrolled the student, by name, when staff did it for them; null for
+		 * the student's own. Kept so the card says so however late it is filed.
+		 */
+		enrolledBy: text('enrolled_by'),
+
+		/**
 		 * The course we suggested, when it differs from the one they chose.
 		 *
 		 * Null when they took the suggestion, or when we had none. Only the

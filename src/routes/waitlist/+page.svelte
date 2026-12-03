@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { PageHeader } from '@indy-center/centerline-svelte';
+	import { Button, PageHeader } from '@indy-center/centerline-svelte';
 	import CourseCounts from './CourseCounts.svelte';
 	import ManagePanel from './ManagePanel.svelte';
 	import YourPlace from './YourPlace.svelte';
@@ -16,7 +16,11 @@
 </svelte:head>
 
 {#if data.sheet}
-	<PageHeader title="Waitlist" class="mb-6" />
+	<PageHeader title="Waitlist" class="mb-6">
+		{#snippet actions()}
+			<Button href="/waitlist/enroll">Enroll a controller</Button>
+		{/snippet}
+	</PageHeader>
 {:else}
 	<PageHeader title="Waitlist" class="mb-6">
 		How many controllers are waiting for each course, how many are in training now, and roughly how

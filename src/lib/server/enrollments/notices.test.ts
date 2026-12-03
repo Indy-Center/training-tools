@@ -225,6 +225,15 @@ describe('newEnrollmentNotice', () => {
 		expect(notice.mention).toBeUndefined();
 	});
 
+	it('says who enrolled them, when staff did', () => {
+		const notice = newEnrollmentNotice({ ...enrolled, enrolledBy: 'Pat Admin' });
+		expect(notice.summary).toBe(
+			'Pat Admin enrolled Jo Rivera in Terminal Radar Control (T-RC), and they are on the waitlist.'
+		);
+		expect(field(notice, 'Enrolled by')).toBe('Pat Admin');
+		expect(field(newEnrollmentNotice(enrolled), 'Enrolled by')).toBeUndefined();
+	});
+
 	// Jira was down as they submitted: the request is still theirs and ours.
 	it('says so when the card has not reached the board yet', () => {
 		const notice = newEnrollmentNotice({ ...enrolled, issueKey: null, issueUrl: null });

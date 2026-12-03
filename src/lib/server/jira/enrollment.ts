@@ -22,6 +22,8 @@ export type EnrollmentIssueInput = {
 	 * adding a field to TRK is the training team's call rather than ours.
 	 */
 	suggestedCourse?: CourseCode | null;
+	/** Who enrolled the student, when staff did it for them. */
+	enrolledBy?: string | null;
 };
 
 /**
@@ -76,6 +78,9 @@ export function buildEnrollmentIssuePayload(
 		`Submitted through training.flyindycenter.com by ${enrollment.submittedName} (CID ${enrollment.cid}).`,
 		`VATSIM rating at time of enrollment: ${rating}.`
 	];
+	if (enrollment.enrolledBy) {
+		descriptionLines.push(`Enrolled by ${enrollment.enrolledBy} on their behalf.`);
+	}
 
 	// Flagged, not blocked. The app's picture of someone's training is inferred
 	// from the certifications it holds, and the student may simply be right — so
