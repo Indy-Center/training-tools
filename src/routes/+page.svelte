@@ -96,6 +96,9 @@
 				<PageColumns side={panels.side.length ? side : undefined}>
 					{@render panel(panels.main)}
 				</PageColumns>
+				{#if finishedCourse}
+					<p class="mt-6 text-sm"><Link href="/records">All your training records</Link></p>
+				{/if}
 			{:else if data.request}
 				<OwnRequest
 					flow={data.flow}

@@ -394,8 +394,7 @@ describe('ownTimeline, a line per lesson', () => {
 				said: null,
 				date: '2026-10-01',
 				detail: null,
-				// "Training record" links to `/records`, which arrives with its own ticket.
-				link: null
+				link: { href: '/records/502', text: 'Training record' }
 			});
 			expect(steps.slice(4, 7).map((s) => s.label)).toEqual([
 				'Extra training',
