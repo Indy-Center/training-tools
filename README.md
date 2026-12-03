@@ -228,7 +228,8 @@ paused.", 409) and one already closed or not the caller's ("That request is no
 longer open.", 404). Its confirmation says, in training, that lessons passed
 don't count towards a new request.
 
-A request at Audit keeps the old, dark-only view until it moves; while it shows,
+A request at Audit keeps the old, dark-only view until it moves (its copy panel,
+`src/routes/RequestDetails.svelte` and `requestTimeline()`); while it shows,
 the whole signed-in body is dark in both schemes, its Centerline parts too
 (`keepsOldParts()` in `src/lib/home-panels.ts`). Every other view follows the
 scheme.
@@ -1797,15 +1798,17 @@ time** by a small plugin in `vite.config.ts`. `marked` stays a devDependency and
 never ships; HTML comments in `.md` files are stripped, so they are safe for
 notes to editors.
 
-- `content/training/` — **everything on `/`**: one `.md` per view (waitlist,
-  in training, rating exam, visitor, consolidation, …). To change wording, edit
-  the file; to change a panel's title or buttons, edit its entry in
-  `content/training/index.ts`. Each file's opening comment says who sees it.
-  Extra courses has a title and no copy: its panel lists the courses.
+- `content/training/` — the prose on `/` with no open request: one `.md` per
+  view (visitor, consolidation, become a controller, …), and Audit's until its
+  view moves. To change wording, edit the file; to change a panel's title or
+  buttons, edit its entry in `content/training/index.ts`. Each file's opening
+  comment says who sees it. Extra courses has a title and no copy: its panel
+  lists the courses. The student's page for an open request
+  (`src/routes/OwnRequest.svelte`) holds its own words.
 - `content/enrollment/` — the form's own blocks: what happens after you enroll,
   the written exam, the agreement.
 
-The page draws data itself (queue position, hours, teacher, course); the
+The page draws data itself (hours, course); the
 markdown is plain prose with no placeholders. `index.ts` holds each view as
 `{ title, body, actions }`, which is the shape to keep when this moves to a CMS.
 

@@ -34,12 +34,8 @@
 			id: string;
 			course: string;
 			status: string;
-			createdAt: Date;
 			availability: string | null;
 			notificationPreference: string | null;
-			vatusaAssignedOn: string | null;
-			vatusaCompletedOn: string | null;
-			certificationAppliedAt: Date | null;
 			restoreBy: string | null;
 			teacher: Person | null;
 			examiner: Person | null;
