@@ -1,0 +1,267 @@
+/**
+ * "Your training request" on `/`: a student's open request as Centerline
+ * `Steps`, with a line for each lesson among the request's own steps
+ * (decision 0051). A plain function over what the load read; nothing here
+ * reads a clock, a database or a service.
+ */
+import { FACILITY_ID } from '$lib/config';
+import { afterTraining } from '$lib/course-completion';
+import { examResultOf, type OtsStatus } from '$lib/ctrs';
+import { countingPasses, plansOutstanding, standing, type FiledLesson } from '$lib/passing';
+import { academyExamFor } from '$lib/vatusa-academy';
+
+export type TimelineState =
+	'done' | 'current' | 'upcoming' | 'unmet' | 'skipped' | 'cancelled' | 'note';
+
+/** One step, as Centerline's `Steps` takes it; `date` is a facility day, `YYYY-MM-DD`. */
+export type TimelineStep = {
+	key: string;
+	label: string;
+	state: TimelineState;
+	said: string | null;
+	date: string | null;
+	detail: string | null;
+	link: { href: string; text: string } | null;
+};
+
+/** A lesson plan of the edition the timeline lists, in the course's order. */
+export type TimelinePlan = { id: string; code: string; title: string; isExam: boolean };
+
+/** A lesson filed for the request, as passing reads it, with what its line shows. */
+export type TimelineLesson = FiledLesson & {
+	/** The plan's code and title as the gradesheet filed them. */
+	code: string;
+	title: string;
+	/** The lesson's facility day. */
+	day: string;
+	/** VATUSA's id for its record, once filed there. */
+	vatusaRecordId: number | null;
+	/**
+	 * Voided, and whether it was filed for the wrong student. Nothing voids a
+	 * gradesheet yet: the load passes null until voiding keeps a mark.
+	 */
+	voided: { wrongStudent: boolean } | null;
+};
+
+/** One of VATUSA's training records for the student, as the line needs it. */
+export type TimelineRecord = {
+	id: number;
+	facility: string;
+	/** The session's facility day, and its start. */
+	day: string;
+	at: Date;
+	/** 0 classroom, 1 live, 2 sweatbox. */
+	location: 0 | 1 | 2 | null;
+	/** VATUSA's `ots_status`: 1 and 2 are rating exams. */
+	otsStatus: OtsStatus;
+};
+
+export type TimelineInput = {
+	course: string;
+	status: string;
+	/** The facility day the request was made. */
+	joinedOn: string;
+	/** The written course's days, as the card holds them. */
+	vatusaAssignedOn: string | null;
+	vatusaCompletedOn: string | null;
+	/** The card's Teacher Assigned, the first kept. */
+	teacherAssignedOn: string | null;
+	/** Who examines them, by name, at the rating exam. */
+	examiner: string | null;
+	/** The edition's lesson plans; null for one Training step. */
+	plans: readonly TimelinePlan[] | null;
+	/** Every gradesheet filed for the request, voided ones too. */
+	lessons: readonly TimelineLesson[];
+	/** Plans credited by placing, by id. Nothing places a student yet: the load passes none. */
+	credited: readonly string[];
+	/** The next lesson plan, by id, while one is shown. */
+	nextPlanId: string | null;
+	/** VATUSA's records for the student; null when VATUSA can't be read. */
+	records: readonly TimelineRecord[] | null;
+};
+
+const STAGES = ['waitlist', 'in-training', 'rating-exam', 'certification-update'] as const;
+type Stage = (typeof STAGES)[number];
+
+const step = (
+	key: string,
+	label: string,
+	state: TimelineState,
+	more: Partial<Omit<TimelineStep, 'key' | 'label' | 'state'>> = {}
+): TimelineStep => ({
+	key,
+	label,
+	state,
+	said: null,
+	date: null,
+	detail: null,
+	link: null,
+	...more
+});
+
+/**
+ * The request's steps, first to last: joined; VATUSA's written course where
+ * the course has one; Teacher assigned; the lessons (or one Training step);
+ * at Needs CATP the plan being put together; the rating exam where the course
+ * has one; Course complete.
+ */
+export function ownTimeline(input: TimelineInput): TimelineStep[] {
+	// Needs CATP is further training: it sits on the training step.
+	const at = STAGES.indexOf(
+		(input.status === 'needs-catp' ? 'in-training' : input.status) as Stage
+	);
+	const stage = (key: Stage): TimelineState => {
+		const difference = STAGES.indexOf(key) - at;
+		return difference < 0 ? 'done' : difference === 0 ? 'current' : 'upcoming';
+	};
+	const catp = input.status === 'needs-catp';
+
+	const steps: TimelineStep[] = [
+		step('waitlist', 'Joined the waitlist', 'done', { date: input.joinedOn })
+	];
+
+	// The written course, from the start so the student sees the order; a date
+	// on a course we expect none for still shows.
+	const written =
+		academyExamFor(input.course) !== null ||
+		input.vatusaAssignedOn !== null ||
+		input.vatusaCompletedOn !== null;
+	const assigned = input.vatusaAssignedOn !== null || input.vatusaCompletedOn !== null;
+	const passed = input.vatusaCompletedOn !== null;
+	if (written) {
+		steps.push(
+			step('vatusa-assigned', 'VATUSA Academy course assigned', assigned ? 'done' : 'current', {
+				date: input.vatusaAssignedOn
+			}),
+			step(
+				'vatusa-passed',
+				'VATUSA Academy course passed',
+				passed ? 'done' : assigned ? 'current' : 'upcoming',
+				{ date: input.vatusaCompletedOn }
+			)
+		);
+	}
+
+	// Waiting, a teacher is what they wait for, once any written course is passed.
+	const teacher = input.status !== 'waitlist';
+	steps.push(
+		step(
+			'teacher',
+			'Teacher assigned',
+			teacher ? 'done' : written && !passed ? 'upcoming' : 'current',
+			{
+				date: input.teacherAssignedOn
+			}
+		)
+	);
+
+	if (input.plans) steps.push(...lessonSteps(input, input.plans));
+	else steps.push(step('training', 'Training', catp ? 'done' : stage('in-training')));
+
+	if (catp) steps.push(step('catp', 'Corrective Action Training Plan', 'current'));
+
+	// A course with an optional exam shows it only once it is in one.
+	if (afterTraining(input.course) === 'rating-exam' || input.status === 'rating-exam') {
+		const exam = stage('rating-exam');
+		steps.push(
+			step('exam', 'Rating exam', exam, {
+				detail:
+					exam === 'current'
+						? input.examiner
+							? `Examiner: ${input.examiner}`
+							: 'No examiner yet'
+						: null
+			})
+		);
+	}
+
+	steps.push(step('complete', 'Course complete', stage('certification-update')));
+	return steps;
+}
+
+/**
+ * The training part, for a course with lesson plans: a line per lesson by
+ * its start, then the next plan, then the plans still to pass.
+ */
+function lessonSteps(input: TimelineInput, plans: readonly TimelinePlan[]): TimelineStep[] {
+	const counted = input.lessons.filter((lesson) => lesson.voided === null);
+	const { results, passedBy } = standing(counted);
+	const credited = new Set(input.credited);
+
+	const lessons = input.lessons
+		// Filed for the wrong student: its student sees neither it nor its line.
+		.filter((lesson) => !lesson.voided?.wrongStudent)
+		.map((lesson) => {
+			const link = { href: `/gradesheets/${lesson.id}`, text: 'Gradesheet' };
+			if (lesson.voided) {
+				return {
+					at: lesson.startedAt,
+					step: step(`lesson:${lesson.id}`, `${lesson.code} ${lesson.title}`, 'cancelled', {
+						said: 'voided',
+						date: lesson.day,
+						detail: 'Voided',
+						link
+					})
+				};
+			}
+			const result = results[lesson.id];
+			const state: TimelineState =
+				result === 'passed'
+					? 'done'
+					: result === 'neutral' || credited.has(lesson.planId)
+						? 'note'
+						: 'unmet';
+			return {
+				at: lesson.startedAt,
+				step: step(`lesson:${lesson.id}`, `${lesson.code} ${lesson.title}`, state, {
+					said: state === 'unmet' ? 'not passed' : state === 'note' ? 'already passed' : null,
+					date: lesson.day,
+					link
+				})
+			};
+		});
+
+	// What was taught with no lesson plan: VATUSA's records of ours since the
+	// request that no gradesheet filed, exams left out. "Training record" will
+	// link to `/records`, which isn't built yet.
+	const filed = new Set(input.lessons.map((lesson) => lesson.vatusaRecordId));
+	const records = (input.records ?? [])
+		.filter(
+			(record) =>
+				record.facility === FACILITY_ID &&
+				record.day >= input.joinedOn &&
+				examResultOf(record.otsStatus) === null &&
+				!filed.has(record.id)
+		)
+		.map((record) => ({
+			at: record.at,
+			step: step(
+				`record:${record.id}`,
+				record.location === 1 ? 'Network monitoring' : 'Extra training',
+				'note',
+				{ date: record.day }
+			)
+		}));
+
+	// By start; lessons before records on the same one, each in the order given.
+	const taught = [...lessons, ...records]
+		.map((entry, place) => ({ ...entry, place }))
+		.sort((a, b) => a.at.getTime() - b.at.getTime() || a.place - b.place)
+		.map((entry) => entry.step);
+
+	const label = (plan: TimelinePlan) => `${plan.code} ${plan.title}`;
+	const next = plans.find((plan) => plan.id === input.nextPlanId) ?? null;
+	const settled = [...countingPasses(plans, Object.keys(passedBy)), ...credited];
+	const toCome = plansOutstanding(plans, settled).filter((plan) => plan !== next);
+
+	return [
+		...plans
+			.filter((plan) => !plan.isExam && credited.has(plan.id))
+			.map((plan) =>
+				step(`plan:${plan.id}`, label(plan), 'skipped', { said: 'credited', detail: 'Credited' })
+			),
+		...taught,
+		...(next ? [step(`plan:${next.id}`, label(next), 'current', { detail: 'Next lesson' })] : []),
+		...toCome.map((plan) => step(`plan:${plan.id}`, label(plan), 'upcoming'))
+	];
+}

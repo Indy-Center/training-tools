@@ -92,7 +92,7 @@ describe('a draft goes with its request', () => {
 	});
 
 	it('when the student withdraws', async () => {
-		expect(await withdrawEnrollment(db, undefined, 'req-1', STUDENT.cid)).toBe(true);
+		expect(await withdrawEnrollment(db, undefined, 'req-1', STUDENT.cid)).toBe('withdrawn');
 		expect(await draftsOf()).toEqual(['req-2']);
 	});
 

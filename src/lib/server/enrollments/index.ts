@@ -1,4 +1,5 @@
-import { and, asc, count, desc, eq, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, isNull, lt, not, notInArray, or, sql } from 'drizzle-orm';
+import { isInRestoreWindow } from '$lib/roster-removal';
 import type { Database } from '$lib/server/db';
 import {
 	CLOSED_ENROLLMENT_STATUSES,
@@ -389,8 +390,12 @@ async function recordFailure(
 	}
 }
 
+export type WithdrawResult = 'withdrawn' | 'paused' | 'gone';
+
 /**
- * Withdraw an open enrollment.
+ * Withdraw an open enrollment: `withdrawn`, or why not. `paused` is a request
+ * in its restore window (decisions/0037), which stays as it is; `gone` is one
+ * already closed (completed, removed, withdrawn) or nobody's by this CID.
  *
  * Scoped by CID as well as id so a guessed id cannot withdraw someone else's
  * request.
@@ -409,14 +414,15 @@ export async function withdrawEnrollment(
 	env: Partial<Env> | undefined,
 	id: string,
 	cid: string
-): Promise<boolean> {
+): Promise<WithdrawResult> {
 	const now = new Date();
 
 	// What they are withdrawing from, for the notice: the update below overwrites it.
 	const before = await db.query.enrollmentsTable.findFirst({
-		columns: { status: true },
+		columns: { status: true, rosterRemovedAt: true, restoreClosedAt: true },
 		where: and(eq(enrollmentsTable.id, id), eq(enrollmentsTable.cid, cid))
 	});
+	if (before && isInRestoreWindow(before)) return 'paused';
 
 	const [withdrawn] = await db
 		.update(enrollmentsTable)
@@ -425,12 +431,14 @@ export async function withdrawEnrollment(
 			and(
 				eq(enrollmentsTable.id, id),
 				eq(enrollmentsTable.cid, cid),
-				isNull(enrollmentsTable.withdrawnAt)
+				isNull(enrollmentsTable.withdrawnAt),
+				notInArray(enrollmentsTable.status, [...CLOSED_ENROLLMENT_STATUSES]),
+				not(inRestoreWindow())
 			)
 		)
 		.returning();
 
-	if (!withdrawn) return false;
+	if (!withdrawn) return 'gone';
 
 	// Withdrawn is closed for good: its lesson drafts go with it.
 	await deleteClosedDrafts(db, withdrawn.id);
@@ -483,5 +491,5 @@ export async function withdrawEnrollment(
 		})
 	);
 
-	return true;
+	return 'withdrawn';
 }

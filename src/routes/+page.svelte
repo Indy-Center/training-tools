@@ -22,20 +22,17 @@
 	import CopyPanel from '$lib/components/CopyPanel.svelte';
 	import NewTabMark from '$lib/components/NewTabMark.svelte';
 	import PageColumns from '$lib/components/PageColumns.svelte';
-	// The open-request views are still drawn in the old parts until they move.
-	import LegacyButton from '$lib/components/ui/Button.svelte';
-	import LegacyPanel from '$lib/components/ui/Panel.svelte';
+	// A request at Audit is still drawn in the old parts until it moves.
 	import LegacyCopyPanel from '$lib/components/content/CopyPanel.svelte';
 	import EnrollmentForm from './EnrollmentForm.svelte';
+	import OwnRequest from './OwnRequest.svelte';
 	import RequestDetails from './RequestDetails.svelte';
 	import { loginUrl } from '$lib/identity-links';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { browserDraftStorage, dropEnrollDraft } from '$lib/enrollment-form';
-	import { findCourse, formatWeeksRange } from '$lib/courses';
-	import { fillCopy, SHARED_COPY, TRAINING_COPY, TRAINING_TEXT } from '$lib/content/training';
-	import { NOTIFICATION_LABELS } from '$lib/enrollment-status';
-	import { formatCardDate } from '$lib/format';
+	import { findCourse } from '$lib/courses';
+	import { SHARED_COPY, TRAINING_COPY, TRAINING_TEXT } from '$lib/content/training';
 	import {
 		consolidationHoursText,
 		homePanels,
@@ -43,13 +40,7 @@
 		keepsOldParts,
 		type HomePanel
 	} from '$lib/home-panels';
-	import IconAccountClock from '~icons/mdi/account-clock';
-	import IconBook from '~icons/mdi/book-open-variant';
 	import IconCertificate from '~icons/mdi/certificate';
-	import IconOpenInNew from '~icons/mdi/open-in-new';
-	import IconPause from '~icons/mdi/pause-circle-outline';
-	import IconRestore from '~icons/mdi/restore';
-	import IconSchool from '~icons/mdi/school';
 
 	let { data, form } = $props();
 
@@ -75,12 +66,6 @@
 
 	// The old, dark-only parts still showing keep the whole signed-in body dark, in both schemes.
 	let oldParts = $derived(data.flow ? keepsOldParts(data.flow) : false);
-
-	/** "Jo Rivera (JR)", or just what the board holds when it is not one of our teachers. */
-	function assigneeLabel(assignee: { value: string; name: string | null } | null): string {
-		if (!assignee) return TRAINING_TEXT.notAssignedYet;
-		return assignee.name ? `${assignee.name} (${assignee.value})` : assignee.value;
-	}
 </script>
 
 <svelte:head>
@@ -90,14 +75,6 @@
 		content="Controller training at Indy Center — enroll and track your progress."
 	/>
 </svelte:head>
-
-<!-- A label and its value, for the data an open request's view draws beside its copy. -->
-{#snippet fact(label: string, value: string)}
-	<div class="flex items-center justify-between gap-4 px-4 py-3">
-		<dt class="text-gray-400">{label}</dt>
-		<dd class="text-right font-medium text-white">{value}</dd>
-	</div>
-{/snippet}
 
 {#if !data.user || !data.flow}
 	<!-- Signed out: a sign-in call to action and nothing else. Everything this
@@ -124,10 +101,12 @@
 				<PageColumns side={panels.side.length ? side : undefined}>
 					{@render panel(panels.main)}
 				</PageColumns>
-			{:else}
+			{:else if data.flow === 'certification-update'}
 				<div class="max-w-3xl space-y-6">
-					{@render openRequest()}
+					{@render auditRequest()}
 				</div>
+			{:else if data.request}
+				<OwnRequest flow={data.flow} request={data.request} error={form?.formError} />
 			{/if}
 		</div>
 	</div>
@@ -217,104 +196,10 @@
 	</Panel>
 {/snippet}
 
-<!-- An open request, or one in its restore window: today's views, in the old parts until they move. -->
-{#snippet openRequest()}
-	{#if data.flow === 'left-home-roster' && data.request}
-		<!-- Removed because they left the home roster, and still restorable.
-		     Ahead of the status, which reads `removed` here. -->
-		<LegacyCopyPanel
-			copy={fillCopy(TRAINING_COPY['left-home-roster'], {
-				course: findCourse(data.request.course)?.label ?? data.request.course,
-				restoreBy: data.request.restoreBy
-					? formatCardDate(data.request.restoreBy, 'long')
-					: 'the end of your 30 days'
-			})}
-			icon={IconPause}
-		/>
-	{:else if data.flow === 'back-on-home-roster' && data.request}
-		<!-- The same request, its student home again: the next pass restores it. -->
-		<LegacyCopyPanel
-			copy={fillCopy(TRAINING_COPY['back-on-home-roster'], {
-				course: findCourse(data.request.course)?.label ?? data.request.course
-			})}
-			icon={IconRestore}
-		/>
-	{:else if data.request}
-		<!-- A request is open: where it stands, whatever else has changed. -->
-		{@const request = data.request}
-		{@const course = findCourse(request.course)}
-
-		{#if request.status === 'waitlist'}
-			<LegacyCopyPanel copy={TRAINING_COPY.waitlist} icon={IconAccountClock}>
-				{#if request.waitlist}
-					<dl class="divide-y divide-slate-700/60 rounded-lg border border-slate-700/60">
-						{@render fact(
-							'Your place',
-							`#${request.waitlist.ahead + 1} of ${request.waitlist.waiting} waiting`
-						)}
-						{#if course?.estimatedWeeks}
-							{@render fact(
-								'Course length, once you start',
-								formatWeeksRange(course.estimatedWeeks) ?? ''
-							)}
-						{/if}
-						{#if request.notificationPreference}
-							{@render fact(
-								"We'll contact you by",
-								NOTIFICATION_LABELS[request.notificationPreference]
-							)}
-						{/if}
-					</dl>
-				{/if}
-			</LegacyCopyPanel>
-		{:else if request.status === 'in-training'}
-			<LegacyCopyPanel copy={TRAINING_COPY['in-training']} icon={IconSchool}>
-				<dl class="divide-y divide-slate-700/60 rounded-lg border border-slate-700/60">
-					{@render fact('Your teacher', assigneeLabel(request.teacher))}
-				</dl>
-			</LegacyCopyPanel>
-
-			<!-- Scheduling and the student's next lesson belong between these two
-			     panels once lessons are recorded here. -->
-
-			<LegacyPanel title="Your course" icon={IconBook}>
-				<div class="space-y-4 px-4 py-5 text-sm text-gray-300">
-					<div>
-						<div class="font-medium text-white">{course?.label ?? request.course}</div>
-						{#if course}
-							<p class="mt-0.5 text-gray-400">{course.description}</p>
-						{/if}
-					</div>
-					{#if course?.estimatedWeeks}
-						<p>
-							Takes about
-							<span class="font-medium text-white">{formatWeeksRange(course.estimatedWeeks)}</span>,
-							assuming one lesson a week.
-						</p>
-					{/if}
-					{#if request.moodleUrl}
-						<LegacyButton href={request.moodleUrl} target="_blank" rel="noopener noreferrer">
-							<IconSchool class="h-5 w-5" />
-							{TRAINING_TEXT.openCourseButton}
-							<IconOpenInNew class="h-4 w-4" />
-						</LegacyButton>
-					{:else}
-						<p class="text-gray-400">{TRAINING_TEXT.noCourseLink}</p>
-					{/if}
-				</div>
-			</LegacyPanel>
-		{:else if request.status === 'rating-exam'}
-			<LegacyCopyPanel copy={TRAINING_COPY['rating-exam']} icon={IconCertificate}>
-				<dl class="divide-y divide-slate-700/60 rounded-lg border border-slate-700/60">
-					{@render fact('Your examiner', assigneeLabel(request.instructor))}
-				</dl>
-			</LegacyCopyPanel>
-		{:else if request.status === 'needs-catp'}
-			<LegacyCopyPanel copy={TRAINING_COPY['needs-catp']} icon={IconSchool} />
-		{:else}
-			<LegacyCopyPanel copy={TRAINING_COPY['certification-update']} icon={IconCertificate} />
-		{/if}
-
-		<RequestDetails {request} error={form?.formError} />
+<!-- A request at Audit: today's view, in the old parts, until its own step moves it. -->
+{#snippet auditRequest()}
+	{#if data.request}
+		<LegacyCopyPanel copy={TRAINING_COPY['certification-update']} icon={IconCertificate} />
+		<RequestDetails request={data.request} error={form?.formError} />
 	{/if}
 {/snippet}

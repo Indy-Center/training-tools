@@ -51,42 +51,54 @@ export async function getActiveTeacher(db: Database, cid: string): Promise<Teach
 	return teacher ?? null;
 }
 
-export type Assignee = {
-	/** What the board holds: initials, a CID, or something that is not ours (`VATUSA`). */
-	value: string;
-	/** Their name, when the value stands for someone on our teacher roster. */
+/**
+ * A teacher or examiner as their student sees them: never their CID, and
+ * whatever is missing null. `name` is the roster's, else identity's preferred
+ * name; `initials` and `pronouns` are identity's, null while it can't be asked.
+ */
+export type TeacherForStudent = {
 	name: string | null;
+	initials: string | null;
+	pronouns: string | null;
 };
 
 /**
- * Who a TRK `Teacher` or `RE Instructor` value stands for, for showing a
- * student who they are working with.
- *
- * Matched the way `isAssignedTo` matches — initials or CID, case-insensitive —
- * and against former teachers too, since a request can outlast its teacher's
- * place on the roster. A value nobody here holds comes back with no name
- * rather than null: `VATUSA` on RE Instructor is a real answer.
+ * Who a TRK `Teacher` or `RE Instructor` value stands for, as their student is
+ * shown them. Matched the way `isAssignedTo` matches (initials or CID,
+ * case-insensitive), former teachers included: a request can outlast its
+ * teacher's place on the roster, and a former member still has a name. A
+ * value nobody here holds stands as it is: a pair as initials, anything else
+ * as a name (`VATUSA`), but never a CID, which a student is never shown: then
+ * null, as with no value.
  */
-export async function findAssignee(
+export async function findTeacherForStudent(
 	db: Database,
 	reads: IdentityReads,
 	value: string | null
-): Promise<Assignee | null> {
+): Promise<TeacherForStudent | null> {
 	const trimmed = value?.trim();
 	if (!trimmed) return null;
 
-	// For showing only: while identity can't be asked, the value stands as it is.
 	const { teachers } = await readTeachers(db, reads);
 	const teacher = findTeacher(trimmed, teachers);
-	if (!teacher) return { value: trimmed, name: null };
+	if (!teacher) {
+		if (/^\d+$/.test(trimmed)) return null;
+		// A pair nobody holds, or nobody can be matched to while identity is down.
+		if (/^[a-z]{2}$/i.test(trimmed)) {
+			return { name: null, initials: trimmed.toUpperCase(), pronouns: null };
+		}
+		return { name: trimmed, initials: null, pronouns: null };
+	}
 
-	// Removed rows included: a former member still has a name.
 	const person = await db.query.rosterMembersTable.findFirst({
 		where: eq(rosterMembersTable.cid, teacher.cid)
 	});
 	const name = person ? `${person.firstName} ${person.lastName}`.trim() : '';
-
-	return { value: teacher.initials ?? trimmed, name: name || null };
+	return {
+		name: name || teacher.preferredName,
+		initials: teacher.labelInitials,
+		pronouns: teacher.pronouns
+	};
 }
 
 /** The facts the qualification rules need, from a teacher row and the roster. */

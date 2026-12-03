@@ -11,9 +11,14 @@ import { notifyInBackground } from '$lib/server/notify';
 import { issueUrl } from '$lib/server/jira/client';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import { requireSession } from '$lib/server/guards';
-import { findAssignee, getActiveTeacher, requestReads } from '$lib/server/teachers';
+import {
+	ownEdition,
+	ownLessons,
+	ownRequestPeople,
+	ownTimelineSteps
+} from '$lib/server/enrollments/own-request';
+import { getActiveTeacher, requestReads } from '$lib/server/teachers';
 import { loadTrainingContext } from '$lib/server/training-flow';
-import { MOODLE_COURSE_URLS } from '$lib/config';
 import { validateEnrollment, type EnrollmentErrors } from '$lib/enrollment';
 import { findCredential, highestCertification } from '$lib/certifications';
 import { TERMS_VERSION } from '$lib/content/enrollment';
@@ -74,6 +79,29 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 		redirect(303, '/teach');
 	}
 
+	const now = new Date();
+	const own = openEnrollment
+		? await (async () => {
+				const read = await ownEdition(platform?.env, locals.db, openEnrollment, now);
+				const [people, lessons] = await Promise.all([
+					ownRequestPeople(locals.db, reads, openEnrollment),
+					ownLessons(locals.db, openEnrollment, read)
+				]);
+				const timeline = await ownTimelineSteps(
+					platform?.env,
+					locals.db,
+					openEnrollment,
+					read,
+					{
+						examiner: people.examiner?.name ?? people.examiner?.initials ?? null,
+						next: lessons.next
+					},
+					now
+				);
+				return { people, lessons, timeline };
+			})()
+		: null;
+
 	return {
 		flow,
 		consolidation,
@@ -88,38 +116,37 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 		courseOptions,
 		// Deliberately excludes jiraIssueKey and jiraSyncError: whether the issue
 		// has been filed yet is our problem, not something to worry a student with.
-		request: openEnrollment
-			? {
-					id: openEnrollment.id,
-					course: openEnrollment.course,
-					status: openEnrollment.status,
-					createdAt: openEnrollment.createdAt,
-					availability: openEnrollment.availability,
-					notificationPreference: openEnrollment.notificationPreference,
-					// Dates for the timeline on the request panel.
-					vatusaAssignedOn: openEnrollment.vatusaAssignedOn,
-					vatusaCompletedOn: openEnrollment.vatusaCompletedOn,
-					certificationAppliedAt: openEnrollment.certificationAppliedAt,
-					// Set while a roster removal can still be undone: what the paused
-					// copy tells them to be back by, as a facility day (`YYYY-MM-DD`) so
-					// the server and the browser show the same date.
-					restoreBy: openEnrollment.restoreBy ? toFacilityDate(openEnrollment.restoreBy) : null,
-					// Jira holds initials; the student is shown who that is.
-					teacher: await findAssignee(locals.db, reads, openEnrollment.teacher),
-					instructor:
-						openEnrollment.status === 'rating-exam'
-							? await findAssignee(locals.db, reads, openEnrollment.reInstructor)
-							: null,
-					waitlist:
-						openEnrollment.status === 'waitlist'
-							? await getWaitlistPosition(locals.db, openEnrollment)
-							: null,
-					moodleUrl:
-						openEnrollment.status === 'in-training'
-							? (MOODLE_COURSE_URLS[openEnrollment.course] ?? null)
-							: null
-				}
-			: null,
+		// Deliberately no CID, the student's or a teacher's (decision 0051).
+		request:
+			openEnrollment && own
+				? {
+						id: openEnrollment.id,
+						course: openEnrollment.course,
+						status: openEnrollment.status,
+						createdAt: openEnrollment.createdAt,
+						availability: openEnrollment.availability,
+						notificationPreference: openEnrollment.notificationPreference,
+						// Dates for the timeline on the request panel.
+						vatusaAssignedOn: openEnrollment.vatusaAssignedOn,
+						vatusaCompletedOn: openEnrollment.vatusaCompletedOn,
+						certificationAppliedAt: openEnrollment.certificationAppliedAt,
+						// Set while a roster removal can still be undone: what the paused
+						// copy tells them to be back by, as a facility day (`YYYY-MM-DD`) so
+						// the server and the browser show the same date.
+						restoreBy: openEnrollment.restoreBy ? toFacilityDate(openEnrollment.restoreBy) : null,
+						// Jira holds initials; the student is shown who that is.
+						...own.people,
+						waitlist:
+							openEnrollment.status === 'waitlist'
+								? await getWaitlistPosition(locals.db, openEnrollment)
+								: null,
+						lessons: own.lessons,
+						// "Your training request": its steps, with a line per lesson.
+						timeline: own.timeline,
+						// Whether withdrawing gives up a lesson plan passed: the confirmation says so.
+						passedLessons: Object.keys(openEnrollment.lessonPasses ?? {}).length > 0
+					}
+				: null,
 		enroll:
 			flow === 'enroll' && rosterMember
 				? {
@@ -286,11 +313,11 @@ export const actions: Actions = {
 		}
 
 		// Scoped by CID inside, so a guessed id cannot withdraw someone else's.
-		const withdrawn = await withdrawEnrollment(locals.db, platform?.env, id, session.user.cid);
+		const result = await withdrawEnrollment(locals.db, platform?.env, id, session.user.cid);
 
-		if (!withdrawn) {
-			return fail(404, { formError: 'That request is no longer open.' });
-		}
+		// Paused by a roster removal: it waits for its student to come back, as it is.
+		if (result === 'paused') return fail(409, { formError: 'Your request is paused.' });
+		if (result === 'gone') return fail(404, { formError: 'That request is no longer open.' });
 
 		redirect(303, '/');
 	}

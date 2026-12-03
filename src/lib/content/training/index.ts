@@ -1,11 +1,12 @@
 /**
- * The copy on `/`: one block per view a member can land on.
+ * The copy on `/`: one block per view with no open request, and Audit's.
+ * The student's page for an open request (`OwnRequest.svelte`) words itself.
  *
  * **To change wording, edit the `.md` file. To change a panel's title or its
  * buttons, edit the entry below.** Nothing else needs touching — the page
  * renders whatever is here.
  *
- * `TRAINING_COPY` is keyed by `TrainingFlow`, and `satisfies` makes a view
+ * `TRAINING_COPY` is keyed by those views, and `satisfies` makes a view
  * without copy a type error rather than a blank page. The shape — title, body,
  * actions — is deliberately what a CMS record would hold, so moving this out of
  * the repo means swapping where these objects come from, not rewriting the page.
@@ -16,26 +17,19 @@
  * decisions/0011-site-copy-in-repo-course-content-elsewhere.md
  *
  * What the page draws itself, around this copy: anything that is data rather
- * than prose — the place in the queue, consolidation hours, the assigned
- * teacher, the course, and the enrollment form.
+ * than prose — consolidation hours, the course, and the enrollment form.
  */
 import { COMMUNITY_URL } from '$lib/config';
-import type { TrainingFlow } from '$lib/training-flow';
+import type { NoRequestFlow } from '$lib/home-panels';
 import { ENROLLMENT_COPY } from '$lib/content/enrollment';
-import backOnHomeRoster from './back-on-home-roster.md';
 import becomeController from './become-controller.md';
 import certificationUpdate from './certification-update.md';
 import consolidating from './consolidating.md';
 import consolidationUnknown from './consolidation-unknown.md';
-import inTraining from './in-training.md';
-import leftHomeRoster from './left-home-roster.md';
-import needsCatp from './needs-catp.md';
-import ratingExam from './rating-exam.md';
 import signedOut from './signed-out.md';
 import tier2 from './tier-2.md';
 import transferOrVisit from './transfer-or-visit.md';
 import visitingController from './visiting-controller.md';
-import waitlist from './waitlist.md';
 
 export type CopyAction = {
 	label: string;
@@ -56,27 +50,6 @@ export type CopyBlock = {
 };
 
 const BECOME_CONTROLLER_URL = `${COMMUNITY_URL}/visit/become-a-controller`;
-
-const ESCAPES: Record<string, string> = {
-	'&': '&amp;',
-	'<': '&lt;',
-	'>': '&gt;',
-	'"': '&quot;',
-	"'": '&#39;'
-};
-
-/**
- * A block whose body names data, such as `{course}`, with those filled in.
- * The values are escaped, so the body stays HTML only this repo wrote.
- */
-export function fillCopy(copy: CopyBlock, values: Record<string, string>): CopyBlock {
-	return {
-		...copy,
-		body: copy.body.replace(/\{(\w+)\}/g, (token, key: string) =>
-			key in values ? values[key].replace(/[&<>"']/g, (c) => ESCAPES[c]) : token
-		)
-	};
-}
 
 export const TRAINING_COPY = {
 	// --- No open request -----------------------------------------------------
@@ -125,41 +98,12 @@ export const TRAINING_COPY = {
 		body: ENROLLMENT_COPY.whatHappensNext
 	},
 
-	// --- An open request, by status ------------------------------------------
-	waitlist: {
-		title: "You're on the waitlist",
-		body: waitlist,
-		actions: [{ label: 'See the waitlist', href: '/waitlist' }]
-	},
-	'in-training': {
-		title: "You're in training",
-		body: inTraining
-	},
-	'rating-exam': {
-		title: 'Your rating exam',
-		body: ratingExam
-	},
-	'needs-catp': {
-		title: 'Further training',
-		body: needsCatp
-	},
+	// --- A request at Audit, until its view moves ----------------------------
 	'certification-update': {
 		title: 'Your course is being audited',
 		body: certificationUpdate
-	},
-	// Removed by the roster removals job, and still restorable. Filled in with
-	// `fillCopy`: `{course}` and `{restoreBy}`.
-	'left-home-roster': {
-		title: 'Your request is paused',
-		body: leftHomeRoster
-	},
-	// The same request, its student home again: the next pass restores it.
-	// Filled in with `fillCopy`: `{course}`.
-	'back-on-home-roster': {
-		title: 'Your request is coming back',
-		body: backOnHomeRoster
 	}
-} as const satisfies Record<TrainingFlow, CopyBlock>;
+} as const satisfies Record<NoRequestFlow | 'certification-update', CopyBlock>;
 
 /** Blocks that are not a view of their own. */
 export const SHARED_COPY = {
@@ -189,15 +133,10 @@ export const SHARED_COPY = {
 /** Short strings that are not worth a markdown file each. */
 export const TRAINING_TEXT = {
 	signInButton: 'Connect VATSIM Account',
-	/** Beside Teacher / Instructor, before staff have set one on the board. */
-	notAssignedYet: 'Not assigned yet',
-	/** In training, when the course has no Moodle link in `MOODLE_COURSE_URLS`. */
-	noCourseLink:
-		'Your teacher will point you to the course material to work through between sessions.',
-	openCourseButton: 'Open your course',
 	/** The enroll view, in the unlikely case we cannot work out their next course. */
 	noNextCourse:
 		"We couldn't work out which course is next for you. Please contact the training staff.",
+	/** Withdraw at Audit, in its old view. */
 	withdraw: {
 		intro:
 			'Not quite ready? Withdrawing lets someone else take your place in line. You can submit a new request any time.',
