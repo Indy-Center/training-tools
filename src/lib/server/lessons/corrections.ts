@@ -201,7 +201,7 @@ export async function saveCorrection(
 			})
 			.where(and(atRevision, requestWritten))
 			.returning({ id: gradesheetsTable.id })
-	] as unknown as Parameters<Database['batch']>[0])) as unknown[];
+	] as unknown as Parameters<Database['batch']>[0])) as readonly unknown[];
 	const saved = rest[rest.length - 1] as { id: string }[];
 	return { saved: saved.length > 0 };
 }
