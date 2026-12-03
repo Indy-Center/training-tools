@@ -99,6 +99,8 @@ part works, written for whoever maintains it.
 | `POST /teach/lesson/new?student={cid}`   | teacher       | `?/start` makes the lesson's draft and opens it                                                                    |
 | `GET /teach/lesson/{id}`                 | teacher       | Teach from a lesson's draft; only its own teacher, on the roster; 404 for anyone else                              |
 | `POST /teach/lesson/{id}`                | teacher       | `?/save` saves the outline's ticks (409 from an older revision); `?/discard` deletes the draft                     |
+| `GET /teach/lesson/{id}/finish`          | teacher       | Finish a lesson: what is left to fix, its result, next, time and position; its own teacher only, 404 otherwise     |
+| `POST /teach/lesson/{id}/finish`         | teacher       | `?/file` saves the gradesheet and deletes the draft (400 with what to fix, 409 from an older revision)             |
 | `GET /teachers`                          | admin         | The teacher roster, open slots                                                                                     |
 | `GET /teachers/{cid}`                    | admin/self    | One teacher's profile, students and timeline                                                                       |
 | `POST /teachers/{cid}`                   | admin/self    | `?/updateProfile` (self too), `?/updateAdmin`, `?/setQualifications`, `?/comment` (admin, never on their own page) |
@@ -515,7 +517,8 @@ src/
 │   │   ├── activity.ts        activity_log writes
 │   │   ├── enrollments/       submit, withdraw, waitlist position and stats, the Jira passes, and keeping a student's edition
 │   │   ├── courses/           the gradesheets switch: which courses are on, and switching one
-│   │   ├── lessons/           lesson drafts: starting, finding, saving (by revision) and discarding one
+│   │   ├── lessons/           lesson drafts: starting, finding, saving (by revision), discarding and filing one;
+│   │   │                      opening one for its teacher; reading the gradesheets filed for a request
 │   │   ├── scheduled.ts       the cron's job list, in order, and the runner that guards each
 │   │   ├── job-health.ts      records each job's last run, and alerts the tech team on a change
 │   │   ├── training-flow.ts   loadTrainingContext(): the one gate for / and /enroll/tier-2
@@ -1222,9 +1225,11 @@ while identity can't be asked for teachers' initials, which say whose student
 it is, it answers 503.
 
 - **Lesson:** any lesson plan of the student's kept edition (`getKeptEdition()`)
-  but an exam. Their next is chosen: the first that isn't passed or credited
-  (none is, until filing). The form says when the plan is ahead of or earlier
-  than their next, practice at Rating Exam, or a repeat.
+  but an exam. Their next is chosen: the one the last filing kept on the
+  request, while the edition still has it and it isn't an exam, else the first
+  that isn't passed. The form says when the plan is a repeat (one already
+  taught, with the outstanding items it left, or "already passed"), practice at
+  Rating Exam, or ahead of or earlier than their next.
 - **Where:** asked only when the plan names several places; one that names none
   may be taught in all three.
 - **Scenario:** in the sweatbox, when the plan has scenarios (retired ones are
@@ -1266,7 +1271,9 @@ Needs CATP, doesn't close it.
   marks every task with no mark, leaving tasks already met on a repeat blank.
   The heading counts the tasks graded, and on a repeat the outstanding items,
   with an "Already passed" chip that hides the tasks met before and not graded
-  now. Until gradesheets are filed every lesson is a first one.
+  now. A lesson is a repeat once a gradesheet is filed for its plan on the
+  request; here every filed lesson counts as earlier, and Finish goes by the
+  Start it is given.
 - **Passing, outstanding and next** (`$lib/passing.ts`, plain functions) is the
   one place that decides them; nothing else compares a grade with a minimum to
   say what passed. A lesson passes its plan when every required task reached
@@ -1300,6 +1307,56 @@ Needs CATP, doesn't close it.
   once. While the edition can't be read, no grade is dropped.
 - **Discard this lesson** asks first, then deletes the draft and goes to
   `/teach`.
+- **Finish**, in the bar and under the tasks, waits for the last save and opens
+  `/teach/lesson/{id}/finish`.
+
+**Finish** is `/teach/lesson/{id}/finish`, opened like the lesson only by its
+teacher. Its rules are plain functions in `$lib/lesson-finish.ts`
+(`checkFinish()`), run by the page as the teacher types and again by File. It
+answers 503 while the edition or the catalogue can't be read.
+
+- **To fix,** each linking to its task or field, and stopping File: a required
+  task with no mark ("needs a grade, or not observed"; on a repeat only when no
+  earlier lesson met it), a grade below the minimum with no reason or comment,
+  a comment or the general comments with a character outside the basic plane
+  ("VATUSA can't keep emoji: take it out."), and no position ("Pick the
+  position the lesson was worked on.").
+- **Result:** passed, not passed, or on a repeat that falls short of a plan
+  already passed, neither (`lessonResult()`).
+- **Next:** preset by `nextPreset()`; any lesson plan but an exam may be chosen.
+  With nothing to preset (a pass that leaves nothing to teach, or a plan no
+  longer in the edition) none may be chosen.
+- **Start** is when Start was pressed, and may be changed, but not to the
+  future. Earlier lessons are those that started before it. **Duration** is
+  hours and minutes (`1:30`), preset from Start to now: more than 0 and under
+  24 hours; under half the plan's time it warns and still files.
+- **Position** is a facility and type such as `IND_GND`, picked from
+  `positionChoices()`: each of the catalogue's positions in use whose callsign
+  VATUSA would take, its middle part dropped, then `ZID_` with each type.
+- **General comments.** These fields are kept in the browser's `localStorage`
+  until the lesson is filed, not on the server.
+- **File** (`?/file`, `fileDraft()` in `$lib/server/lessons/drafts.ts`) saves
+  the gradesheet, keeps the request's passes and next, and deletes the draft,
+  in one batch that applies only while the draft is at the revision Finish was
+  opened at; otherwise "This lesson was changed in another tab. Reload to carry
+  on." (409). The gradesheet takes the draft's id, so filing twice makes one,
+  and the second goes where the first did: `/teach?filed={id}`, which says what
+  was filed, its result and next, with a link to `/gradesheets/{id}`.
+
+`gradesheets` holds one row per lesson filed. It copies everything it shows, so
+a later edit in the CMS changes none of it: the plan's code and title, the
+edition, the outline's titles, each graded task (`lines`: plan task id, number,
+name, required, the grade's place, number and label or not observed, reason,
+comment), the minimum and the whole scale, where, the scenario and difficulty,
+the position, start and duration, the teacher, the general comments, the result
+and the next plan. A blank optional task is saved as not observed; on a repeat
+a blank task already met is left out. `$lib/server/lessons/gradesheets.ts`
+reads them (`filedLessons()` is what `$lib/passing` takes).
+
+The request keeps two things from its lessons: `lesson_passes`, the plans
+passed with the gradesheet that earned each (`standing()` over every lesson
+filed; a pass once kept is not taken away by a later filing), and
+`next_lesson_plan_id`, the next chosen at the last Finish.
 
 On `/teach`, a student's row offers **Teach** (to setup) when the teacher may
 teach them a lesson, and **Resume** with the plan's code when the teacher has a

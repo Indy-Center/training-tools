@@ -42,6 +42,18 @@ describe('DraftSaver', () => {
 		expect(copy()).toBeNull();
 	});
 
+	it('says a change is waiting from the moment it is made until the server has it', async () => {
+		const { saver } = setup([{ revision: 5 }]);
+		expect(saver.pending).toBe(false);
+
+		saver.change(ticks('a'));
+		expect(saver.pending).toBe(true);
+		expect(saver.state).toBe('saved');
+
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(saver.pending).toBe(false);
+	});
+
 	it('sends a burst of changes as one save, the last', async () => {
 		const { saver, sent } = setup([{ revision: 5 }]);
 

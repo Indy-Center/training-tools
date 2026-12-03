@@ -44,6 +44,11 @@ export class DraftSaver {
 		return this.#state;
 	}
 
+	/** Whether a change is still waiting for the server: `state` stays `saved` until its save starts. */
+	get pending(): boolean {
+		return this.#latest !== null;
+	}
+
 	/** The teacher changed something: keep a copy, and save it soon. */
 	change(content: DraftContent): void {
 		if (this.#state === 'stale') return;

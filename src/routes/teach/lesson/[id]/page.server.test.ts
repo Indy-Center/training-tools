@@ -12,7 +12,7 @@ import { CMS_ENV, fakeCms, fakeEdition } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
 import { testSession } from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
-import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { actions, load } from './+page.server';
 
 /**
@@ -373,6 +373,30 @@ describe('/teach/lesson/[id] grading', () => {
 		]);
 		expect(data.tasks.map(isGraded)).toEqual([true, false]);
 		expect(data.earlier).toEqual({ repeat: false, metBefore: [] });
+	});
+
+	it('is a repeat once a lesson on its plan is filed, with the tasks that lesson met', async () => {
+		// A lesson on another plan says nothing to this one.
+		const [line] = (await seedGradesheet(db)).lines;
+		expect((await loadAs(TEACHER.cid)).earlier).toEqual({ repeat: false, metBefore: [] });
+
+		// X-GC-2's minimum is the second point: a first lesson below it, then one that met it.
+		const on = { lessonPlanId: 'plan-x-gc-2' };
+		const mark = (position: number) => ({ position, number: position, label: `Point ${position}` });
+		await seedGradesheet(db, {
+			...on,
+			id: 'sheet-2',
+			lines: [{ ...line, taskId: T1, mark: mark(1) }]
+		});
+		expect((await loadAs(TEACHER.cid)).earlier).toEqual({ repeat: true, metBefore: [] });
+
+		await seedGradesheet(db, {
+			...on,
+			id: 'sheet-3',
+			startedAt: new Date('2026-11-12T15:00:00Z'),
+			lines: [{ ...line, taskId: T1, mark: mark(2) }]
+		});
+		expect((await loadAs(TEACHER.cid)).earlier).toEqual({ repeat: true, metBefore: [T1] });
 	});
 
 	it('saves the grades with the draft, and opens with them', async () => {

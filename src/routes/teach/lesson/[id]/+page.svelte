@@ -2,6 +2,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { deserialize, enhance } from '$app/forms';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import {
 		Alert,
@@ -215,6 +216,17 @@
 
 	function markTheRest() {
 		grades = markRest(data.tasks, grades, data.earlier);
+	}
+
+	const finishHref = $derived(`/teach/lesson/${data.draft.id}/finish`);
+
+	/** To Finish once the server has every change, so it opens at the draft's latest revision. */
+	async function finish(event: MouseEvent) {
+		event.preventDefault();
+		while (saver.pending && (saver.state === 'saved' || saver.state === 'saving')) {
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
+		await goto(finishHref);
 	}
 
 	const statusText: Record<SaveState, string> = {
@@ -465,6 +477,9 @@
 				<Button variant="secondary" onclick={markTheRest}>Mark the rest not observed</Button>
 			</div>
 		{/if}
+		<div class="mt-6">
+			<Button href={finishHref} onclick={finish}>Finish</Button>
+		</div>
 		<form
 			method="POST"
 			action="?/discard"
@@ -515,6 +530,7 @@
 				><span><span class="max-sm:sr-only">Grading{' '}</span>Scale</span></Button
 			>
 		{/if}
+		<Button href={finishHref} onclick={finish}>Finish</Button>
 	</div>
 </div>
 
