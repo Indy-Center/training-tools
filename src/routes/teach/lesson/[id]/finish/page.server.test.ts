@@ -480,10 +480,17 @@ describe('/teach/lesson/[id]/finish file', () => {
 		expect((await sheets())[0]).toMatchObject({ durationMinutes: 20 });
 	});
 
-	it('takes the Start typed in, and a lesson filed later can stand on it', async () => {
+	it('takes the Start typed in', async () => {
 		const id = await teach('X-GC-1', PASSING);
 		await filing(TEACHER.cid, id, { start: '2026-11-18T15:00:00.000Z' });
 		expect((await sheets())[0].startedAt).toEqual(new Date('2026-11-18T15:00:00.000Z'));
+	});
+
+	it('copies the edition’s number from the edition read, when the request kept none', async () => {
+		await db.update(enrollmentsTable).set({ editionNumber: null });
+		const id = await teach('X-GC-1', PASSING);
+		await filing(TEACHER.cid, id);
+		expect((await sheets())[0]).toMatchObject({ editionId: 'x-gc-v1', editionNumber: 1 });
 	});
 
 	describe('a repeat', () => {

@@ -43,6 +43,8 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			id: sheet.id,
 			planCode: sheet.planCode,
 			planTitle: sheet.planTitle,
+			/** The edition the lesson was taught on; null on a gradesheet that copied none. */
+			editionNumber: sheet.editionNumber,
 			result: sheet.result,
 			/** Whether an earlier lesson was filed for this plan on the same request. */
 			repeat: filed.some(

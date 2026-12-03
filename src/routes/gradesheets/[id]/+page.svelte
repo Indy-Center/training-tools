@@ -151,6 +151,12 @@
 							<dd>{sheet.scenarioName}{sheet.difficulty ? `, ${sheet.difficulty}` : ''}</dd>
 						</div>
 					{/if}
+					{#if sheet.editionNumber !== null}
+						<div>
+							<dt>Edition</dt>
+							<dd>{sheet.editionNumber}</dd>
+						</div>
+					{/if}
 					{#if data.staff}
 						<div>
 							<dt>VATUSA</dt>

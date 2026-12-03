@@ -109,6 +109,7 @@ describe('/gradesheets/[id]', () => {
 			id: 'sheet-1',
 			planCode: 'X-GC-1',
 			planTitle: 'Made-up lesson X-GC-1',
+			editionNumber: 1,
 			result: 'not-passed',
 			repeat: false,
 			next: { code: 'X-GC-1', title: 'Made-up lesson X-GC-1' },

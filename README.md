@@ -1364,7 +1364,8 @@ answers 503 while the edition or the catalogue can't be read.
 
 `gradesheets` holds one row per lesson filed. It copies everything it shows, so
 a later edit in the CMS changes none of it: the plan's code and title, the
-edition, the outline's titles, each graded task (`lines`: plan task id, number,
+edition (its id as the request kept it, its number as the edition read says
+it), the outline's titles, each graded task (`lines`: plan task id, number,
 name, required, the grade's place, number and label or not observed, reason,
 comment), the minimum and the whole scale, where, the scenario and difficulty,
 the position, start and duration, the teacher, the general comments, the result
@@ -1379,7 +1380,8 @@ Evaluator on its course (on leave or not), and a training admin. Anyone else
 gets the 404 an unknown id gets, the teacher who filed it included once they
 no longer teach the course. It shows the gradesheet's own copy and reads
 nothing from the CMS: the result (and whether the lesson was a repeat), next,
-teacher, when, length, where, position, scenario, the outline's titles, the
+teacher, when, length, where, position, scenario, the edition's number (when
+the gradesheet copied one), the outline's titles, the
 general comments, the tasks below the minimum, and every task with its grade,
 reason and comment; the scale opens from its header. No averages. Staff (the
 teacher and the admin) also see the student and a VATUSA row, which says "Not

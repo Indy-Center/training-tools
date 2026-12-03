@@ -204,7 +204,8 @@ export const actions: Actions = {
 					planCode: plan.code,
 					planTitle: plan.title,
 					editionId: request.editionId,
-					editionNumber: request.editionNumber,
+					// The edition the lesson was read from says its own number.
+					editionNumber: finish.edition.version.number,
 					outline: outlineTitles(plan.outline),
 					lines: gradesheetLines(finish.tasks, finish.grades, check.earlier, minimumPosition),
 					minimum: minimum ? point(minimum) : null,
