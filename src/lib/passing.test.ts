@@ -13,6 +13,7 @@ import {
 	planStandings,
 	plansOutstanding,
 	settledPlans,
+	passedOf,
 	standing,
 	stillToPass,
 	type FiledLesson,
@@ -525,6 +526,16 @@ describe('credit, from placing', () => {
 			['p2', 1, 'credited'],
 			['p3', 1, 'not-passed']
 		]);
+	});
+
+	it('counts the plans passed or credited out of the plans that are not exams', () => {
+		expect(
+			passedOf(plans, { lessonPasses: { p3: 'l1', exam: 'l2' }, creditedPlanIds: ['p1'] })
+		).toEqual({ passed: 2, of: 3 });
+		expect(passedOf(plans, { lessonPasses: null, creditedPlanIds: null })).toEqual({
+			passed: 0,
+			of: 3
+		});
 	});
 
 	it('makes the next after a pass the first plan neither passed nor credited', () => {

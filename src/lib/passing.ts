@@ -248,6 +248,20 @@ export function settledPlans(
 }
 
 /**
+ * How far through the course a request is: the plans it has settled
+ * (`settledPlans()`) out of the edition's plans that are not exams.
+ */
+export function passedOf(
+	plans: readonly Plan[],
+	request: Parameters<typeof settledPlans>[1]
+): { passed: number; of: number } {
+	return {
+		passed: settledPlans(plans, request).size,
+		of: plans.filter((p) => !p.isExam).length
+	};
+}
+
+/**
  * The lesson plans still to pass, in the course's order: every plan of the
  * edition that is not an exam and not settled (passed, or credited by
  * placing). The course can end when there are none.

@@ -17,6 +17,7 @@ import {
 	readTrainingShares,
 	saveShares,
 	shareText,
+	teacherShares,
 	trainingShares
 } from './training-share';
 
@@ -196,6 +197,27 @@ describe('examinerShare', () => {
 			may: false,
 			reason: 'assigned-teacher'
 		});
+	});
+});
+
+describe('teacherShares', () => {
+	it('lists each teacher’s time and share, most first', () => {
+		const shares = {
+			known: true as const,
+			totalSeconds: 4 * 3600,
+			byTeacher: new Map([
+				[String(AB), 3600],
+				[String(CD), 3 * 3600]
+			])
+		};
+		expect(teacherShares(shares)).toEqual([
+			{ cid: String(CD), seconds: 3 * 3600, percent: 75 },
+			{ cid: String(AB), seconds: 3600, percent: 25 }
+		]);
+	});
+
+	it('lists no one when it can’t tell', () => {
+		expect(teacherShares({ known: false })).toEqual([]);
 	});
 });
 
