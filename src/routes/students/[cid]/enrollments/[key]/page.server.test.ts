@@ -303,6 +303,7 @@ describeNamedActions('/students/[cid]/enrollments/[key]', actions, [
 	'assignTeacher',
 	'changeTeacher',
 	'changeNextLesson',
+	'place',
 	'changeCourse',
 	'removeStudent',
 	'withdrawStudent',

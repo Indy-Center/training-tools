@@ -47,6 +47,7 @@ import {
 } from './completion';
 import { mayClaimExam, mayExamine, mayRecordExam } from './examiners';
 import { ownEdition, ownLessons } from './own-request';
+import { placeStudent } from './placing';
 import { actingOnSheet, requestActions } from './request-actions';
 import { staffOffers } from '$lib/staff-actions';
 
@@ -578,6 +579,32 @@ export const staffActions = {
 			.where(eq(enrollmentsTable.id, enrollment.id));
 		return {
 			sheetDone: `${enrollment.submittedName}’s next lesson is ${plan.code} ${plan.title}. They see it on their page.`
+		};
+	},
+
+	/**
+	 * Staff place a student at a lesson plan, with a reason (`placeStudent()`):
+	 * the plans before it are credited, and it becomes next. The form carries
+	 * the request's `revision` as the page read it; an older one is refused.
+	 */
+	place: async (event: Event) => {
+		const acted = await actingOnSheet(event, 'place');
+		if (acted.refused) return fail(acted.refused.status, { sheetError: acted.refused.message });
+		const { by, byCid, form, enrollment } = acted;
+
+		const plan = form.get('plan');
+		const why = form.get('why');
+		const revision = Number(form.get('revision') || NaN);
+		const result = await placeStudent(event.platform?.env, event.locals.db, enrollment, {
+			planId: typeof plan === 'string' ? plan : '',
+			reason: typeof why === 'string' ? why : '',
+			revision: Number.isInteger(revision) ? revision : null,
+			by: { cid: byCid, name: by },
+			now: new Date()
+		});
+		if (!result.ok) return fail(result.status, { sheetError: result.message });
+		return {
+			sheetDone: `${enrollment.submittedName} is placed at ${result.plan.code} ${result.plan.title}. The lesson plans before it are credited.`
 		};
 	}
 };

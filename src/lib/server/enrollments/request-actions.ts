@@ -57,7 +57,7 @@ export async function acting(event: Pick<RequestEvent, 'locals' | 'request'>) {
 
 export type ActingOnSheet =
 	| { refused: { status: 404 | 409; message: string } }
-	| { refused: null; by: string; form: FormData; enrollment: Enrollment };
+	| { refused: null; by: string; byCid: string; form: FormData; enrollment: Enrollment };
 
 /**
  * `acting()`, and the request it names, while its stage allows `action`
@@ -72,7 +72,7 @@ export async function actingOnSheet(
 	const enrollment = id ? ((await getEnrollment(event.locals.db, id)) ?? null) : null;
 	const refused = staffRefusal(action, enrollment);
 	if (refused || !enrollment) return { refused: refused ?? { status: 404, message: GONE } };
-	return { refused: null, by: admin.name, form, enrollment };
+	return { refused: null, by: admin.name, byCid: admin.cid, form, enrollment };
 }
 
 /** A refusal in the sheet's banner. */

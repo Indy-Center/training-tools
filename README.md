@@ -87,10 +87,10 @@ part works, written for whoever maintains it.
 | `GET /students/{cid}`                    | staff/teacher | One controller: timeline, every request, VATUSA training records, (staff) email and credentials                                                                                                                                                                                         |
 | `POST /students/{cid}`                   | staff/teacher | `?/setCertification`, `?/toggleEndorsement` (staff); `?/comment` (whoever may open the page)                                                                                                                                                                                            |
 | `GET /students/{cid}/enrollments/{key}`  | staff/teacher | One request by its TRK key: its lesson plans and training records narrowed to it; (`training:students:manage`) the card read live and staff's actions while open; (admin) Enrollment details and other facilities' records too; (teacher) `/teach`'s actions                            |
-| `POST /students/{cid}/enrollments/{key}` | staff/teacher | `/waitlist`'s actions on the request (Change next lesson included), as `POST /waitlist` takes them; `?/edit` (admin), as Edit card; `/teach`'s actions (teacher), as `POST /teach` takes them                                                                                           |
+| `POST /students/{cid}/enrollments/{key}` | staff/teacher | `/waitlist`'s actions on the request (Change next lesson and `?/place` included), as `POST /waitlist` takes them; `?/edit` (admin), as Edit card; `/teach`'s actions (teacher), as `POST /teach` takes them                                                                             |
 | `GET /certifications`                    | required      | Redirects (308) to `/students`, keeping `q`                                                                                                                                                                                                                                             |
 | `GET /certifications/{cid}`              | required      | Redirects (308) to `/students/{cid}`                                                                                                                                                                                                                                                    |
-| `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/changeNextLesson`, `?/withdrawStudent`, `?/editAvailability`, `?/removeStudent`; each refused at Audit (409)                                                                                             |
+| `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/changeNextLesson`, `?/place`, `?/withdrawStudent`, `?/editAvailability`, `?/removeStudent`; each refused at Audit (409)                                                                                  |
 | `GET /waitlist/enroll`                   | staff         | Enroll a controller: anyone on the roster, in any course a student can enrol in; `?cid=&course=` shows an open request (refused) and the requirements not met (warned)                                                                                                                  |
 | `POST /waitlist/enroll`                  | staff         | `?/enroll` files the request through `enrol()`, as `/`'s `?/enroll` does                                                                                                                                                                                                                |
 | `GET /teach`                             | teacher       | Lessons open for other teachers, a teacher's own students (next and last lesson, their actions), rating exams, slots, qualifications, resources                                                                                                                                         |
@@ -1117,6 +1117,25 @@ change course.` at any other stage): any other course. The date joined and
   lost. Refused when they already have an open request for the course
   (`They already have an open request for <course>.`, by `isOpenToStudent()`).
   The student isn't messaged and requirements aren't checked.
+- **Place at a lesson plan** (`?/place`: `plan`, `why`, and the request's
+  `revision` as the page read it), on the waitlist or In Training, with the
+  switch on or off; never once gradesheets ended (`They finish on training
+reports after Needs CATP.`), nor at Rating Exam (`Place at a lesson plan is
+for a student on the waitlist or in training.`). The edition is the kept
+  one, or the course's current one, which placing keeps; either needs a number
+  on every grade point (`<course> has no published edition with a number on
+every grade point, so no one can be placed yet.`). Any plan that is not an
+  exam; the reason is required (`Say why.`) and for staff only. Every plan
+  before it that is not an exam is credited (`creditedBefore()` in
+  `$lib/passing.ts`) and it becomes next; placing again replaces the credits,
+  either way, and passes are never touched. Saved in one write with who and
+  when (`placed_*`, `credited_plan_ids`), guarded on `enrollments.revision`,
+  which each placing moves on by one: a placing from an older revision is
+  refused (409, `This request was changed since you opened it. Reload to see
+it.`) and nothing of it is written. Then the card is noted, without the
+  reason (`Placed at <code> by <name>. The lesson plans before it are
+credited.`); Jira down loses only the note. `$lib/placing.ts` and
+  `$lib/server/enrollments/placing.ts`.
 
 **Which actions a stage allows is one rule**, `staffOffers()` in
 `$lib/staff-actions.ts`, re-exported by the student-actions module
