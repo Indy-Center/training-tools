@@ -178,7 +178,8 @@ export function buildTimeline(input: {
 	comments?: readonly Comment[];
 }): TimelineEntry[] {
 	return [
-		...input.activity.map(fromActivity),
+		// A course's switch is logged under the admin who changed it, and is not their history.
+		...input.activity.filter((row) => !row.event.startsWith('course.')).map(fromActivity),
 		...fromQualifications(input.qualifications),
 		...fromCertifications(input.certifications),
 		...(input.comments ?? []).map(fromComment)

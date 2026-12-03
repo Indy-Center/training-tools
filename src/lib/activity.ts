@@ -28,7 +28,10 @@ export const ACTIVITY_EVENTS = [
 	'teacher.initials',
 	'teacher.availability',
 	'teacher.message',
-	'teacher.slots'
+	'teacher.slots',
+	// A course's gradesheets switch, written under the training admin who
+	// changed it: `note` is the course. No controller's timeline shows it.
+	'course.gradesheets'
 ] as const;
 export type ActivityEvent = (typeof ACTIVITY_EVENTS)[number];
 
@@ -56,5 +59,6 @@ export const ACTIVITY_LABELS: Record<ActivityEvent, string> = {
 	'teacher.initials': 'Initials changed',
 	'teacher.availability': 'Availability changed',
 	'teacher.message': 'Message to students changed',
-	'teacher.slots': 'Student slots changed'
+	'teacher.slots': 'Student slots changed',
+	'course.gradesheets': 'Gradesheets switch changed'
 };

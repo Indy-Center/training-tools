@@ -250,6 +250,35 @@ export const enrollmentsTable = sqliteTable(
 		 */
 		ctrsCheckedAt: integer('ctrs_checked_at', { mode: 'timestamp' }),
 
+		/**
+		 * The course edition this request's student is taught and graded on: the
+		 * CMS's id for it, and its number. Kept the first time the card is read as
+		 * In Training with a teacher while the course is switched on for
+		 * gradesheets, and never changed or cleared after. Having one is what makes
+		 * the student a gradesheet student (`isGradesheetStudent()` in
+		 * `$lib/gradesheet-student.ts`). See `$lib/server/enrollments/edition.ts`.
+		 */
+		editionId: text('edition_id'),
+		editionNumber: integer('edition_number'),
+		/**
+		 * Set while the request is owed an edition: the read that should have kept
+		 * one marks it, and it is cleared in the write that keeps the edition. The
+		 * `owed editions` job fills those the CMS could not be read for.
+		 */
+		editionOwedAt: integer('edition_owed_at', { mode: 'timestamp' }),
+		/**
+		 * The day a teacher was assigned (`YYYY-MM-DD`): the card's `Teacher
+		 * Assigned`, read with the rest of the card, or the facility day the card
+		 * was seen to move into In Training when the card's was empty then. The
+		 * first value is kept. Null for a row closed before it was ever read.
+		 */
+		teacherAssignedOn: text('teacher_assigned_on'),
+		/**
+		 * The facility day (`YYYY-MM-DD`) the card was first read at Needs CATP.
+		 * Gradesheets end for this request then, for good.
+		 */
+		gradesheetsEndedOn: text('gradesheets_ended_on'),
+
 		createdAt: integer('created_at', { mode: 'timestamp' })
 			.notNull()
 			.default(sql`(unixepoch())`),

@@ -21,7 +21,8 @@
 		"deploy": "npm run build && wrangler deploy"
 	},
 	"dependencies": {
-		"@indy-center/indy-larry-worker": "^2.1.0"
+		"@indy-center/indy-larry-worker": "^2.1.0",
+		"zod": "^4.6.7"
 	},
 	"devDependencies": {
 		"@iconify/json": "^2.2.379",

@@ -103,6 +103,8 @@ part works, written for whoever maintains it.
 | `GET /admin/audit`                       | admin         | Finished courses waiting on the TA                                                                                 |
 | `POST /admin/audit`                      | admin         | `?/complete` moves the card to Completed                                                                           |
 | `GET /admin/cards/{key}`                 | admin         | Redirects (308) to `/students/{cid}/enrollments/{key}`, the request filed as `key`; 404 for a key no request has   |
+| `GET /stats/courses/{code}`              | admin         | One course: its gradesheets switch; 404 for Custom Training and a code that is no course                           |
+| `POST /stats/courses/{code}`             | admin         | `?/switch` switches the course on or off for gradesheets                                                           |
 
 `?/enroll` and `/enroll/tier-2` are open only to members `/` offers them to —
 both gate on `loadTrainingContext()`, the same call `/` renders from.
@@ -110,7 +112,10 @@ both gate on `loadTrainingContext()`, the same call `/` renders from.
 the load **and** in every action that needs it — `hooks.server.ts` only checks
 for a session, and a form action runs before any load. `?/withdraw` is only
 scoped to the caller's own request. Because `/` is public, its two actions
-check for a session themselves; no other route has to.
+check for a session themselves; no other route has to. The exception is
+everything under `/stats/courses`, which `hooks.server.ts` itself keeps to
+training admins (`ADMIN_PATHS`), sending anyone else signed in to `/`; the
+course page's load and action check again all the same.
 
 `training:admin` implies every other `training:*` role, so a training admin
 reaches `/students` without holding `training:certifications:edit` itself.
@@ -223,6 +228,7 @@ Every 10 minutes (`*/10 * * * *`), in this order:
 | jira board import         | Creates rows for TRK issues filed by hand on the board (`importBoardIssues`)                                                                                                                |
 | enrollment reconcile      | Files enrollments that never reached Jira (`reconcileEnrollments`)                                                                                                                          |
 | enrollment status sweep   | Reads TRK status, Teacher and RE Instructor back (`sweepEnrollmentStatuses`), then dates up to 20 open rows from the changelog (`backfillStatusSince`)                                      |
+| owed editions             | Keeps the course's current edition for requests owed one since the CMS could not be read; asks the CMS nothing when none is owed (`fillOwedEditions`)                                       |
 | roster removals           | Removes requests whose student left the home roster, restores them on return (`processRosterRemovals`)                                                                                      |
 | examiner cleanup          | Removes RE Instructor from cards back in training (`clearReturnedExaminers`)                                                                                                                |
 | ctrs records              | Moves a Rating Exam card on a pass or fail, and an In Training card on a Recommend, filed on VATUSA's own form (`checkCtrsRecords`)                                                         |
@@ -501,7 +507,8 @@ src/
 │   │   ├── student-page.ts    /students/{cid}: who may see it, and what each viewer gets
 │   │   ├── comments.ts        comments on a timeline: who may see them, and the save
 │   │   ├── activity.ts        activity_log writes
-│   │   ├── enrollments/       submit, withdraw, waitlist position and stats, and the Jira passes
+│   │   ├── enrollments/       submit, withdraw, waitlist position and stats, the Jira passes, and keeping a student's edition
+│   │   ├── courses/           the gradesheets switch: which courses are on, and switching one
 │   │   ├── scheduled.ts       the cron's job list, in order, and the runner that guards each
 │   │   ├── job-health.ts      records each job's last run, and alerts the tech team on a change
 │   │   ├── training-flow.ts   loadTrainingContext(): the one gate for / and /enroll/tier-2
@@ -715,6 +722,9 @@ changes, qualification changes and certification grants and revocations. Roster
 and teacher events are in `activity_log`; the rest is read from each table's own
 history. `$lib/server/timeline.ts` is the only reader, because all of this is
 meant to move to a **central log on identity** — that is the file to repoint.
+`activity_log` also holds each change of a course's gradesheets switch
+(`course.gradesheets`), under the CID of the admin who made it; no timeline
+shows those.
 
 **Comments** are notes staff and teachers leave about a controller (`comments`
 table, `$lib/server/comments.ts`), shown in the timeline. They are never shown to
@@ -1002,6 +1012,40 @@ and not retried, so the count can run short, never long.
 `Training Completed`, `RE Completed` and `Certificate Updated`
 are still stamped by the step that earns them, because the certification is
 held on a card that reaches Audit without them.
+
+**Reading a card also keeps three things on the request**, in the same write
+that applies it (`applyIssueMove`, and the board import's insert), so the
+webhook, the sweep, the read-back after a step here and the import all do it:
+
+- **Teacher assigned** (`teacher_assigned_on`): the card's `Teacher Assigned`,
+  or the facility day the card is seen to move into In Training when the card's
+  is empty at that read. The first value is kept. An open request with none is
+  filled at its next read; a closed one stays empty.
+- **Gradesheets end** (`gradesheets_ended_on`): the facility day the card is
+  first read at Needs CATP. For that request for good.
+- **The edition** (`edition_id`, `edition_number`): the course's current
+  edition, kept the first time the card is read as In Training with a teacher,
+  when before that read the request was on the waitlist or had no teacher, and
+  the course's gradesheets switch is on at that moment. A card filed by hand and
+  imported already In Training with a teacher counts. It is never added by a
+  change of teacher, by a return from Needs CATP (or any read after gradesheets
+  ended), or by a move out of Removed, which is a restore. Once kept it is never
+  changed or cleared: not by a change of teacher, a return to the waitlist, or
+  the switch going off.
+
+A request with an edition is a **gradesheet student's**: `isGradesheetStudent()`
+in `$lib/gradesheet-student.ts` is the one place that says so, and
+`getKeptEdition()` in `$lib/server/enrollments/edition.ts` reads the edition
+from the CMS by its id (see Teacher resources).
+
+The write only marks the request as owed an edition (`edition_owed_at`); the
+reader then asks the CMS for the current one and keeps it (`keepOwedEdition`;
+after the response, for the webhook). If the CMS can't be read and no copy is
+kept, or its settings are unset, the request stays owed, and the `owed editions`
+job keeps the edition that is current when it can, whether or not the switch
+is still on. That job fails while a course's edition can't be read, so the tech
+team is told, and still fills the other courses first. A course the CMS says
+has no published edition leaves its requests owed, and the job says how many.
 
 **Passing is picked up automatically.** The cron reads the VATUSA transcript of
 everyone whose course is assigned and not yet passed, and dates
@@ -1341,6 +1385,30 @@ not-yet-applied row says why under it. **Audit complete** stays disabled until
 the certification is applied, asks first, and on success moves the card to
 Completed and says so in a toast. A refusal shows above the list and takes focus.
 
+**A course's page**, `/stats/courses/{code}`, holds its **gradesheets switch**:
+whether teachers grade the course's lessons with gradesheets. Every course is
+off until a training admin switches it on; Custom Training has no page (404).
+The switch saves as it is flipped and says so in a toast. `course_gradesheets`
+holds one row per course ever switched, with who last changed it and when, and
+each change is an entry in `activity_log` (`course.gradesheets`, under the
+admin's CID, naming the course). `$lib/server/courses/gradesheets.ts` is the
+only reader and writer; `isGradesheetsOn()` is the question the rest of the app
+asks. Switching on reads the course's current edition from the CMS (see Teacher
+resources) and is refused, changing nothing, when:
+
+- the course has no published edition (`This course has no published edition.`,
+  409). The page says the same in place of the switch, which then shows only
+  while it is on, so that it can go off;
+- a point of that edition's scale has no number (`<scale> has points with no
+number, so grades can't be averaged.`, 409);
+- the CMS can't be read, or its settings are unset, and no copy of the edition
+  is kept (`The CMS can't be read right now. Try again.`, 503). The page shows
+  the same line above the switch when it loads in that state.
+
+Switching off is never refused and doesn't ask the CMS. Nothing checks what the
+switch was when the page was drawn: the last save wins, and a save asking for
+what the switch already is changes nothing.
+
 **A request's page**, `/students/{cid}/enrollments/{key}` (`TRK-14`), shows a
 training admin the request's TRK card read live from Jira: its stage, RE
 Instructor, `Removal Reason` (set only with a move to Removed) and dates in
@@ -1430,6 +1498,20 @@ The training report reads the courseware catalogue's positions the same way,
 only the fields Centerline's `Position` is drawn from; one position missing
 one of them rejects the whole list. Payload has to accept `TRAINING_API_TOKEN`
 on that path; until it does, the report offers only typed callsigns.
+
+Gradesheets read payload's courseware there too (`courseware.ts`), with the
+same token: the course list (`GET {CMS_URL}/api/courseware/courses`,
+`getCourses`), a course's current edition (`/api/courseware/courses/:code/current`,
+`getCurrentEdition`), any published edition by its id
+(`/api/courseware/versions/:id`, `getEdition`) and the whole catalogue
+(`getCatalogue`). The two edition reads are null when payload answers 404 and no
+copy is kept. There is no shared package: `courseware-schema.ts` is this app's
+own zod schema of those documents, copied by hand from the types in payload's
+`src/courseware/document.ts`, and a change there is copied here. It drops the
+fields it doesn't name, so an addition in payload breaks nothing; a field that
+is missing or of another type rejects the whole document. Unlike the teacher
+resources, an unset `CMS_URL` or `TRAINING_API_TOKEN` is an error for these
+reads (`CmsNotConfiguredError`), even when a copy is kept.
 
 Reads go through a copy in D1 (`cms_copies`, one row per path). A copy under
 five minutes old is used without asking payload; an older one is refetched, and

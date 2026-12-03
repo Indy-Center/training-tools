@@ -70,7 +70,8 @@ describe('resolveStatusUpdate', () => {
 				reInstructor: null,
 				availability: null,
 				vatusaAssignedOn: null,
-				vatusaCompletedOn: null
+				vatusaCompletedOn: null,
+				teacherAssignedOn: null
 			}
 		});
 	});
@@ -89,7 +90,8 @@ describe('resolveStatusUpdate', () => {
 				reInstructor: null,
 				availability: null,
 				vatusaAssignedOn: null,
-				vatusaCompletedOn: null
+				vatusaCompletedOn: null,
+				teacherAssignedOn: null
 			}
 		});
 	});
@@ -113,7 +115,8 @@ describe('resolveStatusUpdate', () => {
 				reInstructor: 'VATUSA',
 				availability: null,
 				vatusaAssignedOn: null,
-				vatusaCompletedOn: null
+				vatusaCompletedOn: null,
+				teacherAssignedOn: null
 			}
 		});
 	});

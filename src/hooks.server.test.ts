@@ -228,6 +228,58 @@ describe('handle, on a public path', () => {
 	});
 });
 
+describe('handle, on the course pages', () => {
+	const staffOnly = {
+		...noEmail,
+		roles: ['training:students:manage', 'training:teachers:manage', 'training:certifications:edit']
+	};
+
+	it.each(['/stats/courses', '/stats/courses/S-GC', '/stats/courses/S-GC?/switch'])(
+		'lets a training admin reach %s',
+		async (path) => {
+			const { event } = requestTo(path, { cookies: signedIn, identity: { userinfo: noEmail } });
+			const resolve = ok();
+
+			await handle({ event, resolve });
+
+			expect(resolve).toHaveBeenCalled();
+		}
+	);
+
+	it.each(['/stats/courses', '/stats/courses/S-GC', '/stats/courses/S-GC?/switch'])(
+		'sends staff without training:admin home from %s',
+		async (path) => {
+			const { event } = requestTo(path, { cookies: signedIn, identity: { userinfo: staffOnly } });
+			const resolve = ok();
+
+			await expect(handle({ event, resolve })).rejects.toMatchObject({
+				status: 303,
+				location: '/'
+			});
+			expect(resolve).not.toHaveBeenCalled();
+		}
+	);
+
+	it('sends a visitor with no session to sign in, not home', async () => {
+		const { event } = requestTo('/stats/courses/S-GC');
+
+		await expect(handle({ event, resolve: ok() })).rejects.toMatchObject({
+			status: 302,
+			location:
+				'/login?return_url=https%3A%2F%2Ftraining.flyindycenter.com%2Fstats%2Fcourses%2FS-GC'
+		});
+	});
+
+	it.each(['/stats', '/stats/coursesx'])('leaves %s to any member', async (path) => {
+		const { event } = requestTo(path, { cookies: signedIn, identity: { userinfo: staffOnly } });
+		const resolve = ok();
+
+		await handle({ event, resolve });
+
+		expect(resolve).toHaveBeenCalled();
+	});
+});
+
 describe('handle, on the colour scheme', () => {
 	const TEMPLATE =
 		'<!doctype html><html lang="en"><head>' +

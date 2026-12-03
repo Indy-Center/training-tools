@@ -19,6 +19,12 @@ rather than writing its own; an older test moves onto them when its file is next
 - `larry.ts`: larry at the `LARRY` binding (`fakeLarry`). Records channel messages, direct
   messages, group posts, edits, deletes and `syncMembers`; answers `no-account` and
   `no-room` / `not-live` when told to; any method can be made to throw (`refuse`).
+- `cms.ts`: payload's courseware reads over `fetch` (`fakeCms`): the course list, a
+  course's current edition, any published edition by id, the catalogue; 401 without the
+  training token, 404 for a draft or unknown edition. `fakeEdition`, `fakeLessonPlan`,
+  `fakeScale`, `fakeGradePoint` and `fakeCatalogue` build made-up documents the app's
+  schema passes, each with overrides. `publish` adds an edition; `fail` and `recover`
+  take the CMS down and bring it back. `CMS_ENV` is the Worker's settings for it.
 - `cache.ts`: the Workers Cache API in memory (`fakeCache`), for a read through
   `vatusa-cache.ts`: pass its `cache`, or stub `caches` with `{ default: cache }`.
 - `seed.ts`: `seedStudent`, a student with a request: roster member, teacher, the

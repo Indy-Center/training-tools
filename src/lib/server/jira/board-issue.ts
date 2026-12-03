@@ -58,6 +58,8 @@ export type BoardEnrollment = {
 	availability: string | null;
 	vatusaAssignedOn: string | null;
 	vatusaCompletedOn: string | null;
+	/** The card's `Teacher Assigned`, or null while it is empty. */
+	teacherAssignedOn: string | null;
 	notificationPreference: NotificationPreference | null;
 	/** Where they sit in the queue: `Waitlisted`, else when the issue was created. */
 	waitlistedAt: Date;
@@ -127,6 +129,7 @@ export function parseBoardIssue(issue: JiraBoardIssue): BoardIssueParse {
 			availability: resolution.update.availability,
 			vatusaAssignedOn: resolution.update.vatusaAssignedOn,
 			vatusaCompletedOn: resolution.update.vatusaCompletedOn,
+			teacherAssignedOn: resolution.update.teacherAssignedOn,
 			notificationPreference:
 				NOTIFICATION_BY_OPTION_ID[fields[JIRA_FIELDS.notificationPreference]?.id ?? ''] ?? null,
 			waitlistedAt,

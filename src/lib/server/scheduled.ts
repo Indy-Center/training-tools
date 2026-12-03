@@ -15,6 +15,7 @@ import {
 	applyPendingCertificationUpdates,
 	checkCtrsRecords,
 	clearReturnedExaminers,
+	fillOwedEditions,
 	importBoardIssues,
 	processRosterRemovals,
 	reconcileEnrollments,
@@ -159,6 +160,14 @@ export function scheduledJobs(
 					? null
 					: { ...result, backfill };
 			}
+		},
+		{
+			// The retry for the reads above (the import, the sweep) and the webhook,
+			// each of which keeps an edition itself when the CMS can be read.
+			name: 'owed editions',
+			description:
+				"Keeps the course's current edition for students owed one since the CMS could not be read.",
+			run: async () => fillOwedEditions(db, env, new Date())
 		},
 		{
 			// After the sweep, so each card is judged at where it is now, and before

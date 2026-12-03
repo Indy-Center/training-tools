@@ -6,6 +6,7 @@ import {
 	dateCardMove,
 	applyPendingCertificationUpdates,
 	clearReturnedExaminers,
+	keepOwedEdition,
 	processRosterRemovals,
 	syncEnrollmentIssue
 } from '$lib/server/enrollments';
@@ -102,6 +103,12 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 			platform?.ctx?.waitUntil(dateCardMove(env, delivery.issue, applied.moved));
 			// A new teacher or status can change the student's groups: larry is told now.
 			if (applied.regrouped) platform?.ctx?.waitUntil(syncMembers(env, [applied.regrouped]));
+			// A first assignment on a gradesheets course keeps the course's current
+			// edition. Off the response path: it reads the CMS, and the cron fills
+			// what this leaves owed.
+			if (applied.owesEdition) {
+				platform?.ctx?.waitUntil(keepOwedEdition(env, locals.db, applied.owesEdition, new Date()));
+			}
 		} else {
 			const result = await syncEnrollmentIssue(locals.db, env, delivery.key);
 			if (!result.ok) {
