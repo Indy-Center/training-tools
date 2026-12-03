@@ -201,6 +201,25 @@ export async function courseEndRefusal(
 	enrollment: Enrollment,
 	now: Date
 ): Promise<{ message: string; status: 400 | 503 } | null> {
+	const outstanding = await plansToPass(env, db, enrollment, now);
+	if (outstanding === null) return null;
+	if (outstanding === 'unreadable') return { message: CMS_UNREADABLE, status: 503 };
+	const message = stillToPass(outstanding);
+	return message ? { message, status: 400 } : null;
+}
+
+/**
+ * The lesson plans a gradesheet student still has to pass before their course
+ * may end, as `courseEndRefusal()` reads them: empty once every one is.
+ * Null when the rule doesn't hold the request; `'unreadable'` while the
+ * edition can't be read.
+ */
+export async function plansToPass(
+	env: Partial<Env> | undefined,
+	db: Database,
+	enrollment: Enrollment,
+	now: Date
+): Promise<{ code: string }[] | 'unreadable' | null> {
 	if (!isGradesheetStudent(enrollment) || enrollment.gradesheetsEndedOn !== null) return null;
 
 	let edition: CourseEdition | null;
@@ -211,11 +230,10 @@ export async function courseEndRefusal(
 		console.error('[training-tools] the edition could not be read to end a course:', err.message);
 		edition = null;
 	}
-	if (!edition) return { message: CMS_UNREADABLE, status: 503 };
+	if (!edition) return 'unreadable';
 
 	const plans = edition.modules.flatMap((module) => module.lessonPlans);
-	const message = stillToPass(plansOutstanding(plans, Object.keys(enrollment.lessonPasses ?? {})));
-	return message ? { message, status: 400 } : null;
+	return plansOutstanding(plans, Object.keys(enrollment.lessonPasses ?? {}));
 }
 
 /** What each step says on the card, and the passes that follow it. */

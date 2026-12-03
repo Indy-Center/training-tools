@@ -51,6 +51,21 @@ export async function gradesheetReader(
 }
 
 /**
+ * Every gradesheet of a student, on any request: its id and VATUSA's id for
+ * its record once that is kept. What tells a record a gradesheet filed from
+ * one filed on VATUSA's own form.
+ */
+export async function studentGradesheets(
+	db: Database,
+	cid: string
+): Promise<Pick<Gradesheet, 'id' | 'vatusaRecordId'>[]> {
+	return db
+		.select({ id: gradesheetsTable.id, vatusaRecordId: gradesheetsTable.vatusaRecordId })
+		.from(gradesheetsTable)
+		.where(eq(gradesheetsTable.cid, cid));
+}
+
+/**
  * The lessons filed for a request, in filing order, as `$lib/passing` reads
  * them: what decides passing, outstanding and next for its student.
  */

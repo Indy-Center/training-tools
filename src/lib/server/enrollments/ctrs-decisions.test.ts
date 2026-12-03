@@ -220,12 +220,30 @@ describe('decideRecommend', () => {
 				teacher: 'AB',
 				statusSince: SINCE,
 				ctrsNotice: null,
+				editionId: null,
+				gradesheetsEndedOn: null,
 				...overrides.card
 			},
 			records: overrides.records ?? [recommend()],
 			teachers,
 			otherOpenCards: overrides.otherOpenCards ?? false
 		});
+
+	it("tells, once, on a gradesheet student's Recommend, their teacher's included", () => {
+		const card = { editionId: 'x-gc-v1' };
+		expect(decideR({ card })).toMatchObject({ action: 'tell', reason: 'gradesheets' });
+		expect(decideR({ card: { ...card, teacher: 'EF' } })).toMatchObject({
+			action: 'tell',
+			reason: 'gradesheets'
+		});
+		expect(decideR({ card: { ...card, ctrsNotice: '501' } })).toEqual({ action: 'nothing' });
+	});
+
+	it("moves on a gradesheet student's Recommend once their gradesheets ended", () => {
+		expect(
+			decideR({ card: { editionId: 'x-gc-v1', gradesheetsEndedOn: '2026-10-21' } })
+		).toMatchObject({ action: 'act' });
+	});
 
 	it("moves on the card's teacher's Recommend, dated from the session", () => {
 		expect(decideR()).toEqual({
