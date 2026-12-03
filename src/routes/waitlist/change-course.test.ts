@@ -254,7 +254,7 @@ describe('/waitlist ?/changeCourse', () => {
 		expect(calls).toEqual([]);
 	});
 
-	it.each([
+	it.each<[string, InsertEnrollment['status']]>([
 		['closed', 'completed'],
 		['at Audit', 'certification-update']
 	])('does not count a request that is %s as open', async (_, status) => {

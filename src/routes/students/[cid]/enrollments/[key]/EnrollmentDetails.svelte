@@ -39,7 +39,8 @@
 
 	// Course: changed through Change course's action and rules, not the card form's save.
 	const courseState = $derived(courseField(row?.offers ?? null));
-	let newCourse = $state(course);
+	const currentCourse = () => course;
+	let newCourse = $state(currentCourse());
 	const courseLosses = $derived(
 		row && newCourse !== course ? courseChangeWarnings(row, newCourse) : []
 	);
