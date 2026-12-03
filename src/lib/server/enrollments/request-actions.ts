@@ -205,7 +205,8 @@ export const requestActions = {
 			event.platform?.env,
 			enrollment,
 			typeof course === 'string' ? course : '',
-			by
+			by,
+			new Date()
 		);
 		if (!result.ok) return fail(result.status ?? 502, { sheetError: result.message });
 

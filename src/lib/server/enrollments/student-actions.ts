@@ -409,6 +409,14 @@ export async function listedShares(
 }
 
 /**
+ * Whether a lesson this teacher has open is a cover: the student is not
+ * assigned to them (by initials or CID), so `/teach` lists it apart.
+ */
+export function isCover(request: Pick<StudentRequest, 'teacher'>, teacher: ActingTeacher): boolean {
+	return !isAssignedTo(request.teacher, teacher);
+}
+
+/**
  * Whether Teach another student lists a student for this teacher: one they
  * may teach a lesson (`mayTeachLesson`: a gradesheet student at In Training or
  * Rating Exam, on a course they may teach, never themselves) who is not
@@ -419,7 +427,7 @@ export function teachesAnother(
 	teacher: ActingTeacher,
 	levels: Levels
 ): boolean {
-	return mayTeachLesson(request, teacher, levels) && !isAssignedTo(request.teacher, teacher);
+	return mayTeachLesson(request, teacher, levels) && isCover(request, teacher);
 }
 
 type Event = Pick<RequestEvent, 'locals' | 'request' | 'platform'>;
@@ -755,7 +763,10 @@ export const staffActions = {
 	 * approved it: `teacher`, a CID, and `approved`, the confirmation.
 	 */
 	allowExaminer: async (event: Event) => {
-		requireRole(event.locals, isTrainingAdmin);
+		const session = event.locals.session;
+		if (!session || !isTrainingAdmin(session.roles)) {
+			return fail(403, { sheetError: 'Only a training admin can allow an examiner.' });
+		}
 		const acted = await actingOnSheet(event, 'allowExaminer');
 		if (acted.refused) return fail(acted.refused.status, { sheetError: acted.refused.message });
 		const { by, byCid, form, enrollment } = acted;

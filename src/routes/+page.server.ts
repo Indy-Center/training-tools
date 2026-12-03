@@ -9,6 +9,7 @@ import { enrol } from '$lib/server/enrollments/enrol';
 import { getOwnStanding } from '$lib/server/enrollments/own-standing';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import { requireSession } from '$lib/server/guards';
+import { hasRecordsToShow } from '$lib/server/own-records';
 import {
 	ownEdition,
 	ownLessons,
@@ -54,7 +55,8 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 			nextCourse: null,
 			courseOptions: [],
 			request: null,
-			enroll: null
+			enroll: null,
+			hasRecords: false
 		};
 	}
 
@@ -112,6 +114,8 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 
 	return {
 		flow,
+		// A gradesheet of theirs or an open request: the link to /records waits for it.
+		hasRecords: await hasRecordsToShow(locals.db, session.user.cid),
 		consolidation,
 		rosterMember: rosterMember ? { membership: rosterMember.membership } : null,
 		// Leads the extra-courses and visitor views; `/enroll/tier-2` gates on the same test.

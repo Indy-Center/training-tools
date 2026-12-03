@@ -190,9 +190,8 @@ async function tellTeacher(
 					: undefined
 			})
 		);
-		return outcome === 'sent'
-			? (people.get(teacher.cid)?.name ?? teacher.initials ?? teacher.cid)
-			: null;
+		// Never their CID: the student's page doesn't show one. Someone with no name is not named.
+		return outcome === 'sent' ? (people.get(teacher.cid)?.name ?? teacher.initials ?? null) : null;
 	} catch (err) {
 		console.error('[training-tools] availability: telling the teacher failed', err);
 		return null;

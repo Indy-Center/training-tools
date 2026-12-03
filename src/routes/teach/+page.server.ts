@@ -15,12 +15,13 @@ import {
 import {
 	courseStanding,
 	examListed,
+	isCover,
 	listedShares,
 	teacherActions,
 	teacherOffers
 } from '$lib/server/enrollments/student-actions';
 import { isGradesheetStudent } from '$lib/gradesheet-student';
-import { QUALIFICATION_CREDENTIALS, isAssignedTo, slotSummary } from '$lib/teachers';
+import { QUALIFICATION_CREDENTIALS, slotSummary } from '$lib/teachers';
 import { teacherDrafts } from '$lib/server/lessons/drafts';
 import { owesCardMove } from '$lib/server/lessons/card-moves';
 import { getGradesheet } from '$lib/server/lessons/gradesheets';
@@ -140,7 +141,7 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 	// Lessons this teacher has open for students who aren't their own.
 	const covers = drafts.flatMap((draft) => {
 		const enrollment = byId.get(draft.enrollmentId);
-		if (!enrollment || isAssignedTo(enrollment.teacher, teacher)) return [];
+		if (!enrollment || !isCover(enrollment, teacher)) return [];
 		return [
 			{
 				draftId: draft.id,

@@ -8,7 +8,9 @@
 import type { BadgeVariant } from '@indy-center/centerline-svelte';
 import { FACILITY_ID } from '$lib/config';
 import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
+import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { teachersTable } from '$lib/db/schema/teachers';
+import { isOpenToStudent } from '$lib/own-standing';
 import { gradesheetLink } from '$lib/gradesheet-ctrs';
 import { examResultOf } from '$lib/ctrs';
 import { eq } from 'drizzle-orm';
@@ -93,6 +95,23 @@ async function readUnfiled(
 		console.error('[training-tools] own training records: VATUSA could not be read', error);
 		return null;
 	}
+}
+
+/**
+ * Whether `/records` has anything to show without asking VATUSA: a gradesheet
+ * of theirs (one filed for the wrong student is not theirs to see), or a
+ * request open to them. VATUSA's own records are not read here, so someone
+ * with only those is not counted.
+ */
+export async function hasRecordsToShow(db: Database, cid: string): Promise<boolean> {
+	const [sheets, requests] = await Promise.all([
+		db
+			.select({ voidedAt: gradesheetsTable.voidedAt, wrong: gradesheetsTable.voidWrongStudent })
+			.from(gradesheetsTable)
+			.where(eq(gradesheetsTable.cid, cid)),
+		db.select().from(enrollmentsTable).where(eq(enrollmentsTable.cid, cid))
+	]);
+	return sheets.some((sheet) => !(sheet.voidedAt && sheet.wrong)) || requests.some(isOpenToStudent);
 }
 
 async function teacherNames(db: Database) {

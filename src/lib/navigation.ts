@@ -21,19 +21,29 @@ export type NavViewer = {
 	roles: string[];
 	isTeacher: boolean;
 	landsOnTeach: boolean;
+	/** A gradesheet or an open request: what the Training records link waits for. */
+	hasRecords: boolean;
 };
 
 /**
  * The header's navigation for whoever is looking: none signed out. Hiding an
  * item refuses nothing; every route keeps its own gate.
  */
-export function navigation({ user, roles, isTeacher, landsOnTeach }: NavViewer): NavItem[] {
+export function navigation({
+	user,
+	roles,
+	isTeacher,
+	landsOnTeach,
+	hasRecords
+}: NavViewer): NavItem[] {
 	if (!user) return [];
 
 	const items: NavItem[] = [
 		// The site opens on `/teach` for them, so the student view is linked by name.
 		{ label: 'Training', href: landsOnTeach ? STUDENT_VIEW_HREF : '/', icon: mdiSchool },
-		{ label: 'Training records', href: '/records', icon: mdiFileDocumentMultiple },
+		...(hasRecords
+			? [{ label: 'Training records', href: '/records', icon: mdiFileDocumentMultiple }]
+			: []),
 		// On the teacher roster (VATUSA INS/MTR), not an identity role.
 		...(isTeacher ? [{ label: 'Teach', href: '/teach', icon: mdiHumanMaleBoard }] : []),
 		{ label: 'Waitlist', href: '/waitlist', icon: mdiChartBar }

@@ -3,7 +3,10 @@ import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import { claimExam, failExam } from '$lib/server/enrollments/completion';
 import { clearAllowedExaminers } from '$lib/server/enrollments/examiners';
+import { applyIssueMove } from '$lib/server/enrollments/status-sync';
+import { TEACHER_FIELD, type JiraStatusIssue } from '$lib/server/jira/status';
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
 import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
@@ -143,7 +146,10 @@ describe('?/allowExaminer', () => {
 
 	it('is refused to staff who only manage students, to teachers and to everyone else, writing nothing', async () => {
 		for (const roles of [['training:students:manage'], ['training:certifications:edit'], []]) {
-			expect(await refusal(allow(OK, roles))).toMatchObject({ status: 303, location: '/' });
+			expect(await allow(OK, roles)).toEqual({
+				status: 403,
+				data: { sheetError: 'Only a training admin can allow an examiner.' }
+			});
 		}
 		expect((await request()).allowedExaminers).toBeNull();
 		expect(board.comments('TRK-1')).toEqual([]);
@@ -192,6 +198,34 @@ describe('the request page: allowing an examiner', () => {
 		expect((await loadAs(['training:students:manage'])).allow).toBeNull();
 		await setRequest({ status: 'in-training' });
 		expect((await loadAs()).allow).toBeNull();
+	});
+
+	it('is gone after a failed exam: back at Rating Exam, the teacher is refused over 40% again', async () => {
+		const cover = {
+			kind: 'teacher' as const,
+			cid: COVER.cid,
+			initials: COVER.initials,
+			name: 'Kim Cover'
+		};
+		const card = (status: string): JiraStatusIssue => ({
+			key: 'TRK-1',
+			fields: { status: { name: status }, [TEACHER_FIELD]: { value: TEACHER.initials } }
+		});
+		await allow(OK);
+		await setRequest({ reInstructor: COVER.initials });
+
+		expect(await failExam(db, env, await request(), cover)).toEqual({ ok: true });
+		await applyIssueMove(db, card('Needs CATP'), null, NOW);
+		expect((await request()).allowedExaminers).toBeNull();
+
+		await applyIssueMove(db, card('Rating Exam'), null, NOW);
+		const retake = await request();
+		expect(retake.status).toBe('rating-exam');
+		expect(await claimExam(db, env, retake, cover)).toEqual({
+			ok: false,
+			message: "You gave 75% of their training, so you can't examine.",
+			refused: true
+		});
 	});
 
 	it('forgets the allowance once cleared', async () => {

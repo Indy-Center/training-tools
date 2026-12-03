@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { testSession } from '$lib/testing/identity';
+import { seedGradesheet } from '$lib/testing/seed';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { rosterMembersTable, type InsertRosterMember } from '$lib/db/schema/roster';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
@@ -186,6 +187,33 @@ describe('/ as a returning student whose request is being restored', () => {
 			status: 409,
 			data: { formError: 'You already have an open training request.' }
 		});
+	});
+});
+
+describe('/ says whether there are records to link to', () => {
+	it('is false with no gradesheet and no open request', async () => {
+		await member({ membership: 'visit', facility: 'ZXX' });
+		await db.delete(enrollmentsTable);
+
+		const data = (await visit()) as Exclude<Awaited<ReturnType<typeof visit>>, void>;
+		expect(data.hasRecords).toBe(false);
+	});
+
+	it('is true with past gradesheets and no open request', async () => {
+		await member({ membership: 'visit', facility: 'ZXX' });
+		await db.delete(enrollmentsTable);
+		await db.insert(enrollmentsTable).values({
+			id: 'done',
+			cid: CID,
+			course: 'S-GC',
+			status: 'completed',
+			submittedName: 'Jo Rivera'
+		});
+		await seedGradesheet(db, { id: 'past', enrollmentId: 'done', cid: CID });
+
+		const data = (await visit()) as Exclude<Awaited<ReturnType<typeof visit>>, void>;
+		expect(data.request).toBeNull();
+		expect(data.hasRecords).toBe(true);
 	});
 });
 

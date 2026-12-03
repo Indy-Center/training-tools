@@ -1,5 +1,6 @@
 import { readTimeZone } from '@indy-center/centerline-svelte/server';
 import { getOwnStanding } from '$lib/server/enrollments/own-standing';
+import { hasRecordsToShow } from '$lib/server/own-records';
 import { getActiveTeacher } from '$lib/server/teachers';
 import { hasFinishedTraining } from '$lib/training-flow';
 import type { LayoutServerLoad } from './$types';
@@ -22,8 +23,13 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 		standing !== null &&
 		hasFinishedTraining({ hasOpenRequest: standing.open !== null, held: standing.heldForNext });
 
+	// For the header's Training records link: a gradesheet or an open request.
+	// VATUSA's records alone are not read here.
+	const hasRecords = session ? await hasRecordsToShow(locals.db, session.user.cid) : false;
+
 	return {
 		user: session?.user,
+		hasRecords,
 		roles: session?.roles ?? [],
 		// So the header can offer /teach. Being a teacher comes from the VATUSA
 		// roster, not an identity role, so the roles above cannot say it.

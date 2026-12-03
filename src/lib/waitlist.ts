@@ -57,6 +57,10 @@ export type WaitlistRow = {
 	exam: string | null;
 	vatusaAssignedOn: string | null;
 	vatusaCompletedOn: string | null;
+	/** A placing is held (it credited plans), which Change course clears. */
+	placed: boolean;
+	/** An edition of the course is kept, which Change course clears. */
+	editionKept: boolean;
 	gate: TeacherGate;
 	issueKey: string | null;
 	/** Active teachers who may teach this course: to assign one, or to change to. */

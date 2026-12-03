@@ -22,7 +22,7 @@ import { VOID_NOT_ADMIN, checkVoid, recalculatedWithout, saveVoid, voidAccess } 
 
 /**
  * Voiding a gradesheet: who may, what is asked, what saving it changes, and
- * how every earlier ticket's seam treats a voided one. On the in-memory D1;
+ * how the passing, card-move and filing code treats a voided one. On the in-memory D1;
  * every person and lesson is made up.
  */
 

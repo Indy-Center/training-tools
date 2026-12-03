@@ -5,6 +5,7 @@ import { certificationsTable } from '$lib/db/schema/certifications';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { teachersTable } from '$lib/db/schema/teachers';
 import { cookieJar, testSession } from '$lib/testing/identity';
+import { seedGradesheet } from '$lib/testing/seed';
 import { load } from './+layout.server';
 
 type LoadEvent = Parameters<typeof load>[0];
@@ -33,6 +34,50 @@ describe('the root layout load, on the time zone', () => {
 		const data = await visit();
 
 		expect(data?.timeZone).toBeUndefined();
+	});
+});
+
+describe('the root layout load, on whether there are records to link to', () => {
+	const CID = '1000301';
+
+	function visitAs(db: Database) {
+		return load({
+			locals: { db, session: testSession({ cid: CID }) },
+			cookies: cookieJar().cookies
+		} as unknown as LoadEvent);
+	}
+
+	it('is false for a member with no gradesheet and no open request', async () => {
+		expect((await visitAs(testDb()))?.hasRecords).toBe(false);
+	});
+
+	it('is false signed out', async () => {
+		expect((await visit())?.hasRecords).toBe(false);
+	});
+
+	it('is true with an open request', async () => {
+		const db = testDb();
+		await db.insert(enrollmentsTable).values({
+			id: 'req-open',
+			cid: CID,
+			course: 'S-LC',
+			status: 'waitlist',
+			submittedName: 'Ash Example'
+		});
+		expect((await visitAs(db))?.hasRecords).toBe(true);
+	});
+
+	it('is true with a gradesheet and the request closed', async () => {
+		const db = testDb();
+		await db.insert(enrollmentsTable).values({
+			id: 'req-done',
+			cid: CID,
+			course: 'S-LC',
+			status: 'completed',
+			submittedName: 'Ash Example'
+		});
+		await seedGradesheet(db, { id: 'sheet-a', enrollmentId: 'req-done', cid: CID });
+		expect((await visitAs(db))?.hasRecords).toBe(true);
 	});
 });
 
