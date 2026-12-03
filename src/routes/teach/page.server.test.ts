@@ -273,6 +273,9 @@ describe('/teach load: exams', () => {
 		const data = (await loaded(event())) as unknown as { exams: Record<string, unknown>[] };
 
 		expect(data.exams).toHaveLength(1);
-		expect(data.exams[0]).toMatchObject({ enrollmentId: 'e1', canClaim: true, canComplete: false });
+		expect(data.exams[0]).toMatchObject({
+			enrollmentId: 'e1',
+			offer: { claim: true, result: false, evaluation: false }
+		});
 	});
 });

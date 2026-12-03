@@ -1,4 +1,10 @@
 import { error, fail, type RequestEvent } from '@sveltejs/kit';
+import { eq } from 'drizzle-orm';
+import { CMS_UNREADABLE } from '$lib/gradesheets-switch';
+import type { OwnLessons } from '$lib/own-request';
+import { mayBeNext } from '$lib/passing';
+import { enrollmentsTable } from '$lib/db/schema/enrollments';
+import type { Database } from '$lib/server/db';
 import {
 	afterTrainingOptions,
 	canCompleteTraining,
@@ -18,6 +24,7 @@ import {
 	claimExam,
 	completeExam,
 	completeTraining,
+	courseEndRefusal,
 	failExam,
 	getEnrollment,
 	NOT_YOURS,
@@ -25,6 +32,7 @@ import {
 	type TeacherActor
 } from './completion';
 import { mayClaimExam, mayExamine, mayRecordExam } from './examiners';
+import { ownEdition, ownLessons } from './own-request';
 import { requestActions } from './request-actions';
 
 /**
@@ -33,8 +41,9 @@ import { requestActions } from './request-actions';
  * student's page and their `/teach` row share one set of actions and rules).
  *
  * - **A teacher:** `teacherOffers()` says which actions their row or the
- *   student's page shows; `examListed()` and `teachesAnother()` which students
- *   a list holds. `teacherActions` carries the actions out, each asking the
+ *   student's page shows, given where the student stands (`courseStanding()`,
+ *   for the assigned teacher's row); `examListed()` and `teachesAnother()`
+ *   which students a list holds. `teacherActions` carries the actions out, each asking the
  *   step's own rule again (`completion.ts`), since a form action runs before
  *   any load. A route spreads them into its `actions`.
  * - **Staff:** `staffActions`, `/waitlist`'s actions on an open request
@@ -72,12 +81,31 @@ export type Levels = ReadonlyMap<string, QualificationLevel>;
 /** The lesson this teacher has open for the student, if any. */
 export type OpenDraft = { id: string; planCode: string | null };
 
+/**
+ * Where the student stands in their course, as `courseStanding()` reads it:
+ * what Mark training complete and Change next lesson wait on.
+ */
+export type Standing = {
+	/** The end of the course's rule is met: `courseEndRefusal()` has nothing to say. */
+	courseEnds: boolean;
+	/**
+	 * The student's next lesson plan by code, as they see it. Null when there is
+	 * none (every lesson plan passed: the exam is next), or it can't be read.
+	 */
+	next: string | null;
+};
+
+/** A standing not read: nothing that waits on it is offered. */
+export const UNREAD: Standing = { courseEnds: false, next: null };
+
 /** The actions a teacher is offered on one student's request. */
 export type TeacherOffers = {
 	/** Teach: start a lesson (`/teach/lesson/new`). */
 	teach: boolean;
 	/** Resume the lesson they have open for the student, in place of Teach. */
 	resume: { id: string; code: string | null } | null;
+	/** Change next lesson: the assigned teacher, at In Training, while the next is not the exam. */
+	changeNext: boolean;
 	/** File training report (`/teach/report/[id]`), today's rule. */
 	report: boolean;
 	/** Mark training complete, and where it may lead; null when not offered. */
@@ -86,29 +114,92 @@ export type TeacherOffers = {
 	claim: boolean;
 	/** Passed and Not passed: the examiner on the card. */
 	result: boolean;
+	/** VATUSA's evaluation form: the examiner on the card, as for the result. */
+	evaluation: boolean;
 };
+
+/**
+ * Whether this teacher may change the student's next lesson: their assigned
+ * teacher, at In Training, while there is a next that is not the exam.
+ */
+function mayChangeNext(
+	request: StudentRequest,
+	teacher: Parameters<typeof canCompleteTraining>[1],
+	standing: Standing
+) {
+	return canCompleteTraining(request, teacher) && standing.next !== null;
+}
+
+/** A lesson plan Change next lesson offers. */
+export type PlanChoice = { id: string; code: string; title: string };
+
+/** `Standing`, with what a row shows of it. */
+export type CourseStanding = Standing & {
+	/** The last lesson filed and the next, as the student sees them (`ownLessons()`). */
+	lessons: OwnLessons;
+	/** Change next lesson's choices: every lesson plan of the kept edition that is not an exam. */
+	choices: PlanChoice[];
+	/** The kept edition couldn't be read (the CMS down, with no copy). */
+	unreadable: boolean;
+};
+
+/**
+ * Where a student stands in their course, for `teacherOffers()`: whether it
+ * may end (`courseEndRefusal()`), and their next lesson plan as they see it.
+ * A student without gradesheets reads nothing from the CMS: their course
+ * ends as it always has, and they have no next.
+ */
+export async function courseStanding(
+	env: Partial<Env> | undefined,
+	db: Database,
+	enrollment: Enrollment,
+	now: Date
+): Promise<CourseStanding> {
+	const read = await ownEdition(env, db, enrollment, now);
+	const [refusal, lessons] = await Promise.all([
+		courseEndRefusal(env, db, enrollment, now),
+		ownLessons(db, enrollment, read)
+	]);
+	const plans = read.edition?.modules.flatMap((module) => module.lessonPlans) ?? [];
+	return {
+		courseEnds: refusal === null,
+		next: lessons.next?.code ?? null,
+		lessons,
+		choices: plans
+			.filter((plan) => mayBeNext(plans, plan.id))
+			.map(({ id, code, title }) => ({ id, code, title })),
+		unreadable: lessons.unreadable
+	};
+}
 
 /**
  * The actions a teacher is offered on a student's request. Resume whenever
  * they have a lesson open for the student, whatever has changed since it was
  * started; otherwise Teach when they may teach the student a lesson
- * (`mayTeachLesson`: the assigned teacher, or anyone covering).
+ * (`mayTeachLesson`: the assigned teacher, or anyone covering). Mark training
+ * complete and Change next lesson wait on the student's `standing`, from
+ * `courseStanding()`; neither is offered without it.
  */
 export async function teacherOffers(
 	request: StudentRequest,
 	teacher: ActingTeacher,
 	levels: Levels,
-	draft: OpenDraft | null = null
+	draft: OpenDraft | null = null,
+	standing: Standing = UNREAD
 ): Promise<TeacherOffers> {
+	const result = await mayRecordExam(request, teacher);
 	return {
 		teach: !draft && mayTeachLesson(request, teacher, levels),
 		resume: draft ? { id: draft.id, code: draft.planCode } : null,
+		changeNext: mayChangeNext(request, teacher, standing),
 		report: canReport(request, teacher),
-		completeTraining: canCompleteTraining(request, teacher)
-			? afterTrainingOptions(request.course)
-			: null,
+		completeTraining:
+			canCompleteTraining(request, teacher) && standing.courseEnds
+				? afterTrainingOptions(request.course)
+				: null,
 		claim: await mayClaimExam(request, teacher, levels),
-		result: await mayRecordExam(request, teacher)
+		result,
+		evaluation: result
 	};
 }
 
@@ -222,6 +313,39 @@ export const teacherActions = {
 			comment: trainingCompleteNote(actor.name)
 		});
 		return finish(result, 'Training marked complete', enrollment);
+	},
+
+	/**
+	 * The assigned teacher sets the student's next lesson plan, which the
+	 * student sees: any of the edition's that is not an exam. Whoever set it
+	 * before, the last save wins. The card is not touched.
+	 */
+	changeNext: async (event: Event) => {
+		const { actor, unavailable, enrollment, form } = await acting(event);
+		if (unavailable) return unreadable();
+		if (!enrollment) return fail(404, { flowError: GONE });
+		// Not theirs at all is refused before the CMS is asked anything.
+		if (!canCompleteTraining(enrollment, actor)) return fail(403, { flowError: NOT_YOURS });
+
+		const standing = await courseStanding(
+			event.platform?.env,
+			event.locals.db,
+			enrollment,
+			new Date()
+		);
+		if (standing.unreadable) return fail(503, { flowError: CMS_UNREADABLE });
+		if (!mayChangeNext(enrollment, actor, standing)) return fail(403, { flowError: NOT_YOURS });
+
+		const plan = standing.choices.find((choice) => choice.id === form.get('plan'));
+		if (!plan) return fail(400, { flowError: NOT_YOURS });
+
+		await event.locals.db
+			.update(enrollmentsTable)
+			.set({ nextLessonPlanId: plan.id })
+			.where(eq(enrollmentsTable.id, enrollment.id));
+		return {
+			flowDone: `${enrollment.submittedName}’s next lesson is ${plan.code} ${plan.title}. They see it on their page.`
+		};
 	},
 
 	/** An evaluator on the course claims the exam: they go on the card. */

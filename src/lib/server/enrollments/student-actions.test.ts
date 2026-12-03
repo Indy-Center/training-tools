@@ -4,6 +4,7 @@ import {
 	teacherOffers,
 	teachesAnother,
 	type ActingTeacher,
+	type Standing,
 	type StudentRequest
 } from './student-actions';
 import type { QualificationLevel } from '$lib/teachers';
@@ -41,19 +42,63 @@ const evaluates = levels('evaluator');
 const nothing = {
 	teach: false,
 	resume: null,
+	changeNext: false,
 	report: false,
 	completeTraining: null,
 	claim: false,
-	result: false
+	result: false,
+	evaluation: false
 };
 
+/** Where the student stands: every lesson plan passed, or still one to go with TWR-2 next. */
+const done: Standing = { courseEnds: true, next: null };
+const midway: Standing = { courseEnds: false, next: 'TWR-2' };
+
 describe('teacherOffers', () => {
-	it('offers the assigned teacher Teach, the report and Mark training complete', async () => {
-		expect(await teacherOffers(request, owner, teaches)).toEqual({
+	it('offers the assigned teacher Teach, Change next lesson and the report midway', async () => {
+		expect(await teacherOffers(request, owner, teaches, null, midway)).toEqual({
+			...nothing,
+			teach: true,
+			changeNext: true,
+			report: true
+		});
+	});
+
+	it('offers the assigned teacher Mark training complete once the rule is met, and no next to change', async () => {
+		expect(await teacherOffers(request, owner, teaches, null, done)).toEqual({
 			...nothing,
 			teach: true,
 			report: true,
 			completeTraining: ['rating-exam']
+		});
+	});
+
+	it('offers neither Change next lesson nor Mark training complete where the standing is unread', async () => {
+		expect(await teacherOffers(request, owner, teaches)).toEqual({
+			...nothing,
+			teach: true,
+			report: true
+		});
+	});
+
+	it('offers a teacher covering neither, whatever the standing', async () => {
+		expect(await teacherOffers(request, cover, teaches, null, midway)).toEqual({
+			...nothing,
+			teach: true
+		});
+		expect(await teacherOffers(request, cover, teaches, null, done)).toEqual({
+			...nothing,
+			teach: true
+		});
+	});
+
+	it('offers no Change next lesson past In Training', async () => {
+		expect(await teacherOffers(atExam, owner, teaches, null, midway)).toMatchObject({
+			changeNext: false
+		});
+		const catp: StudentRequest = { ...request, status: 'needs-catp' };
+		expect(await teacherOffers(catp, owner, teaches, null, midway)).toMatchObject({
+			changeNext: false
 		});
 	});
 
@@ -94,7 +139,7 @@ describe('teacherOffers', () => {
 	});
 
 	it('offers a student without gradesheets no lesson, and their teacher today’s report', async () => {
-		expect(await teacherOffers(noSheets, owner, teaches)).toEqual({
+		expect(await teacherOffers(noSheets, owner, teaches, null, done)).toEqual({
 			...nothing,
 			report: true,
 			completeTraining: ['rating-exam']
@@ -127,7 +172,8 @@ describe('teacherOffers', () => {
 			...nothing,
 			teach: true,
 			report: true,
-			result: true
+			result: true,
+			evaluation: true
 		});
 		expect(await teacherOffers(claimed, cover, evaluates)).toEqual({ ...nothing, teach: true });
 	});
@@ -143,7 +189,7 @@ describe('teacherOffers', () => {
 
 	it('offers Custom Training’s teacher either end of training', async () => {
 		const custom: StudentRequest = { ...request, course: 'CUSTOM' };
-		expect(await teacherOffers(custom, owner, levels(null))).toMatchObject({
+		expect(await teacherOffers(custom, owner, levels(null), null, done)).toMatchObject({
 			completeTraining: ['rating-exam', 'certification-update']
 		});
 	});

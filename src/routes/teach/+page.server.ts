@@ -12,8 +12,14 @@ import {
 	requestReads,
 	studentRows
 } from '$lib/server/teachers';
-import { examListed, teacherActions, teacherOffers } from '$lib/server/enrollments/student-actions';
-import { QUALIFICATION_CREDENTIALS, slotSummary } from '$lib/teachers';
+import {
+	courseStanding,
+	examListed,
+	teacherActions,
+	teacherOffers
+} from '$lib/server/enrollments/student-actions';
+import { isGradesheetStudent } from '$lib/gradesheet-student';
+import { QUALIFICATION_CREDENTIALS, isAssignedTo, slotSummary } from '$lib/teachers';
 import { teacherDrafts } from '$lib/server/lessons/drafts';
 import { owesCardMove } from '$lib/server/lessons/card-moves';
 import { getGradesheet } from '$lib/server/lessons/gradesheets';
@@ -89,6 +95,18 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 	);
 	const byId = new Map(enrollments.map((enrollment) => [enrollment.id, enrollment]));
 
+	// Where each of their own students stands: what Mark training complete and
+	// Change next lesson wait on, and the next and last lessons their row shows.
+	const now = new Date();
+	const standings = new Map(
+		await Promise.all(
+			assignments.students.map(
+				async (enrollment) =>
+					[enrollment.id, await courseStanding(platform?.env, locals.db, enrollment, now)] as const
+			)
+		)
+	);
+
 	// What the student-actions module offers on each row.
 	const offers = new Map(
 		await Promise.all(
@@ -96,7 +114,13 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 				async (enrollment) =>
 					[
 						enrollment.id,
-						await teacherOffers(enrollment, teacher, levels, draftFor.get(enrollment.id) ?? null)
+						await teacherOffers(
+							enrollment,
+							teacher,
+							levels,
+							draftFor.get(enrollment.id) ?? null,
+							standings.get(enrollment.id)
+						)
 					] as const
 			)
 		)
@@ -107,6 +131,21 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 		enrollments.map((enrollment) => examListed(enrollment, teacher, levels))
 	);
 	const exams = enrollments.filter((_, index) => listed[index]);
+
+	// Lessons this teacher has open for students who aren't their own.
+	const covers = drafts.flatMap((draft) => {
+		const enrollment = byId.get(draft.enrollmentId);
+		if (!enrollment || isAssignedTo(enrollment.teacher, teacher)) return [];
+		return [
+			{
+				draftId: draft.id,
+				plan: draft.planCode,
+				cid: enrollment.cid,
+				name: people.get(enrollment.cid)?.name ?? enrollment.submittedName ?? enrollment.cid,
+				taughtBy: enrollment.teacher
+			}
+		];
+	});
 
 	return {
 		filed,
@@ -124,9 +163,11 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 		}),
 		// Still listed at the exam stage: the teacher goes on filing reports for
 		// practice sessions until the exam is done.
+		covers,
 		students: studentRows(assignments.students, people).map((row) => {
 			const enrollment = byId.get(row.enrollmentId)!;
 			const offer = offers.get(enrollment.id)!;
+			const standing = standings.get(enrollment.id)!;
 			return {
 				...row,
 				notificationPreference: enrollment.notificationPreference,
@@ -137,21 +178,34 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 					enrollment.notificationPreference === 'email'
 						? (emails.get(enrollment.cid) ?? null)
 						: null,
-				canComplete: offer.completeTraining !== null,
-				lesson: { teach: offer.teach, resume: offer.resume },
-				// What "training complete" may lead to: one button each, saying so.
-				next: offer.completeTraining ?? []
+				offer,
+				// A gradesheet student's lessons; a student without gradesheets has none.
+				gradesheets: isGradesheetStudent(enrollment),
+				next: standing.lessons.next
+					? {
+							code: standing.lessons.next.code,
+							title: standing.lessons.next.title,
+							repeat: standing.lessons.next.repeat
+						}
+					: null,
+				last: standing.lessons.last
+					? {
+							id: standing.lessons.last.id,
+							code: standing.lessons.last.code,
+							on: standing.lessons.last.on
+						}
+					: null,
+				choices: standing.choices,
+				unreadable: standing.unreadable
 			};
 		}),
 		exams: studentRows(exams, people).map((row) => {
 			const enrollment = byId.get(row.enrollmentId)!;
-			const offer = offers.get(enrollment.id)!;
 			return {
 				...row,
 				taughtBy: enrollment.teacher,
 				examiner: enrollment.reInstructor,
-				canClaim: offer.claim,
-				canComplete: offer.result
+				offer: offers.get(enrollment.id)!
 			};
 		}),
 		// Whether to show the exams panel when it is empty: only to someone who examines.
