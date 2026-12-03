@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	examListed,
+	reportRole,
 	teacherOffers,
 	teachesAnother,
 	type ActingTeacher,
@@ -84,11 +85,13 @@ describe('teacherOffers', () => {
 	it('offers a teacher covering neither, whatever the standing', async () => {
 		expect(await teacherOffers(request, cover, teaches, null, midway)).toEqual({
 			...nothing,
-			teach: true
+			teach: true,
+			report: true
 		});
 		expect(await teacherOffers(request, cover, teaches, null, done)).toEqual({
 			...nothing,
-			teach: true
+			teach: true,
+			report: true
 		});
 	});
 
@@ -114,8 +117,12 @@ describe('teacherOffers', () => {
 		).toMatchObject({ teach: false, resume: { id: 'draft-sa-1', code: 'TWR-2' } });
 	});
 
-	it('offers a teacher covering only Teach: the report and the end are the assigned teacher’s', async () => {
-		expect(await teacherOffers(request, cover, teaches)).toEqual({ ...nothing, teach: true });
+	it('offers a teacher covering Teach and the report: the end is the assigned teacher’s', async () => {
+		expect(await teacherOffers(request, cover, teaches)).toEqual({
+			...nothing,
+			teach: true,
+			report: true
+		});
 	});
 
 	it('offers nothing to a teacher who may not teach the course, is on LOA, or is the student', async () => {
@@ -144,7 +151,7 @@ describe('teacherOffers', () => {
 			report: true,
 			completeTraining: ['rating-exam']
 		});
-		expect(await teacherOffers(noSheets, cover, teaches)).toEqual(nothing);
+		expect(await teacherOffers(noSheets, cover, teaches)).toEqual({ ...nothing, report: true });
 	});
 
 	it('offers no lesson once a student’s gradesheets have ended', async () => {
@@ -163,6 +170,7 @@ describe('teacherOffers', () => {
 		expect(await teacherOffers(atExam, examiner, evaluates)).toEqual({
 			...nothing,
 			teach: true,
+			report: true,
 			claim: true
 		});
 		expect(await teacherOffers(atExam, examiner, teaches)).toMatchObject({ claim: false });
@@ -175,13 +183,18 @@ describe('teacherOffers', () => {
 			result: true,
 			evaluation: true
 		});
-		expect(await teacherOffers(claimed, cover, evaluates)).toEqual({ ...nothing, teach: true });
+		// Another qualified teacher covers: no result, no evaluation form.
+		expect(await teacherOffers(claimed, cover, evaluates)).toEqual({
+			...nothing,
+			teach: true,
+			report: true
+		});
 	});
 
-	it('offers nothing past training: Needs CATP keeps only the assigned teacher’s report', async () => {
+	it('offers nothing past training: Needs CATP keeps only the report', async () => {
 		const catp: StudentRequest = { ...request, status: 'needs-catp' };
 		expect(await teacherOffers(catp, owner, teaches)).toEqual({ ...nothing, report: true });
-		expect(await teacherOffers(catp, cover, teaches)).toEqual(nothing);
+		expect(await teacherOffers(catp, cover, teaches)).toEqual({ ...nothing, report: true });
 		for (const status of ['waitlist', 'certification-update', 'completed', 'withdrawn'] as const) {
 			expect(await teacherOffers({ ...request, status }, owner, evaluates)).toEqual(nothing);
 		}
@@ -192,6 +205,50 @@ describe('teacherOffers', () => {
 		expect(await teacherOffers(custom, owner, levels(null), null, done)).toMatchObject({
 			completeTraining: ['rating-exam', 'certification-update']
 		});
+	});
+});
+
+describe('reportRole', () => {
+	it('is the assigned teacher’s, the examiner’s, or a qualified teacher’s cover', () => {
+		expect(reportRole(request, owner, teaches)).toBe('teacher');
+		// The assigned teacher and the examiner report whatever they are qualified for.
+		expect(reportRole(request, owner, levels(null))).toBe('teacher');
+		expect(reportRole({ ...atExam, reInstructor: 'EX' }, examiner, levels(null))).toBe('examiner');
+		expect(reportRole(request, cover, teaches)).toBe('cover');
+		expect(reportRole(request, cover, evaluates)).toBe('cover');
+	});
+
+	it('is none for a teacher not qualified on the course, on LOA, off the roster or the student', () => {
+		expect(reportRole(request, cover, levels(null))).toBeNull();
+		expect(reportRole(request, cover, levels('observer' as QualificationLevel))).toBeNull();
+		expect(reportRole(request, { ...cover, status: 'loa' }, teaches)).toBeNull();
+		expect(
+			reportRole(request, { ...cover, removedAt: new Date('2026-10-01T00:00:00Z') }, teaches)
+		).toBeNull();
+		const self = { ...cover, cid: request.cid };
+		expect(reportRole(request, self, teaches)).toBeNull();
+		expect(reportRole({ ...request, teacher: self.initials }, self, teaches)).toBeNull();
+	});
+
+	it('is for a student at In Training, Rating Exam or Needs CATP, and no other', () => {
+		for (const status of ['in-training', 'rating-exam', 'needs-catp'] as const) {
+			expect(reportRole({ ...request, status }, cover, teaches)).toBe('cover');
+			expect(reportRole({ ...request, status }, owner, teaches)).toBe('teacher');
+		}
+		for (const status of ['waitlist', 'certification-update', 'completed', 'withdrawn'] as const) {
+			expect(reportRole({ ...request, status }, cover, teaches)).toBeNull();
+			expect(reportRole({ ...request, status }, owner, teaches)).toBeNull();
+		}
+	});
+
+	it('is any teacher’s for Custom Training, qualified or not', () => {
+		const custom: StudentRequest = { ...request, course: 'CUSTOM' };
+		expect(reportRole(custom, cover, levels(null))).toBe('cover');
+		expect(reportRole(custom, { ...cover, status: 'loa' }, levels(null))).toBeNull();
+	});
+
+	it('is not a covering teacher’s for a withdrawn request', () => {
+		expect(reportRole({ ...request, withdrawnAt: new Date() }, cover, teaches)).toBeNull();
 	});
 });
 

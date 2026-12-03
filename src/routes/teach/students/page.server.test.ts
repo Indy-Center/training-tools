@@ -76,7 +76,7 @@ const OFFERED_A_COVER = {
 	teach: true,
 	resume: null,
 	changeNext: false,
-	report: false,
+	report: true,
 	completeTraining: null,
 	claim: false,
 	result: false,

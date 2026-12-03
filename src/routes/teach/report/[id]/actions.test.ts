@@ -12,6 +12,7 @@ import {
 } from '$lib/testing/identity';
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
+import { fakeLarry } from '$lib/testing/larry';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
@@ -465,7 +466,7 @@ describe('/teach/report/[id] for a gradesheet student', () => {
 		expect(trk.moves()).toEqual([{ issue: 'TRK-1', id: '1', to: 'Rating Exam' }]);
 	});
 
-	it('refuses a cover as not theirs, before what is still to pass', async () => {
+	it('refuses a cover’s Recommend as not theirs, before what is still to pass', async () => {
 		const { trk, ctrs, cms, env } = await setUpGradesheets(STILL_ONE, '1000002');
 		jar = cookieJar();
 		const form = new FormData();
@@ -487,11 +488,188 @@ describe('/teach/report/[id] for a gradesheet student', () => {
 		).catch((thrown: unknown) => thrown);
 
 		expect(answer).toMatchObject({
-			status: 404,
-			body: { message: 'That student is not yours to report on, or their request has closed.' }
+			status: 400,
+			data: {
+				problems: [
+					{
+						field: null,
+						message: 'That is not yours to do, or it has already been done. Reload the page.'
+					}
+				]
+			}
 		});
 		expect(ctrs.sent('file')).toEqual([]);
 		expect(trk.moves()).toEqual([]);
 		expect(cms.calls.filter((call) => call.read === 'edition')).toEqual([]);
+	});
+});
+
+describe('/teach/report/[id] a teacher covering', () => {
+	const COVER = { cid: '1000002', initials: 'OT', name: 'Ola Cover' };
+
+	/**
+	 * The student is Sam Teacher's (`ST`); Ola Cover (`OT`) is qualified on the course too.
+	 * `larry` is what the message to the assigned teacher goes through.
+	 */
+	async function setUpCover(
+		mode: 'live' | 'test' = 'live',
+		options: { request?: Record<string, unknown>; qualified?: boolean } = {}
+	) {
+		const { users } = await seedStudent(db, { request: options.request });
+		await seedStudent(db, {
+			member: null,
+			request: null,
+			teacher: { cid: COVER.cid, initials: COVER.initials },
+			teacherMember: { cid: COVER.cid, firstName: 'Ola', lastName: 'Cover' },
+			qualification: options.qualified === false ? null : {}
+		});
+		Object.assign(users, usersWithInitials({ [COVER.cid]: COVER.initials }));
+		const trk = fakeBoard({ 'TRK-1': { status: 'In Training' } });
+		const ctrs = fakeVatusaRecords({}, { nextId: 7101 });
+		vi.stubGlobal('fetch', identityBeside(routeFetch(trk, ctrs), { users }).fetch);
+		const larry = fakeLarry();
+		const env = {
+			...JIRA_ENV,
+			...IDENTITY_ENV,
+			VATUSA_API_KEY: 'made-up-key',
+			CTRS_SUBMIT: mode,
+			LARRY: larry.binding
+		} as unknown as Partial<Env>;
+		return { trk, ctrs, larry, env };
+	}
+
+	async function submitAs(env: Partial<Env>, fields: Record<string, string> = REPORT) {
+		const body = new FormData();
+		for (const [name, value] of Object.entries(fields)) body.set(name, value);
+		jar = cookieJar();
+		return Promise.resolve(
+			actions.submit({
+				cookies: jar.cookies,
+				locals: { db, session: testSession({ cid: COVER.cid, name: COVER.name }) },
+				params: { id: 'req-1' },
+				request: new Request('https://training.test/teach/report/req-1?/submit', {
+					method: 'POST',
+					body
+				}),
+				platform: { env }
+			} as unknown as Parameters<typeof actions.submit>[0])
+		).catch((thrown: unknown) => thrown);
+	}
+
+	it('files a report in their own name and tells the assigned teacher who, when, where and the records', async () => {
+		const { ctrs, larry, env } = await setUpCover();
+
+		const answer = await submitAs(env);
+
+		expect(answer).toMatchObject({ status: 303, location: '/teach' });
+		expect(ctrs.sent('file')).toEqual([
+			expect.objectContaining({
+				cid: STUDENT.cid,
+				form: expect.objectContaining({ instructor_id: COVER.cid })
+			})
+		]);
+		expect(larry.direct).toHaveLength(1);
+		expect(larry.direct[0]).toMatchObject({ cid: TEACHER.cid, allowedMentions: { parse: [] } });
+		const [embed] = larry.direct[0].embeds ?? [];
+		expect(embed).toMatchObject({
+			title: 'Ola Cover filed a training report on Jo Rivera',
+			url: `https://www.vatusa.net/legacy/mgt/controller/${STUDENT.cid}`
+		});
+		expect((embed.fields ?? []).map((field) => [field.name, field.value])).toEqual([
+			['Student', `Jo Rivera (${STUDENT.cid})`],
+			['Teacher', 'Ola Cover'],
+			['When', '2026-11-21 18:00 Zulu'],
+			['Position', 'XXX_GND']
+		]);
+	});
+
+	it('tells nobody in test mode, where nothing was filed', async () => {
+		const { larry, env } = await setUpCover('test');
+
+		const answer = await submitAs(env);
+
+		expect(answer).toMatchObject({ tested: true });
+		expect(larry.direct).toEqual([]);
+	});
+
+	it('tells nobody when VATUSA refuses the report', async () => {
+		const { ctrs, larry, env } = await setUpCover();
+		ctrs.answer('file', { refuse: 'Instructor not found', status: 400 });
+
+		expect(await submitAs(env)).toMatchObject({ status: 502 });
+		expect(larry.direct).toEqual([]);
+	});
+
+	it('tells nobody when the student has no assigned teacher', async () => {
+		const { larry, env } = await setUpCover('live', { request: { teacher: null } });
+
+		expect(await submitAs(env)).toMatchObject({ status: 303, location: '/teach' });
+		expect(larry.direct).toEqual([]);
+	});
+
+	it('still files the report when the message is refused', async () => {
+		const { ctrs, larry, env } = await setUpCover();
+		larry.refuse('enqueueDirect');
+
+		expect(await submitAs(env)).toMatchObject({ status: 303, location: '/teach' });
+		expect(ctrs.sent('file')).toHaveLength(1);
+	});
+
+	it('is refused a finish, filing nothing and telling nobody', async () => {
+		const { trk, ctrs, larry, env } = await setUpCover();
+
+		const answer = await submitAs(env, { ...REPORT, finish: 'rating-exam' });
+
+		expect(answer).toMatchObject({
+			status: 400,
+			data: {
+				problems: [
+					{
+						field: null,
+						message: 'That is not yours to do, or it has already been done. Reload the page.'
+					}
+				]
+			}
+		});
+		expect(ctrs.sent('file')).toEqual([]);
+		expect(trk.moves()).toEqual([]);
+		expect(larry.direct).toEqual([]);
+	});
+
+	it('is refused an exam result, filing nothing and telling nobody', async () => {
+		const { ctrs, larry, env } = await setUpCover('live', { request: { status: 'rating-exam' } });
+
+		const answer = await submitAs(env, { ...REPORT, otsStatus: '1' });
+
+		expect(answer).toMatchObject({
+			status: 400,
+			data: {
+				problems: [
+					{ field: null, message: "Only the student's examiner can report a rating exam result." }
+				]
+			}
+		});
+		expect(ctrs.sent('file')).toEqual([]);
+		expect(larry.direct).toEqual([]);
+	});
+
+	it('is refused without a qualification on the course', async () => {
+		const { ctrs, env } = await setUpCover('live', { qualified: false });
+
+		expect(await submitAs(env)).toMatchObject({
+			status: 404,
+			body: { message: 'That student is not yours to report on, or their request has closed.' }
+		});
+		expect(ctrs.sent('file')).toEqual([]);
+	});
+
+	it('does not tell the assigned teacher of their own report', async () => {
+		const { larry, env } = await setUpCover();
+
+		expect(await submit(env).catch((thrown: unknown) => thrown)).toMatchObject({
+			status: 303,
+			location: '/teach'
+		});
+		expect(larry.direct).toEqual([]);
 	});
 });

@@ -11,7 +11,6 @@
 import { findCredential } from './certifications';
 import { afterTrainingOptions, canCompleteTraining, type AfterTraining } from './course-completion';
 import { isRealDate } from './format';
-import { ASSIGNED_STATUSES, isAssignedTo } from './teachers';
 
 /**
  * Where the session happened, in the order the form lists them. The numbers are
@@ -160,17 +159,7 @@ type Reportable = {
 };
 type Reporter = { cid: string; initials: string | null };
 
-/**
- * Whether this teacher may report a session with this student: they are the
- * teacher or the examiner on an open card, and it is not their own.
- */
-export function canReport(enrollment: Reportable, teacher: Reporter): boolean {
-	if (enrollment.cid === teacher.cid) return false;
-	if (!(ASSIGNED_STATUSES as readonly string[]).includes(enrollment.status)) return false;
-	return (
-		isAssignedTo(enrollment.teacher, teacher) || isAssignedTo(enrollment.reInstructor, teacher)
-	);
-}
+/** Who may file a report is `reportRole()` in `$lib/server/enrollments/student-actions`. */
 
 /** The rating-exam choices this teacher is offered: a result only from the examiner. */
 export function otsChoices(examiner: boolean) {
