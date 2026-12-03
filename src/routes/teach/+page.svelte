@@ -14,6 +14,7 @@
 	} from '@indy-center/centerline-svelte';
 	import StudentControls from '$lib/components/teachers/StudentControls.svelte';
 	import TeacherResourceIcon from '$lib/components/teachers/TeacherResourceIcon.svelte';
+	import { studentLink } from '$lib/card-page';
 	import { vatusaEvaluationUrl } from '$lib/config';
 	import { notificationLabel, STATUS_COLORS, STATUS_LABELS } from '$lib/enrollment-status';
 	import { RESULT_WORDS } from '$lib/lesson-finish';
@@ -116,7 +117,11 @@
 					{#each data.covers as cover (cover.draftId)}
 						<li class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
 							<div>
-								<Member name={cover.name} cid={cover.cid} href="/students/{cover.cid}" />
+								<Member
+									name={cover.name}
+									cid={cover.cid}
+									href={studentLink(cover.cid, cover.key)}
+								/>
 								<p class="text-sm text-muted-foreground">
 									{#if cover.plan}{cover.plan}.{/if}
 									{#if cover.taughtBy}{cover.taughtBy}’s student.{/if}
@@ -141,7 +146,11 @@
 					{#each data.students as student (student.enrollmentId)}
 						<li class="px-4 py-4">
 							<div class="flex flex-wrap items-center gap-2">
-								<Member name={student.name} cid={student.cid} href="/students/{student.cid}" />
+								<Member
+									name={student.name}
+									cid={student.cid}
+									href={studentLink(student.cid, student.key)}
+								/>
 								<Badge size="sm">{student.course}</Badge>
 								<Badge size="sm" pill variant={statusVariant(student.status)}>
 									{STATUS_LABELS[student.status] ?? student.status}
@@ -228,7 +237,7 @@
 						{#each data.exams as exam (exam.enrollmentId)}
 							<li class="px-4 py-4">
 								<div class="flex flex-wrap items-center gap-2">
-									<Member name={exam.name} cid={exam.cid} href="/students/{exam.cid}" />
+									<Member name={exam.name} cid={exam.cid} href={studentLink(exam.cid, exam.key)} />
 									<Badge size="sm">{exam.course}</Badge>
 								</div>
 								<p class="mt-1 text-sm text-muted-foreground">

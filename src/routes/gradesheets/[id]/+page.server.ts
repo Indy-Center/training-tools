@@ -15,6 +15,8 @@ import { vatusaCorrectionState } from '$lib/server/lessons/vatusa-update';
 import { checkVoid, recalculatedWithout, saveVoid, voidAccess } from '$lib/server/lessons/voiding';
 import { getPeople } from '$lib/server/roster';
 import { mayOpenStudentPage } from '$lib/server/student-page';
+import { mayOpenRequestPage } from '$lib/server/enrollments/student-actions';
+import { enrollmentPagePath } from '$lib/card-page';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
@@ -46,6 +48,11 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		reader.own ? false : mayOpenStudentPage(db, session, sheet.cid),
 		gradesheetActions(db, session, sheet)
 	]);
+	// The student's name opens the request's page for a reader who may open it.
+	const requestPage =
+		!reader.own && request && (await mayOpenRequestPage(db, session, request))
+			? enrollmentPagePath(sheet.cid, request.jiraIssueKey!)
+			: null;
 
 	return {
 		own: reader.own,
@@ -88,8 +95,8 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		student: {
 			cid: sheet.cid,
 			name: people.get(sheet.cid)?.name ?? request?.submittedName ?? sheet.cid,
-			/** Their page, for a reader who may open it. */
-			href: studentPage ? `/students/${sheet.cid}` : null
+			/** The request's page, or else the controller's, for a reader who may open it. */
+			href: requestPage ?? (studentPage ? `/students/${sheet.cid}` : null)
 		},
 		teacher: people.get(sheet.teacherCid)?.name ?? sheet.teacherCid,
 		/** Whether VATUSA holds a record of it, which a void deletes. */

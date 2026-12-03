@@ -12,6 +12,14 @@ export function enrollmentPagePath(cid: string, issueKey: string): string {
 }
 
 /**
+ * Where a student's name leads a teacher: the request's page, or the
+ * controller's page (`/students/{cid}`) for a request with no card yet.
+ */
+export function studentLink(cid: string, issueKey: string | null): string {
+	return issueKey ? enrollmentPagePath(cid, issueKey) : `/students/${encodeURIComponent(cid)}`;
+}
+
+/**
  * The card's date fields an admin can see and edit, in the order the page
  * lists them. Keys are `JIRA_FIELDS`'. `Recommended for RE` and `RE Failed`
  * are stamped on the move too, and editable here like the rest.

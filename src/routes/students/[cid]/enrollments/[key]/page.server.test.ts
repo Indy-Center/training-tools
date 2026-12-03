@@ -93,7 +93,9 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 		const { db } = await setUp();
 		const data = await run(db);
 
-		expect(data.person).toEqual({ cid: STUDENT.cid, name: 'Jo Rivera' });
+		expect(data.person).toEqual({ cid: STUDENT.cid, name: 'Jo Rivera', pronouns: null });
+		expect(data.viewer).toBe('admin');
+		expect(data.offer).toBeNull();
 		expect(data.request).toMatchObject({
 			key: 'TRK-1',
 			course: 'S-GC',
@@ -214,13 +216,13 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 		expect(thrown.body?.message).toBe('No enrollment in the app for TRK-404.');
 	});
 
-	it('turns away anyone but a training admin', async () => {
+	it('is a 404 to anyone but a training admin or a teacher who may open it', async () => {
 		const { db } = await setUp();
 
 		for (const roles of [['training:certifications:edit'], ['training:students:manage'], []]) {
 			const thrown = await refusal(run(db, { roles }));
-			expect(thrown.status).toBe(303);
-			expect(thrown.location).toBe('/');
+			expect(thrown.status).toBe(404);
+			expect(thrown.body?.message).toBe('No enrollment in the app for TRK-1.');
 		}
 	});
 });
@@ -272,5 +274,10 @@ describeNamedActions('/students/[cid]/enrollments/[key]', actions, [
 	'editAvailability',
 	'keepInLine',
 	'stopKeepingInLine',
-	'edit'
+	'edit',
+	'completeTraining',
+	'changeNext',
+	'claimExam',
+	'completeExam',
+	'failExam'
 ]);

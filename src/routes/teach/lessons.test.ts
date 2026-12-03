@@ -228,10 +228,17 @@ describe('/teach: lessons open for other teachers', () => {
 		);
 	}
 
-	it('lists the lesson a teacher covering has open, with whose student it is', async () => {
+	it('lists the lesson a teacher covering has open, with whose student it is and their request', async () => {
 		const { draft } = await coverDraft('X-GC-2');
 		expect(await coversFor('1000002')).toEqual([
-			{ draftId: draft.id, plan: 'X-GC-2', cid: STUDENT.cid, name: 'Jo Rivera', taughtBy: 'ST' }
+			{
+				draftId: draft.id,
+				plan: 'X-GC-2',
+				cid: STUDENT.cid,
+				key: 'TRK-1',
+				name: 'Jo Rivera',
+				taughtBy: 'ST'
+			}
 		]);
 	});
 

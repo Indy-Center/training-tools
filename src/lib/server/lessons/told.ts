@@ -55,7 +55,7 @@ export async function tellGradesheetVoided(
 	db: Database,
 	env: Partial<Env> | undefined,
 	sheet: Gradesheet,
-	request: Pick<Enrollment, 'notificationPreference' | 'submittedName'>,
+	request: Pick<Enrollment, 'notificationPreference' | 'submittedName' | 'jiraIssueKey'>,
 	voidedByCid: string
 ): Promise<{ student: DirectOutcome | null; teacher: DirectOutcome | null }> {
 	const told: { student: DirectOutcome | null; teacher: DirectOutcome | null } = {
@@ -73,7 +73,7 @@ export async function tellGradesheetVoided(
 			told.teacher = await notifyDirect(
 				env,
 				sheet.teacherCid,
-				gradesheetVoidedTeacherMessage(sheet, studentName, by)
+				gradesheetVoidedTeacherMessage(sheet, studentName, by, request.jiraIssueKey)
 			);
 		}
 	} catch (err) {
@@ -99,7 +99,7 @@ export async function tellGradesheetSaved(
 	env: Partial<Env> | undefined,
 	reads: IdentityReads,
 	sheet: Gradesheet,
-	request: Pick<Enrollment, 'teacher' | 'notificationPreference' | 'submittedName'>
+	request: Pick<Enrollment, 'teacher' | 'notificationPreference' | 'submittedName' | 'jiraIssueKey'>
 ): Promise<Told> {
 	const told: Told = { student: null, assignedTeacher: null };
 	try {
@@ -123,7 +123,7 @@ export async function tellGradesheetSaved(
 				told.assignedTeacher = await notifyDirect(
 					env,
 					assigned.cid,
-					coverMessage(sheet, studentName, teacherName)
+					coverMessage(sheet, studentName, teacherName, request.jiraIssueKey)
 				);
 			}
 		}

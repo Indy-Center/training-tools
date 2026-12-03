@@ -1,0 +1,351 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
+import type { Database } from '$lib/server/db';
+import { testDb } from '$lib/server/test-db';
+import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import { teachersTable } from '$lib/db/schema/teachers';
+import { NOT_YOURS } from '$lib/server/enrollments/completion';
+import { CMS_ENV, fakeCms } from '$lib/testing/cms';
+import { routeFetch } from '$lib/testing/fetch';
+import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
+import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
+import { STUDENT, TEACHER, seedGradesheet, seedStudent } from '$lib/testing/seed';
+import { fakeVatusaRecords } from '$lib/testing/vatusa';
+import { actions, load } from './+page.server';
+
+/**
+ * `/students/[cid]/enrollments/[key]` as a teacher sees it: who may open it,
+ * what it shows them of a gradesheet student, and `/teach`'s actions from
+ * here. In-memory D1; identity, Jira, VATUSA and the CMS faked at `fetch`.
+ * Every person, key and record is made up.
+ */
+
+const ENV = {
+	...JIRA_ENV,
+	...IDENTITY_ENV,
+	...CMS_ENV,
+	VATUSA_API_KEY: 'made-up-key'
+} as unknown as Record<string, string>;
+const NOW = new Date('2026-11-20T18:00:00Z');
+/** Another active teacher qualified on the course: a cover. */
+const COVER = { cid: '1000002', initials: 'CV' };
+
+/** A record the first gradesheet filed, one VATUSA's form filed, and one at another facility. */
+const RECORDS = {
+	[STUDENT.cid]: [
+		{ id: 81, session_date: '2026-11-10 15:00:00', position: 'XXX_GND' },
+		{ id: 82, session_date: '2026-11-11 15:00:00', position: 'XXX_GND' },
+		{ id: 83, session_date: '2026-11-12 15:00:00', position: 'YYY_GND', facility_id: 'ZXX' }
+	]
+};
+
+let db: Database;
+let users: Record<string, Reply>;
+let cms: ReturnType<typeof fakeCms>;
+
+beforeEach(async () => {
+	vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+	vi.spyOn(console, 'info').mockImplementation(() => {});
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+	vi.spyOn(console, 'warn').mockImplementation(() => {});
+	db = testDb();
+	const seeded = await seedStudent(db, {
+		request: {
+			createdAt: new Date('2026-11-01T12:00:00Z'),
+			statusSince: new Date('2026-11-02T12:00:00Z'),
+			availability: 'Weeknights after 2300Z.',
+			notificationPreference: 'discord',
+			editionId: 'x-gc-v1',
+			editionNumber: 1
+		}
+	});
+	const cover = await seedStudent(db, {
+		member: null,
+		request: null,
+		teacher: { cid: COVER.cid, initials: COVER.initials },
+		teacherMember: { firstName: 'Kim', lastName: 'Cover' }
+	});
+	users = {
+		...seeded.users,
+		...cover.users,
+		[STUDENT.cid]: { sub: STUDENT.cid, preferred_name: null, pronouns: 'they/them' }
+	};
+	cms = fakeCms();
+	const trk = fakeBoard({ 'TRK-1': { status: 'In Training' } });
+	vi.stubGlobal(
+		'fetch',
+		identityBeside(routeFetch(trk, fakeVatusaRecords(RECORDS), cms), { users }).fetch
+	);
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+});
+
+const setRequest = (values: Partial<InsertEnrollment>) =>
+	db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, 'req-1'));
+
+async function run(viewer = TEACHER.cid, roles: string[] = []) {
+	return (await load({
+		locals: { db, session: testSession({ cid: viewer }, roles) },
+		params: { cid: STUDENT.cid, key: 'TRK-1' },
+		platform: { env: ENV }
+	} as unknown as Parameters<typeof load>[0])) as any;
+}
+
+async function refusal(promise: Promise<unknown>) {
+	try {
+		await promise;
+	} catch (thrown) {
+		return thrown as { status: number; body?: { message: string } };
+	}
+	throw new Error('expected the load to refuse');
+}
+
+describe('who may open a request’s page, as a teacher', () => {
+	it('opens to the assigned teacher, with no card, Jira link or staff actions', async () => {
+		const data = await run();
+
+		expect(data.viewer).toBe('teacher');
+		expect(data.person).toEqual({ cid: STUDENT.cid, name: 'Jo Rivera', pronouns: 'they/them' });
+		expect(data.request).toMatchObject({
+			key: 'TRK-1',
+			status: 'in-training',
+			teacher: 'Sam Teacher',
+			availability: 'Weeknights after 2300Z.',
+			contact: 'Discord message',
+			edition: 'X-GC edition 1'
+		});
+		expect(data.offer).toMatchObject({
+			teach: true,
+			resume: null,
+			changeNext: true,
+			report: true,
+			claim: false,
+			result: false
+		});
+		expect(data.card).toBeNull();
+		expect(data.jiraUrl).toBeNull();
+		expect(data.row).toBeNull();
+		expect(data.stages).toEqual([]);
+	});
+
+	it('opens to a teacher covering, with a cover’s actions', async () => {
+		const data = await run(COVER.cid);
+
+		expect(data.viewer).toBe('teacher');
+		expect(data.offer).toMatchObject({ teach: true, changeNext: false, report: true });
+	});
+
+	it.each<[string, Partial<InsertEnrollment>]>([
+		['Needs CATP', { status: 'needs-catp' }],
+		['Rating Exam', { status: 'rating-exam' }]
+	])('opens at %s', async (_, values) => {
+		await setRequest(values);
+		expect((await run(COVER.cid)).viewer).toBe('teacher');
+	});
+
+	it.each<[string, Partial<InsertEnrollment>]>([
+		['the waitlist', { status: 'waitlist' }],
+		['Audit', { status: 'certification-update' }],
+		['a closed request', { status: 'completed' }],
+		['a withdrawn request', { withdrawnAt: new Date('2026-11-15T12:00:00Z') }]
+	])('is a 404 to a teacher at %s', async (_, values) => {
+		await setRequest(values);
+
+		const thrown = await refusal(run());
+		expect(thrown.status).toBe(404);
+		expect(thrown.body?.message).toBe('No enrollment in the app for TRK-1.');
+	});
+
+	it('is a 404 to a teacher not qualified on the course', async () => {
+		await setRequest({ course: 'A-GC' });
+
+		const thrown = await refusal(run(COVER.cid));
+		expect(thrown.status).toBe(404);
+	});
+
+	it('is a 404 to a teacher on LOA, and to a former teacher', async () => {
+		await db.update(teachersTable).set({ status: 'loa' }).where(eq(teachersTable.cid, COVER.cid));
+		expect((await refusal(run(COVER.cid))).status).toBe(404);
+
+		await db
+			.update(teachersTable)
+			.set({ status: 'active', removedAt: new Date('2026-11-01T00:00:00Z') })
+			.where(eq(teachersTable.cid, COVER.cid));
+		expect((await refusal(run(COVER.cid))).status).toBe(404);
+	});
+
+	it('is a 404 to a teacher on their own request', async () => {
+		await setRequest({ cid: COVER.cid });
+
+		const thrown = await refusal(
+			Promise.resolve(
+				load({
+					locals: { db, session: testSession({ cid: COVER.cid }) },
+					params: { cid: COVER.cid, key: 'TRK-1' },
+					platform: { env: ENV }
+				} as unknown as Parameters<typeof load>[0])
+			)
+		);
+		expect(thrown.status).toBe(404);
+	});
+
+	it('is a 404 to anyone else: staff who aren’t training admins, and members', async () => {
+		for (const roles of [['training:certifications:edit'], ['training:students:manage'], []]) {
+			const thrown = await refusal(run('1000999', roles));
+			expect(thrown.status).toBe(404);
+			expect(thrown.body?.message).toBe('No enrollment in the app for TRK-1.');
+		}
+	});
+
+	it('gives a training admin who also teaches the admin’s page', async () => {
+		const data = await run(COVER.cid, ['training:admin']);
+
+		expect(data.viewer).toBe('admin');
+		expect(data.row).toMatchObject({ id: 'req-1' });
+		expect(data.offer).toBeNull();
+	});
+});
+
+describe('what a teacher sees of a gradesheet student', () => {
+	it('rolls the lessons up by lesson plan: passed, not passed, not started, and how many', async () => {
+		let data = await run();
+		expect(data.plans).toEqual({
+			unreadable: false,
+			rows: [
+				{ code: 'X-GC-1', title: 'Made-up lesson X-GC-1', lessons: 0, standing: 'not-started' },
+				{ code: 'X-GC-2', title: 'Made-up lesson X-GC-2', lessons: 0, standing: 'not-started' }
+			]
+		});
+
+		await seedGradesheet(db, { vatusaRecordId: 81 });
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			lessonPlanId: 'plan-x-gc-2',
+			planCode: 'X-GC-2',
+			planTitle: 'Made-up lesson X-GC-2',
+			startedAt: new Date('2026-11-12T15:00:00Z'),
+			filedAt: new Date('2026-11-12T16:00:00Z'),
+			lines: [lineAt(1, 'plan-x-gc-2-t1')],
+			minimum: { position: 2, number: 2, label: 'Shaky', description: '' },
+			result: 'not-passed'
+		});
+		// Voided: counts towards nothing.
+		await seedGradesheet(db, {
+			id: 'sheet-3',
+			lessonPlanId: 'plan-x-gc-2',
+			startedAt: new Date('2026-11-13T15:00:00Z'),
+			filedAt: new Date('2026-11-13T16:00:00Z'),
+			voidedAt: new Date('2026-11-14T12:00:00Z')
+		});
+		await setRequest({ lessonPasses: { 'plan-x-gc-1': 'sheet-1' } });
+
+		data = await run();
+		expect(data.plans.rows).toEqual([
+			{ code: 'X-GC-1', title: 'Made-up lesson X-GC-1', lessons: 1, standing: 'passed' },
+			{ code: 'X-GC-2', title: 'Made-up lesson X-GC-2', lessons: 1, standing: 'not-passed' }
+		]);
+	});
+
+	it('lists what is outstanding on a next lesson that is a repeat, and nothing on a first', async () => {
+		expect((await run()).outstanding).toBeNull();
+
+		await seedGradesheet(db, {
+			lessonPlanId: 'plan-x-gc-2',
+			planCode: 'X-GC-2',
+			lines: [lineAt(1, 'plan-x-gc-2-t1')],
+			result: 'not-passed'
+		});
+		await setRequest({ nextLessonPlanId: 'plan-x-gc-2' });
+
+		expect((await run()).outstanding).toEqual({
+			code: 'X-GC-2',
+			items: [{ number: '1.1', name: 'Issue a made-up clearance' }]
+		});
+	});
+
+	it('shows a gradesheet’s record as its lesson, and no other facility’s records', async () => {
+		await seedGradesheet(db, { vatusaRecordId: 81 });
+		const data = await run();
+
+		expect(data.records.map((record: any) => record.id)).toEqual([82, 81]);
+		expect(data.records.find((record: any) => record.id === 81).lesson).toEqual({
+			id: 'sheet-1',
+			plan: 'X-GC-1',
+			title: 'Made-up lesson X-GC-1',
+			result: { label: 'Passed', variant: 'green' }
+		});
+		expect(data.records.find((record: any) => record.id === 82).lesson).toBeNull();
+	});
+
+	it('says the lesson plans can’t be read while the CMS is down, and loads the rest', async () => {
+		cms.fail('down');
+		const data = await run();
+
+		expect(data.plans).toEqual({ unreadable: true, rows: [] });
+		expect(data.request.edition).toBeNull();
+		expect(data.request.key).toBe('TRK-1');
+	});
+
+	it('has no lesson plans for a student without gradesheets', async () => {
+		await setRequest({ editionId: null, editionNumber: null });
+		const data = await run();
+
+		expect(data.plans).toBeNull();
+		expect(data.outstanding).toBeNull();
+		expect(data.request.edition).toBeNull();
+	});
+});
+
+/** One graded line of a gradesheet, at the scale's point `position`. */
+function lineAt(position: number, taskId: string) {
+	return {
+		taskId,
+		number: '1.1',
+		name: 'Issue a made-up clearance',
+		required: true,
+		mark: { position, number: position, label: `Point ${position}` },
+		reason: null,
+		comment: ''
+	};
+}
+
+/** A POST to one of this page's actions by the person with this CID. */
+function post(name: string, cid: string, fields: Record<string, string>) {
+	const body = new FormData();
+	for (const [field, value] of Object.entries(fields)) body.set(field, value);
+	return {
+		locals: { db, session: testSession({ cid, name: 'Sam Teacher' }) },
+		params: { cid: STUDENT.cid, key: 'TRK-1' },
+		request: new Request(
+			`https://training.test/students/${STUDENT.cid}/enrollments/TRK-1?/${name}`,
+			{
+				method: 'POST',
+				body
+			}
+		),
+		platform: { env: ENV }
+	} as any;
+}
+
+describe('a teacher’s actions from the request’s page, as from /teach', () => {
+	it('lets the assigned teacher change the next lesson', async () => {
+		const result = await actions.changeNext(
+			post('changeNext', TEACHER.cid, { id: 'req-1', plan: 'plan-x-gc-2' })
+		);
+		expect(result).toEqual({
+			flowDone:
+				'Jo Rivera’s next lesson is X-GC-2 Made-up lesson X-GC-2. They see it on their page.'
+		});
+	});
+
+	it('refuses a teacher covering, as /teach does', async () => {
+		const result = await actions.changeNext(
+			post('changeNext', COVER.cid, { id: 'req-1', plan: 'plan-x-gc-2' })
+		);
+		expect(result).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
+	});
+});

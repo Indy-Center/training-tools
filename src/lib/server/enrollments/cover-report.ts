@@ -13,11 +13,14 @@ import { getPeople } from '$lib/server/roster';
 import { readTeachers, type IdentityReads } from '$lib/server/teachers';
 import { findTeacher } from '$lib/teachers';
 import { vatusaControllerUrl } from '$lib/training-records';
+import { teacherStudentField } from './notices';
 
 /** What the message says of the report. */
 export type CoverReport = {
 	studentCid: string;
 	studentName: string;
+	/** The request's TRK key, so the student's name links to its page; null with no card. */
+	issueKey: string | null;
 	coverName: string;
 	/** When the session started. */
 	start: Date;
@@ -37,7 +40,10 @@ export function coverReportMessage(report: CoverReport): DirectNotice {
 		summary: `${report.coverName} covered a session with your student ${report.studentName} and filed its training report with VATUSA.`,
 		link: vatusaControllerUrl(report.studentCid),
 		fields: [
-			{ label: 'Student', value: `${report.studentName} (${report.studentCid})` },
+			{
+				label: 'Student',
+				value: teacherStudentField(report.studentName, report.studentCid, report.issueKey)
+			},
 			{ label: 'Teacher', value: report.coverName },
 			{ label: 'When', value: zulu(report.start) },
 			{ label: 'Position', value: report.position }
@@ -54,7 +60,7 @@ export async function tellCoverReport(
 	db: Database,
 	env: Partial<Env> | undefined,
 	reads: IdentityReads,
-	request: Pick<Enrollment, 'id' | 'cid' | 'teacher' | 'submittedName'>,
+	request: Pick<Enrollment, 'id' | 'cid' | 'teacher' | 'submittedName' | 'jiraIssueKey'>,
 	filed: Pick<CoverReport, 'coverName' | 'start' | 'position'>
 ): Promise<DirectOutcome | null> {
 	if (!request.teacher?.trim()) return null;
@@ -72,7 +78,12 @@ export async function tellCoverReport(
 		return await notifyDirect(
 			env,
 			assigned.cid,
-			coverReportMessage({ ...filed, studentCid: request.cid, studentName })
+			coverReportMessage({
+				...filed,
+				studentCid: request.cid,
+				studentName,
+				issueKey: request.jiraIssueKey
+			})
 		);
 	} catch (err) {
 		console.error(

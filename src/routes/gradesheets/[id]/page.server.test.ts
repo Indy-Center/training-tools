@@ -160,10 +160,14 @@ describe('/gradesheets/[id]', () => {
 		expect(JSON.stringify(data)).not.toMatch(/average|progress|score/i);
 	});
 
-	it('shows the teacher who filed it, with a link to the student they may open', async () => {
+	it('shows the teacher who filed it, with a link to the request’s page they may open', async () => {
 		expect(await loadAs(TEACHER.cid)).toMatchObject({
 			own: false,
-			student: { cid: STUDENT.cid, name: 'Jo Rivera', href: `/students/${STUDENT.cid}` }
+			student: {
+				cid: STUDENT.cid,
+				name: 'Jo Rivera',
+				href: `/students/${STUDENT.cid}/enrollments/TRK-1`
+			}
 		});
 	});
 
@@ -187,7 +191,7 @@ describe('/gradesheets/[id]', () => {
 		expect(await loadAs(ADMIN, ['training:admin'])).toMatchObject({
 			own: false,
 			vatusa: { state: 'not-filed' },
-			student: { href: `/students/${STUDENT.cid}` }
+			student: { href: `/students/${STUDENT.cid}/enrollments/TRK-1` }
 		});
 	});
 

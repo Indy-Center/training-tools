@@ -8,10 +8,14 @@
 		Link,
 		PageHeader,
 		Panel,
-		Time
+		Time,
+		type BadgeVariant
 	} from '@indy-center/centerline-svelte';
-	import { mdiOpenInNew, mdiPencilOutline } from '@mdi/js';
+	import { mdiFormatListChecks, mdiOpenInNew, mdiPencilOutline } from '@mdi/js';
+	import StudentControls from '$lib/components/teachers/StudentControls.svelte';
 	import TrainingRecords from '$lib/components/TrainingRecords.svelte';
+	import { CMS_UNREADABLE } from '$lib/gradesheets-switch';
+	import type { PlanStanding } from '$lib/passing';
 	import { REQUEST_STATUS } from '../../../status';
 	import EnrollmentDetails from './EnrollmentDetails.svelte';
 	import RequestActions from './RequestActions.svelte';
@@ -21,14 +25,23 @@
 	const person = $derived(data.person);
 	const request = $derived(data.request);
 	const status = $derived(REQUEST_STATUS[request.status] ?? [request.status, 'gray' as const]);
+	const admin = $derived(data.viewer === 'admin');
 	const crumbs = $derived([
-		{ href: '/students', label: 'Students' },
+		admin ? { href: '/students', label: 'Students' } : { href: '/teach', label: 'Teach' },
 		{ href: `/students/${person.cid}`, label: person.name },
 		{
 			href: `/students/${person.cid}/enrollments/${request.key}`,
 			label: `${request.course}, ${request.key}`
 		}
 	]);
+
+	/** A lesson plan's standing as its badge. A neutral repeat stands on a pass. */
+	const STANDING: Record<PlanStanding, [string, BadgeVariant]> = {
+		passed: ['Passed', 'green'],
+		neutral: ['Passed', 'green'],
+		'not-passed': ['Not passed', 'orange'],
+		'not-started': ['Not started', 'gray']
+	};
 </script>
 
 <svelte:head>
@@ -39,6 +52,7 @@
 <PageHeader title={request.courseName} class="mb-6">
 	<span class="flex flex-wrap items-center gap-x-2 gap-y-1">
 		<Link href="/students/{person.cid}">{person.name}</Link><span aria-hidden="true">·</span>
+		{#if person.pronouns}<span>{person.pronouns}</span><span aria-hidden="true">·</span>{/if}
 		<Badge size="sm">{request.course}</Badge>
 		<Badge size="sm" pill variant={status[1]}>{status[0]}</Badge>
 		{#if data.jiraUrl}
@@ -54,9 +68,21 @@
 		{/if}
 	</span>
 	{#snippet actions()}
-		<!-- None on a closed request or at Audit: the load sends no row for them. -->
+		<!-- The page's menu. Staff's: none on a closed request or at Audit, where the load sends no row. -->
 		{#if data.row}
 			<RequestActions row={data.row} removalReasons={data.removalReasons} />
+		{:else if data.offer}
+			<StudentControls
+				student={{
+					enrollmentId: request.id,
+					cid: person.cid,
+					name: person.name,
+					course: request.course
+				}}
+				offer={data.offer}
+				choices={data.choices}
+				nextCode={data.nextCode}
+			/>
 		{/if}
 	{/snippet}
 </PageHeader>
@@ -67,6 +93,11 @@
 {#if form?.sheetNote}
 	<Alert level="info" class="mb-6">{form.sheetNote}</Alert>
 {/if}
+{#if form?.flowError}
+	<Alert level="danger" class="mb-6">{form.flowError}</Alert>
+{:else if form?.flowDone}
+	<Alert level="success" class="mb-6">{form.flowDone}</Alert>
+{/if}
 
 {#if data.hold.length}
 	<Alert level="caution" class="mb-6">
@@ -76,25 +107,27 @@
 
 <div class="grid items-start gap-6 md:grid-cols-3">
 	<div class="flex min-w-0 flex-col gap-6 md:col-span-2">
-		<Panel title="Enrollment details" level={2}>
-			{#snippet icon()}<Icon path={mdiPencilOutline} />{/snippet}
-			{#if data.jiraError}
-				<Alert level="danger">{data.jiraError}</Alert>
-			{:else if data.card}
-				<!-- Started again from the card each time it is read back. -->
-				{#key data.card}
-					<EnrollmentDetails
-						issueKey={request.key}
-						course={request.course}
-						card={data.card}
-						stages={data.stages}
-						examiners={data.examiners}
-						removalReasons={data.removalReasons}
-						error={form?.editError}
-					/>
-				{/key}
-			{/if}
-		</Panel>
+		{#if admin}
+			<Panel title="Enrollment details" level={2}>
+				{#snippet icon()}<Icon path={mdiPencilOutline} />{/snippet}
+				{#if data.jiraError}
+					<Alert level="danger">{data.jiraError}</Alert>
+				{:else if data.card}
+					<!-- Started again from the card each time it is read back. -->
+					{#key data.card}
+						<EnrollmentDetails
+							issueKey={request.key}
+							course={request.course}
+							card={data.card}
+							stages={data.stages}
+							examiners={data.examiners}
+							removalReasons={data.removalReasons}
+							error={form?.editError}
+						/>
+					{/key}
+				{/if}
+			</Panel>
+		{/if}
 		<TrainingRecords
 			records={data.records}
 			lead={data.lead}
@@ -102,6 +135,7 @@
 		/>
 	</div>
 
+	<!-- The side panels: Training, then what is outstanding and the lesson plans. -->
 	<div class="flex min-w-0 flex-col gap-6">
 		<Panel title="Training" level={2}>
 			<DescriptionList>
@@ -113,6 +147,12 @@
 					<div>
 						<dt>Examiner</dt>
 						<dd>{request.examiner ?? 'No examiner yet'}</dd>
+					</div>
+				{/if}
+				{#if request.edition}
+					<div>
+						<dt>Course</dt>
+						<dd>{request.edition}</dd>
 					</div>
 				{/if}
 				{#if data.card}
@@ -143,5 +183,48 @@
 				{/if}
 			</DescriptionList>
 		</Panel>
+
+		{#if data.outstanding}
+			<Panel title="Outstanding on {data.outstanding.code}" level={2}>
+				<ul class="flex flex-col gap-2 text-sm">
+					{#each data.outstanding.items as item (item.number)}
+						<li><span class="font-mono text-muted-foreground">{item.number}</span> {item.name}</li>
+					{/each}
+				</ul>
+			</Panel>
+		{/if}
+
+		{#if data.plans}
+			<!-- Every lesson is filed to VATUSA, so the lessons are rows in Training records; this rolls them up by plan. -->
+			<Panel title="Lesson plans" level={2} flush>
+				{#snippet icon()}<Icon path={mdiFormatListChecks} />{/snippet}
+				{#if data.plans.unreadable}
+					<div class="px-4 py-4">
+						<Alert level="caution">{CMS_UNREADABLE}</Alert>
+					</div>
+				{:else}
+					<ul class="divide-y divide-border">
+						{#each data.plans.rows as plan (plan.code)}
+							<li class="flex items-start justify-between gap-3 px-4 py-3">
+								<span class="flex min-w-0 flex-col">
+									<span
+										><span class="font-mono text-sm font-semibold">{plan.code}</span>
+										{plan.title}</span
+									>
+									{#if plan.lessons}
+										<span class="text-sm text-muted-foreground"
+											>{plan.lessons} {plan.lessons === 1 ? 'lesson' : 'lessons'}</span
+										>
+									{/if}
+								</span>
+								<Badge size="sm" variant={STANDING[plan.standing][1]}>
+									{STANDING[plan.standing][0]}
+								</Badge>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</Panel>
+		{/if}
 	</div>
 </div>

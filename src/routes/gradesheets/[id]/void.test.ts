@@ -318,6 +318,16 @@ describe('who is told', () => {
 		expect(larry.direct.map((message) => message.cid)).toEqual([TEACHER.cid]);
 	});
 
+	it('links the student’s name, for the teacher, to the request’s page', async () => {
+		live();
+		await sheetOne();
+		await voidAs(ADMIN);
+		const [embed] = larry.direct[0].embeds ?? [];
+		expect(embed.fields?.find((field) => field.name === 'Student')?.value).toBe(
+			`[${STUDENT.firstName} ${STUDENT.lastName}](https://training.flyindycenter.com/students/${STUDENT.cid}/enrollments/TRK-1) (${STUDENT.cid})`
+		);
+	});
+
 	it('doesn’t tell a student when it was filed for the wrong student', async () => {
 		live();
 		await db.update(enrollmentsTable).set({ notificationPreference: 'discord' });

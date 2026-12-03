@@ -21,10 +21,19 @@ import {
 	type QualificationLevel
 } from '$lib/teachers';
 import { displayName } from '$lib/user';
+import { isTrainingAdmin } from '$lib/utils/permissions';
 import type { Enrollment } from '$lib/db/schema/enrollments';
 import { requireSession } from '$lib/server/guards';
 import { toFacilityDate } from '$lib/server/jira/progress';
-import { INITIALS_UNAVAILABLE, readActiveTeacher, requestReads } from '$lib/server/teachers';
+import {
+	INITIALS_UNAVAILABLE,
+	getActiveTeacher,
+	getCurrentQualifications,
+	readActiveTeacher,
+	requestReads,
+	type IdentityReads
+} from '$lib/server/teachers';
+import { teacherDrafts } from '$lib/server/lessons/drafts';
 import {
 	claimExam,
 	completeExam,
@@ -46,8 +55,9 @@ import { staffOffers } from '$lib/staff-actions';
  * place every page that offers actions on a student asks (decisions/0049: a
  * student's page and their `/teach` row share one set of actions and rules).
  *
- * - **A teacher:** `teacherOffers()` says which actions their row or the
- *   student's page shows, given where the student stands (`courseStanding()`,
+ * - **A teacher:** `teacherOnRequest()` says whether they may open a
+ *   student's request page; `teacherOffers()` which actions their row or that
+ *   page shows, given where the student stands (`courseStanding()`,
  *   for the assigned teacher's row); `examListed()` and `teachesAnother()`
  *   which students a list holds. `teacherActions` carries the actions out, each asking the
  *   step's own rule again (`completion.ts`), since a form action runs before
@@ -231,6 +241,80 @@ export async function teacherOffers(
 		claim: await mayClaimExam(request, teacher, levels),
 		result,
 		evaluation: result
+	};
+}
+
+/**
+ * The qualifications of a teacher who may open this request's page
+ * (`mayOpenRequest`), or null when they may not. Identity isn't asked.
+ */
+async function openingLevels(
+	db: Database,
+	viewerCid: string,
+	enrollment: Enrollment
+): Promise<Levels | null> {
+	const teacher = await getActiveTeacher(db, viewerCid);
+	if (!teacher) return null;
+	const levels: Levels = new Map(
+		(await getCurrentQualifications(db, teacher.cid)).map((row) => [row.code, row.level])
+	);
+	return mayOpenRequest(enrollment, teacher, levels) ? levels : null;
+}
+
+/**
+ * Whether this person may open a student's request page: a training admin
+ * any, a teacher one `mayOpenRequest` lets them. What a student's name links
+ * to, where a page offers the link.
+ */
+export async function mayOpenRequestPage(
+	db: Database,
+	session: { user: { cid: string }; roles: string[] },
+	enrollment: Enrollment
+): Promise<boolean> {
+	if (!enrollment.jiraIssueKey) return false;
+	if (isTrainingAdmin(session.roles)) return true;
+	return (await openingLevels(db, session.user.cid, enrollment)) !== null;
+}
+
+/** What a student's request page offers the teacher looking at it: `/teach`'s row, by the same rules. */
+export type TeacherOnRequest = {
+	offer: TeacherOffers;
+	/** Change next lesson's lesson plans. */
+	choices: PlanChoice[];
+	/** The student's next lesson plan, by code: chosen first in Change next lesson. */
+	nextCode: string | null;
+};
+
+/**
+ * A teacher on a student's request page (`/students/[cid]/enrollments/[key]`):
+ * null when they may not open it, which is `mayOpenRequest` (an active teacher
+ * qualified on the course, for a student at In Training, Needs CATP or Rating
+ * Exam who isn't themselves, on a request not withdrawn); otherwise the
+ * actions `teacherOffers()` gives them, as on their `/teach` row.
+ */
+export async function teacherOnRequest(
+	env: Partial<Env> | undefined,
+	db: Database,
+	reads: IdentityReads,
+	viewerCid: string,
+	enrollment: Enrollment,
+	now: Date
+): Promise<TeacherOnRequest | null> {
+	const levels = await openingLevels(db, viewerCid, enrollment);
+	if (!levels) return null;
+	// Their initials, which say whether the card is theirs.
+	const { teacher } = await readActiveTeacher(db, reads, viewerCid);
+	if (!teacher) return null;
+
+	const [drafts, standing] = await Promise.all([
+		teacherDrafts(db, teacher.cid),
+		courseStanding(env, db, enrollment, now)
+	]);
+	const draft = drafts.find((row) => row.enrollmentId === enrollment.id) ?? null;
+	return {
+		offer: await teacherOffers(enrollment, teacher, levels, draft, standing),
+		choices: standing.choices,
+		nextCode: standing.next
 	};
 }
 

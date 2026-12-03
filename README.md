@@ -86,8 +86,8 @@ part works, written for whoever maintains it.
 | `GET /students`                          | staff         | Find a controller: the roster and anyone with a request, by CID or name; `?open=1` keeps those with an open one                                                                                                                                                                         |
 | `GET /students/{cid}`                    | staff/teacher | One controller: timeline, every request, VATUSA training records, (staff) email and credentials                                                                                                                                                                                         |
 | `POST /students/{cid}`                   | staff/teacher | `?/setCertification`, `?/toggleEndorsement` (staff); `?/comment` (whoever may open the page)                                                                                                                                                                                            |
-| `GET /students/{cid}/enrollments/{key}`  | admin         | One request by its TRK key: the card read live, its training records narrowed to it, its actions while open                                                                                                                                                                             |
-| `POST /students/{cid}/enrollments/{key}` | staff         | `/waitlist`'s actions on the request (Change next lesson included), as `POST /waitlist` takes them; `?/edit` (admin), as Edit card                                                                                                                                                      |
+| `GET /students/{cid}/enrollments/{key}`  | admin/teacher | One request by its TRK key: its lesson plans and training records narrowed to it; (admin) the card read live and staff's actions while open; (teacher) `/teach`'s actions                                                                                                               |
+| `POST /students/{cid}/enrollments/{key}` | staff/teacher | `/waitlist`'s actions on the request (Change next lesson included), as `POST /waitlist` takes them; `?/edit` (admin), as Edit card; `/teach`'s actions (teacher), as `POST /teach` takes them                                                                                           |
 | `GET /certifications`                    | required      | Redirects (308) to `/students`, keeping `q`                                                                                                                                                                                                                                             |
 | `GET /certifications/{cid}`              | required      | Redirects (308) to `/students/{cid}`                                                                                                                                                                                                                                                    |
 | `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/changeNextLesson`, `?/withdrawStudent`, `?/editAvailability`, `?/removeStudent`; each refused at Audit (409)                                                                                             |
@@ -154,6 +154,9 @@ never their own (`mayOpenRequest()` in `$lib/teachers.ts`). They see the
 timeline, the requests and what the controller holds; not the email, and not the
 controls. Anyone else, and a CID with no roster row and no request, is a 404.
 Training admins open each request with a card, a teacher those they may open.
+A request's page, `/students/{cid}/enrollments/{key}`, opens to the same
+teacher for that request alone (`teacherOnRequest()` in the student-actions
+module), and to training admins; it is a 404 to anyone else, staff included.
 Roles are assigned in identity, not here.
 
 `/teach` is for anyone on the **teacher roster** — derived from VATUSA's `ZID:INS`
@@ -863,7 +866,12 @@ sent privately, a roster removal or restore, sent privately to the student,
 their teacher and their examiner (see [Enrollments](#enrollments)), and a
 gradesheet being saved, sent privately to the student and, on a cover, their
 teacher (see "Who is told when a gradesheet is saved"). Those do not use
-an audience from the table above.
+an audience from the table above. In a message to teachers that names a
+student (the exam post, a cover's gradesheet or report, a voided gradesheet, a
+restore), the student's name links to the request's page
+(`teacherLinkedName()` in `$lib/server/enrollments/notices.ts`); a request with
+no card names them unlinked. The pairing post, which the student reads too, and
+a removal, after which the page is closed, are not linked.
 
 **Arrivals are announced once.** `enrollments.announced_status` records the last
 status a request was announced at; `announceArrivals()` handles any request
@@ -2023,6 +2031,25 @@ nav: the request's line on `/students/{cid}` links there, and for a training
 admin so does the TRK key on each `/admin/audit` row, and the
 notices about a held certification or a CTRS record the app didn't act on. The
 old card page, `/admin/cards/{key}`, redirects there (308) for a training admin.
+
+**A teacher on a request's page** (an active teacher qualified on the course,
+for a student at In Training, Needs CATP or Rating Exam who isn't themselves)
+gets no card, Jira link or staff's actions: the header has their `/teach` row's
+actions (`StudentControls`, offered by `teacherOffers()` and posted to
+`teacherActions`, which ask the same rules as on `/teach`). Everyone who opens it
+sees the student's pronouns when identity has them, the Training panel with
+the kept edition as Course (`S-GC edition 2`) and the contact, and for a
+gradesheet student a **Lesson plans** panel: each lesson plan of the kept
+edition but the exam, passed (a counting pass), else its latest lesson's result,
+else Not started, with how many lessons it took (`planStandings()` in
+`$lib/passing`). While the edition can't be read the panel says the CMS can't
+be read. When the next lesson is a repeat, **Outstanding on {plan}** lists the
+required tasks still below the minimum (`outstandingOn()`). A gradesheet's
+VATUSA record shows in Training records as its lesson, opening
+`/gradesheets/{id}`. A student's name on `/teach`, Teach another student, lesson
+setup, the lesson's bar and a gradesheet opens the request's page
+(`studentLink()` in `$lib/card-page.ts`; `/students/{cid}` for a request with
+no card yet, or a gradesheet reader who may open only that).
 
 **Edit card**, as Enrollment details on that page (one form, refused with a 404
 for another controller's key), lets a training admin change the card without
