@@ -1,0 +1,235 @@
+import { error, fail, redirect } from '@sveltejs/kit';
+import type { Enrollment } from '$lib/db/schema/enrollments';
+import type { LessonDraft } from '$lib/db/schema/lessons';
+import { LESSON_UNREADABLE, STALE_DRAFT, hm } from '$lib/lesson-draft';
+import {
+	checkFinish,
+	gradesheetLines,
+	outlineTitles,
+	positionChoices,
+	type FinishFields,
+	type FinishTask
+} from '$lib/lesson-finish';
+import { setupPlans } from '$lib/lesson-setup';
+import { countingPasses, standing } from '$lib/passing';
+import { requireSession } from '$lib/server/guards';
+import { fileDraft } from '$lib/server/lessons/drafts';
+import { filedLessons, getGradesheet } from '$lib/server/lessons/gradesheets';
+import { openDraft, readLesson } from '$lib/server/lessons/open';
+import { presetPosition } from '$lib/server/lessons/position';
+import { getPeople } from '$lib/server/roster';
+import type { Actions, PageServerLoad, RequestEvent } from './$types';
+
+/**
+ * Finishing a lesson: what is left to fix, its result, the next lesson plan,
+ * its start, duration, position and general comments, then File, which saves
+ * the gradesheet and deletes the draft in one step (`fileDraft`). The rules
+ * are `$lib/lesson-finish`'s and `$lib/passing`'s.
+ *
+ * Opened, like the lesson, only by the teacher who started it while they are
+ * on the teacher roster; anyone else gets a 404.
+ */
+
+/** Where File sends its teacher: `/teach`, which says what was filed. */
+const filedAt = (id: string) => `/teach?filed=${encodeURIComponent(id)}`;
+
+/**
+ * What Finish checks and files, read now: the plan as it is, the grades, the
+ * lessons already filed, the edition's plans and the positions offered. Null
+ * while the edition or the catalogue can't be read, or nothing has the plan.
+ */
+async function finishing(
+	event: Pick<RequestEvent, 'locals' | 'platform'>,
+	draft: LessonDraft,
+	request: Enrollment,
+	now: Date
+) {
+	const [lesson, filed] = await Promise.all([
+		readLesson(event, draft, request, now),
+		filedLessons(event.locals.db, request.id)
+	]);
+	const { edition, catalogue, plan, scale, minimum, scenario, content } = lesson;
+	if (!edition || !catalogue || !plan) return null;
+
+	const tasks: FinishTask[] = plan.tasks.map((t) => ({
+		id: t.id,
+		number: t.task.number,
+		name: t.task.name,
+		required: t.required,
+		statements: t.statements
+	}));
+	const plans = setupPlans(edition);
+	return {
+		edition,
+		catalogue,
+		plan,
+		tasks,
+		scale,
+		minimum,
+		scenario,
+		grades: content.grades,
+		filed,
+		plans,
+		// Credits from placing join these when there are any.
+		settled: [...countingPasses(plans, Object.keys(request.lessonPasses ?? {}))],
+		positions: positionChoices(catalogue.positions)
+	};
+}
+
+export const load: PageServerLoad = async (event) => {
+	const { draft, request } = await openDraft(event);
+	const now = new Date();
+	const [finish, people] = await Promise.all([
+		finishing(event, draft, request, now),
+		getPeople(event.locals.db)
+	]);
+	if (!finish) error(503, LESSON_UNREADABLE);
+
+	// From Start to now, as the lesson's timer has it.
+	const elapsed = Math.round((now.getTime() - draft.startedAt.getTime()) / 60_000);
+	const timed = elapsed > 0 && elapsed < 24 * 60;
+	const position = await presetPosition({
+		location: draft.location,
+		cid: request.cid,
+		scenario: finish.scenario,
+		planScenarios: finish.plan.scenarios.filter((scenario) => !scenario.retired),
+		catalogue: finish.catalogue.positions,
+		positions: finish.positions,
+		start: draft.startedAt,
+		// The lesson's end is this moment only while that gives it a duration.
+		end: timed ? now : null
+	});
+	return {
+		draft: { id: draft.id, revision: draft.revision, startedAt: draft.startedAt },
+		student: {
+			cid: request.cid,
+			name: people.get(request.cid)?.name ?? request.submittedName
+		},
+		plan: {
+			id: finish.plan.id,
+			code: finish.plan.code,
+			title: finish.plan.title,
+			time: finish.plan.time,
+			tasks: finish.tasks
+		},
+		minimumPosition: finish.minimum?.position ?? null,
+		grades: finish.grades,
+		filed: finish.filed,
+		plans: finish.plans.map(({ id, code, title, isExam }) => ({ id, code, title, isExam })),
+		settled: finish.settled,
+		positions: finish.positions,
+		/** The position offered first, by where the lesson was taught; null to be picked. */
+		position,
+		duration: timed ? hm(elapsed) : ''
+	};
+};
+
+export const actions: Actions = {
+	/**
+	 * File the lesson, made from the revision Finish was opened at: a 400 with
+	 * what is left to fix and each field's refusal, a 409 with the stale message
+	 * when the draft was saved since, and otherwise the gradesheet saved, the
+	 * request's passes and next kept and the draft deleted, in one step. Filed a
+	 * second time, it goes to `/teach` as the first did.
+	 */
+	file: async (event) => {
+		const session = requireSession(event.locals);
+		const { db } = event.locals;
+		const already = await getGradesheet(db, event.params.id);
+		if (already?.teacherCid === session.user.cid) redirect(303, filedAt(already.id));
+
+		const { draft, request } = await openDraft(event);
+		const form = await event.request.formData();
+		const text = (name: string) => {
+			const value = form.get(name);
+			return typeof value === 'string' ? value : '';
+		};
+		if (Number(text('revision')) !== draft.revision) return fail(409, { error: STALE_DRAFT });
+
+		const now = new Date();
+		const finish = await finishing(event, draft, request, now);
+		if (!finish || request.editionId === null) return fail(503, { error: LESSON_UNREADABLE });
+
+		const fields: FinishFields = {
+			next: text('next'),
+			start: text('start'),
+			duration: text('duration').trim(),
+			position: text('position'),
+			generalComments: text('generalComments').trim()
+		};
+		const { plan, minimum, scale, scenario } = finish;
+		const minimumPosition = minimum?.position ?? null;
+		const check = checkFinish({
+			draftId: draft.id,
+			draftStartedAt: draft.startedAt,
+			plan: { id: plan.id, time: plan.time, tasks: finish.tasks },
+			minimumPosition,
+			grades: finish.grades,
+			filed: finish.filed,
+			plans: finish.plans,
+			settled: finish.settled,
+			positions: finish.positions,
+			fields,
+			now
+		});
+		if (!check.ok || !check.startedAt || check.durationMinutes === null) {
+			return fail(400, { toFix: check.toFix, problems: check.problems });
+		}
+
+		const next = finish.plans.find((p) => p.id === fields.next) ?? null;
+		const point = (p: NonNullable<typeof minimum>) => ({
+			position: p.position,
+			number: p.number,
+			label: p.label,
+			description: p.description
+		});
+		// A pass already kept is never taken away by a filing.
+		const passes = {
+			...standing([...finish.filed, check.lesson]).passedBy,
+			...request.lessonPasses
+		};
+
+		const result = await fileDraft(
+			db,
+			{
+				id: draft.id,
+				teacherCid: draft.teacherCid,
+				revision: draft.revision,
+				gradesheet: {
+					enrollmentId: request.id,
+					cid: request.cid,
+					course: request.course,
+					teacherCid: draft.teacherCid,
+					lessonPlanId: plan.id,
+					planCode: plan.code,
+					planTitle: plan.title,
+					editionId: request.editionId,
+					// The edition the lesson was read from says its own number.
+					editionNumber: finish.edition.version.number,
+					outline: outlineTitles(plan.outline),
+					lines: gradesheetLines(finish.tasks, finish.grades, check.earlier, minimumPosition),
+					minimum: minimum ? point(minimum) : null,
+					scaleName: scale?.name ?? null,
+					scale: (scale?.points ?? []).map(point),
+					location: draft.location,
+					scenarioName: scenario?.name ?? null,
+					difficulty: draft.difficulty,
+					position: fields.position,
+					startedAt: check.startedAt,
+					durationMinutes: check.durationMinutes,
+					generalComments: fields.generalComments,
+					result: check.result,
+					nextLessonPlanId: next?.id ?? null,
+					nextPlanCode: next?.code ?? null,
+					nextPlanTitle: next?.title ?? null,
+					filedAt: now
+				},
+				enrollment: { id: request.id, lessonPasses: passes, nextLessonPlanId: next?.id ?? null }
+			},
+			now
+		);
+		if (result.filed) redirect(303, filedAt(draft.id));
+		if (result.stale) return fail(409, { error: STALE_DRAFT });
+		error(404, 'Not found');
+	}
+};

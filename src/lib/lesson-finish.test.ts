@@ -1,0 +1,417 @@
+import { describe, expect, it } from 'vitest';
+import type { Grades } from './grading';
+import type { FiledLesson } from './passing';
+import {
+	checkFinish,
+	endedAroundLesson,
+	gradesheetLines,
+	outlineTitles,
+	parseDuration,
+	positionChoices,
+	type FinishFields,
+	type FinishInput
+} from './lesson-finish';
+
+/** Finish's rules as plain functions. Every plan, task and position is made up. */
+
+const statements = { knowledge: 'Knows it.', skill: 'Does it.' };
+const TASKS = [
+	{ id: 't1', number: '1.1', name: 'Taxi a made-up aircraft', required: true, statements },
+	{ id: 't2', number: '1.2', name: 'Hold a made-up aircraft', required: true, statements },
+	{ id: 't3', number: '1.3', name: 'Read a made-up strip', required: false, statements },
+	{
+		id: 't4',
+		number: '1.4',
+		name: 'Shown only',
+		required: true,
+		statements: { knowledge: '', skill: '' }
+	}
+];
+const PLANS = [
+	{ id: 'p1', isExam: false },
+	{ id: 'p2', isExam: false },
+	{ id: 'px', isExam: true }
+];
+const point = (position: number) => ({ position, number: position, label: `Point ${position}` });
+const NOW = new Date('2026-11-20T18:00:00Z');
+const START = '2026-11-20T16:00:00.000Z';
+
+const FIELDS: FinishFields = {
+	next: 'p2',
+	start: START,
+	duration: '1:00',
+	position: 'XXX_GND',
+	generalComments: 'A steady lesson.'
+};
+const GOOD: Grades = {
+	marks: { t1: point(3), t2: point(4), t3: 'not-observed' },
+	reasons: {},
+	comments: {}
+};
+
+function input(over: Partial<FinishInput> = {}, fields: Partial<FinishFields> = {}): FinishInput {
+	return {
+		draftId: 'draft-1',
+		draftStartedAt: new Date(START),
+		plan: { id: 'p1', time: 60, tasks: TASKS },
+		minimumPosition: 3,
+		grades: GOOD,
+		filed: [],
+		plans: PLANS,
+		settled: [],
+		positions: ['XXX_GND', 'ZID_GND'],
+		now: NOW,
+		...over,
+		fields: { ...FIELDS, ...fields }
+	};
+}
+
+/** An earlier lesson on p1 that met t1 and fell short on t2. */
+const EARLIER: FiledLesson = {
+	id: 'sheet-1',
+	planId: 'p1',
+	startedAt: new Date('2026-11-10T16:00:00Z'),
+	minimumPosition: 3,
+	lines: [
+		{ taskId: 't1', required: true, mark: point(3) },
+		{ taskId: 't2', required: true, mark: point(1) }
+	]
+};
+
+describe('parseDuration', () => {
+	it('reads hours and minutes', () => {
+		expect(parseDuration('1:30')).toBe(90);
+		expect(parseDuration(' 0:05 ')).toBe(5);
+		expect(parseDuration('25:00')).toBe(1500);
+	});
+
+	it('reads nothing else', () => {
+		for (const text of ['', '90', '1.5', '1:3', '1:75', 'an hour', '-1:00']) {
+			expect(parseDuration(text)).toBeNull();
+		}
+	});
+});
+
+describe('positionChoices', () => {
+	const position = (callsign: string, retired = false) => ({ callsign, retired });
+
+	it('lists each facility and type once, without the middle part, then ZID_ with each type', () => {
+		expect(
+			positionChoices([
+				position('XXX_GND'),
+				position('XXX_1_GND'),
+				position('XXX_TWR'),
+				position('YYY_83_CTR')
+			])
+		).toEqual([
+			'XXX_GND',
+			'XXX_TWR',
+			'YYY_CTR',
+			'ZID_DEL',
+			'ZID_GND',
+			'ZID_TWR',
+			'ZID_APP',
+			'ZID_DEP',
+			'ZID_CTR',
+			'ZID_FSS'
+		]);
+	});
+
+	it('leaves out retired positions and callsigns VATUSA would not take', () => {
+		expect(
+			positionChoices([position('XXX_GND', true), position('XXX_ATIS'), position('nonsense')])
+		).toEqual(['ZID_DEL', 'ZID_GND', 'ZID_TWR', 'ZID_APP', 'ZID_DEP', 'ZID_CTR', 'ZID_FSS']);
+	});
+
+	it('lists a ZID_ position of the catalogue once', () => {
+		const choices = positionChoices([position('ZID_CTR')]);
+		expect(choices.filter((choice) => choice === 'ZID_CTR')).toHaveLength(1);
+	});
+});
+
+describe('endedAroundLesson', () => {
+	// A lesson from 15:00 to 16:10.
+	const around = (ended: string) =>
+		endedAroundLesson(
+			new Date(ended),
+			new Date('2026-11-20T15:00:00Z'),
+			new Date('2026-11-20T16:10:00Z')
+		);
+
+	it('takes a session that ended during the lesson, or up to an hour either side', () => {
+		expect(around('2026-11-20T15:40:00Z')).toBe(true);
+		expect(around('2026-11-20T14:00:00Z')).toBe(true);
+		expect(around('2026-11-20T17:10:00Z')).toBe(true);
+	});
+
+	it('leaves one that ended over an hour before its start', () => {
+		expect(around('2026-11-20T13:59:59Z')).toBe(false);
+	});
+
+	it('leaves one that ended over an hour after its end', () => {
+		expect(around('2026-11-20T17:10:01Z')).toBe(false);
+	});
+});
+
+describe('checkFinish', () => {
+	it('is ready with nothing to fix: passed, next preset to the following plan', () => {
+		const check = checkFinish(input());
+		expect(check.ok).toBe(true);
+		expect(check.toFix).toEqual([]);
+		expect(check.problems).toEqual({});
+		expect(check.warning).toBeNull();
+		expect(check.result).toBe('passed');
+		expect(check.outstanding).toBe(0);
+		expect(check.preset).toBe('p2');
+		expect(check.startedAt).toEqual(new Date(START));
+		expect(check.durationMinutes).toBe(60);
+	});
+
+	it('lists a required task with no mark, and never an optional one or one that takes no grade', () => {
+		const check = checkFinish(
+			input({ grades: { marks: { t1: point(3) }, reasons: {}, comments: {} } })
+		);
+		expect(check.ok).toBe(false);
+		expect(check.toFix).toEqual([
+			{
+				taskId: 't2',
+				label: '1.2 Hold a made-up aircraft',
+				message: 'needs a grade, or not observed'
+			}
+		]);
+	});
+
+	it('takes not observed on a required task, which then does not pass', () => {
+		const check = checkFinish(
+			input({ grades: { marks: { t1: point(3), t2: 'not-observed' }, reasons: {}, comments: {} } })
+		);
+		expect(check.toFix).toEqual([]);
+		expect(check.result).toBe('not-passed');
+		expect(check.outstanding).toBe(1);
+		expect(check.preset).toBe('p1');
+	});
+
+	it('on a repeat lists a blank required task only if it is not already met', () => {
+		const check = checkFinish(input({ filed: [EARLIER], grades: { ...GOOD, marks: {} } }));
+		expect(check.toFix.map((item) => item.taskId)).toEqual(['t2']);
+	});
+
+	it('counts an earlier lesson only when it started before the Start typed in', () => {
+		const check = checkFinish(
+			input(
+				{ filed: [EARLIER], grades: { ...GOOD, marks: {} } },
+				{ start: '2026-11-09T16:00:00.000Z' }
+			)
+		);
+		expect(check.toFix.map((item) => item.taskId)).toEqual(['t1', 't2']);
+	});
+
+	it('lists a grade below the minimum with no reason or no comment', () => {
+		const low = (reasons: Grades['reasons'], comments: Grades['comments']) =>
+			checkFinish(input({ grades: { marks: { ...GOOD.marks, t2: point(2) }, reasons, comments } }))
+				.toFix;
+		expect(low({}, {})).toEqual([
+			{
+				taskId: 't2',
+				label: '1.2 Hold a made-up aircraft',
+				message: 'is below the minimum, so it needs a reason and a comment'
+			}
+		]);
+		expect(low({ t2: 'skill' }, { t2: '  ' })[0].message).toBe(
+			'is below the minimum, so it needs a comment'
+		);
+		expect(low({}, { t2: 'Crossed the hold line.' })[0].message).toBe(
+			'is below the minimum, so it needs a reason'
+		);
+		expect(low({ t2: 'skill' }, { t2: 'Crossed the hold line.' })).toEqual([]);
+	});
+
+	it('lists a comment and a general comment with emoji', () => {
+		const check = checkFinish(
+			input(
+				{ grades: { ...GOOD, comments: { t1: 'Well done 👍', t2: 'Café ✓ is fine' } } },
+				{ generalComments: 'Great 🎉' }
+			)
+		);
+		expect(check.toFix).toEqual([
+			{
+				taskId: 't1',
+				label: '1.1 Taxi a made-up aircraft',
+				message: "VATUSA can't keep emoji: take it out."
+			},
+			{
+				field: 'generalComments',
+				label: 'General comments',
+				message: "VATUSA can't keep emoji: take it out."
+			}
+		]);
+	});
+
+	it('lists an empty position, and one that is not on the list', () => {
+		const item = {
+			field: 'position',
+			label: 'Position',
+			message: 'Pick the position the lesson was worked on.'
+		};
+		expect(checkFinish(input({}, { position: '' })).toFix).toEqual([item]);
+		expect(checkFinish(input({}, { position: 'QQQ_GND' })).toFix).toEqual([item]);
+	});
+
+	it('refuses a start in the future, and one it cannot read', () => {
+		expect(checkFinish(input({}, { start: '2026-11-20T18:01:00.000Z' })).problems).toEqual({
+			start: "The start can't be in the future."
+		});
+		const unread = checkFinish(input({}, { start: 'yesterday' }));
+		expect(unread.problems).toEqual({ start: 'Enter when the lesson started.' });
+		expect(unread.ok).toBe(false);
+		expect(checkFinish(input({}, { start: NOW.toISOString() })).problems).toEqual({});
+	});
+
+	it('refuses a duration it cannot read, of 0, and of 24 hours or more', () => {
+		const duration = (text: string) => checkFinish(input({}, { duration: text })).problems;
+		expect(duration('ninety')).toEqual({
+			duration: 'Write it as hours and minutes, such as 1:30.'
+		});
+		expect(duration('')).toEqual({ duration: 'Write it as hours and minutes, such as 1:30.' });
+		const range = { duration: 'A lesson lasts more than 0 minutes and under 24 hours.' };
+		expect(duration('0:00')).toEqual(range);
+		expect(duration('24:00')).toEqual(range);
+		expect(duration('23:59')).toEqual({});
+	});
+
+	it('warns under half the plan’s time without stopping the filing', () => {
+		const short = checkFinish(input({}, { duration: '0:29' }));
+		expect(short.warning).toBe("That's under half of this plan's 1:00. File it if that's right.");
+		expect(short.ok).toBe(true);
+		expect(checkFinish(input({}, { duration: '0:30' })).warning).toBeNull();
+		expect(
+			checkFinish(input({ plan: { id: 'p1', time: null, tasks: TASKS } }, { duration: '0:01' }))
+				.warning
+		).toBeNull();
+	});
+
+	it('takes any plan that is not an exam as next, and no other', () => {
+		expect(checkFinish(input({}, { next: 'p1' })).problems).toEqual({});
+		for (const next of ['px', 'nowhere', '']) {
+			expect(checkFinish(input({}, { next })).problems).toEqual({ next: 'Choose a lesson.' });
+		}
+	});
+
+	it('takes no next only when there is none to preset', () => {
+		// A pass on the last plan with every other settled: nothing is left.
+		const done = checkFinish(
+			input({ plan: { id: 'p2', time: 60, tasks: TASKS }, settled: ['p1'] }, { next: '' })
+		);
+		expect(done.preset).toBeNull();
+		expect(done.problems).toEqual({});
+		expect(done.ok).toBe(true);
+		// A plan no longer in the edition.
+		const gone = checkFinish(input({ plan: { id: 'p9', time: 60, tasks: TASKS } }, { next: '' }));
+		expect(gone.preset).toBeNull();
+		expect(gone.ok).toBe(true);
+		expect(checkFinish(input({ plan: { id: 'p9', time: 60, tasks: TASKS } })).ok).toBe(true);
+	});
+
+	it('is neutral on a repeat that falls short of a plan already passed', () => {
+		const passed: FiledLesson = {
+			...EARLIER,
+			lines: [
+				{ taskId: 't1', required: true, mark: point(3) },
+				{ taskId: 't2', required: true, mark: point(3) }
+			]
+		};
+		const check = checkFinish(
+			input({
+				filed: [passed],
+				settled: ['p1'],
+				grades: {
+					marks: { t2: point(1) },
+					reasons: { t2: 'skill' },
+					comments: { t2: 'Crossed the hold line.' }
+				}
+			})
+		);
+		expect(check.result).toBe('neutral');
+		expect(check.preset).toBe('p1');
+		expect(check.ok).toBe(true);
+	});
+});
+
+describe('gradesheetLines', () => {
+	it('copies each graded task with its mark, a reason only below the minimum, and its comment', () => {
+		const lines = gradesheetLines(
+			TASKS,
+			{
+				marks: { t1: point(2), t2: point(3), t3: point(4) },
+				reasons: { t1: 'knowledge', t2: 'skill' },
+				comments: { t1: 'Mixed up the route.' }
+			},
+			{ repeat: false, metBefore: [] },
+			3
+		);
+		expect(lines).toEqual([
+			{
+				taskId: 't1',
+				number: '1.1',
+				name: 'Taxi a made-up aircraft',
+				required: true,
+				mark: point(2),
+				reason: 'knowledge',
+				comment: 'Mixed up the route.'
+			},
+			{
+				taskId: 't2',
+				number: '1.2',
+				name: 'Hold a made-up aircraft',
+				required: true,
+				mark: point(3),
+				reason: null,
+				comment: ''
+			},
+			{
+				taskId: 't3',
+				number: '1.3',
+				name: 'Read a made-up strip',
+				required: false,
+				mark: point(4),
+				reason: null,
+				comment: ''
+			}
+		]);
+	});
+
+	it('saves a blank optional task as not observed', () => {
+		const lines = gradesheetLines(
+			TASKS,
+			{ marks: { t1: point(3), t2: point(3) }, reasons: {}, comments: {} },
+			{ repeat: false, metBefore: [] },
+			3
+		);
+		expect(lines.map((line) => [line.taskId, line.mark])).toEqual([
+			['t1', point(3)],
+			['t2', point(3)],
+			['t3', 'not-observed']
+		]);
+	});
+
+	it('on a repeat leaves out the blanks already met', () => {
+		const lines = gradesheetLines(
+			TASKS,
+			{ marks: { t2: point(3) }, reasons: {}, comments: {} },
+			{ repeat: true, metBefore: ['t1', 't3'] },
+			3
+		);
+		expect(lines.map((line) => line.taskId)).toEqual(['t2']);
+	});
+});
+
+describe('outlineTitles', () => {
+	it('keeps the titles, nested, and nothing else', () => {
+		const outline = [
+			{ title: 'Brief', body: 'Talk.', items: [{ title: 'Runways', body: '', items: [] }] }
+		];
+		expect(outlineTitles(outline)).toEqual([
+			{ title: 'Brief', items: [{ title: 'Runways', items: [] }] }
+		]);
+	});
+});

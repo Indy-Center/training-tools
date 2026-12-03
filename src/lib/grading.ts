@@ -2,7 +2,8 @@
  * Grading a lesson: what is graded, below the minimum, "Set all to the
  * minimum" and "Mark the rest not observed", on a first lesson and a repeat.
  * Plain functions over a draft's grades, for the lesson's page and, when it
- * is filed, the server. Passing and next belong beside them.
+ * is filed, the server. What passes a lesson plan, a student's outstanding
+ * items and their next lesson plan are decided in `$lib/passing`.
  *
  * Grades are kept by plan task id (`LessonPlanTask.id`). A grade is the
  * scale point's place, with its number and label as they were given, or not
@@ -40,8 +41,8 @@ export const NO_GRADES: Grades = Object.freeze({
 
 /**
  * What earlier lessons on this plan say: whether this lesson is a repeat, and
- * the plan tasks whose latest earlier grade met the minimum. Gradesheets
- * supply it once they are filed; until then every lesson is a first one.
+ * the plan tasks whose latest earlier grade met the minimum. Filed lessons
+ * supply it (`earlierOn` in `$lib/passing`); with none it is a first lesson.
  */
 export type Earlier = { repeat: boolean; metBefore: readonly string[] };
 
@@ -104,12 +105,23 @@ export function giveMark(
 	};
 }
 
+/** Whether a mark is a grade: a point of the scale. Not observed, like a blank, is no grade. */
+export function isGrade(mark: GradeMark | null | undefined): mark is Exclude<GradeMark, string> {
+	return !!mark && mark !== 'not-observed';
+}
+
+/** Whether a mark reaches the minimum: a grade not below it. Not observed and a blank never do. */
+export function reachesMinimum(
+	mark: GradeMark | null | undefined,
+	minimumPosition: number | null
+): boolean {
+	return isGrade(mark) && !isBelowMinimum(mark, minimumPosition);
+}
+
 /** Whether a task in a required place is met: its grade now, or with none now, an earlier lesson's. */
 function isMet(task: Task, grades: Grades, earlier: Earlier, minimumPosition: number | null) {
 	const mark = grades.marks[task.id];
-	if (mark && mark !== 'not-observed') {
-		return minimumPosition === null || mark.position >= minimumPosition;
-	}
+	if (isGrade(mark)) return reachesMinimum(mark, minimumPosition);
 	return earlier.metBefore.includes(task.id);
 }
 

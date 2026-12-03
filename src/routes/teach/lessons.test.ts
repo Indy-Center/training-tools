@@ -7,7 +7,7 @@ import { startDraft } from '$lib/server/lessons/drafts';
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
-import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { load } from './+page.server';
 
 /**
@@ -66,6 +66,55 @@ function start(code: string | null) {
 		NOW
 	);
 }
+
+describe('/teach: after a lesson is filed', () => {
+	type Filed = {
+		id: string;
+		plan: string;
+		student: string;
+		result: string;
+		next: string | null;
+	} | null;
+
+	async function filedFor(filed: string | null, cid = TEACHER.cid): Promise<Filed> {
+		const url = new URL('https://training.example.com/teach');
+		if (filed !== null) url.searchParams.set('filed', filed);
+		const data = (await load({
+			locals: { db, session: testSession({ cid }) },
+			platform: { env: ENV },
+			url
+		} as unknown as Parameters<typeof load>[0])) as unknown as { filed: Filed };
+		return data.filed;
+	}
+
+	it('names the gradesheet just filed: its plan, student, result and next', async () => {
+		await seedGradesheet(db);
+		expect(await filedFor('sheet-1')).toEqual({
+			id: 'sheet-1',
+			plan: 'X-GC-1',
+			student: 'Jo Rivera',
+			result: 'passed',
+			next: 'X-GC-2'
+		});
+	});
+
+	it('names no next when none was chosen', async () => {
+		await seedGradesheet(db, {
+			result: 'not-passed',
+			nextLessonPlanId: null,
+			nextPlanCode: null,
+			nextPlanTitle: null
+		});
+		expect(await filedFor('sheet-1')).toMatchObject({ result: 'not-passed', next: null });
+	});
+
+	it('says nothing without one, for one that does not exist, or for another teacher’s', async () => {
+		await seedGradesheet(db, { teacherCid: '1000002' });
+		expect(await filedFor(null)).toBeNull();
+		expect(await filedFor('sheet-9')).toBeNull();
+		expect(await filedFor('sheet-1')).toBeNull();
+	});
+});
 
 describe('/teach: a lesson from a student’s row', () => {
 	it('offers Teach for a gradesheet student at In Training', async () => {

@@ -1,0 +1,411 @@
+import { describe, expect, it } from 'vitest';
+import {
+	countingPasses,
+	earlierOn,
+	latestGrades,
+	lessonResult,
+	linesOf,
+	mayBeNext,
+	nextPreset,
+	outstandingOn,
+	plansOutstanding,
+	standing,
+	type FiledLesson,
+	type FiledLine
+} from './passing';
+import { FIRST_LESSON, NO_GRADES, type GradeMark, type Grades } from './grading';
+import { fakeGradePoint } from '$lib/testing/cms';
+import type { LessonPlanTask } from '$lib/server/cms/courseware-schema';
+
+/** A made-up plan task: graded (it has statements) and required unless told otherwise. */
+function task(id: string, overrides: Partial<LessonPlanTask> = {}): LessonPlanTask {
+	return {
+		id,
+		task: { id: `cat-${id}`, number: `1.${id}`, name: `Made-up task ${id}` },
+		required: true,
+		statements: { knowledge: 'Knows it.', skill: 'Does it.' },
+		teacherNotes: '',
+		...overrides
+	};
+}
+
+// The four-point scale, its third point the minimum.
+const point = (position: number): GradeMark => {
+	const { label, number } = fakeGradePoint(position);
+	return { position, number, label };
+};
+const MIN = 3;
+const NO = 'not-observed' as const;
+
+const PLAN = 'plan-made-up-1';
+const day = (n: number) => new Date(Date.UTC(2031, 0, n, 18));
+
+/** A line of a gradesheet: a required task unless told otherwise; a number is that point of the scale. */
+const line = (taskId: string, mark: number | typeof NO | null, required = true): FiledLine => ({
+	taskId,
+	required,
+	mark: typeof mark === 'number' ? point(mark) : mark
+});
+
+/** A filed lesson on the made-up plan, at the minimum of 3, started on a day of the month. */
+function lesson(
+	id: string,
+	startedOn: number,
+	lines: FiledLine[],
+	overrides: Partial<FiledLesson> = {}
+): FiledLesson {
+	return { id, planId: PLAN, startedAt: day(startedOn), minimumPosition: MIN, lines, ...overrides };
+}
+
+describe('a lesson’s result', () => {
+	it('passes a first lesson when every required task reached the minimum', () => {
+		const first = lesson('l1', 1, [line('a', 3), line('b', 4)]);
+		expect(lessonResult(first, [])).toBe('passed');
+	});
+
+	it('does not pass with a required task below the minimum', () => {
+		const first = lesson('l1', 1, [line('a', 2), line('b', 4)]);
+		expect(lessonResult(first, [])).toBe('not-passed');
+	});
+
+	it('does not count optional tasks, whatever their mark', () => {
+		const first = lesson('l1', 1, [line('a', 3), line('b', 1, false), line('c', NO, false)]);
+		expect(lessonResult(first, [])).toBe('passed');
+	});
+
+	it('never passes on not observed, or a blank, with no earlier lesson', () => {
+		expect(lessonResult(lesson('l1', 1, [line('a', 4), line('b', NO)]), [])).toBe('not-passed');
+		expect(lessonResult(lesson('l1', 1, [line('a', 4), line('b', null)]), [])).toBe('not-passed');
+	});
+
+	it('passes a repeat where a task with no grade now was met in an earlier lesson', () => {
+		const first = lesson('l1', 1, [line('a', 4), line('b', 2)]);
+		const blank = lesson('l2', 2, [line('a', null), line('b', 3)]);
+		const notObserved = lesson('l2', 2, [line('a', NO), line('b', 3)]);
+		expect(lessonResult(blank, [first])).toBe('passed');
+		expect(lessonResult(notObserved, [first])).toBe('passed');
+	});
+
+	it('goes by the grade given now, not an earlier one that met the minimum', () => {
+		const first = lesson('l1', 1, [line('a', 4), line('b', 2)]);
+		const second = lesson('l2', 2, [line('a', 2), line('b', 3)]);
+		expect(lessonResult(second, [first])).toBe('not-passed');
+	});
+
+	it('goes by the latest earlier grade where there is none now', () => {
+		const first = lesson('l1', 1, [line('a', 4), line('b', 2)]);
+		const second = lesson('l2', 2, [line('a', 2), line('b', 2)]);
+		const third = lesson('l3', 3, [line('a', null), line('b', 3)]);
+		expect(lessonResult(third, [first, second])).toBe('not-passed');
+	});
+
+	it('skips not observed when it looks for the latest earlier grade', () => {
+		const first = lesson('l1', 1, [line('a', 4), line('b', 2)]);
+		const second = lesson('l2', 2, [line('a', NO), line('b', 2)]);
+		const third = lesson('l3', 3, [line('a', null), line('b', 3)]);
+		expect(lessonResult(third, [first, second])).toBe('passed');
+	});
+
+	it('is neither passed nor not passed for a repeat that falls short of a plan already passed', () => {
+		const first = lesson('l1', 1, [line('a', 3), line('b', 3)]);
+		const worse = lesson('l2', 2, [line('a', 1), line('b', 3)]);
+		expect(lessonResult(worse, [first])).toBe('neutral');
+	});
+
+	it('passes again on a repeat of a passed plan that meets the minimum', () => {
+		const first = lesson('l1', 1, [line('a', 3), line('b', 3)]);
+		const again = lesson('l2', 2, [line('a', 4), line('b', null)]);
+		expect(lessonResult(again, [first])).toBe('passed');
+	});
+
+	it('measures against the minimum the lesson itself was filed with', () => {
+		const first = lesson('l1', 1, [line('a', 3), line('b', 3)]);
+		const raised = lesson('l2', 2, [line('a', null), line('b', 4)], { minimumPosition: 4 });
+		// The plan was passed at 3; at 4 the earlier 3 on "a" no longer meets it.
+		expect(lessonResult(first, [])).toBe('passed');
+		expect(lessonResult(raised, [first])).toBe('neutral');
+		expect(lessonResult(lesson('l1', 1, [line('a', 1)], { minimumPosition: null }), [])).toBe(
+			'passed'
+		);
+	});
+
+	it('reads only lessons on the same plan', () => {
+		const other = lesson('l1', 1, [line('a', 4)], { planId: 'plan-made-up-2' });
+		const here = lesson('l2', 2, [line('a', null), line('b', 3)]);
+		expect(lessonResult(here, [other])).toBe('not-passed');
+	});
+
+	it('judges a correction in place of what was filed before', () => {
+		const first = lesson('l1', 1, [line('a', 2), line('b', 3)]);
+		const corrected = lesson('l1', 1, [line('a', 3), line('b', 3)]);
+		expect(lessonResult(corrected, [first])).toBe('passed');
+	});
+});
+
+describe('a start typed in earlier than a lesson already filed', () => {
+	// Filed first, started later.
+	const later = lesson('l-later', 5, [line('a', 4), line('b', NO)]);
+
+	it('orders lessons by their start, not by when they were filed', () => {
+		const earlier = lesson('l-earlier', 2, [line('a', 1), line('b', 3)]);
+		// The earlier lesson can't lean on a lesson that started after it.
+		expect(lessonResult(earlier, [later])).toBe('not-passed');
+	});
+
+	it('can make the later lesson the one that passes the plan', () => {
+		const earlier = lesson('l-earlier', 2, [line('a', 1), line('b', 3)]);
+		expect(standing([later]).results).toEqual({ 'l-later': 'not-passed' });
+		const now = standing([later, earlier]);
+		expect(now.results).toEqual({ 'l-earlier': 'not-passed', 'l-later': 'passed' });
+		expect(now.passedBy).toEqual({ [PLAN]: 'l-later' });
+	});
+
+	it('keeps the order given for two lessons with the same start', () => {
+		const one = lesson('l1', 1, [line('a', 3)]);
+		const two = lesson('l2', 1, [line('a', 1)]);
+		expect(standing([one, two]).results).toEqual({ l1: 'passed', l2: 'neutral' });
+		expect(standing([two, one]).results).toEqual({ l2: 'not-passed', l1: 'passed' });
+	});
+});
+
+describe('where a student stands', () => {
+	it('records a pass by the lesson that first earned it, and keeps it after a worse repeat', () => {
+		const lessons = [
+			lesson('l1', 1, [line('a', 2)]),
+			lesson('l2', 2, [line('a', 3)]),
+			lesson('l3', 3, [line('a', 1)]),
+			lesson('l4', 4, [line('a', 4)])
+		];
+		const now = standing(lessons);
+		expect(now.results).toEqual({ l1: 'not-passed', l2: 'passed', l3: 'neutral', l4: 'passed' });
+		expect(now.passedBy).toEqual({ [PLAN]: 'l2' });
+	});
+
+	it('loses a pass when the lesson that earned it is left out, as a voided one is', () => {
+		const first = lesson('l1', 1, [line('a', 3), line('b', 2)]);
+		const second = lesson('l2', 2, [line('a', null), line('b', 3)]);
+		expect(standing([first, second]).passedBy).toEqual({ [PLAN]: 'l2' });
+		// Without the first, "a" was never met.
+		expect(standing([second])).toEqual({ results: { l2: 'not-passed' }, passedBy: {} });
+	});
+
+	it('keeps each plan apart', () => {
+		const now = standing([
+			lesson('l1', 1, [line('a', 3)]),
+			lesson('l2', 2, [line('x', 1)], { planId: 'plan-made-up-2' })
+		]);
+		expect(now.results).toEqual({ l1: 'passed', l2: 'not-passed' });
+		expect(now.passedBy).toEqual({ [PLAN]: 'l1' });
+	});
+});
+
+describe('a lesson’s lines, from its draft', () => {
+	const grades = (parts: Partial<Grades> = {}): Grades => ({ ...NO_GRADES, ...parts });
+
+	it('has one for each graded task of the plan as it is now, blank where there is no mark', () => {
+		const tasks = [
+			task('a'),
+			task('b', { required: false }),
+			task('c'),
+			task('d', { statements: { knowledge: '', skill: '' } })
+		];
+		const marks = { a: point(4), b: NO, d: point(4), gone: point(1) };
+		expect(linesOf(tasks, grades({ marks }))).toEqual([
+			{ taskId: 'a', required: true, mark: point(4) },
+			{ taskId: 'b', required: false, mark: NO },
+			{ taskId: 'c', required: true, mark: null }
+		]);
+	});
+
+	it('leaves a grade on a task no longer in the plan out of the result', () => {
+		const lines = linesOf([task('a')], grades({ marks: { a: point(3), gone: point(1) } }));
+		expect(lessonResult(lesson('l1', 1, lines), [])).toBe('passed');
+	});
+});
+
+describe('what earlier lessons say to the next one', () => {
+	const plan = { id: PLAN, tasks: [task('a'), task('b'), task('c', { required: false })] };
+
+	it('is a first lesson when the plan has not been taught', () => {
+		const other = lesson('l0', 1, [line('a', 4)], { planId: 'plan-made-up-2' });
+		expect(earlierOn(plan, MIN, [])).toEqual(FIRST_LESSON);
+		expect(earlierOn(plan, MIN, [other])).toEqual(FIRST_LESSON);
+	});
+
+	it('is a repeat, with the tasks whose latest grade reached the minimum', () => {
+		const lessons = [
+			lesson('l1', 1, [line('a', 4), line('b', 3), line('c', 4, false)]),
+			lesson('l2', 2, [line('a', NO), line('b', 2), line('c', null, false)])
+		];
+		expect(earlierOn(plan, MIN, lessons)).toEqual({ repeat: true, metBefore: ['a', 'c'] });
+	});
+
+	it('is a repeat with nothing met after a lesson of not observed alone', () => {
+		const lessons = [lesson('l1', 1, [line('a', NO), line('b', NO)])];
+		expect(earlierOn(plan, MIN, lessons)).toEqual({ repeat: true, metBefore: [] });
+	});
+
+	it('takes the latest by start, whatever order the lessons were filed in', () => {
+		const lessons = [lesson('l-later', 5, [line('a', 2)]), lesson('l-earlier', 2, [line('a', 4)])];
+		expect(earlierOn(plan, MIN, lessons).metBefore).toEqual([]);
+		expect(latestGrades(lessons, PLAN)).toEqual({ a: point(2) });
+	});
+
+	it('counts only lessons that started before the one being graded', () => {
+		const lessons = [
+			lesson('l1', 2, [line('a', 4)]),
+			lesson('l2', 5, [line('a', 1), line('b', 4)])
+		];
+		expect(earlierOn(plan, MIN, lessons, day(5))).toEqual({ repeat: true, metBefore: ['a'] });
+		expect(earlierOn(plan, MIN, lessons, day(2))).toEqual(FIRST_LESSON);
+		expect(latestGrades(lessons, PLAN, day(5))).toEqual({ a: point(4) });
+	});
+
+	it('measures earlier grades against the minimum as it is now', () => {
+		const lessons = [lesson('l1', 1, [line('a', 3), line('b', 4)])];
+		expect(earlierOn(plan, 4, lessons).metBefore).toEqual(['b']);
+		expect(earlierOn(plan, null, lessons).metBefore).toEqual(['a', 'b']);
+	});
+
+	it('names only tasks in the plan as it is now that take a grade', () => {
+		const lessons = [lesson('l1', 1, [line('a', 4), line('gone', 4), line('d', 4)])];
+		const now = {
+			id: PLAN,
+			tasks: [task('a'), task('d', { statements: { knowledge: '', skill: '' } })]
+		};
+		expect(earlierOn(now, MIN, lessons).metBefore).toEqual(['a']);
+	});
+});
+
+describe('outstanding items', () => {
+	const plan = { id: PLAN, tasks: [task('a'), task('b'), task('c', { required: false })] };
+	const ids = (lessons: FiledLesson[], minimum: number | null = MIN, on = plan) =>
+		outstandingOn(on, minimum, lessons).map((t) => t.id);
+
+	it('are every required task before the plan is taught', () => {
+		expect(ids([])).toEqual(['a', 'b']);
+	});
+
+	it('are the required tasks whose latest grade is below the minimum, or that have none', () => {
+		expect(ids([lesson('l1', 1, [line('a', 3), line('b', 2), line('c', 1, false)])])).toEqual([
+			'b'
+		]);
+		expect(ids([lesson('l1', 1, [line('a', 3), line('b', NO)])])).toEqual(['b']);
+	});
+
+	it('go by the latest grade, so a worse repeat brings one back on a passed plan', () => {
+		const lessons = [
+			lesson('l1', 1, [line('a', 3), line('b', 3)]),
+			lesson('l2', 2, [line('a', 1), line('b', null)])
+		];
+		expect(standing(lessons).passedBy).toEqual({ [PLAN]: 'l1' });
+		expect(ids(lessons)).toEqual(['a']);
+	});
+
+	it('go by start when a lesson was filed with an earlier start typed in', () => {
+		const lessons = [
+			lesson('l-later', 5, [line('a', 4), line('b', 1)]),
+			lesson('l-earlier', 2, [line('a', 2), line('b', 3)])
+		];
+		expect(ids(lessons)).toEqual(['b']);
+	});
+
+	it('follow the plan as it is now: a task added, taken out, or made required', () => {
+		const lessons = [lesson('l1', 1, [line('a', 3), line('b', 1), line('c', 2, false)])];
+		const now = { id: PLAN, tasks: [task('a'), task('c'), task('new')] };
+		expect(ids(lessons, MIN, now)).toEqual(['c', 'new']);
+	});
+
+	it('are only ungraded tasks when the plan has no minimum', () => {
+		expect(ids([lesson('l1', 1, [line('a', 1), line('b', NO)])], null)).toEqual(['b']);
+	});
+});
+
+describe('the passes that count', () => {
+	const plans = [
+		{ id: 'p1', isExam: false },
+		{ id: 'p2', isExam: false },
+		{ id: 'exam', isExam: true },
+		{ id: 'p3', isExam: false }
+	];
+
+	it('are those on the edition’s lesson plans', () => {
+		expect(countingPasses(plans, ['p1', 'p3'])).toEqual(new Set(['p1', 'p3']));
+	});
+
+	it('leave a plan added to the edition still to pass', () => {
+		const before = plans.filter((p) => p.id !== 'p2');
+		expect(plansOutstanding(before, countingPasses(before, ['p1', 'p3']))).toEqual([]);
+		expect(plansOutstanding(plans, countingPasses(plans, ['p1', 'p3']))).toEqual([plans[1]]);
+	});
+
+	it('drop a pass on a plan taken out of the edition', () => {
+		expect(countingPasses(plans, ['p1', 'gone'])).toEqual(new Set(['p1']));
+	});
+
+	it('never count an exam plan, as passed or as still to pass', () => {
+		expect(countingPasses(plans, ['exam', 'p1'])).toEqual(new Set(['p1']));
+		expect(plansOutstanding(plans, ['p1', 'p2', 'p3'])).toEqual([]);
+	});
+
+	it('list what is still to pass in the course’s order, credits counted as settled', () => {
+		expect(plansOutstanding(plans, []).map((p) => p.id)).toEqual(['p1', 'p2', 'p3']);
+		expect(plansOutstanding(plans, ['p2']).map((p) => p.id)).toEqual(['p1', 'p3']);
+	});
+
+	it('read a pass from the lessons filed', () => {
+		const filed = [
+			lesson('l1', 1, [line('a', 3)], { planId: 'p1' }),
+			lesson('l2', 2, [line('a', 1)], { planId: 'p2' }),
+			lesson('l3', 3, [line('a', 4)], { planId: 'gone' })
+		];
+		expect(countingPasses(plans, Object.keys(standing(filed).passedBy))).toEqual(new Set(['p1']));
+	});
+});
+
+describe('next', () => {
+	const plans = [
+		{ id: 'p1', isExam: false },
+		{ id: 'p2', isExam: false },
+		{ id: 'exam', isExam: true },
+		{ id: 'p3', isExam: false },
+		{ id: 'final-exam', isExam: true }
+	];
+	const preset = (taught: string, result: Parameters<typeof nextPreset>[2], settled: string[]) =>
+		nextPreset(plans, taught, result, settled)?.id ?? null;
+
+	it('is the following lesson plan on a pass', () => {
+		expect(preset('p1', 'passed', [])).toBe('p2');
+	});
+
+	it('skips an exam plan', () => {
+		expect(preset('p2', 'passed', ['p1'])).toBe('p3');
+	});
+
+	it('is the same plan when the lesson did not pass, or was a repeat that fell short', () => {
+		expect(preset('p2', 'not-passed', ['p1'])).toBe('p2');
+		expect(preset('p1', 'neutral', ['p1'])).toBe('p1');
+	});
+
+	it('is the first plan still outstanding after a pass on the last', () => {
+		expect(preset('p3', 'passed', ['p1'])).toBe('p2');
+		expect(preset('p3', 'passed', [])).toBe('p1');
+	});
+
+	it('is none when a pass on the last leaves nothing outstanding', () => {
+		expect(preset('p3', 'passed', ['p1', 'p2'])).toBeNull();
+		expect(preset('p3', 'passed', ['p1', 'p2', 'p3'])).toBeNull();
+	});
+
+	it('is none when the plan taught is no longer in the edition', () => {
+		expect(preset('gone', 'passed', [])).toBeNull();
+		expect(preset('gone', 'not-passed', [])).toBeNull();
+	});
+
+	it('may be set to any lesson plan of the edition that is not an exam', () => {
+		expect(mayBeNext(plans, 'p1')).toBe(true);
+		expect(mayBeNext(plans, 'p3')).toBe(true);
+		expect(mayBeNext(plans, 'exam')).toBe(false);
+		expect(mayBeNext(plans, 'gone')).toBe(false);
+	});
+});

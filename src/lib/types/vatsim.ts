@@ -21,6 +21,20 @@ export type VatsimConnection = {
 	[key: string]: unknown;
 };
 
+/**
+ * `/v2/members/{cid}/status` — the member's connection now, pilot or ATC; a
+ * 404 while they are offline. From VATSIM's published schema
+ * (vatsim.dev, "Retrieve member status"); a pilot's has an `fp` as well.
+ */
+export type VatsimMemberStatus = {
+	id: number;
+	callsign: string;
+	start: string;
+	server: string;
+	rating: number;
+	[key: string]: unknown;
+};
+
 /** An entry in `/v2/members/{cid}/atc`, with the connection nested. */
 export type VatsimAtcSession = {
 	connection_id: VatsimConnection;

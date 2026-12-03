@@ -9,7 +9,7 @@ import { CMS_ENV, fakeCms, fakeEdition, fakeLessonPlan } from '$lib/testing/cms'
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
-import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { startAction } from '$lib/lesson-setup';
 import { actions, load } from './+page.server';
 
@@ -127,6 +127,56 @@ const thrown = (run: () => Promise<unknown>) =>
 	);
 
 const drafts = () => db.select().from(lessonDraftsTable);
+
+describe('/teach/lesson/new load: earlier lessons', () => {
+	const loaded = async () =>
+		(await loadAs(TEACHER.cid)) as Loaded & { repeats: Record<string, { outstanding: number }> };
+
+	it('has no repeat until a lesson is filed', async () => {
+		expect((await loaded()).repeats).toEqual({});
+	});
+
+	it('says a plan already taught is a repeat, with the outstanding items it left', async () => {
+		const low = { position: 2, number: 2, label: 'Nearly' };
+		const [line] = (await seedGradesheet(db)).lines;
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			lessonPlanId: 'plan-x-gc-2',
+			lines: [{ ...line, taskId: 'plan-x-gc-2-t1', mark: low }]
+		});
+
+		expect((await loaded()).repeats).toEqual({
+			'plan-x-gc-1': { outstanding: 0 },
+			'plan-x-gc-2': { outstanding: 1 }
+		});
+	});
+
+	it('goes by the latest lesson on a plan, by its start', async () => {
+		const [line] = (await seedGradesheet(db)).lines;
+		await seedGradesheet(db, {
+			id: 'sheet-0',
+			startedAt: new Date('2026-11-01T15:00:00Z'),
+			lines: [{ ...line, mark: { position: 1, number: 1, label: 'Not yet' } }]
+		});
+		expect((await loaded()).repeats).toEqual({ 'plan-x-gc-1': { outstanding: 0 } });
+	});
+
+	it('chooses the next kept on the request', async () => {
+		await setRequest({ nextLessonPlanId: 'plan-x-gc-2' });
+		expect((await loaded()).next).toBe('plan-x-gc-2');
+	});
+
+	it('chooses the first plan not passed when the next kept is gone from the edition, or an exam', async () => {
+		await setRequest({ nextLessonPlanId: 'plan-gone' });
+		expect((await loaded()).next).toBe('plan-x-gc-1');
+
+		await setRequest({
+			nextLessonPlanId: 'plan-x-gc-ex',
+			lessonPasses: { 'plan-x-gc-1': 'sheet-1' }
+		});
+		expect((await loaded()).next).toBe('plan-x-gc-2');
+	});
+});
 
 describe('/teach/lesson/new load: who', () => {
 	it('opens for the assigned teacher, with every plan, the next chosen, and no cover', async () => {

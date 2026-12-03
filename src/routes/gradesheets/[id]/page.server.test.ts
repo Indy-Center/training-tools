@@ -1,0 +1,267 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import type { Database } from '$lib/server/db';
+import { testDb } from '$lib/server/test-db';
+import {
+	teacherQualificationsTable,
+	teachersTable,
+	type TeacherQualification
+} from '$lib/db/schema/teachers';
+import { testSession } from '$lib/testing/identity';
+import { rosterMember, seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { rosterMembersTable } from '$lib/db/schema/roster';
+import { load } from './+page.server';
+
+/**
+ * `/gradesheets/[id]` as each reader, on the in-memory D1, which is all the
+ * page reads. Every person and lesson is made up.
+ */
+
+const OTHER_TEACHER = '1000002';
+const OTHER_STUDENT = '1000101';
+const ADMIN = '1000900';
+
+type Loaded = {
+	own: boolean;
+	staff: boolean;
+	student: { cid: string; name: string; href: string | null };
+	teacher: string;
+	sheet: Record<string, unknown> & { lines: Record<string, unknown>[] };
+};
+
+let db: Database;
+
+const loadAs = async (cid: string, roles: string[] = [], id = 'sheet-1') =>
+	(await load({
+		locals: { db, session: testSession({ cid }, roles) },
+		params: { id }
+	} as unknown as Parameters<typeof load>[0])) as Loaded;
+
+/** Another teacher on the roster, with this level on S-GC (none when null). */
+async function teacher(
+	cid: string,
+	level: TeacherQualification['level'] | null,
+	row: { removedAt?: Date; status?: 'active' | 'loa' } = {}
+) {
+	await db.insert(teachersTable).values({ cid, roles: ['MTR'], ...row });
+	if (level) {
+		await db
+			.insert(teacherQualificationsTable)
+			.values({ id: `qual-${cid}`, cid, code: 'S-GC', level, basis: 'manual' });
+	}
+}
+
+beforeEach(async () => {
+	db = testDb();
+	await seedStudent(db, {
+		request: { status: 'in-training', editionId: 'x-gc-v1', editionNumber: 1 }
+	});
+	await seedGradesheet(db, {
+		outline: [{ title: 'Brief', items: [{ title: 'Runways', items: [] }] }],
+		lines: [
+			{
+				taskId: 'plan-x-gc-1-t1',
+				number: '1.1',
+				name: 'Issue a made-up clearance',
+				required: true,
+				mark: { position: 2, number: 2, label: 'Nearly' },
+				reason: 'skill',
+				comment: 'Missed the made-up readback.'
+			},
+			{
+				taskId: 'plan-x-gc-1-t2',
+				number: '1.2',
+				name: 'Amend a made-up clearance',
+				required: false,
+				mark: 'not-observed',
+				reason: null,
+				comment: ''
+			}
+		],
+		scale: [
+			{ position: 2, number: 2, label: 'Nearly', description: 'Close.' },
+			{ position: 3, number: 3, label: 'Steady', description: 'There.' }
+		],
+		location: 'sweatbox',
+		scenarioName: 'A quiet morning',
+		difficulty: 'easy',
+		position: 'XXX_GND',
+		durationMinutes: 65,
+		generalComments: 'A made-up lesson.',
+		result: 'not-passed',
+		nextLessonPlanId: 'plan-x-gc-1',
+		nextPlanCode: 'X-GC-1',
+		nextPlanTitle: 'Made-up lesson X-GC-1'
+	});
+});
+
+describe('/gradesheets/[id]', () => {
+	it('shows its student the gradesheet as filed, with nothing for staff', async () => {
+		const data = await loadAs(STUDENT.cid);
+
+		expect(data).toMatchObject({
+			own: true,
+			staff: false,
+			student: { cid: STUDENT.cid, name: 'Jo Rivera', href: null },
+			teacher: 'Sam Teacher'
+		});
+		expect(data.sheet).toEqual({
+			id: 'sheet-1',
+			planCode: 'X-GC-1',
+			planTitle: 'Made-up lesson X-GC-1',
+			editionNumber: 1,
+			result: 'not-passed',
+			repeat: false,
+			next: { code: 'X-GC-1', title: 'Made-up lesson X-GC-1' },
+			startedAt: new Date('2026-11-10T15:00:00Z'),
+			durationMinutes: 65,
+			location: 'sweatbox',
+			position: 'XXX_GND',
+			scenarioName: 'A quiet morning',
+			difficulty: 'easy',
+			generalComments: 'A made-up lesson.',
+			outline: [{ title: 'Brief', items: [{ title: 'Runways', items: [] }] }],
+			lines: [
+				{
+					number: '1.1',
+					name: 'Issue a made-up clearance',
+					required: true,
+					mark: { position: 2, number: 2, label: 'Nearly' },
+					reason: 'skill',
+					comment: 'Missed the made-up readback.'
+				},
+				{
+					number: '1.2',
+					name: 'Amend a made-up clearance',
+					required: false,
+					mark: 'not-observed',
+					reason: null,
+					comment: ''
+				}
+			],
+			minimumPosition: 3,
+			scale: [
+				{ position: 2, number: 2, label: 'Nearly', description: 'Close.' },
+				{ position: 3, number: 3, label: 'Steady', description: 'There.' }
+			]
+		});
+	});
+
+	it('gives no average, anywhere in what it returns', async () => {
+		const data = await loadAs(TEACHER.cid);
+		expect(JSON.stringify(data)).not.toMatch(/average|progress|score/i);
+	});
+
+	it('shows the teacher who filed it, as staff, with a link to the student they may open', async () => {
+		expect(await loadAs(TEACHER.cid)).toMatchObject({
+			own: false,
+			staff: true,
+			student: { cid: STUDENT.cid, name: 'Jo Rivera', href: `/students/${STUDENT.cid}` }
+		});
+	});
+
+	it.each(['teacher', 'evaluator'] as const)(
+		'shows another teacher on the roster who is a %s on the course',
+		async (level) => {
+			await teacher(OTHER_TEACHER, level);
+			expect(await loadAs(OTHER_TEACHER)).toMatchObject({ own: false, staff: true });
+		}
+	);
+
+	it('shows a qualified teacher on leave, with no link to a student they can’t open', async () => {
+		await teacher(OTHER_TEACHER, 'teacher', { status: 'loa' });
+		expect(await loadAs(OTHER_TEACHER)).toMatchObject({
+			staff: true,
+			student: { href: null }
+		});
+	});
+
+	it('shows a training admin, as staff', async () => {
+		expect(await loadAs(ADMIN, ['training:admin'])).toMatchObject({
+			own: false,
+			staff: true,
+			student: { href: `/students/${STUDENT.cid}` }
+		});
+	});
+
+	it.each([
+		['a teacher in training on the course', 'training' as const, {}],
+		['a teacher with no qualification on the course', null, {}],
+		[
+			'a qualified teacher who has left the roster',
+			'teacher' as const,
+			{ removedAt: new Date('2026-11-01T00:00:00Z') }
+		]
+	])('answers 404 to %s', async (_name, level, row) => {
+		await teacher(OTHER_TEACHER, level, row);
+		await expect(loadAs(OTHER_TEACHER)).rejects.toMatchObject({ status: 404 });
+	});
+
+	it('answers 404 to the teacher who filed it once they no longer teach the course', async () => {
+		await db
+			.update(teacherQualificationsTable)
+			.set({ endedAt: new Date('2026-11-15T00:00:00Z') })
+			.where(eq(teacherQualificationsTable.cid, TEACHER.cid));
+		await expect(loadAs(TEACHER.cid)).rejects.toMatchObject({ status: 404 });
+	});
+
+	it.each([
+		['another student', [] as string[]],
+		['certification staff', ['training:certifications:edit']],
+		['whoever manages students', ['training:students:manage']],
+		['whoever manages teachers', ['training:teachers:manage']]
+	])('answers 404 to %s', async (_name, roles) => {
+		await db.insert(rosterMembersTable).values(rosterMember({ cid: OTHER_STUDENT }));
+		await expect(loadAs(OTHER_STUDENT, roles)).rejects.toMatchObject({
+			status: 404,
+			body: { message: 'Not found' }
+		});
+	});
+
+	it('answers 404 for a gradesheet that doesn’t exist, to an admin too', async () => {
+		await expect(loadAs(ADMIN, ['training:admin'], 'sheet-none')).rejects.toMatchObject({
+			status: 404,
+			body: { message: 'Not found' }
+		});
+	});
+
+	it('answers 401 with no session', async () => {
+		await expect(
+			load({ locals: { db, session: null }, params: { id: 'sheet-1' } } as unknown as Parameters<
+				typeof load
+			>[0])
+		).rejects.toMatchObject({ status: 401 });
+	});
+
+	it('says a lesson is a repeat when an earlier one was filed for its plan', async () => {
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			startedAt: new Date('2026-11-12T15:00:00Z'),
+			filedAt: new Date('2026-11-12T16:00:00Z'),
+			result: 'neutral',
+			nextLessonPlanId: null,
+			nextPlanCode: null,
+			nextPlanTitle: null
+		});
+		await seedGradesheet(db, {
+			id: 'sheet-3',
+			lessonPlanId: 'plan-x-gc-2',
+			planCode: 'X-GC-2',
+			startedAt: new Date('2026-11-13T15:00:00Z'),
+			filedAt: new Date('2026-11-13T16:00:00Z')
+		});
+
+		expect((await loadAs(STUDENT.cid, [], 'sheet-1')).sheet.repeat).toBe(false);
+		expect((await loadAs(STUDENT.cid, [], 'sheet-2')).sheet).toMatchObject({
+			repeat: true,
+			result: 'neutral',
+			next: null
+		});
+		expect((await loadAs(STUDENT.cid, [], 'sheet-3')).sheet.repeat).toBe(false);
+	});
+
+	it('names a student who has left the roster from their request', async () => {
+		await db.delete(rosterMembersTable).where(eq(rosterMembersTable.cid, STUDENT.cid));
+		expect((await loadAs(ADMIN, ['training:admin'])).student.name).toBe('Jo Rivera');
+	});
+});

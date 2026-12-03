@@ -28,7 +28,8 @@
 	import IconBookshelf from '~icons/mdi/bookshelf';
 	import TeacherResourceIcon from '$lib/components/teachers/TeacherResourceIcon.svelte';
 	import { page } from '$app/state';
-	import { Link } from '@indy-center/centerline-svelte';
+	import { Alert as FiledAlert, Link } from '@indy-center/centerline-svelte';
+	import { RESULT_WORDS } from '$lib/lesson-finish';
 
 	let { data, form } = $props();
 
@@ -102,6 +103,15 @@
 		Your own enrollment is assigned to you. You cannot teach yourself — ask training staff to assign
 		another teacher.
 	</Alert>
+{/if}
+
+<!-- After Finish files a lesson: what was filed, with its gradesheet. -->
+{#if !form && data.filed}
+	<FiledAlert level="success" class="mb-6">
+		{data.filed.plan} is filed for {data.filed.student}: {RESULT_WORDS[data.filed.result]}.
+		{#if data.filed.next}Next: {data.filed.next}.{/if}
+		<Link href="/gradesheets/{data.filed.id}">Gradesheet</Link>
+	</FiledAlert>
 {/if}
 
 <!-- After a training report: filed is the report's toast; these stay until read. -->

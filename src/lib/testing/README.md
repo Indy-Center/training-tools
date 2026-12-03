@@ -16,6 +16,9 @@ rather than writing its own; an older test moves onto them when its file is next
   update, delete. Filing with `test=1` saves nothing; update and delete ignore it. Any verb
   can answer 200 with `data.status: "error"`, answer OK with no id, refuse with a message,
   fail at the network or never answer (`answer`). Records what was sent.
+- `vatsim.ts`: VATSIM's member API over `fetch` (`fakeVatsim`): the callsign each member
+  given is connected under (a 404 for anyone offline) and their finished ATC sessions.
+  `fail` makes every read, or those picked, fail; `calls` holds every request.
 - `larry.ts`: larry at the `LARRY` binding (`fakeLarry`). Records channel messages, direct
   messages, group posts, edits, deletes and `syncMembers`; answers `no-account` and
   `no-room` / `not-live` when told to; any method can be made to throw (`refuse`).
@@ -28,7 +31,8 @@ rather than writing its own; an older test moves onto them when its file is next
 - `cache.ts`: the Workers Cache API in memory (`fakeCache`), for a read through
   `vatusa-cache.ts`: pass its `cache`, or stub `caches` with `{ default: cache }`.
 - `seed.ts`: `seedStudent`, a student with a request: roster member, teacher, the
-  teacher's qualification and the request, each with overrides.
+  teacher's qualification and the request, each with overrides; `seedGradesheet`, a
+  gradesheet filed for that request, with overrides.
 - `fetch.ts`: `routeFetch`, putting several `fetch` fakes behind one by origin; wrap it in
   `identityBeside` for identity.
 - `named-actions.ts`: the guard every route with form actions carries.

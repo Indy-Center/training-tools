@@ -1,0 +1,70 @@
+/**
+ * Gradesheets: the lessons filed for a request (`gradesheets`), as they are
+ * read. One is written only by `fileDraft()` in `./drafts`, in the step that
+ * deletes its draft.
+ */
+import { asc, eq } from 'drizzle-orm';
+import type { Database } from '$lib/server/db';
+import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
+import type { FiledLesson } from '$lib/passing';
+import { getActiveTeacher, getCurrentQualifications } from '$lib/server/teachers';
+import { mayTeach } from '$lib/teachers';
+import { isTrainingAdmin } from '$lib/utils/permissions';
+
+/** A gradesheet by its id, whoever's it is: the caller decides who may read it. */
+export async function getGradesheet(db: Database, id: string): Promise<Gradesheet | null> {
+	const sheet = await db.query.gradesheetsTable.findFirst({ where: eq(gradesheetsTable.id, id) });
+	return sheet ?? null;
+}
+
+type Session = NonNullable<App.Locals['session']>;
+
+/** How someone reads a gradesheet: as its student, or as staff (a teacher or a training admin). */
+export type GradesheetReader = { own: boolean; staff: boolean };
+
+/**
+ * Who may read a gradesheet: its student, a teacher on the roster who may
+ * teach its course (`mayTeach`: Teacher, or Teacher and Evaluator), and a
+ * training admin. Null for anyone else, which its page answers with a 404.
+ */
+export async function gradesheetReader(
+	db: Database,
+	session: Session,
+	sheet: Pick<Gradesheet, 'cid' | 'course'>
+): Promise<GradesheetReader | null> {
+	const own = sheet.cid === session.user.cid;
+	if (isTrainingAdmin(session.roles)) return { own, staff: true };
+	if (own) return { own, staff: false };
+
+	const teacher = await getActiveTeacher(db, session.user.cid);
+	if (!teacher) return null;
+	const levels = new Map(
+		(await getCurrentQualifications(db, teacher.cid)).map((row) => [row.code, row.level])
+	);
+	return mayTeach(sheet.course, levels) ? { own, staff: true } : null;
+}
+
+/**
+ * The lessons filed for a request, in filing order, as `$lib/passing` reads
+ * them: what decides passing, outstanding and next for its student.
+ */
+export async function filedLessons(db: Database, enrollmentId: string): Promise<FiledLesson[]> {
+	const rows = await db
+		.select({
+			id: gradesheetsTable.id,
+			lessonPlanId: gradesheetsTable.lessonPlanId,
+			startedAt: gradesheetsTable.startedAt,
+			minimum: gradesheetsTable.minimum,
+			lines: gradesheetsTable.lines
+		})
+		.from(gradesheetsTable)
+		.where(eq(gradesheetsTable.enrollmentId, enrollmentId))
+		.orderBy(asc(gradesheetsTable.filedAt));
+	return rows.map((row) => ({
+		id: row.id,
+		planId: row.lessonPlanId,
+		startedAt: row.startedAt,
+		minimumPosition: row.minimum?.position ?? null,
+		lines: row.lines.map(({ taskId, required, mark }) => ({ taskId, required, mark }))
+	}));
+}

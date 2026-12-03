@@ -278,6 +278,20 @@ export const enrollmentsTable = sqliteTable(
 		 * Gradesheets end for this request then, for good.
 		 */
 		gradesheetsEndedOn: text('gradesheets_ended_on'),
+		/**
+		 * The lesson plans this request's student has passed, by plan id, each
+		 * with the id of the gradesheet that earned it (`standing()` in
+		 * `$lib/passing`). Recorded when a lesson is filed and kept: a pass is
+		 * never taken away by a later filing. Null until a lesson is filed. Which
+		 * of them count is `countingPasses()`'s to say.
+		 */
+		lessonPasses: text('lesson_passes', { mode: 'json' }).$type<Record<string, string>>(),
+		/**
+		 * The student's next lesson plan, by its id in the kept edition, as the
+		 * teacher who last filed a lesson chose it at Finish. Null until then, or
+		 * when none was chosen.
+		 */
+		nextLessonPlanId: text('next_lesson_plan_id'),
 
 		createdAt: integer('created_at', { mode: 'timestamp' })
 			.notNull()

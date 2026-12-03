@@ -4,6 +4,7 @@
  */
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import { gradesheetsTable, type InsertGradesheet } from '$lib/db/schema/gradesheets';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import {
 	teacherQualificationsTable,
@@ -128,4 +129,56 @@ export async function seedStudent(
 		? usersWithInitials({ [teacher.cid]: initials })
 		: {};
 	return { member, teacher, teacherMember, qualification, request, users };
+}
+
+/**
+ * A gradesheet filed for the seeded student's request: X-GC-1, taught by the
+ * seeded teacher in the classroom, its one line a grade at the third point
+ * (the edition's minimum) on the plan's first task, passed, with X-GC-2 next.
+ * Give a second one its own `id`.
+ */
+export async function seedGradesheet(db: Database, overrides: Partial<InsertGradesheet> = {}) {
+	const at = new Date('2026-11-10T15:00:00Z');
+	const sheet = {
+		id: 'sheet-1',
+		enrollmentId: 'req-1',
+		cid: STUDENT.cid,
+		course: 'S-GC',
+		teacherCid: TEACHER.cid,
+		lessonPlanId: 'plan-x-gc-1',
+		planCode: 'X-GC-1',
+		planTitle: 'Made-up lesson X-GC-1',
+		editionId: 'x-gc-v1',
+		editionNumber: 1,
+		outline: [],
+		lines: [
+			{
+				taskId: 'plan-x-gc-1-t1',
+				number: '1.1',
+				name: 'Issue a made-up clearance',
+				required: true,
+				mark: { position: 3, number: 3, label: 'Steady' },
+				reason: null,
+				comment: ''
+			}
+		],
+		minimum: { position: 3, number: 3, label: 'Steady', description: '' },
+		scaleName: 'Made-up Scale',
+		scale: [],
+		location: 'classroom',
+		scenarioName: null,
+		difficulty: null,
+		position: 'ZID_GND',
+		startedAt: at,
+		durationMinutes: 60,
+		generalComments: '',
+		result: 'passed',
+		nextLessonPlanId: 'plan-x-gc-2',
+		nextPlanCode: 'X-GC-2',
+		nextPlanTitle: 'Made-up lesson X-GC-2',
+		filedAt: at,
+		...overrides
+	} satisfies InsertGradesheet;
+	await db.insert(gradesheetsTable).values(sheet);
+	return sheet;
 }

@@ -11,6 +11,8 @@ import {
 	type SetupPlan
 } from '$lib/lesson-setup';
 import { planAsStarted } from '$lib/lesson-draft';
+import { countingPasses, earlierOn, mayBeNext, outstandingOn } from '$lib/passing';
+import { filedLessons } from '$lib/server/lessons/gradesheets';
 import { CmsError } from '$lib/server/cms';
 import type { CourseEdition } from '$lib/server/cms/courseware';
 import { getKeptEdition } from '$lib/server/enrollments/edition';
@@ -135,10 +137,27 @@ export const load: PageServerLoad = async (event) => {
 				}
 			: null;
 
-	const edition = await readEdition(event, request, new Date());
+	const [edition, filed] = await Promise.all([
+		readEdition(event, request, new Date()),
+		filedLessons(event.locals.db, request.id)
+	]);
 	const plans: SetupPlan[] = edition ? setupPlans(edition) : [];
-	// Passing and credits arrive with filing; until then no plan is settled.
-	const next = nextLessonPlan(plans, new Set());
+	// The next the last filing chose, while the edition still has it; else the first plan not
+	// passed. Credits from placing join the passes when there are any.
+	const settled = countingPasses(plans, Object.keys(request.lessonPasses ?? {}));
+	const kept = request.nextLessonPlanId;
+	const next =
+		kept !== null && mayBeNext(plans, kept)
+			? plans.find((plan) => plan.id === kept)!
+			: nextLessonPlan(plans, settled);
+
+	// Each plan already taught, with the outstanding items it has left.
+	const repeats: Record<string, { outstanding: number }> = {};
+	for (const plan of edition?.modules.flatMap((module) => module.lessonPlans) ?? []) {
+		const minimum = (plan.minimum ?? edition!.defaultMinimum)?.position ?? null;
+		if (!earlierOn(plan, minimum, filed).repeat) continue;
+		repeats[plan.id] = { outstanding: outstandingOn(plan, minimum, filed).length };
+	}
 
 	return {
 		student: {
@@ -150,7 +169,8 @@ export const load: PageServerLoad = async (event) => {
 		covering,
 		unreadable: edition ? null : LESSONS_UNREADABLE,
 		plans,
-		next: next?.id ?? null
+		next: next?.id ?? null,
+		repeats
 	};
 };
 

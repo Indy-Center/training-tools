@@ -30,6 +30,7 @@ import { trainingCompleteNote } from '$lib/mark-training-complete';
 import { isAssignedTo, QUALIFICATION_CREDENTIALS, slotSummary } from '$lib/teachers';
 import { mayTeachLesson } from '$lib/lesson-setup';
 import { teacherDrafts } from '$lib/server/lessons/drafts';
+import { getGradesheet } from '$lib/server/lessons/gradesheets';
 import { displayName } from '$lib/user';
 import type { Enrollment } from '$lib/db/schema/enrollments';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
@@ -48,7 +49,7 @@ import type { Actions, PageServerLoad, RequestEvent } from './$types';
  * Which cards are theirs goes by their initials, read from identity. While it
  * can't be asked they are shown without initials, and every action refuses.
  */
-export const load: PageServerLoad = async ({ locals, platform }) => {
+export const load: PageServerLoad = async ({ locals, platform, url }) => {
 	const session = requireSession(locals);
 	const { teacher } = await readActiveTeacher(
 		locals.db,
@@ -77,6 +78,23 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 		teacherDrafts(locals.db, teacher.cid)
 	]);
 	const draftFor = new Map(drafts.map((draft) => [draft.enrollmentId, draft]));
+
+	// The gradesheet Finish has just filed (`?filed=`), for its own teacher only.
+	const filedId = url?.searchParams.get('filed');
+	const sheet = filedId ? await getGradesheet(locals.db, filedId) : null;
+	const filed =
+		sheet && sheet.teacherCid === teacher.cid
+			? {
+					id: sheet.id,
+					plan: sheet.planCode,
+					student:
+						people.get(sheet.cid)?.name ??
+						(await getEnrollment(locals.db, sheet.enrollmentId))?.submittedName ??
+						sheet.cid,
+					result: sheet.result,
+					next: sheet.nextPlanCode
+				}
+			: null;
 
 	const assignments = assignmentsFor(teacher, enrollments);
 	// Keyed by plain string: a request's course need not be a credential (Custom Training).
@@ -125,6 +143,7 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 	);
 
 	return {
+		filed,
 		teacher: {
 			cid: teacher.cid,
 			status: teacher.status,

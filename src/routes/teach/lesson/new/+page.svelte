@@ -64,7 +64,13 @@
 	}
 
 	const note = $derived(
-		plan ? setupNote(plan, { next, status: data.student.status, repeat: null }, data.plans) : null
+		plan
+			? setupNote(
+					plan,
+					{ next, status: data.student.status, repeat: data.repeats[plan.id] ?? null },
+					data.plans
+				)
+			: null
 	);
 
 	/** The planned time as h:mm. */
