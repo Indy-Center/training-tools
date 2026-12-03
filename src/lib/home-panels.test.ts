@@ -1,28 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { consolidationHoursText, homePanels, isNoRequestFlow, keepsOldParts } from './home-panels';
-
-describe('keepsOldParts', () => {
-	it('keeps them for a request at Audit, which keeps its old view', () => {
-		expect(keepsOldParts('certification-update')).toBe(true);
-	});
-
-	it.each([
-		'waitlist',
-		'in-training',
-		'rating-exam',
-		'needs-catp',
-		'left-home-roster',
-		'back-on-home-roster',
-		'enroll',
-		'consolidating',
-		'extra-courses',
-		'visiting-controller',
-		'transfer-or-visit',
-		'become-controller'
-	] as const)('drops them for %s: the view follows the scheme', (flow) => {
-		expect(keepsOldParts(flow)).toBe(false);
-	});
-});
+import { consolidationHoursText, homePanels, isNoRequestFlow } from './home-panels';
 
 describe('homePanels', () => {
 	describe('a home controller', () => {

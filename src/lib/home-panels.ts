@@ -18,15 +18,6 @@ export function isNoRequestFlow(flow: TrainingFlow): flow is NoRequestFlow {
 	return (NO_REQUEST_FLOWS as readonly TrainingFlow[]).includes(flow);
 }
 
-/**
- * Whether `/` still draws old, dark-only parts: a request at Audit, whose view
- * has not moved yet. While it does, the signed-in body stays dark in both
- * schemes, Centerline parts and all, so the page is one scheme.
- */
-export function keepsOldParts(flow: TrainingFlow): boolean {
-	return flow === 'certification-update';
-}
-
 /** An optional course in the Extra courses panel: its title links to it, in a new tab. */
 export type ExtraCourse = { title: string; description: string | null; url: string };
 
