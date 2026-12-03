@@ -32,8 +32,12 @@ let db: Database;
 let cms: ReturnType<typeof fakeCms>;
 let users: Record<string, Reply>;
 let ctrs: ReturnType<typeof fakeVatusaRecords>;
+/** The `COMMUNITY` binding; none unless a test binds one. */
+let community: { getBio: (cid: string) => Promise<string | null> } | undefined;
 
 beforeEach(() => {
+	community = undefined;
+	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	db = testDb();
 	cms = fakeCms();
 	ctrs = fakeVatusaRecords();
@@ -72,7 +76,7 @@ async function visit(): Promise<Data> {
 	return (await load({
 		locals: { db, session: testSession({ cid: STUDENT.cid }) },
 		url: new URL('https://training.test/'),
-		platform: { env: ENV }
+		platform: { env: { ...ENV, COMMUNITY: community } }
 	} as unknown as Parameters<typeof load>[0])) as Data;
 }
 
@@ -233,7 +237,8 @@ describe('/ in training on gradesheets', () => {
 		expect(data.request!.teacher).toEqual({
 			name: 'Sam Teacher',
 			initials: 'ST',
-			pronouns: 'they/them'
+			pronouns: 'they/them',
+			bio: null
 		});
 		expect(JSON.stringify(data)).not.toContain(TEACHER.cid);
 	});
@@ -244,7 +249,8 @@ describe('/ in training on gradesheets', () => {
 		expect((await request()).teacher).toEqual({
 			name: 'Sam Teacher',
 			initials: 'ST',
-			pronouns: null
+			pronouns: null,
+			bio: null
 		});
 	});
 
@@ -253,7 +259,93 @@ describe('/ in training on gradesheets', () => {
 		await student(IN_TRAINING);
 		users = { [TEACHER.cid]: 'down' };
 
-		expect((await request()).teacher).toEqual({ name: null, initials: 'ST', pronouns: null });
+		expect((await request()).teacher).toEqual({
+			name: null,
+			initials: 'ST',
+			pronouns: null,
+			bio: null
+		});
+	});
+
+	describe("the teacher's bio", () => {
+		it("is community-website's for the teacher's CID, line breaks kept, and the CID stays out of the data", async () => {
+			await student(IN_TRAINING);
+			const asked: string[] = [];
+			community = {
+				getBio: async (cid) => {
+					asked.push(cid);
+					return 'I teach on weeknights.\n\nAsk me anything.';
+				}
+			};
+
+			const data = await visit();
+
+			expect(asked).toEqual([TEACHER.cid]);
+			expect(data.request!.teacher).toMatchObject({
+				bio: 'I teach on weeknights.\n\nAsk me anything.'
+			});
+			expect(JSON.stringify(data)).not.toContain(TEACHER.cid);
+		});
+
+		it('is null for a teacher with none', async () => {
+			await student(IN_TRAINING);
+			community = { getBio: async () => null };
+
+			expect((await request()).teacher).toMatchObject({ name: 'Sam Teacher', bio: null });
+		});
+
+		it('leaves the panel without it, and logs, when the call fails', async () => {
+			await student(IN_TRAINING);
+			community = {
+				getBio: async () => {
+					throw new Error('community-website is down');
+				}
+			};
+
+			expect((await request()).teacher).toMatchObject({ name: 'Sam Teacher', bio: null });
+			expect(console.error).toHaveBeenCalledWith(
+				expect.stringContaining('bio'),
+				'community-website is down'
+			);
+		});
+
+		it('leaves the panel without it, and logs, when nothing answers in 2 seconds', async () => {
+			await student(IN_TRAINING);
+			community = { getBio: () => new Promise(() => {}) };
+			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+			try {
+				const shown = request();
+				await vi.advanceTimersByTimeAsync(2000);
+
+				expect(await shown).toMatchObject({ teacher: { name: 'Sam Teacher', bio: null } });
+				expect(console.error).toHaveBeenCalledWith(
+					expect.stringContaining('bio'),
+					expect.stringContaining('2 seconds')
+				);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it('is null with no binding, and the rest of the panel is as it was', async () => {
+			await student(IN_TRAINING);
+
+			expect((await request()).teacher).toEqual({
+				name: 'Sam Teacher',
+				initials: 'ST',
+				pronouns: 'they/them',
+				bio: null
+			});
+		});
+
+		it('is not asked for when the card names no teacher a CID can be found for', async () => {
+			await student({ ...IN_TRAINING, teacher: '1000555' });
+			const getBio = vi.fn(async () => 'Not theirs');
+			community = { getBio };
+
+			expect((await request()).teacher).toBeNull();
+			expect(getBio).not.toHaveBeenCalled();
+		});
 	});
 
 	it('serves no CID for a card that names its teacher by one', async () => {

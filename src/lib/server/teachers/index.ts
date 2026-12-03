@@ -76,6 +76,19 @@ export async function findTeacherForStudent(
 	reads: IdentityReads,
 	value: string | null
 ): Promise<TeacherForStudent | null> {
+	return (await findTeacherWithCid(db, reads, value))?.shown ?? null;
+}
+
+/**
+ * `findTeacherForStudent()`, and the CID of the teacher it matched (null for a
+ * value nobody holds). The CID is for server reads about them, such as their
+ * bio; it never goes in a page's data.
+ */
+export async function findTeacherWithCid(
+	db: Database,
+	reads: IdentityReads,
+	value: string | null
+): Promise<{ shown: TeacherForStudent; cid: string | null } | null> {
 	const trimmed = value?.trim();
 	if (!trimmed) return null;
 
@@ -85,9 +98,9 @@ export async function findTeacherForStudent(
 		if (/^\d+$/.test(trimmed)) return null;
 		// A pair nobody holds, or nobody can be matched to while identity is down.
 		if (/^[a-z]{2}$/i.test(trimmed)) {
-			return { name: null, initials: trimmed.toUpperCase(), pronouns: null };
+			return { shown: { name: null, initials: trimmed.toUpperCase(), pronouns: null }, cid: null };
 		}
-		return { name: trimmed, initials: null, pronouns: null };
+		return { shown: { name: trimmed, initials: null, pronouns: null }, cid: null };
 	}
 
 	const person = await db.query.rosterMembersTable.findFirst({
@@ -95,9 +108,12 @@ export async function findTeacherForStudent(
 	});
 	const name = person ? `${person.firstName} ${person.lastName}`.trim() : '';
 	return {
-		name: name || teacher.preferredName,
-		initials: teacher.labelInitials,
-		pronouns: teacher.pronouns
+		shown: {
+			name: name || teacher.preferredName,
+			initials: teacher.labelInitials,
+			pronouns: teacher.pronouns
+		},
+		cid: teacher.cid
 	};
 }
 

@@ -17,8 +17,10 @@ import { filedLessons, lastLesson, namedLessons } from '$lib/server/lessons/grad
 import { readTrainingRecords } from '$lib/server/vatusa-records';
 import { ownTimeline, type TimelineRecord, type TimelineStep } from '$lib/own-timeline';
 import { getPeople } from '$lib/server/roster';
+import { readBio } from '$lib/server/community';
 import {
 	findTeacherForStudent,
+	findTeacherWithCid,
 	type IdentityReads,
 	type TeacherForStudent
 } from '$lib/server/teachers';
@@ -36,24 +38,30 @@ import {
 import { getKeptEdition } from './edition';
 
 export type OwnRequestPeople = {
-	teacher: TeacherForStudent | null;
+	/** `bio` is community-website's, null when they have none or it can't be read. */
+	teacher: (TeacherForStudent & { bio: string | null }) | null;
 	/** At the rating exam only. */
 	examiner: TeacherForStudent | null;
 };
 
-/** The request's teacher, and at the rating exam its examiner, as the student sees them. */
+/**
+ * The request's teacher, and at the rating exam its examiner, as the student
+ * sees them. The teacher's bio is read by their CID, which stays here.
+ */
 export async function ownRequestPeople(
+	env: Partial<Env> | undefined,
 	db: Database,
 	reads: IdentityReads,
 	request: Pick<Enrollment, 'status' | 'teacher' | 'reInstructor'>
 ): Promise<OwnRequestPeople> {
-	const [teacher, examiner] = await Promise.all([
-		findTeacherForStudent(db, reads, request.teacher),
+	const [found, examiner] = await Promise.all([
+		findTeacherWithCid(db, reads, request.teacher),
 		request.status === 'rating-exam'
 			? findTeacherForStudent(db, reads, request.reInstructor)
 			: Promise.resolve(null)
 	]);
-	return { teacher, examiner };
+	const bio = found?.cid ? await readBio(env, found.cid) : null;
+	return { teacher: found ? { ...found.shown, bio } : null, examiner };
 }
 
 /**

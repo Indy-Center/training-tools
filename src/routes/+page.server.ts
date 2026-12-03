@@ -84,7 +84,7 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 		? await (async () => {
 				const read = await ownEdition(platform?.env, locals.db, openEnrollment, now);
 				const [people, lessons] = await Promise.all([
-					ownRequestPeople(locals.db, reads, openEnrollment),
+					ownRequestPeople(platform?.env, locals.db, reads, openEnrollment),
 					ownLessons(locals.db, openEnrollment, read)
 				]);
 				const timeline = await ownTimelineSteps(

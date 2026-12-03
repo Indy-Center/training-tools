@@ -454,11 +454,12 @@ set to ignore scripts, and would then publish nothing but `package.json`.
 
 ## Bindings
 
-| Binding  | Type                     | What it's for                                                      |
-| -------- | ------------------------ | ------------------------------------------------------------------ |
-| `LARRY`  | Service (→ `indy-larry`) | Discord notices, and the group calls; see Notifications and Groups |
-| `DB`     | D1 (`training-db`)       | Roster mirror, and the training data this app owns                 |
-| `ASSETS` | Static assets            | SvelteKit client build                                             |
+| Binding     | Type                                                       | What it's for                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LARRY`     | Service (→ `indy-larry`)                                   | Discord notices, and the group calls; see Notifications and Groups                                                                                                                                                                                                                                                                                                                     |
+| `COMMUNITY` | Service (→ `community-website`, entrypoint `CommunityRpc`) | A teacher's bio, for the student's "Your teacher" panel: `getBio(cid)`, plain text, asked for on each visit and kept nowhere. Null, an error, no binding or no answer in 2 seconds leaves the panel without it, logged. There is no types package: `src/lib/server/community.ts` copies `CommunityRpc` from community-website's README ("RPC for other Workers"); change both together |
+| `DB`        | D1 (`training-db`)                                         | Roster mirror, and the training data this app owns                                                                                                                                                                                                                                                                                                                                     |
+| `ASSETS`    | Static assets                                              | SvelteKit client build                                                                                                                                                                                                                                                                                                                                                                 |
 
 | Var                      | Value                                                              |
 | ------------------------ | ------------------------------------------------------------------ |
