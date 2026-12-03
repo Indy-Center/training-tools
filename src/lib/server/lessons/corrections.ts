@@ -26,7 +26,7 @@ export const CORRECTION_LATER_FILED =
 export const CORRECTION_CLOSED =
 	'This request is closed, so only a training admin can correct its gradesheets.';
 
-export const CORRECTION_VOIDED = 'This gradesheet is voided, so it can no longer be corrected.';
+export const CORRECTION_VOIDED = "A voided gradesheet can't be corrected.";
 
 type Session = NonNullable<App.Locals['session']>;
 

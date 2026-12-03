@@ -8,7 +8,7 @@ import type { FiledLesson } from '$lib/passing';
 import { testSession } from '$lib/testing/identity';
 import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { owesCardMove } from './card-moves';
-import { CORRECTION_VOIDED, correctionAccess, gradesheetActions } from './corrections';
+import { correctionAccess, gradesheetActions } from './corrections';
 import {
 	filedLessons,
 	getGradesheet,
@@ -213,7 +213,7 @@ describe('what a voided gradesheet is to the earlier seams', () => {
 	it('can’t be corrected, by an admin or its teacher, and is a 404 for others as before', async () => {
 		await seedGradesheet(db, voided);
 		const sheet = await load();
-		const refusal = { ok: false, status: 403, message: CORRECTION_VOIDED };
+		const refusal = { ok: false, status: 403, message: "A voided gradesheet can't be corrected." };
 		expect(await correctionAccess(db, asAdmin(), sheet)).toEqual(refusal);
 		expect(await correctionAccess(db, asTeacher(), sheet)).toEqual(refusal);
 		expect(await correctionAccess(db, testSession({ cid: STUDENT.cid }), sheet)).toEqual({

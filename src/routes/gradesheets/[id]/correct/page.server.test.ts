@@ -321,6 +321,25 @@ describe('/gradesheets/[id]/correct save', () => {
 		expect((await stored()).revision).toBe(0);
 	});
 
+	it('refuses a voided gradesheet with the same words to its teacher and to an admin, saving nothing', async () => {
+		await sheetOne({
+			voidedAt: NOW,
+			voidedByCid: ADMIN,
+			voidWrongStudent: false,
+			voidReason: 'The connection dropped.'
+		});
+		const refusal = { status: 403, error: "A voided gradesheet can't be corrected." };
+
+		expect(await save(TEACHER.cid, { ...FIELDS, generalComments: 'Mine.' })).toMatchObject(
+			refusal
+		);
+		expect(
+			await save(ADMIN, { ...FIELDS, generalComments: 'Mine.' }, ['training:admin'])
+		).toMatchObject(refusal);
+		expect((await stored()).generalComments).toBe('');
+		expect((await stored()).revision).toBe(0);
+	});
+
 	it('refuses a correction made from an older revision, naming who changed it', async () => {
 		await sheetOne({ revision: 1, correctedByCid: ADMIN, correctedAt: NOW });
 
