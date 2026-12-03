@@ -161,8 +161,8 @@ dashboard. The nav links to it as **My Training** with a request open and
 | View                | Who                                                                    |
 | ------------------- | ---------------------------------------------------------------------- |
 | Waitlist            | open request on the waitlist: place in the queue                       |
-| In training         | open request with a teacher: teacher and course                        |
-| Rating exam         | open request at the exam: the assigned instructor                      |
+| In training         | open request with a teacher: last and next lesson, teacher             |
+| Rating exam         | open request at the exam: the examiner                                 |
 | Certificate update  | open request, passed: wait                                             |
 | Enrollment form     | **home**, below the highest certification, consolidated                |
 | Consolidation       | **home**, below the highest certification, short of the hours          |
@@ -187,11 +187,35 @@ one (two thirds), and **Extra courses** beside it; due Tier 2, the offer leads
 and a visitor's own panel moves beside it. Extra courses alone (the top of the
 ladder, Tier 2 held) is the main panel, one column. Off the roster: one column.
 One column is `max-w-3xl`, at the header's left edge. Extra courses lists the
-load's `extraCourses`, none yet, so it shows "No extra courses right now." The
-open-request views keep the old, dark-only parts until they move; while one
-shows, the whole signed-in body is dark in both schemes, its Centerline parts
-too (`keepsOldParts()` in `src/lib/home-panels.ts`). Every view with no open
-request, the enrol form included, follows the scheme.
+load's `extraCourses`, none yet, so it shows "No extra courses right now."
+
+With an open request, `/` is the student's page (`src/routes/OwnRequest.svelte`,
+decision 0051), in Centerline at every status but Audit. In the main column,
+what to do now: the last lesson filed (to review), then at In Training the next
+(its time, teacher, outline as titles alone, resources not for teachers only, and
+"View in the library"), or the status's own panel (the waitlist with their place,
+the rating exam, Needs CATP). **No task information**, teacher notes or
+teacher-only resources reach the page or its data. Beside it: "Your training
+request", "Your teacher" (name, operating initials and pronouns from identity;
+**never a CID**, a card naming its teacher by CID shows none), the availability
+(read only) and Withdraw. On the waitlist the request takes the main column and
+the waitlist panel leads on a phone. Left the home roster, the paused panel alone;
+back and not restored, an info bar over it. The lessons come from
+`ownLessons()` in `src/lib/server/enrollments/own-request.ts`: the kept edition
+(`getKeptEdition()`), the gradesheets and `$lib/passing` for next (the one the
+last lesson chose, else the first plan not passed). With the CMS down and no
+copy, the next lesson gives way to "You’re in training". Library links are
+`LIBRARY_URL`'s `/courses/{code}` and `/courses/{code}/lesson-plans/{id}`.
+
+`?/withdraw` refuses a request paused by a roster removal ("Your request is
+paused.", 409) and one already closed or not the caller's ("That request is no
+longer open.", 404). Its confirmation says, in training, that lessons passed
+don't count towards a new request.
+
+A request at Audit keeps the old, dark-only view until it moves; while it shows,
+the whole signed-in body is dark in both schemes, its Centerline parts too
+(`keepsOldParts()` in `src/lib/home-panels.ts`). Every other view follows the
+scheme.
 
 The enrol form (`src/routes/EnrollmentForm.svelte`) is "Before you enroll",
 then one panel, "Your training request": your details, the course (one card,
@@ -213,9 +237,6 @@ course, set per course in `CONSOLIDATION_REQUIREMENTS` in `src/lib/config.ts`:
 VATSIM's public member history, at any facility. A course not listed there has
 no requirement. If VATSIM cannot be reached the member is held back rather than
 let through.
-
-The in-training view links the course's Moodle entry when `MOODLE_COURSE_URLS`
-has one. Scheduling and the student's next lesson will join it there.
 
 Those statuses, the assigned `Teacher` and the rating exam's `RE Instructor` are
 read back from the TRK issue two ways: a Jira webhook (`POST /api/jira/webhook`) within seconds of a change, and
@@ -470,6 +491,7 @@ src/
 │   ├── course-completion.ts   pure end-of-course rules: who may act, what it earns
 │   ├── card-page.ts           a request's page path and the card's editable date fields (client-safe)
 │   ├── courses.ts             the six courses + their Jira option ids (client-safe)
+│   ├── own-request.ts         a student's lessons on `/`: outline titles, student resources, library links
 │   ├── enrollment.ts          pure enrollment-form validation
 │   ├── identity-links.ts      login/logout URL builders (client-safe)
 │   ├── training-flow.ts       pure request+roster+rating → view logic
@@ -722,7 +744,7 @@ Two calls go the other way, through `$lib/server/discord/larry.ts`:
 **Teachers are read from identity** by `lookUpTeachers()` in
 `$lib/server/discord/identity.ts`: `GET /api/users/{cid}` for each, as the
 registered client `training-api`, with one token for them all. It gives their
-preferred name and initials, and tells a teacher identity doesn't know (a 404:
+preferred name, initials and pronouns (pronouns for their students' `/`), and tells a teacher identity doesn't know (a 404:
 they have never signed in to an identity app) from one it couldn't be asked
 about. With no `IDENTITY_API_CLIENT_SECRET`, or the token refused, that is all of
 them. Nothing is written to identity. In the app only `readTeachers()` calls it

@@ -2,24 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { consolidationHoursText, homePanels, isNoRequestFlow, keepsOldParts } from './home-panels';
 
 describe('keepsOldParts', () => {
+	it('keeps them for a request at Audit, which keeps its old view', () => {
+		expect(keepsOldParts('certification-update')).toBe(true);
+	});
+
 	it.each([
 		'waitlist',
 		'in-training',
 		'rating-exam',
 		'needs-catp',
-		'certification-update'
-	] as const)('keeps them for an open request at %s', (flow) => {
-		expect(keepsOldParts(flow)).toBe(true);
-	});
-
-	it.each(['left-home-roster', 'back-on-home-roster'] as const)(
-		'keeps them for a request in its restore window (%s)',
-		(flow) => {
-			expect(keepsOldParts(flow)).toBe(true);
-		}
-	);
-
-	it.each([
+		'left-home-roster',
+		'back-on-home-roster',
 		'enroll',
 		'consolidating',
 		'extra-courses',

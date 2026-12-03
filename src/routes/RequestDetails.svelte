@@ -12,8 +12,8 @@
 	import IconClipboard from '~icons/mdi/clipboard-text';
 	import IconRecordCircle from '~icons/mdi/record-circle';
 
-	/** A teacher or examiner as the board holds them, with their name when they are one of ours. */
-	type Assignee = { value: string; name: string | null } | null;
+	/** A teacher or examiner as the student sees them: never a CID. */
+	type Person = { name: string | null; initials: string | null } | null;
 
 	type Props = {
 		request: {
@@ -22,8 +22,8 @@
 			status: string;
 			createdAt: Date;
 			availability: string | null;
-			teacher: Assignee;
-			instructor: Assignee;
+			teacher: Person;
+			examiner: Person;
 			vatusaAssignedOn: string | null;
 			vatusaCompletedOn: string | null;
 			certificationAppliedAt: Date | null;
@@ -34,9 +34,9 @@
 
 	let { request, error }: Props = $props();
 
-	function assigneeLabel(assignee: Assignee): string | null {
-		if (!assignee) return null;
-		return assignee.name ? `${assignee.name} (${assignee.value})` : assignee.value;
+	function personLabel(person: Person): string | null {
+		if (person?.name && person.initials) return `${person.name} (${person.initials})`;
+		return person?.name ?? person?.initials ?? null;
 	}
 
 	const steps = $derived(
@@ -44,8 +44,8 @@
 			course: request.course,
 			status: request.status,
 			createdAt: request.createdAt,
-			teacher: assigneeLabel(request.teacher),
-			examiner: assigneeLabel(request.instructor),
+			teacher: personLabel(request.teacher),
+			examiner: personLabel(request.examiner),
 			vatusaAssignedOn: request.vatusaAssignedOn,
 			vatusaCompletedOn: request.vatusaCompletedOn,
 			certificationAppliedAt: request.certificationAppliedAt
