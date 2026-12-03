@@ -554,6 +554,21 @@ describe('/teach/lesson/[id]/finish file', () => {
 				nextLessonPlanId: 'plan-x-gc-1'
 			});
 		});
+
+		it('keeps a pass with the gradesheet that first earned it when a lesson with an earlier Start passes too', async () => {
+			const first = await teach('X-GC-1', PASSING);
+			await filing(TEACHER.cid, first);
+			expect(await request()).toMatchObject({ lessonPasses: { 'plan-x-gc-1': first } });
+
+			// Taught before the first, typed in afterwards: worked out afresh, the pass would be this one's.
+			const typedIn = await teach('X-GC-1', PASSING);
+			expect(
+				await filing(TEACHER.cid, typedIn, { start: '2026-11-12T15:00:00.000Z' })
+			).toMatchObject({ status: 303 });
+
+			expect((await sheets()).find((row) => row.id === typedIn)!.result).toBe('passed');
+			expect(await request()).toMatchObject({ lessonPasses: { 'plan-x-gc-1': first } });
+		});
 	});
 
 	it('takes no next when a pass leaves nothing to teach, and keeps none', async () => {
@@ -682,6 +697,21 @@ describe('/teach/lesson/[id]/finish position, by where the lesson was taught', (
 		it('is empty when the last session ended more than an hour before the lesson', async () => {
 			serve(
 				fakeVatsim({ sessions: { [STUDENT.cid]: [session('XXX_GND', '2026-11-20T13:59:00Z')] } })
+			);
+			expect(await position(await live())).toBeNull();
+		});
+
+		it('is their last session when it ended exactly an hour after Finish opened', async () => {
+			// Finish opens at 16:10, which is the lesson's end here.
+			serve(
+				fakeVatsim({ sessions: { [STUDENT.cid]: [session('XXX_GND', '2026-11-20T17:10:00Z')] } })
+			);
+			expect(await position(await live())).toBe('XXX_GND');
+		});
+
+		it('is empty when the last session ended more than an hour after Finish opened', async () => {
+			serve(
+				fakeVatsim({ sessions: { [STUDENT.cid]: [session('XXX_GND', '2026-11-20T17:10:01Z')] } })
 			);
 			expect(await position(await live())).toBeNull();
 		});

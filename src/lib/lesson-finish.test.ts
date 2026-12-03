@@ -3,6 +3,7 @@ import type { Grades } from './grading';
 import type { FiledLesson } from './passing';
 import {
 	checkFinish,
+	endedAroundLesson,
 	gradesheetLines,
 	outlineTitles,
 	parseDuration,
@@ -125,6 +126,30 @@ describe('positionChoices', () => {
 	it('lists a ZID_ position of the catalogue once', () => {
 		const choices = positionChoices([position('ZID_CTR')]);
 		expect(choices.filter((choice) => choice === 'ZID_CTR')).toHaveLength(1);
+	});
+});
+
+describe('endedAroundLesson', () => {
+	// A lesson from 15:00 to 16:10.
+	const around = (ended: string) =>
+		endedAroundLesson(
+			new Date(ended),
+			new Date('2026-11-20T15:00:00Z'),
+			new Date('2026-11-20T16:10:00Z')
+		);
+
+	it('takes a session that ended during the lesson, or up to an hour either side', () => {
+		expect(around('2026-11-20T15:40:00Z')).toBe(true);
+		expect(around('2026-11-20T14:00:00Z')).toBe(true);
+		expect(around('2026-11-20T17:10:00Z')).toBe(true);
+	});
+
+	it('leaves one that ended over an hour before its start', () => {
+		expect(around('2026-11-20T13:59:59Z')).toBe(false);
+	});
+
+	it('leaves one that ended over an hour after its end', () => {
+		expect(around('2026-11-20T17:10:01Z')).toBe(false);
 	});
 });
 

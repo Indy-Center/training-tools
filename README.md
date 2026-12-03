@@ -1350,10 +1350,12 @@ answers 503 while the edition or the catalogue can't be read.
   Anything else is left empty for the teacher to pick, because a wrong position
   offered may be filed unnoticed: a callsign that isn't on the list (another
   ARTCC's, an observer's; for a connection, no session is then looked at), and
-  VATSIM failing to answer, which never stops Finish opening. What the browser kept takes the place of what is offered.
+  VATSIM failing to answer, which never stops Finish opening.
 
-- **General comments.** These fields are kept in the browser's `localStorage`
-  until the lesson is filed, not on the server.
+- **General comments** are optional.
+- **Kept in the browser:** Next, Start, Duration, Position and General comments
+  stay in the browser's `localStorage` until the lesson is filed, not on the
+  server. A position kept there takes the place of the one offered.
 - **File** (`?/file`, `fileDraft()` in `$lib/server/lessons/drafts.ts`) saves
   the gradesheet, keeps the request's passes and next, and deletes the draft,
   in one batch that applies only while the draft is at the revision Finish was
