@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	examListed,
+	isCover,
 	reportRole,
 	teacherOffers,
 	teachesAnother,
@@ -362,6 +363,19 @@ describe('examListed', () => {
 		expect(
 			await examListed({ ...atExam, reInstructor: 'EX' }, examiner, evaluates, examinerOver)
 		).toBe(false);
+	});
+});
+
+describe('isCover', () => {
+	it('is a lesson of another teacher’s student, whether they are assigned by initials or CID', () => {
+		expect(isCover(request, cover)).toBe(true);
+		expect(isCover({ ...request, teacher: owner.cid }, cover)).toBe(true);
+		expect(isCover({ ...request, teacher: null }, cover)).toBe(true);
+	});
+
+	it('is not the teacher’s own student, by initials or CID', () => {
+		expect(isCover(request, owner)).toBe(false);
+		expect(isCover({ ...request, teacher: owner.cid }, owner)).toBe(false);
 	});
 });
 
