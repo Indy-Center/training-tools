@@ -2,8 +2,21 @@
  * Lesson drafts: a lesson a teacher has started and not yet filed or
  * discarded (`lesson_drafts`). The one place that writes them.
  */
-import { and, eq, exists, inArray, isNotNull, isNull, not, or, sql, type SQL } from 'drizzle-orm';
+import {
+	and,
+	eq,
+	exists,
+	getTableColumns,
+	inArray,
+	isNotNull,
+	isNull,
+	not,
+	or,
+	sql,
+	type SQL
+} from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
+import { gradesheetsTable, type InsertGradesheet } from '$lib/db/schema/gradesheets';
 import { lessonDraftsTable, type LessonDraft } from '$lib/db/schema/lessons';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
@@ -116,6 +129,78 @@ export async function discardDraft(db: Database, id: string, teacherCid: string)
 		.where(and(eq(lessonDraftsTable.id, id), eq(lessonDraftsTable.teacherCid, teacherCid)))
 		.returning({ id: lessonDraftsTable.id });
 	return deleted.length > 0;
+}
+
+/** What filing came to: filed, refused as stale, or no such draft of theirs. */
+export type FileResult = { filed: true } | { filed: false; stale: boolean };
+
+/**
+ * File a teacher's draft, made from `revision`: its gradesheet is saved, the
+ * request's passes and next lesson plan are kept, and the draft is deleted,
+ * all in one step (a batch, which D1 runs as one transaction), and each only
+ * while the draft is still at that revision. So a draft changed since, from
+ * another tab, is refused (`stale`) with nothing written.
+ *
+ * The gradesheet takes the draft's id, so filing the same draft twice makes
+ * one: the second finds the draft gone and its gradesheet there, and is
+ * `filed` too.
+ */
+export async function fileDraft(
+	db: Database,
+	input: {
+		id: string;
+		teacherCid: string;
+		revision: number;
+		/** The gradesheet to save; its id is the draft's. */
+		gradesheet: Omit<InsertGradesheet, 'id'>;
+		/** What the request keeps: the plans passed, and the next lesson plan. */
+		enrollment: {
+			id: string;
+			lessonPasses: Record<string, string>;
+			nextLessonPlanId: string | null;
+		};
+	},
+	now: Date
+): Promise<FileResult> {
+	const atRevision = and(
+		eq(lessonDraftsTable.id, input.id),
+		eq(lessonDraftsTable.teacherCid, input.teacherCid),
+		eq(lessonDraftsTable.revision, input.revision)
+	)!;
+	const stillAtRevision = sql`exists (select 1 from ${lessonDraftsTable} where ${atRevision})`;
+
+	// Every column in the table's order, as an insert from a select takes them.
+	const row: Record<string, unknown> = { ...input.gradesheet, id: input.id };
+	const values = sql.join(
+		Object.entries(getTableColumns(gradesheetsTable)).map(([key, column]) =>
+			row[key] === null || row[key] === undefined ? sql`null` : sql`${sql.param(row[key], column)}`
+		),
+		sql`, `
+	);
+
+	await db.batch([
+		db
+			.insert(gradesheetsTable)
+			.select(sql`select ${values} where ${stillAtRevision}`)
+			.onConflictDoNothing(),
+		db
+			.update(enrollmentsTable)
+			.set({
+				lessonPasses: input.enrollment.lessonPasses,
+				nextLessonPlanId: input.enrollment.nextLessonPlanId,
+				updatedAt: now
+			})
+			.where(and(eq(enrollmentsTable.id, input.enrollment.id), stillAtRevision)),
+		db.delete(lessonDraftsTable).where(atRevision)
+	]);
+
+	const filed = await db.query.gradesheetsTable.findFirst({
+		columns: { teacherCid: true },
+		where: eq(gradesheetsTable.id, input.id)
+	});
+	if (filed?.teacherCid === input.teacherCid) return { filed: true };
+	const draft = await getDraft(db, input.id);
+	return { filed: false, stale: draft?.teacherCid === input.teacherCid };
 }
 
 /** This teacher's open draft for this request, if they have one. */

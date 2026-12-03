@@ -28,7 +28,8 @@ rather than writing its own; an older test moves onto them when its file is next
 - `cache.ts`: the Workers Cache API in memory (`fakeCache`), for a read through
   `vatusa-cache.ts`: pass its `cache`, or stub `caches` with `{ default: cache }`.
 - `seed.ts`: `seedStudent`, a student with a request: roster member, teacher, the
-  teacher's qualification and the request, each with overrides.
+  teacher's qualification and the request, each with overrides; `seedGradesheet`, a
+  gradesheet filed for that request, with overrides.
 - `fetch.ts`: `routeFetch`, putting several `fetch` fakes behind one by origin; wrap it in
   `identityBeside` for identity.
 - `named-actions.ts`: the guard every route with form actions carries.

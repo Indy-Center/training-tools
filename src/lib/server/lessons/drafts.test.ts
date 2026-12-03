@@ -10,7 +10,8 @@ import { applyIssueMove } from '$lib/server/enrollments/status-sync';
 import { withdrawEnrollment } from '$lib/server/enrollments';
 import { closeRequestForGood } from '$lib/server/enrollments/roster-admin';
 import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
-import { deleteClosedDrafts, startDraft, teacherDrafts } from './drafts';
+import { gradesheetsTable } from '$lib/db/schema/gradesheets';
+import { deleteClosedDrafts, fileDraft, startDraft, teacherDrafts } from './drafts';
 
 /**
  * A draft goes when its request closes for good (completed, withdrawn, removed
@@ -183,5 +184,108 @@ describe('teacherDrafts', () => {
 		);
 		expect(drafts).toHaveLength(2);
 		expect(await teacherDrafts(db, '1000002')).toEqual([]);
+	});
+});
+
+describe('fileDraft', () => {
+	const sheet = (enrollmentId: string) => ({
+		enrollmentId,
+		cid: STUDENT.cid,
+		course: 'S-GC',
+		teacherCid: TEACHER.cid,
+		lessonPlanId: 'plan-x-gc-1',
+		planCode: 'X-GC-1',
+		planTitle: 'Made-up lesson X-GC-1',
+		editionId: 'x-gc-v1',
+		editionNumber: 1,
+		outline: [],
+		lines: [],
+		minimum: null,
+		scaleName: null,
+		scale: [],
+		location: 'classroom' as const,
+		scenarioName: null,
+		difficulty: null,
+		position: 'ZID_GND',
+		startedAt: NOW,
+		durationMinutes: 60,
+		generalComments: '',
+		result: 'passed' as const,
+		nextLessonPlanId: 'plan-x-gc-2',
+		nextPlanCode: 'X-GC-2',
+		nextPlanTitle: 'Made-up lesson X-GC-2',
+		filedAt: NOW
+	});
+	const file = async (revision: number, teacherCid = TEACHER.cid) => {
+		const { draft } = await start('req-1');
+		const result = await fileDraft(
+			db,
+			{
+				id: draft.id,
+				teacherCid,
+				revision,
+				gradesheet: sheet('req-1'),
+				enrollment: {
+					id: 'req-1',
+					lessonPasses: { 'plan-x-gc-1': draft.id },
+					nextLessonPlanId: 'plan-x-gc-2'
+				}
+			},
+			NOW
+		);
+		return { id: draft.id, result };
+	};
+	const kept = async () => {
+		const [row] = await db.select().from(enrollmentsTable).where(eq(enrollmentsTable.id, 'req-1'));
+		return { lessonPasses: row.lessonPasses, nextLessonPlanId: row.nextLessonPlanId };
+	};
+	const sheets = async () => (await db.select().from(gradesheetsTable)).map((row) => row.id);
+
+	it('saves the gradesheet under the draft’s id, keeps passes and next, and deletes only that draft', async () => {
+		const { id, result } = await file(0);
+
+		expect(result).toEqual({ filed: true });
+		expect(await sheets()).toEqual([id]);
+		expect(await kept()).toEqual({
+			lessonPasses: { 'plan-x-gc-1': id },
+			nextLessonPlanId: 'plan-x-gc-2'
+		});
+		expect(await draftsOf()).toEqual(['req-2']);
+	});
+
+	it('refuses a stale revision and writes nothing', async () => {
+		const { result } = await file(3);
+
+		expect(result).toEqual({ filed: false, stale: true });
+		expect(await sheets()).toEqual([]);
+		expect(await kept()).toEqual({ lessonPasses: null, nextLessonPlanId: null });
+		expect(await draftsOf()).toEqual(['req-1', 'req-2']);
+	});
+
+	it('files nothing for a teacher whose draft it is not', async () => {
+		const { result } = await file(0, '1000002');
+
+		expect(result).toEqual({ filed: false, stale: false });
+		expect(await sheets()).toEqual([]);
+		expect(await draftsOf()).toEqual(['req-1', 'req-2']);
+	});
+
+	it('is filed once when filed twice', async () => {
+		const { id } = await file(0);
+		const again = await fileDraft(
+			db,
+			{
+				id,
+				teacherCid: TEACHER.cid,
+				revision: 0,
+				gradesheet: { ...sheet('req-1'), position: 'ZID_TWR' },
+				enrollment: { id: 'req-1', lessonPasses: {}, nextLessonPlanId: null }
+			},
+			NOW
+		);
+
+		expect(again).toEqual({ filed: true });
+		expect(await db.select().from(gradesheetsTable)).toMatchObject([{ id, position: 'ZID_GND' }]);
+		expect(await kept()).toMatchObject({ nextLessonPlanId: 'plan-x-gc-2' });
 	});
 });
