@@ -24,7 +24,6 @@ const ADMIN = '1000900';
 
 type Loaded = {
 	own: boolean;
-	staff: boolean;
 	student: { cid: string; name: string; href: string | null };
 	teacher: string;
 	vatusa: { state: string; recordId?: number } | null;
@@ -103,7 +102,7 @@ describe('/gradesheets/[id]', () => {
 
 		expect(data).toMatchObject({
 			own: true,
-			staff: false,
+			vatusa: null,
 			student: { cid: STUDENT.cid, name: 'Jo Rivera', href: null },
 			teacher: 'Sam Teacher'
 		});
@@ -154,10 +153,9 @@ describe('/gradesheets/[id]', () => {
 		expect(JSON.stringify(data)).not.toMatch(/average|progress|score/i);
 	});
 
-	it('shows the teacher who filed it, as staff, with a link to the student they may open', async () => {
+	it('shows the teacher who filed it, with a link to the student they may open', async () => {
 		expect(await loadAs(TEACHER.cid)).toMatchObject({
 			own: false,
-			staff: true,
 			student: { cid: STUDENT.cid, name: 'Jo Rivera', href: `/students/${STUDENT.cid}` }
 		});
 	});
@@ -166,14 +164,14 @@ describe('/gradesheets/[id]', () => {
 		'shows another teacher on the roster who is a %s on the course',
 		async (level) => {
 			await teacher(OTHER_TEACHER, level);
-			expect(await loadAs(OTHER_TEACHER)).toMatchObject({ own: false, staff: true });
+			expect(await loadAs(OTHER_TEACHER)).toMatchObject({ own: false, vatusa: null });
 		}
 	);
 
 	it('shows a qualified teacher on leave, with no link to a student they can’t open', async () => {
 		await teacher(OTHER_TEACHER, 'teacher', { status: 'loa' });
 		expect(await loadAs(OTHER_TEACHER)).toMatchObject({
-			staff: true,
+			own: false,
 			student: { href: null }
 		});
 	});
@@ -181,7 +179,7 @@ describe('/gradesheets/[id]', () => {
 	it('shows a training admin, as staff', async () => {
 		expect(await loadAs(ADMIN, ['training:admin'])).toMatchObject({
 			own: false,
-			staff: true,
+			vatusa: { state: 'not-filed' },
 			student: { href: `/students/${STUDENT.cid}` }
 		});
 	});
@@ -268,9 +266,25 @@ describe('/gradesheets/[id]', () => {
 		const again = (id: string, row: Parameters<typeof seedGradesheet>[1]) =>
 			seedGradesheet(db, { id, ...row });
 
-		it('tells staff it is not filed yet, a teacher as an admin', async () => {
+		it('tells staff it is not filed yet: an admin, and a teacher who manages students', async () => {
 			expect(await stand('sheet-1')).toEqual({ state: 'not-filed' });
-			expect(await stand('sheet-1', TEACHER.cid, [])).toEqual({ state: 'not-filed' });
+			expect(await stand('sheet-1', TEACHER.cid, ['training:students:manage'])).toEqual({
+				state: 'not-filed'
+			});
+		});
+
+		it('tells a teacher with no staff role nothing, the one who filed it included', async () => {
+			await teacher(OTHER_TEACHER, 'teacher');
+			await again('sheet-filed', { vatusaRecordId: 70_123 });
+			for (const [cid, roles] of [
+				[TEACHER.cid, []],
+				[OTHER_TEACHER, []],
+				[TEACHER.cid, ['training:certifications:edit', 'training:teachers:manage']]
+			] as [string, string[]][]) {
+				expect(await stand('sheet-1', cid, roles)).toBeNull();
+				expect(await stand('sheet-filed', cid, roles)).toBeNull();
+				expect(JSON.stringify(await loadAs(cid, roles, 'sheet-filed'))).not.toContain('70123');
+			}
 		});
 
 		it('tells staff VATUSA’s record number once filed', async () => {

@@ -113,7 +113,7 @@
 						<dt>Next</dt>
 						<dd>{sheet.next ? `${sheet.next.code} ${sheet.next.title}` : '–'}</dd>
 					</div>
-					{#if data.staff}
+					{#if !data.own}
 						<div>
 							<dt>Student</dt>
 							<dd>

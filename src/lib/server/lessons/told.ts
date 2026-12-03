@@ -1,7 +1,7 @@
 /**
  * Who is told when a gradesheet is saved, by private Discord message through
- * larry (`$lib/server/notify`): the student, unless they chose email, with no
- * result; and on a cover the student's assigned teacher, with the result. What
+ * larry (`$lib/server/notify`): the student, if they chose Discord (one who
+ * chose email, or made no choice, is not messaged), with no result; and on a cover the student's assigned teacher, with the result. What
  * each says is `./notices`.
  *
  * Sent once, when the gradesheet is saved, whether or not VATUSA has it. A
@@ -39,7 +39,7 @@ export async function tellGradesheetSaved(
 		const teacherName = people.get(sheet.teacherCid)?.name ?? sheet.teacherCid;
 		const studentName = people.get(sheet.cid)?.name ?? request.submittedName ?? sheet.cid;
 
-		if (request.notificationPreference !== 'email') {
+		if (request.notificationPreference === 'discord') {
 			told.student = await notifyDirect(env, sheet.cid, gradesheetSavedMessage(sheet, teacherName));
 		}
 

@@ -1373,7 +1373,8 @@ answers 503 while the edition or the catalogue can't be read.
   when a gradesheet is saved" below).
 - **Too long for VATUSA:** File counts the bytes of the notes VATUSA would be
   sent (`gradesheetRecord()`, below) and, over 65,535, files nothing: "This is
-  too long for VATUSA by about {n} characters. Shorten the comments." (400).
+  too long for VATUSA by about {n} characters. Shorten the comments." (400),
+  n with a thousands comma, as Health words it.
 
 `gradesheets` holds one row per lesson filed. It copies everything it shows, so
 a later edit in the CMS changes none of it: the plan's code and title, the
@@ -1446,9 +1447,10 @@ in `vatusa-records.ts`.
 it once, in the File that saved the gradesheet (`fileDraft()` says which),
 before VATUSA is asked: people are told it is saved, not that it is filed.
 
-- **The student**, by private Discord message, unless they chose email: the
+- **The student**, by private Discord message, if they chose Discord: the
   lesson plan, the teacher, the next lesson plan and the link. Never the
-  result.
+  result. One who chose email, or whose request holds no choice, is not
+  messaged.
 - **On a cover, the student's assigned teacher too**, with the result. A cover
   is a lesson filed by anyone but the teacher the card names, matched by
   identity's initials as everywhere; while identity can't say whose the card's
@@ -1466,10 +1468,12 @@ nothing from the CMS: the result (and whether the lesson was a repeat), next,
 teacher, when, length, where, position, scenario, the edition's number (when
 the gradesheet copied one), the outline's titles, the
 general comments, the tasks below the minimum, and every task with its grade,
-reason and comment; the scale opens from its header. No averages. Staff (the
-teacher and the admin) also see the student and a VATUSA row
-(`vatusaStanding()`): "Filed, record {VATUSA's id}", "Test: not filed", "Too
-long for VATUSA" or "Not filed yet". The student is sent none of it.
+reason and comment; the scale opens from its header. No averages. Everyone
+but its student also sees the student's row. Staff, here whoever holds
+`training:students:manage` (which `training:admin` covers), also see a VATUSA
+row (`vatusaStanding()`): "Filed, record {VATUSA's id}", "Test: not filed",
+"Too long for VATUSA" or "Not filed yet". The student, and a teacher who isn't
+staff, are sent none of it; the role opens no gradesheet by itself.
 
 The request keeps two things from its lessons: `lesson_passes`, the plans
 passed with the gradesheet that earned each (`standing()` over every lesson

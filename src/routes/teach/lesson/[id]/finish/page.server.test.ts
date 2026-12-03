@@ -425,10 +425,19 @@ describe('/teach/lesson/[id]/finish file', () => {
 		/** Each private message as who it went to and its embed. */
 		const messages = () => larry.direct.map((message) => [message.cid, message.embeds?.[0]]);
 
-		beforeEach(() => {
+		beforeEach(async () => {
 			larry = fakeLarry();
 			env = { ...ENV, ...IDENTITY_ENV, LARRY: larry.binding } as unknown as Partial<Env>;
+			await db.update(enrollmentsTable).set({ notificationPreference: 'discord' });
 		});
+
+		/** Live filing with a key and identity, and no larry unless one is added. */
+		const KEYED = {
+			...ENV,
+			...IDENTITY_ENV,
+			VATUSA_API_KEY: 'made-up-key',
+			CTRS_SUBMIT: 'live'
+		} as unknown as Partial<Env>;
 
 		/** A second teacher, who covers; identity knows both teachers' initials. */
 		async function coverTeacher() {
@@ -473,6 +482,16 @@ describe('/teach/lesson/[id]/finish file', () => {
 
 		it('doesn’t message a student who chose email', async () => {
 			await db.update(enrollmentsTable).set({ notificationPreference: 'email' });
+			const id = await teach('X-GC-1', PASSING);
+
+			expect(await filing(TEACHER.cid, id)).toMatchObject({ status: 303 });
+
+			expect(larry.calls).toEqual([]);
+			expect(await sheets()).toHaveLength(1);
+		});
+
+		it('doesn’t message a student who made no contact choice', async () => {
+			await db.update(enrollmentsTable).set({ notificationPreference: null });
 			const id = await teach('X-GC-1', PASSING);
 
 			expect(await filing(TEACHER.cid, id)).toMatchObject({ status: 303 });
@@ -550,13 +569,40 @@ describe('/teach/lesson/[id]/finish file', () => {
 			expect(larry.calls).toHaveLength(2);
 		});
 
-		it('files all the same when the student has no Discord account or there is no larry', async () => {
+		it('saves and sends the gradesheet all the same when the student has no Discord account', async () => {
 			larry = fakeLarry({ noAccount: [STUDENT.cid] });
-			env = { ...ENV, LARRY: larry.binding } as unknown as Partial<Env>;
-			expect(await filing(TEACHER.cid, await teach('X-GC-1', PASSING))).toMatchObject({
-				status: 303
+			env = { ...KEYED, LARRY: larry.binding } as unknown as Partial<Env>;
+			const id = await teach('X-GC-1', PASSING);
+
+			expect(await filing(TEACHER.cid, id)).toMatchObject({
+				status: 303,
+				location: `/teach?filed=${id}`
 			});
+
+			expect((await sheets())[0]).toMatchObject({ id, vatusaRecordId: 70_001 });
+			expect(await drafts()).toEqual([]);
+			// Asked once, answered "no account", and not asked again.
+			expect(larry.calls.map((call) => [call.method, call.refused])).toEqual([
+				['enqueueDirect', false]
+			]);
 			expect(larry.direct).toEqual([]);
+			await filing(TEACHER.cid, id);
+			expect(larry.calls).toHaveLength(1);
+		});
+
+		it('saves and sends the gradesheet all the same with no larry at all', async () => {
+			env = KEYED;
+			await coverTeacher();
+			const id = await teach('X-GC-1', PASSING, { teacherCid: OTHER });
+
+			expect(await filing(OTHER, id)).toMatchObject({
+				status: 303,
+				location: `/teach?filed=${id}`
+			});
+
+			expect((await sheets())[0]).toMatchObject({ id, vatusaRecordId: 70_001 });
+			expect(await drafts()).toEqual([]);
+			expect(larry.calls).toEqual([]);
 		});
 	});
 
@@ -659,8 +705,10 @@ describe('/teach/lesson/[id]/finish file', () => {
 		it('refuses a gradesheet too long for VATUSA, by how many bytes its notes are over', async () => {
 			// The longest general comments that fit, from how far 70,000 letters are over.
 			const far = await refused(PASSING, { generalComments: 'x'.repeat(70_000) });
-			const by = /^This is too long for VATUSA by about (\d+) characters\. Shorten the comments\.$/;
-			const FITS = 70_000 - Number(by.exec((far as { error?: string }).error ?? '')?.[1]);
+			const by =
+				/^This is too long for VATUSA by about (\d,\d{3}) characters\. Shorten the comments\.$/;
+			const FITS =
+				70_000 - Number(by.exec((far as { error?: string }).error ?? '')?.[1].replace(',', ''));
 			expect(FITS).toBeGreaterThan(60_000);
 			await db.delete(lessonDraftsTable);
 
@@ -679,7 +727,7 @@ describe('/teach/lesson/[id]/finish file', () => {
 			// An accented letter is one character and two bytes.
 			const accented = await refused(PASSING, { generalComments: 'é'.repeat(FITS) });
 			expect(accented).toMatchObject({
-				error: `This is too long for VATUSA by about ${FITS} characters. Shorten the comments.`
+				error: `This is too long for VATUSA by about ${FITS.toLocaleString('en-US')} characters. Shorten the comments.`
 			});
 		});
 

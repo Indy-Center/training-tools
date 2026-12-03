@@ -162,7 +162,7 @@ export function notesTooLongBy(notes: string): number {
 
 /** What Finish says when it refuses a gradesheet whose notes are `over` bytes too long. */
 export function tooLongMessage(over: number): string {
-	return `This is too long for VATUSA by about ${over} characters. Shorten the comments.`;
+	return `This is too long for VATUSA by about ${over.toLocaleString('en-US')} characters. Shorten the comments.`;
 }
 
 const LOCATIONS: Record<Gradesheet['location'], TrainingRecord['location']> = {

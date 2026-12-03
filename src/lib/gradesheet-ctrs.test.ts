@@ -306,7 +306,10 @@ describe('the notes’ size', () => {
 
 	it('says by how much, as Finish words it', () => {
 		expect(tooLongMessage(1234)).toBe(
-			'This is too long for VATUSA by about 1234 characters. Shorten the comments.'
+			'This is too long for VATUSA by about 1,234 characters. Shorten the comments.'
+		);
+		expect(tooLongMessage(1)).toBe(
+			'This is too long for VATUSA by about 1 characters. Shorten the comments.'
 		);
 	});
 });

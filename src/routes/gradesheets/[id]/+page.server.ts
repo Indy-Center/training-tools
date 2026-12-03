@@ -13,8 +13,9 @@ import type { PageServerLoad } from './$types';
  * 404 an unknown id gets. Everything shown is the gradesheet's own copy;
  * nothing is read from the CMS.
  *
- * Staff also see the student and the VATUSA row: where the gradesheet stands
- * there (`vatusaStanding`), which its student is never sent.
+ * Staff (`reader.staff`: whoever manages students) also get the VATUSA row:
+ * where the gradesheet stands there (`vatusaStanding`), which neither its
+ * student nor a teacher who isn't staff is sent.
  */
 export const load: PageServerLoad = async ({ locals, params }) => {
 	const session = requireSession(locals);
@@ -32,7 +33,6 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 
 	return {
 		own: reader.own,
-		staff: reader.staff,
 		student: {
 			cid: sheet.cid,
 			name: people.get(sheet.cid)?.name ?? request?.submittedName ?? sheet.cid,
