@@ -36,7 +36,7 @@ export async function readEnrollmentPage(
 			? readTeachers(db, reads).then((read) => read.teachers)
 			: Promise.resolve([]),
 		// Staff's actions are the sheet's, on a request the sheet lists.
-		closed ? Promise.resolve([]) : getWaitlistSheet(db, reads, env?.JIRA_BASE_URL),
+		closed ? Promise.resolve([]) : getWaitlistSheet(db, reads),
 		readRecordsPanel(db, env, cid, { otherFacilities: false, now })
 	]);
 

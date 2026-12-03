@@ -47,13 +47,17 @@ export type WaitlistRow = {
 	 * when we hold one. The sheet is loaded for `training:students:manage` alone.
 	 */
 	contactEmail: string | null;
+	/**
+	 * Their Discord user id, only for someone who asked to be reached on Discord
+	 * and only when VATUSA has one linked, for a link to their Discord profile.
+	 */
+	contactDiscordId: string | null;
 	/** The written exam this course needs, or null when it needs none. */
 	exam: string | null;
 	vatusaAssignedOn: string | null;
 	vatusaCompletedOn: string | null;
 	gate: TeacherGate;
 	issueKey: string | null;
-	issueUrl: string | null;
 	/** Active teachers who may teach this course: to assign one, or to change to. */
 	teachers: TeacherChoice[];
 	/**
@@ -83,7 +87,6 @@ export type LeftRosterRow = {
 	leftHomeOn: string;
 	restoreBy: string;
 	issueKey: string | null;
-	issueUrl: string | null;
 };
 
 /**

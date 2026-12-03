@@ -932,6 +932,11 @@ the order the courses are taken: on the waitlist, in training, at the rating
 exam, and needs CATP. Audit has its own page and closed requests are left out.
 Chips along the top switch a status off, and a dropdown narrows to one course.
 
+**Contact** is a way to reach the student by the means they chose: their email
+address, or for Discord a link to their Discord profile (`discord.com/users/<id>`,
+where Message opens a DM), from the Discord id VATUSA has linked to them in its
+roster record. Where we hold neither, it names the means alone.
+
 What staff do from a row:
 
 - **The VATUSA written course**, for the three courses that need one assigned
@@ -1343,7 +1348,7 @@ Enrollment details, its `RE Attempts` in the Training panel, and what a held
 certification lacks above them. If Jira can't be read, Enrollment details shows
 Jira's error and no form, and the rest of the page still loads. It isn't in the
 nav: the request's line on `/students/{cid}` links there, and for a training
-admin so does the TRK key on each `/waitlist` and `/admin/audit` row, and the
+admin so does the TRK key on each `/admin/audit` row, and the
 notices about a held certification or a CTRS record the app didn't act on. The
 old card page, `/admin/cards/{key}`, redirects there (308) for a training admin.
 

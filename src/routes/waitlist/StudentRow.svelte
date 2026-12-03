@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { Link } from '@indy-center/centerline-svelte';
 	import EnrollmentStatusBadge from '$lib/components/enrollment/EnrollmentStatusBadge.svelte';
-	import IssueLink from '$lib/components/enrollment/IssueLink.svelte';
 	import { notificationLabel } from '$lib/enrollment-status';
 	import { formatDate } from '$lib/format';
 	import type { RemovalReasonChoice } from '$lib/card-page';
@@ -40,10 +39,7 @@
 <tr class="border-t border-slate-700/60 align-top transition-colors duration-200 hover:bg-white/5">
 	<td class="px-3 py-3">
 		<Link href="/students/{row.cid}">{row.name}</Link>
-		<div class="mt-0.5 flex flex-wrap gap-2 font-mono text-xs text-gray-500">
-			<span>{row.cid}</span>
-			<IssueLink cid={row.cid} issueKey={row.issueKey} url={row.issueUrl} />
-		</div>
+		<div class="mt-0.5 font-mono text-xs text-gray-500">{row.cid}</div>
 		{#if row.keptInLineBy}
 			<p class="mt-1 text-xs text-sky-300">Kept in line by {row.keptInLineBy}</p>
 		{:else if row.mayKeepInLine}
@@ -61,9 +57,18 @@
 	<td class="px-3 py-3 whitespace-nowrap text-gray-300">{formatDate(row.waitlistedAt)}</td>
 
 	<td class="px-3 py-3 text-xs whitespace-nowrap text-gray-400">
-		{notificationLabel(row.notificationPreference)}
+		<!-- How they asked to be reached, as a way to reach them where there is one. -->
 		{#if row.contactEmail}
-			<Link href="mailto:{row.contactEmail}" class="block">{row.contactEmail}</Link>
+			<Link href="mailto:{row.contactEmail}">{row.contactEmail}</Link>
+		{:else if row.contactDiscordId}
+			<Link
+				href="https://discord.com/users/{row.contactDiscordId}"
+				target="_blank"
+				rel="noopener noreferrer"
+				>Discord profile<span class="sr-only"> (opens in a new tab)</span></Link
+			>
+		{:else}
+			{notificationLabel(row.notificationPreference)}
 		{/if}
 	</td>
 

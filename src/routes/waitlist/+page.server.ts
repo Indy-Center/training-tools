@@ -51,8 +51,8 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 				: null,
 		sheet: canManageStudents(session.roles)
 			? {
-					rows: await getWaitlistSheet(locals.db, reads, platform?.env.JIRA_BASE_URL),
-					leftTheRoster: await getLeftTheRoster(locals.db, reads, platform?.env.JIRA_BASE_URL),
+					rows: await getWaitlistSheet(locals.db, reads),
+					leftTheRoster: await getLeftTheRoster(locals.db, reads),
 					// Whether VATUSA can be asked to assign a course, or only the card dated.
 					vatusaKeySet: Boolean(env?.VATUSA_API_KEY?.trim()),
 					// Remove's reasons: the four an admin may choose.

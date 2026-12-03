@@ -149,3 +149,29 @@ export async function getRosterEmails(db: Database): Promise<Map<string, string>
 
 	return new Map(rows.flatMap((row) => (row.email ? [[row.cid, row.email] as const] : [])));
 }
+
+/**
+ * Each member's Discord user id, by CID, from VATUSA's record of them (linked on
+ * VATUSA), so someone who never linked one is absent. Whole table, like
+ * `getRosterEmails`, and for the same use: the waitlist sheet, where the
+ * student asked to be reached on Discord.
+ */
+export async function getRosterDiscordIds(db: Database): Promise<Map<string, string>> {
+	const rows = await db
+		.select({
+			cid: rosterMembersTable.cid,
+			// Text only: an id stored as a JSON number (VATUSA's lossy form, from before
+			// `parseRosterBody` kept it as a string) is wrong, and too large to read.
+			discordId: sql<
+				string | null
+			>`case when json_type(${rosterMembersTable.data}, '$.discord_id') = 'text' then json_extract(${rosterMembersTable.data}, '$.discord_id') end`
+		})
+		.from(rosterMembersTable);
+
+	return new Map(
+		rows.flatMap((row) =>
+			// A snowflake is digits; anything else is no id to link to.
+			row.discordId && /^\d+$/.test(row.discordId) ? [[row.cid, row.discordId] as const] : []
+		)
+	);
+}

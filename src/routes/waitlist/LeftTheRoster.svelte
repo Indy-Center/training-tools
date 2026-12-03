@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { Link } from '@indy-center/centerline-svelte';
 	import EnrollmentStatusBadge from '$lib/components/enrollment/EnrollmentStatusBadge.svelte';
-	import IssueLink from '$lib/components/enrollment/IssueLink.svelte';
 	import ActionForm from '$lib/components/forms/ActionForm.svelte';
 	import Panel from '$lib/components/ui/Panel.svelte';
 	import { STATUS_LABELS } from '$lib/enrollment-status';
@@ -27,7 +26,7 @@
 
 {#if rows.length > 0}
 	<Panel title="Left the roster: {rows.length}" icon={IconAccountArrowRight}>
-		<div class="overflow-x-auto">
+		<div class="relative overflow-x-auto">
 			<table class="w-full text-left text-sm">
 				<thead class="border-b border-slate-700/60 text-xs text-gray-400 uppercase">
 					<tr>
@@ -47,10 +46,7 @@
 						>
 							<td class="px-3 py-3">
 								<Link href="/students/{row.cid}">{row.name}</Link>
-								<div class="mt-0.5 flex flex-wrap gap-2 font-mono text-xs text-gray-500">
-									<span>{row.cid}</span>
-									<IssueLink cid={row.cid} issueKey={row.issueKey} url={row.issueUrl} />
-								</div>
+								<div class="mt-0.5 font-mono text-xs text-gray-500">{row.cid}</div>
 							</td>
 							<td class="px-3 py-3 text-gray-300">
 								{row.courseName}

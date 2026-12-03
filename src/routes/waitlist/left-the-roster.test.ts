@@ -302,8 +302,7 @@ describe('/waitlist: the Left the roster group', () => {
 				teacher: null,
 				leftHomeOn: '2026-10-17',
 				restoreBy: '2026-11-16',
-				issueKey: 'TRK-sooner',
-				issueUrl: 'https://jira.test/browse/TRK-sooner'
+				issueKey: 'TRK-sooner'
 			},
 			{
 				id: 'later',
@@ -315,8 +314,7 @@ describe('/waitlist: the Left the roster group', () => {
 				teacher: 'Sam Wells (QX)',
 				leftHomeOn: '2026-10-20',
 				restoreBy: '2026-11-19',
-				issueKey: 'TRK-later',
-				issueUrl: 'https://jira.test/browse/TRK-later'
+				issueKey: 'TRK-later'
 			}
 		]);
 	});

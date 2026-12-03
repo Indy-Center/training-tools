@@ -5,7 +5,7 @@ import { rosterMembersTable } from '$lib/db/schema/roster';
 import { FACILITY_ID } from '$lib/config';
 import { COURSES, findCourse } from '$lib/courses';
 import { CLOSED_ENROLLMENT_STATUSES } from '$lib/db/schema/enrollments';
-import { issueUrl, resolveJiraConfig } from '$lib/server/jira/client';
+import { resolveJiraConfig } from '$lib/server/jira/client';
 import { transitionIssueToStatus, WITHDRAWN_STATUS } from '$lib/server/jira/enrollment';
 import { JIRA_FIELDS, REMOVAL_REASONS, type AdminRemovalReason } from '$lib/server/jira/fields';
 import {
@@ -15,7 +15,7 @@ import {
 	updateIssueFields
 } from '$lib/server/jira/progress';
 import { TEACHER_FIELD } from '$lib/server/jira/status';
-import { getPeople, getRosterEmails } from '$lib/server/roster';
+import { getPeople, getRosterDiscordIds, getRosterEmails } from '$lib/server/roster';
 import {
 	assignmentsFor,
 	getAllCurrentQualifications,
@@ -67,34 +67,32 @@ const IN_TRAINING_STATUS = 'In Training';
  * While identity can't be asked for a teacher's initials they are listed
  * without them, and a card naming them shows its value as it is.
  */
-export async function getWaitlistSheet(
-	db: Database,
-	reads: IdentityReads,
-	jiraBaseUrl?: string
-): Promise<WaitlistRow[]> {
-	const [waiting, people, { teachers }, levels, assigned, emails, away] = await Promise.all([
-		db
-			.select()
-			.from(enrollmentsTable)
-			.where(
-				and(
-					inArray(enrollmentsTable.status, [...SHEET_STATUSES]),
-					isNull(enrollmentsTable.withdrawnAt)
+export async function getWaitlistSheet(db: Database, reads: IdentityReads): Promise<WaitlistRow[]> {
+	const [waiting, people, { teachers }, levels, assigned, emails, discordIds, away] =
+		await Promise.all([
+			db
+				.select()
+				.from(enrollmentsTable)
+				.where(
+					and(
+						inArray(enrollmentsTable.status, [...SHEET_STATUSES]),
+						isNull(enrollmentsTable.withdrawnAt)
+					)
 				)
-			)
-			.orderBy(asc(enrollmentsTable.createdAt)),
-		getPeople(db),
-		readTeachers(db, reads),
-		getAllCurrentQualifications(db),
-		getAssignedEnrollments(db),
-		getRosterEmails(db),
-		// Off the home roster, and so on the clock for a roster removal.
-		db
-			.select({ cid: rosterMembersTable.cid })
-			.from(rosterMembersTable)
-			.where(isNotNull(rosterMembersTable.leftHomeAt))
-			.then((rows) => new Set(rows.map((row) => row.cid)))
-	]);
+				.orderBy(asc(enrollmentsTable.createdAt)),
+			getPeople(db),
+			readTeachers(db, reads),
+			getAllCurrentQualifications(db),
+			getAssignedEnrollments(db),
+			getRosterEmails(db),
+			getRosterDiscordIds(db),
+			// Off the home roster, and so on the clock for a roster removal.
+			db
+				.select({ cid: rosterMembersTable.cid })
+				.from(rosterMembersTable)
+				.where(isNotNull(rosterMembersTable.leftHomeAt))
+				.then((rows) => new Set(rows.map((row) => row.cid)))
+		]);
 
 	const active = teachers.filter(
 		(teacher) => teacher.removedAt === null && teacher.status === 'active'
@@ -164,12 +162,15 @@ export async function getWaitlistSheet(
 					enrollment.notificationPreference === 'email'
 						? (emails.get(enrollment.cid) ?? null)
 						: null,
+				contactDiscordId:
+					enrollment.notificationPreference === 'discord'
+						? (discordIds.get(enrollment.cid) ?? null)
+						: null,
 				exam: academyExamFor(enrollment.course),
 				vatusaAssignedOn: enrollment.vatusaAssignedOn,
 				vatusaCompletedOn: enrollment.vatusaCompletedOn,
 				gate: teacherGate(enrollment),
 				issueKey: enrollment.jiraIssueKey,
-				issueUrl: issueUrl(jiraBaseUrl, enrollment.jiraIssueKey),
 				teachers: choicesFor(enrollment.course, enrollment.cid),
 				mayKeepInLine:
 					away.has(enrollment.cid) &&
@@ -202,8 +203,7 @@ function keptInLineLabel(
  */
 export async function getLeftTheRoster(
 	db: Database,
-	reads: IdentityReads,
-	jiraBaseUrl?: string
+	reads: IdentityReads
 ): Promise<LeftRosterRow[]> {
 	const [requests, people, { teachers }] = await Promise.all([
 		db
@@ -232,8 +232,7 @@ export async function getLeftTheRoster(
 		teacher: teacherName(request.teacher),
 		leftHomeOn: toFacilityDate(request.leftHomeAt!),
 		restoreBy: toFacilityDate(request.restoreBy!),
-		issueKey: request.jiraIssueKey,
-		issueUrl: issueUrl(jiraBaseUrl, request.jiraIssueKey)
+		issueKey: request.jiraIssueKey
 	}));
 }
 
