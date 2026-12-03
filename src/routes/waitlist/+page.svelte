@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { PageHeader } from '@indy-center/centerline-svelte';
 	import CourseCounts from './CourseCounts.svelte';
 	import ManagePanel from './ManagePanel.svelte';
 	import YourPlace from './YourPlace.svelte';
@@ -14,15 +15,14 @@
 	/>
 </svelte:head>
 
-<div class="mb-8">
-	<h1 class="text-3xl font-bold text-white">Waitlist</h1>
-	{#if !data.sheet}
-		<p class="mt-2 text-gray-400">
-			How many controllers are waiting for each course, how many are in training now, and roughly
-			how long each course takes once you start.
-		</p>
-	{/if}
-</div>
+{#if data.sheet}
+	<PageHeader title="Waitlist" class="mb-6" />
+{:else}
+	<PageHeader title="Waitlist" class="mb-6">
+		How many controllers are waiting for each course, how many are in training now, and roughly how
+		long each course takes once you start.
+	</PageHeader>
+{/if}
 
 <div class="space-y-6">
 	<!-- First, always: staff can be on the waitlist too. -->

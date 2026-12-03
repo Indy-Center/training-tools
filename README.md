@@ -548,11 +548,7 @@ src/
 │   │   ├── CopyPanel.svelte   a copy block as a Centerline Panel: icon, Prose body, the page's data, buttons
 │   │   ├── PageColumns.svelte a page's body under its PageHeader: main and side columns, or one
 │   │   ├── NewTabMark.svelte  the new-tab icon and its screen-reader words, last in a link or button
-│   │   ├── ui/                Panel, Button, Alert, Badge, ChoiceCard, FilterChip — no knowledge of training
-│   │   ├── forms/             ActionForm (a button that posts to a named action), ActionResult
-│   │   ├── content/           the old CopyPanel, for pages not yet on Centerline
-│   │   ├── enrollment/        a request's status badge and its TRK card link
-│   │   ├── teachers/          a teacher's status badge, and the teacher dropdown
+│   │   ├── teachers/          a teacher's controls on a student, and a teacher resource's icon
 │   │   ├── lessons/           TeacherNote: a note only teachers see (callers pass it only to them; empty draws nothing);
 │   │   │                      TaskRows: a lesson's tasks in areas that fold, with the page's controls under each task
 │   │   ├── PersonHeader       a person's page header: name, CID, rating, what they are here
@@ -1178,10 +1174,18 @@ the button was for, so a second press, or a second admin, gets a refusal ("This
 request is no longer waiting to be restored.", "Already removed. Use Restore now
 instead.") rather than acting twice.
 
-The page is built from small pieces: `ManagePanel`, `LeftTheRoster`, `SheetFilters`,
-`StudentRow` and the two cells beside it in `src/routes/waitlist/`, on shared
-components in `$lib/components/`. The grouping, filtering and counting are plain
-functions in `$lib/waitlist.ts`.
+**The page is Centerline's.** The sheet is a table from `md` up, one line above
+each student and none inside, with their availability under the row only while
+they are on the waitlist; below `md` it is a stacked list, a card per course.
+A student's name opens the request's page (`/students/{cid}/enrollments/{key}`).
+Left the roster is a table of its own that scrolls on a phone.
+
+The page is built from small pieces in `src/routes/waitlist/`: `ManagePanel`
+(filters, both layouts), `LeftTheRoster`, and per row `VatusaCourseCell`,
+`TeacherCell` and `RowMenu`. What a row offers is `rowActions()`
+(`row-actions.ts`), read only from the row's `offers` and what each step needs
+besides its stage; nothing on the page decides a stage. The grouping, filtering
+and counting are plain functions in `$lib/waitlist.ts`.
 
 `VATUSA_API_KEY` is ZID's facility key. Without it nothing is assigned on VATUSA
 and no transcript is read; the buttons still date the card. The deploy sets it
