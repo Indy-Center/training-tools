@@ -130,6 +130,24 @@ describe('who may open a request’s page, as a teacher', () => {
 		expect(data.jiraUrl).toBeNull();
 		expect(data.row).toBeNull();
 		expect(data.stages).toEqual([]);
+		expect(data.place).toBeNull();
+	});
+
+	it('shows the teacher that the student was placed, and where, but not why', async () => {
+		await setRequest({
+			placedPlanId: 'plan-x-gc-2',
+			placedReason: 'Made-up reason for staff.',
+			placedBy: '3000001',
+			placedAt: new Date('2026-11-05T12:00:00Z'),
+			creditedPlanIds: ['plan-x-gc-1']
+		});
+		const data = await run();
+		expect(data.placed).toEqual({
+			code: 'X-GC-2',
+			at: new Date('2026-11-05T12:00:00Z'),
+			reason: null
+		});
+		expect(data.place).toBeNull();
 	});
 
 	it('opens to a teacher covering, with a cover’s actions', async () => {

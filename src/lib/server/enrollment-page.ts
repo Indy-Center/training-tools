@@ -9,6 +9,7 @@ import type { RecordLesson } from '$lib/training-records';
 import { loadCardPage } from '$lib/server/enrollments/card-page';
 import { stageChoices } from '$lib/server/enrollments/edit-card';
 import { ownEdition, ownLessons } from '$lib/server/enrollments/own-request';
+import { staffPlacing } from '$lib/server/enrollments/student-actions';
 import { getWaitlistSheet } from '$lib/server/enrollments/waitlist';
 import { namedLessons } from '$lib/server/lessons/gradesheets';
 import { getPeople } from '$lib/server/roster';
@@ -74,7 +75,7 @@ export async function readEnrollmentPage(
 		)
 	);
 
-	const [card, people, teachers, sheet, records, plans, pronouns] = await Promise.all([
+	const [card, people, teachers, sheet, records, plans, pronouns, placing] = await Promise.all([
 		admin ? loadCardPage(db, env, enrollment) : Promise.resolve(null),
 		getPeople(db),
 		// Identity is asked only when the card names someone.
@@ -88,7 +89,8 @@ export async function readEnrollmentPage(
 		reads.lookUp([cid]).then((answers) => {
 			const answer = answers.get(cid);
 			return typeof answer === 'object' ? answer.pronouns : null;
-		})
+		}),
+		admin && !closed ? staffPlacing(env, db, enrollment, now) : Promise.resolve(null)
 	]);
 
 	/** A board value (initials, or `VATUSA`) as the teacher's name, or as it is. */
@@ -140,6 +142,22 @@ export async function readEnrollmentPage(
 		 * a teacher, and when it is closed or at Audit, where staff get none.
 		 */
 		row: sheet.find((row) => row.id === enrollment.id) ?? null,
+		/**
+		 * Place at a lesson plan (`staffPlacing()`): its choices and the request's
+		 * revision, for staff on an open request where it is offered; null otherwise.
+		 */
+		place: placing,
+		/**
+		 * The latest placing: the plan placed at, by code (null while the edition
+		 * can't be read or no longer has it), when, and why, which is for staff only.
+		 */
+		placed: enrollment.placedAt
+			? {
+					code: plans.placedCode,
+					at: enrollment.placedAt,
+					reason: admin ? enrollment.placedReason : null
+				}
+			: null,
 		/** Lesson plans: null for a student without gradesheets. */
 		plans: plans.plans,
 		/** What is outstanding on the next lesson, when it is a repeat; null otherwise. */
@@ -164,14 +182,28 @@ async function lessonPlans(
 	filed: Awaited<ReturnType<typeof namedLessons>>,
 	now: Date
 ) {
-	if (!isGradesheetStudent(enrollment)) return { plans: null, outstanding: null, edition: null };
+	if (!isGradesheetStudent(enrollment)) {
+		return { plans: null, outstanding: null, edition: null, placedCode: null };
+	}
 
 	const read = await ownEdition(env, db, enrollment, now);
 	const edition = read.edition;
-	if (!edition) return { plans: { unreadable: true, rows: [] }, outstanding: null, edition: null };
+	if (!edition) {
+		return {
+			plans: { unreadable: true, rows: [] },
+			outstanding: null,
+			edition: null,
+			placedCode: null
+		};
+	}
 
 	const all = edition.modules.flatMap((module) => module.lessonPlans);
-	const rows = planStandings(all, filed, Object.keys(enrollment.lessonPasses ?? {})).map((row) => ({
+	const rows = planStandings(
+		all,
+		filed,
+		Object.keys(enrollment.lessonPasses ?? {}),
+		enrollment.creditedPlanIds ?? []
+	).map((row) => ({
 		code: row.plan.code,
 		title: row.plan.title,
 		lessons: row.lessons,
@@ -189,6 +221,7 @@ async function lessonPlans(
 	return {
 		plans: { unreadable: false, rows },
 		outstanding: plan && items.length ? { code: plan.code, items } : null,
-		edition: `${edition.course.code} edition ${edition.version.number}`
+		edition: `${edition.course.code} edition ${edition.version.number}`,
+		placedCode: all.find((plan) => plan.id === enrollment.placedPlanId)?.code ?? null
 	};
 }

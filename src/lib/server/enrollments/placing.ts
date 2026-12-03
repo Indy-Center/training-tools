@@ -49,8 +49,9 @@ export type PlaceResult =
 /**
  * The edition to place on: the kept one, or the course's current one. Null
  * when the CMS can't be read, or answers that the kept one isn't there.
+ * What the request page's Place offers is read the same way.
  */
-async function editionToPlaceOn(
+export async function editionToPlaceOn(
 	env: Partial<Env> | undefined,
 	db: Database,
 	enrollment: Enrollment,

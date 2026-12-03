@@ -44,6 +44,7 @@
 
 	/** A lesson plan's standing as its badge. A neutral repeat stands on a pass. */
 	const STANDING: Record<PlanStanding, [string, BadgeVariant]> = {
+		credited: ['Credit', 'gray'],
 		passed: ['Passed', 'green'],
 		neutral: ['Passed', 'green'],
 		'not-passed': ['Not passed', 'orange'],
@@ -79,7 +80,12 @@
 	{#snippet actions()}
 		<!-- The page's menu. Staff's: none on a closed request or at Audit, where the load sends no row. -->
 		{#if data.row}
-			<RequestActions row={data.row} removalReasons={data.removalReasons} />
+			<RequestActions
+				row={data.row}
+				removalReasons={data.removalReasons}
+				place={data.place}
+				placedCode={data.placed?.code ?? null}
+			/>
 		{:else if data.offer}
 			<StudentControls
 				student={{
@@ -162,6 +168,16 @@
 					<div>
 						<dt>Course</dt>
 						<dd>{request.edition}</dd>
+					</div>
+				{/if}
+				{#if data.placed}
+					<div>
+						<dt>Placed</dt>
+						<dd>
+							{#if data.placed.code}At {data.placed.code},
+							{/if}<Time value={data.placed.at} show="date" />.{#if data.placed.reason}
+								{' '}{data.placed.reason}{/if}
+						</dd>
 					</div>
 				{/if}
 				{#if data.card}

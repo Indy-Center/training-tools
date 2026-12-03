@@ -8,7 +8,7 @@ import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
 import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
 import { seedStudent } from '$lib/testing/seed';
-import { actions } from './+page.server';
+import { actions, load } from './+page.server';
 
 /**
  * Placing a student at a lesson plan from their request's page, on the
@@ -300,5 +300,74 @@ describe('?/place: stages it isn’t for', () => {
 			data: { sheetError: 'That request is no longer open. Reload the page.' }
 		});
 		expect(trk.comments()).toEqual([]);
+	});
+});
+
+/** The page as someone holding `roles` loads it. */
+async function loadAs(roles: string[] = ['training:students:manage']): Promise<any> {
+	return load({
+		locals: { db, session: testSession(ADMIN, roles) },
+		platform: { env: ENV },
+		params: { cid: '1000100', key: 'TRK-1' }
+	} as unknown as Parameters<typeof load>[0]);
+}
+
+const X_GC = [
+	{ id: 'plan-x-gc-1', code: 'X-GC-1', title: 'Made-up lesson X-GC-1' },
+	{ id: 'plan-x-gc-2', code: 'X-GC-2', title: 'Made-up lesson X-GC-2' }
+];
+
+describe('the request page: Place and what placing shows', () => {
+	it('offers Place with the kept edition’s lesson plans but the exam, and the request’s revision', async () => {
+		await setRequest({ revision: 3 });
+		const data = await loadAs();
+		expect(data.place).toEqual({ choices: X_GC, revision: 3 });
+		expect(data.placed).toBeNull();
+	});
+
+	it('offers Place on the waitlist with the switch off, on the current edition', async () => {
+		await setRequest({ status: 'waitlist', teacher: null, editionId: null, editionNumber: null });
+		const data = await loadAs();
+		expect(data.place.choices.map((plan: { code: string }) => plan.code)).toEqual([
+			'S-GC-1',
+			'S-GC-2'
+		]);
+	});
+
+	it('offers no Place without a published edition with every grade point numbered', async () => {
+		await setRequest({ editionId: null, editionNumber: null });
+		useCms([fakeEdition()]);
+		expect((await loadAs()).place).toBeNull();
+
+		const scale = fakeScale({
+			points: [fakeGradePoint(1), fakeGradePoint(2, { number: null }), fakeGradePoint(3)]
+		});
+		useCms([fakeEdition({ course: { code: 'S-GC' }, scale })]);
+		expect((await loadAs()).place).toBeNull();
+	});
+
+	it('offers no Place at Rating Exam, after Needs CATP, or at Audit', async () => {
+		for (const values of [
+			{ status: 'rating-exam' as const },
+			{ status: 'in-training' as const, gradesheetsEndedOn: '2026-11-20' },
+			{ status: 'certification-update' as const, gradesheetsEndedOn: null }
+		]) {
+			await setRequest(values);
+			expect((await loadAs()).place).toBeNull();
+		}
+	});
+
+	it('shows the placing, with its reason to staff, and the plans it credited as credited', async () => {
+		await place({ plan: 'plan-x-gc-2', why: WHY });
+		const data = await loadAs();
+
+		expect(data.placed).toEqual({ code: 'X-GC-2', at: NOW, reason: WHY });
+		expect(data.place.revision).toBe(1);
+		expect(
+			data.plans.rows.map((row: { code: string; standing: string }) => [row.code, row.standing])
+		).toEqual([
+			['X-GC-1', 'credited'],
+			['X-GC-2', 'not-started']
+		]);
 	});
 });

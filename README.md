@@ -1112,8 +1112,8 @@ change course.` at any other stage): any other course. The date joined and
   written-course dates together, with a comment naming who; our row follows once
   Jira has accepted (a card read doesn't apply the course), and Jira refusing
   changes nothing. A request not filed yet changes its row alone. The dates and
-  reminders sent clear, and so do a kept edition, its passes and the next
-  lesson; an open lesson draft is deleted. The dialog warns when dates will be
+  reminders sent clear, and so do a kept edition, its passes, a placing and the
+  plans it credited, and the next lesson; an open lesson draft is deleted. The dialog warns when dates will be
   lost. Refused when they already have an open request for the course
   (`They already have an open request for <course>.`, by `isOpenToStudent()`).
   The student isn't messaged and requirements aren't checked.
@@ -1135,7 +1135,16 @@ every grade point, so no one can be placed yet.`). Any plan that is not an
 it.`) and nothing of it is written. Then the card is noted, without the
   reason (`Placed at <code> by <name>. The lesson plans before it are
 credited.`); Jira down loses only the note. `$lib/placing.ts` and
-  `$lib/server/enrollments/placing.ts`.
+  `$lib/server/enrollments/placing.ts`. Offered on a request's page alone
+  (the menu's "Place at a lesson plan": Start at, and Why), where the stage
+  allows it and that edition reads and is fully numbered (`staffPlacing()` in
+  the student-actions module); the page's Training panel shows "Placed: At
+  <code>, <date>.", with the reason to staff only.
+  **Credit counts wherever a pass does:** `settledPlans()` in
+  `$lib/passing.ts` is the passes that count plus the plans credited, read by
+  ending the course (`courseEndRefusal()`), the next lesson (`/`, `/teach/lesson/new`),
+  Finish's endings and next, and the student's timeline ("Credited"); the
+  request page's Lesson plans shows a credited plan as "Credit".
 
 **Which actions a stage allows is one rule**, `staffOffers()` in
 `$lib/staff-actions.ts`, re-exported by the student-actions module

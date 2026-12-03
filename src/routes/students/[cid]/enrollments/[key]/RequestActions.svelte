@@ -9,32 +9,44 @@
 		Field,
 		Modal,
 		Select,
+		Textarea,
 		confirmAction,
 		toast
 	} from '@indy-center/centerline-svelte';
 	import type { RemovalReasonChoice } from '$lib/card-page';
+	import { SAY_WHY } from '$lib/placing';
 	import { slotsLabel, type WaitlistRow } from '$lib/waitlist';
 
 	/**
 	 * `/waitlist`'s actions for one open request, in the page's header: giving
 	 * them a teacher or changing it, then the rest behind the arrow (the VATUSA
-	 * course, keeping in line, withdrawing, removing). The same named actions,
-	 * posted to this page.
+	 * course, placing at a lesson plan, keeping in line, withdrawing, removing).
+	 * The same named actions, posted to this page.
 	 */
 	let {
 		row,
-		removalReasons
+		removalReasons,
+		place = null,
+		placedCode = null
 	}: {
 		row: WaitlistRow;
 		/** What Remove asks for. */
 		removalReasons: RemovalReasonChoice[];
+		/** Place at a lesson plan's choices and the request's revision, where it is offered. */
+		place?: { choices: { id: string; code: string; title: string }[]; revision: number } | null;
+		/** The plan the latest placing was at, which Start at begins on. */
+		placedCode?: string | null;
 	} = $props();
 
 	let busy = $state(false);
 	let choosing = $state(false);
 	let removing = $state(false);
+	let placing = $state(false);
 	let teacher = $state('');
 	let reason = $state('');
+	let startAt = $state('');
+	let why = $state('');
+	let triedPlace = $state(false);
 	const forms: Record<string, HTMLFormElement> = $state({});
 
 	/** On the waitlist they get a teacher; past it the one they have is changed. */
@@ -54,9 +66,32 @@
 			if (result.type !== 'success') await invalidateAll();
 			choosing = false;
 			removing = false;
+			placing = false;
 			busy = false;
 		};
 	};
+
+	/** Place: a reason is asked for before anything is posted. */
+	const placeSubmitted: SubmitFunction = (input) => {
+		triedPlace = true;
+		if (!why.trim()) {
+			input.cancel();
+			return;
+		}
+		return submitted(input);
+	};
+
+	/** Start at begins on the plan of the latest placing, else the second plan, as drawn. */
+	function choosePlace() {
+		const choices = place?.choices ?? [];
+		startAt =
+			choices.find((choice) => choice.code === placedCode)?.id ??
+			(choices[1] ?? choices[0])?.id ??
+			'';
+		why = '';
+		triedPlace = false;
+		placing = true;
+	}
 
 	/** Post one of the simple actions, asking first where `/waitlist` asks. */
 	async function post(
@@ -122,6 +157,9 @@
 					Assign {row.exam}
 				</DropdownMenuItem>
 			{/if}
+		{/if}
+		{#if place}
+			<DropdownMenuItem onclick={choosePlace}>Place at a lesson plan</DropdownMenuItem>
 		{/if}
 		{#if row.keptInLineBy}
 			<DropdownMenuItem
@@ -190,6 +228,44 @@
 		</Button>
 	{/snippet}
 </Modal>
+
+{#if place}
+	<Modal bind:open={placing} title="Place at a lesson plan">
+		<form
+			id="place-form"
+			method="POST"
+			action="?/place"
+			use:enhance={placeSubmitted}
+			class="flex flex-col gap-4"
+		>
+			<input type="hidden" name="id" value={row.id} />
+			<input type="hidden" name="revision" value={place.revision} />
+			<Field label="Start at">
+				{#snippet children(control)}
+					<Select {...control} name="plan" bind:value={startAt}>
+						{#each place.choices as choice (choice.id)}
+							<option value={choice.id}>{choice.code} {choice.title}</option>
+						{/each}
+					</Select>
+				{/snippet}
+			</Field>
+			<Field
+				label="Why"
+				required
+				hint="Staff see this; the student sees only that they were placed."
+				error={triedPlace && !why.trim() ? SAY_WHY : undefined}
+			>
+				{#snippet children(control)}
+					<Textarea {...control} name="why" rows={3} bind:value={why} />
+				{/snippet}
+			</Field>
+		</form>
+		{#snippet actions()}
+			<Button variant="secondary" onclick={() => (placing = false)}>Cancel</Button>
+			<Button type="submit" form="place-form" {busy} busyLabel="Placing">Place</Button>
+		{/snippet}
+	</Modal>
+{/if}
 
 <Modal bind:open={removing} title="Remove {row.name} from {row.courseName}?" size="sm">
 	<form

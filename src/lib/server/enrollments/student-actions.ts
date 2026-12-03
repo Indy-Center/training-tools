@@ -47,7 +47,8 @@ import {
 } from './completion';
 import { mayClaimExam, mayExamine, mayRecordExam } from './examiners';
 import { ownEdition, ownLessons } from './own-request';
-import { placeStudent } from './placing';
+import { editionToPlaceOn, placeStudent } from './placing';
+import { isPlaceable } from '$lib/placing';
 import { actingOnSheet, requestActions } from './request-actions';
 import { staffOffers } from '$lib/staff-actions';
 
@@ -534,6 +535,31 @@ export async function staffLessons(
 	return {
 		lesson: lessons.next ? { code: lessons.next.code, repeat: lessons.next.repeat } : null,
 		choices: planChoices(read.edition.modules.flatMap((module) => module.lessonPlans))
+	};
+}
+
+/** What Place at a lesson plan offers: the plans to place at, and the revision the form carries. */
+export type StaffPlacing = { choices: PlanChoice[]; revision: number };
+
+/**
+ * Place at a lesson plan, where it is offered: the request's stage allows it
+ * (`staffOffers()`), and the edition it would be placed on (kept, else the
+ * course's current one) reads and has a number on every grade point
+ * (`isPlaceable()`). Null otherwise, and while the edition can't be read.
+ * Every lesson plan of that edition but an exam may be chosen.
+ */
+export async function staffPlacing(
+	env: Partial<Env> | undefined,
+	db: Database,
+	enrollment: Enrollment,
+	now: Date
+): Promise<StaffPlacing | null> {
+	if (!staffOffers(enrollment).place) return null;
+	const read = await editionToPlaceOn(env, db, enrollment, now);
+	if (!read?.edition || !isPlaceable(read.edition)) return null;
+	return {
+		choices: planChoices(read.edition.modules.flatMap((module) => module.lessonPlans)),
+		revision: enrollment.revision
 	};
 }
 
