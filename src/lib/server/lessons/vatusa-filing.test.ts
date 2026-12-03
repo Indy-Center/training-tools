@@ -80,6 +80,33 @@ describe('sendGradesheet', () => {
 		expect(await standing()).toEqual({ id: 70_001, test: null, first: SAVED, message: null });
 	});
 
+	it('marks the record behind when it was corrected while the first send was in flight', async () => {
+		await seedGradesheet(db);
+		const inner = routeFetch(vatusa);
+		vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+			// A correction lands after the gradesheet was read, before VATUSA answers.
+			await db
+				.update(gradesheetsTable)
+				.set({ revision: 1, generalComments: 'Corrected.' })
+				.where(eq(gradesheetsTable.id, 'sheet-1'));
+			return inner(...args);
+		});
+
+		await sendGradesheet(db, LIVE, 'sheet-1', SAVED);
+
+		const sheet = (await getGradesheet(db, 'sheet-1'))!;
+		expect(sheet.vatusaRecordId).toBe(70_001);
+		expect(sheet.vatusaUpdateSince).toEqual(SAVED);
+	});
+
+	it('does not mark a record behind when nothing changed during the send', async () => {
+		await seedGradesheet(db);
+
+		await sendGradesheet(db, LIVE, 'sheet-1', SAVED);
+
+		expect((await getGradesheet(db, 'sheet-1'))!.vatusaUpdateSince).toBeNull();
+	});
+
 	it('keeps what VATUSA said when it refuses, and the gradesheet stays unfiled', async () => {
 		await seedGradesheet(db);
 		vatusa.answer('file', { refuse: 'Made-up refusal', status: 400 });
