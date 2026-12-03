@@ -5,6 +5,7 @@ import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { teachersTable } from '$lib/db/schema/teachers';
 import { NOT_YOURS } from '$lib/server/enrollments/completion';
+import { startDraft } from '$lib/server/lessons/drafts';
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
@@ -131,6 +132,21 @@ describe('who may open a request’s page, as a teacher', () => {
 		expect(data.row).toBeNull();
 		expect(data.stages).toEqual([]);
 		expect(data.place).toBeNull();
+	});
+
+	it('shows a teacher no one’s open lessons: those are a training admin’s to see', async () => {
+		await startDraft(
+			db,
+			{
+				enrollmentId: 'req-1',
+				teacherCid: COVER.cid,
+				setup: { planId: 'plan-x-gc-1', location: 'classroom', scenarioId: null, difficulty: null },
+				editionUpdatedAt: '2026-11-01T00:00:00.000Z',
+				planAsStarted: null
+			},
+			NOW
+		);
+		expect((await run()).openLessons).toEqual([]);
 	});
 
 	it('shows the teacher that the student was placed, and where, but not why', async () => {

@@ -140,6 +140,33 @@ export function gradesheetVoidedTeacherMessage(
 }
 
 /**
+ * What a teacher is told when a training admin discards the lesson they had
+ * open: the student (linked to the request's page, `issueKey`, null with no
+ * card), its lesson plan (`plan`, code and title; null when it wasn't kept at
+ * Start), and who discarded it. Never its content. Linked to `/teach`.
+ */
+export function lessonDiscardedMessage(
+	student: { name: string; cid: string },
+	plan: { code: string; title: string } | null,
+	discardedByName: string,
+	issueKey: string | null
+): DirectNotice {
+	const planText = plan ? `${plan.code} ${plan.title}` : null;
+	return {
+		title: plan
+			? `Your open lesson with ${student.name}, ${plan.code}, was discarded`
+			: `Your open lesson with ${student.name} was discarded`,
+		summary: `${discardedByName} discarded the lesson you had open with ${student.name}${planText ? `: ${planText}` : ''}. Its grades and comments are deleted, and nothing was filed.`,
+		link: `${SITE_URL}/teach`,
+		fields: [
+			{ label: 'Student', value: teacherStudentField(student.name, student.cid, issueKey) },
+			...(planText ? [{ label: 'Lesson plan', value: planText }] : []),
+			{ label: 'Discarded by', value: discardedByName }
+		]
+	};
+}
+
+/**
  * The training admins' alert for a card move Jira has refused for an hour:
  * the student, the card, the lesson plan, the lesson's facility day, Jira's
  * message, and the card's page.

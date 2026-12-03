@@ -86,11 +86,11 @@ part works, written for whoever maintains it.
 | `GET /students`                          | staff         | Find a controller: the roster and anyone with a request, by CID or name; `?open=1` keeps those with an open one                                                                                                                                                                         |
 | `GET /students/{cid}`                    | staff/teacher | One controller: timeline, every request, VATUSA training records, (staff) email and credentials                                                                                                                                                                                         |
 | `POST /students/{cid}`                   | staff/teacher | `?/setCertification`, `?/toggleEndorsement` (staff); `?/comment` (whoever may open the page)                                                                                                                                                                                            |
-| `GET /students/{cid}/enrollments/{key}`  | staff/teacher | One request by its TRK key: its lesson plans and training records narrowed to it; (`training:students:manage`) the card read live and staff's actions while open; (admin) Enrollment details and other facilities' records too; (teacher) `/teach`'s actions                            |
-| `POST /students/{cid}/enrollments/{key}` | staff/teacher | `/waitlist`'s actions on the request (Change next lesson and `?/place` included), as `POST /waitlist` takes them; `?/edit` (admin), as Edit card; `/teach`'s actions (teacher), as `POST /teach` takes them                                                                             |
+| `GET /students/{cid}/enrollments/{key}`  | staff/teacher | One request by its TRK key: its lesson plans and training records narrowed to it; (`training:students:manage`) the card read live and staff's actions while open; (admin) Enrollment details, other facilities' records and the lessons open on it too; (teacher) `/teach`'s actions    |
+| `POST /students/{cid}/enrollments/{key}` | staff/teacher | `/waitlist`'s actions on the request (Change next lesson, `?/place` and `?/discardLesson` included), as `POST /waitlist` takes them; `?/edit` (admin), as Edit card; `/teach`'s actions (teacher), as `POST /teach` takes them                                                          |
 | `GET /certifications`                    | required      | Redirects (308) to `/students`, keeping `q`                                                                                                                                                                                                                                             |
 | `GET /certifications/{cid}`              | required      | Redirects (308) to `/students/{cid}`                                                                                                                                                                                                                                                    |
-| `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/changeNextLesson`, `?/place`, `?/withdrawStudent`, `?/editAvailability`, `?/removeStudent`; each refused at Audit (409)                                                                                  |
+| `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/changeNextLesson`, `?/place`, `?/discardLesson` (admin), `?/withdrawStudent`, `?/editAvailability`, `?/removeStudent`; each refused at Audit (409)                                                       |
 | `GET /waitlist/enroll`                   | staff         | Enroll a controller: anyone on the roster, in any course a student can enrol in; `?cid=&course=` shows an open request (refused) and the requirements not met (warned)                                                                                                                  |
 | `POST /waitlist/enroll`                  | staff         | `?/enroll` files the request through `enrol()`, as `/`'s `?/enroll` does                                                                                                                                                                                                                |
 | `GET /teach`                             | teacher       | Lessons open for other teachers, a teacher's own students (next and last lesson, their actions), rating exams, slots, qualifications, resources                                                                                                                                         |
@@ -593,7 +593,7 @@ src/
 │   │   ├── activity.ts        activity_log writes
 │   │   ├── enrollments/       submit and `enrol()` (the one way a request is filed, for a student and for staff), withdraw, waitlist position and stats, the Jira passes, keeping a student's edition, and a member's own standing (`getStanding()`, `getOwnStanding()`)
 │   │   ├── courses/           the gradesheets switch: which courses are on, and switching one
-│   │   ├── lessons/           lesson drafts: starting, finding, saving (by revision), discarding and filing one;
+│   │   ├── lessons/           lesson drafts: starting, finding, saving (by revision), discarding (by its teacher, or an admin) and filing one;
 │   │   │                      opening one for its teacher; the position Finish offers first; reading the
 │   │   │                      gradesheets filed for a request, and who may read one; sending a gradesheet
 │   │   │                      to VATUSA, the job that tries again and alerts the training admins; who is
@@ -1145,6 +1145,20 @@ credited.`); Jira down loses only the note. `$lib/placing.ts` and
   ending the course (`courseEndRefusal()`), the next lesson (`/`, `/teach/lesson/new`),
   Finish's endings and next, and the student's timeline ("Credited"); the
   request page's Lesson plans shows a credited plan as "Credit".
+- **Discard the open lesson** (`?/discardLesson`: `id`, and `lesson`, the
+  draft's id), for a training admin alone (anyone else is sent to `/`), on an
+  open request at any stage but Audit. The draft is deleted in one write
+  (`discardOpenDraft()` in `$lib/server/lessons/drafts.ts`), by its id and
+  whatever its revision: the admin sees only its plan and teacher, which a
+  save never changes. One filed or discarded meanwhile is refused (404,
+  `That lesson has been filed or discarded. Reload the page.`); filing deletes
+  its draft in the same batch as it saves the gradesheet, so a lesson is
+  either filed or discarded, never both. Its teacher is messaged on Discord
+  with its plan and who discarded it, never its content
+  (`tellLessonDiscarded()` in `$lib/server/lessons/told.ts`), unless they
+  discarded it themselves. The page's Training panel shows each open lesson to
+  a training admin ("Open lesson: <code>, <teacher>"), and the menu a "Discard
+  the open lesson" for each, asked first.
 
 **Which actions a stage allows is one rule**, `staffOffers()` in
 `$lib/staff-actions.ts`, re-exported by the student-actions module

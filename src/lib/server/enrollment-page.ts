@@ -9,7 +9,7 @@ import type { RecordLesson } from '$lib/training-records';
 import { loadCardPage } from '$lib/server/enrollments/card-page';
 import { stageChoices } from '$lib/server/enrollments/edit-card';
 import { ownEdition, ownLessons } from '$lib/server/enrollments/own-request';
-import { staffPlacing } from '$lib/server/enrollments/student-actions';
+import { openLessons, staffPlacing } from '$lib/server/enrollments/student-actions';
 import { getWaitlistSheet } from '$lib/server/enrollments/waitlist';
 import { namedLessons } from '$lib/server/lessons/gradesheets';
 import { getPeople } from '$lib/server/roster';
@@ -99,6 +99,8 @@ export async function readEnrollmentPage(
 		const teacher = findTeacher(value, teachers);
 		return (teacher && people.get(teacher.cid)?.name) || value;
 	};
+	// Open lessons are a training admin's to see and discard.
+	const open = viewer === 'admin' ? await openLessons(db, enrollment, people, plans.codeOf) : [];
 	const narrowed = records.readable
 		? narrowToRequest(records.records, enrollment, now, otherFacilities)
 		: null;
@@ -158,6 +160,12 @@ export async function readEnrollmentPage(
 					reason: admin ? enrollment.placedReason : null
 				}
 			: null,
+		/**
+		 * The lessons teachers have open on the request, each its plan by code
+		 * and its teacher, never its content (`openLessons()`): for a training
+		 * admin, who may discard each; empty for anyone else.
+		 */
+		openLessons: open,
 		/** Lesson plans: null for a student without gradesheets. */
 		plans: plans.plans,
 		/** What is outstanding on the next lesson, when it is a repeat; null otherwise. */
@@ -182,8 +190,9 @@ async function lessonPlans(
 	filed: Awaited<ReturnType<typeof namedLessons>>,
 	now: Date
 ) {
+	const unknown = () => null;
 	if (!isGradesheetStudent(enrollment)) {
-		return { plans: null, outstanding: null, edition: null, placedCode: null };
+		return { plans: null, outstanding: null, edition: null, placedCode: null, codeOf: unknown };
 	}
 
 	const read = await ownEdition(env, db, enrollment, now);
@@ -193,11 +202,14 @@ async function lessonPlans(
 			plans: { unreadable: true, rows: [] },
 			outstanding: null,
 			edition: null,
-			placedCode: null
+			placedCode: null,
+			codeOf: unknown
 		};
 	}
 
 	const all = edition.modules.flatMap((module) => module.lessonPlans);
+	/** A lesson plan of the kept edition, by id, as its code. */
+	const codeOf = (planId: string) => all.find((plan) => plan.id === planId)?.code ?? null;
 	const rows = planStandings(
 		all,
 		filed,
@@ -222,6 +234,7 @@ async function lessonPlans(
 		plans: { unreadable: false, rows },
 		outstanding: plan && items.length ? { code: plan.code, items } : null,
 		edition: `${edition.course.code} edition ${edition.version.number}`,
-		placedCode: all.find((plan) => plan.id === enrollment.placedPlanId)?.code ?? null
+		placedCode: enrollment.placedPlanId ? codeOf(enrollment.placedPlanId) : null,
+		codeOf
 	};
 }

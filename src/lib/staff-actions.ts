@@ -27,7 +27,8 @@ export const STAFF_ACTIONS = [
 	'editAvailability',
 	'keepInLine',
 	'stopKeepingInLine',
-	'place'
+	'place',
+	'discardLesson'
 ] as const;
 export type StaffAction = (typeof STAFF_ACTIONS)[number];
 
@@ -91,7 +92,9 @@ export function staffOffers(request: StaffRequest): StaffOffers {
 		editAvailability: open && mayEditAvailability(request),
 		keepInLine: open,
 		stopKeepingInLine: open,
-		place: open && mayBePlaced(request)
+		place: open && mayBePlaced(request),
+		// Who may (a training admin) is the action's check; a lesson open at any open stage.
+		discardLesson: open
 	};
 }
 
