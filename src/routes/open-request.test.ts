@@ -4,7 +4,10 @@ import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { teachersTable } from '$lib/db/schema/teachers';
-import { CMS_ENV, fakeCms } from '$lib/testing/cms';
+import { courseGradesheetsTable } from '$lib/db/schema/courses';
+import type { TimelineStep } from '$lib/own-timeline';
+import { CMS_ENV, fakeCms, fakeEdition } from '$lib/testing/cms';
+import { fakeVatusaRecords, type SeededRecord } from '$lib/testing/vatusa';
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
 import { rosterMember, seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
@@ -16,7 +19,11 @@ import { load } from './+page.server';
  * person, course and lesson is made up.
  */
 
-const ENV = { ...IDENTITY_ENV, ...CMS_ENV } as unknown as Partial<Env>;
+const ENV = {
+	...IDENTITY_ENV,
+	...CMS_ENV,
+	VATUSA_API_KEY: 'made-up-key'
+} as unknown as Partial<Env>;
 const LIBRARY = 'https://library.flyindycenter.com';
 /** A second teacher, the examiner. */
 const EXAMINER = { cid: '1000002', initials: 'EX' };
@@ -24,14 +31,19 @@ const EXAMINER = { cid: '1000002', initials: 'EX' };
 let db: Database;
 let cms: ReturnType<typeof fakeCms>;
 let users: Record<string, Reply>;
+let ctrs: ReturnType<typeof fakeVatusaRecords>;
 
 beforeEach(() => {
 	db = testDb();
 	cms = fakeCms();
+	ctrs = fakeVatusaRecords();
 	users = {};
 	vi.spyOn(console, 'error').mockImplementation(() => {});
+	vi.spyOn(console, 'info').mockImplementation(() => {});
+	// No shared cache: each load asks VATUSA.
+	vi.stubGlobal('caches', undefined);
 	vi.stubGlobal('fetch', ((input, init) =>
-		identityBeside(routeFetch(cms), { users }).fetch(input, init)) as typeof fetch);
+		identityBeside(routeFetch(cms, ctrs), { users }).fetch(input, init)) as typeof fetch);
 });
 
 afterEach(() => {
@@ -273,7 +285,6 @@ describe('/ in training on gradesheets', () => {
 
 		expect(lessons.last).toMatchObject({ id: 'sheet-2' });
 		expect(lessons.next).toBeNull();
-		expect(cms.calls).toEqual([]);
 	});
 });
 
@@ -339,6 +350,191 @@ describe('/ at Needs CATP', () => {
 
 		expect(lessons).toMatchObject({ last: { id: 'sheet-2' }, next: null, examUrl: null });
 		expect(teacher).toMatchObject({ name: 'Sam Teacher' });
+	});
+});
+
+describe('/: your training request', () => {
+	/** Each step as `key:state`. */
+	const shape = (r: Request) => r.timeline.map((step: TimelineStep) => `${step.key}:${step.state}`);
+	const JOINED = new Date('2026-10-01T16:00:00Z');
+
+	/** X-GC-1 passed on 3 Nov, filed with VATUSA as record 701; X-GC-2 not passed on 10 Nov. */
+	async function lessons() {
+		await seedGradesheet(db, { startedAt: new Date('2026-11-03T15:00:00Z'), vatusaRecordId: 701 });
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			lessonPlanId: 'plan-x-gc-2',
+			planCode: 'X-GC-2',
+			planTitle: 'Made-up lesson X-GC-2',
+			startedAt: new Date('2026-11-10T15:00:00Z'),
+			filedAt: new Date('2026-11-10T17:00:00Z'),
+			lines: [
+				{
+					taskId: 'plan-x-gc-2-t1',
+					number: '1.1',
+					name: 'Issue a made-up clearance',
+					required: true,
+					mark: { position: 1, number: 1, label: 'Unsure' },
+					reason: null,
+					comment: ''
+				}
+			],
+			result: 'not-passed'
+		});
+	}
+
+	/** The student's records on VATUSA: the first lesson's, a live session, and an exam. */
+	function records(): SeededRecord[] {
+		return [
+			{ id: 701, session_date: '2026-11-03 15:00:00' },
+			{ id: 702, session_date: '2026-11-05 23:00:00', location: 1 },
+			{ id: 703, session_date: '2026-11-06 23:00:00', ots_status: 2 }
+		];
+	}
+
+	it('on the waitlist of a course that is on: the current edition’s plans to come', async () => {
+		cms.publish(fakeEdition({ course: { code: 'S-GC' } }));
+		await db
+			.insert(courseGradesheetsTable)
+			.values({ course: 'S-GC', switchedOn: true, changedBy: '1000009', changedAt: JOINED });
+		await student({ status: 'waitlist', teacher: null, createdAt: JOINED });
+
+		const r = await request();
+
+		expect(shape(r)).toEqual([
+			'waitlist:done',
+			'teacher:current',
+			'plan:plan-s-gc-1:upcoming',
+			'plan:plan-s-gc-2:upcoming',
+			'exam:upcoming',
+			'complete:upcoming'
+		]);
+		expect(r.timeline[0].date).toBe('2026-10-01');
+		expect(r.timeline[2].label).toBe('S-GC-1 Made-up lesson S-GC-1');
+		expect(ctrs.calls).toEqual([]);
+	});
+
+	it('on the waitlist of a course that is off: one Training step, nothing read', async () => {
+		cms.publish(fakeEdition({ course: { code: 'S-GC' } }));
+		await student({ status: 'waitlist', teacher: null, createdAt: JOINED });
+
+		expect(shape(await request())).toEqual([
+			'waitlist:done',
+			'teacher:current',
+			'training:upcoming',
+			'exam:upcoming',
+			'complete:upcoming'
+		]);
+		expect(cms.calls).toEqual([]);
+	});
+
+	it('in training on gradesheets: a line per lesson and record by date, then next', async () => {
+		await student({
+			...IN_TRAINING,
+			createdAt: JOINED,
+			teacherAssignedOn: '2026-10-20',
+			nextLessonPlanId: 'plan-x-gc-2',
+			lessonPasses: { 'plan-x-gc-1': 'sheet-1' }
+		});
+		await lessons();
+		ctrs = fakeVatusaRecords({ [STUDENT.cid]: records() });
+
+		const r = await request();
+
+		expect(shape(r)).toEqual([
+			'waitlist:done',
+			'teacher:done',
+			'lesson:sheet-1:done',
+			'record:702:note',
+			'lesson:sheet-2:unmet',
+			'plan:plan-x-gc-2:current',
+			'exam:upcoming',
+			'complete:upcoming'
+		]);
+		expect(r.timeline[1].date).toBe('2026-10-20');
+		expect(r.timeline.slice(2, 5)).toMatchObject([
+			{ date: '2026-11-03', link: { href: '/gradesheets/sheet-1', text: 'Gradesheet' } },
+			{ label: 'Network monitoring', date: '2026-11-05' },
+			{ label: 'X-GC-2 Made-up lesson X-GC-2', said: 'not passed' }
+		]);
+		expect(r.timeline[5]).toMatchObject({ label: 'X-GC-2 Made-up lesson X-GC-2' });
+	});
+
+	it('leaves VATUSA’s lines out, and nothing else, while it can’t be read', async () => {
+		await student({ ...IN_TRAINING, createdAt: JOINED, nextLessonPlanId: 'plan-x-gc-2' });
+		await lessons();
+		ctrs = fakeVatusaRecords({ [STUDENT.cid]: records() });
+		ctrs.answer('list', 'down');
+
+		expect(shape(await request())).toEqual([
+			'waitlist:done',
+			'teacher:done',
+			'lesson:sheet-1:done',
+			'lesson:sheet-2:unmet',
+			'plan:plan-x-gc-2:current',
+			'exam:upcoming',
+			'complete:upcoming'
+		]);
+	});
+
+	it('gives the Training step while the CMS is down with no copy', async () => {
+		await student({ ...IN_TRAINING, createdAt: JOINED, nextLessonPlanId: 'plan-x-gc-2' });
+		await lessons();
+		cms.fail('down');
+
+		expect(shape(await request())).toEqual([
+			'waitlist:done',
+			'teacher:done',
+			'training:current',
+			'exam:upcoming',
+			'complete:upcoming'
+		]);
+		expect(ctrs.calls).toEqual([]);
+	});
+
+	it('keeps the lessons listed after Needs CATP', async () => {
+		await student({
+			...IN_TRAINING,
+			status: 'needs-catp',
+			createdAt: JOINED,
+			gradesheetsEndedOn: '2026-11-18'
+		});
+		await lessons();
+
+		expect(shape(await request())).toEqual([
+			'waitlist:done',
+			'teacher:done',
+			'lesson:sheet-1:done',
+			'lesson:sheet-2:unmet',
+			'plan:plan-x-gc-2:upcoming',
+			'catp:current',
+			'exam:upcoming',
+			'complete:upcoming'
+		]);
+	});
+
+	it('names the examiner at the rating exam', async () => {
+		await db
+			.insert(rosterMembersTable)
+			.values(rosterMember({ cid: EXAMINER.cid, firstName: 'Eve', lastName: 'Examiner' }));
+		await db.insert(teachersTable).values({ cid: EXAMINER.cid, roles: ['INS'] });
+		await student({ status: 'rating-exam', reInstructor: EXAMINER.initials, createdAt: JOINED });
+		users[EXAMINER.cid] = {
+			sub: EXAMINER.cid,
+			preferred_name: null,
+			operating_initials: EXAMINER.initials
+		};
+
+		const r = await request();
+
+		expect(shape(r)).toEqual([
+			'waitlist:done',
+			'teacher:done',
+			'training:done',
+			'exam:current',
+			'complete:upcoming'
+		]);
+		expect(r.timeline[3].detail).toBe('Examiner: Eve Examiner');
 	});
 });
 

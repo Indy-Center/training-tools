@@ -19,7 +19,8 @@
 	import { findCourse, formatWeeksRange } from '$lib/courses';
 	import { hm } from '$lib/lesson-draft';
 	import { libraryCourseUrl, type OutlineTitle, type OwnLessons } from '$lib/own-request';
-	import { requestTimeline } from '$lib/request-timeline';
+	import { formatCardDate } from '$lib/format';
+	import type { TimelineStep } from '$lib/own-timeline';
 	import { RATING_EXAMS } from '$lib/teachers';
 	import type { CredentialCode } from '$lib/certifications';
 	import type { TrainingFlow } from '$lib/training-flow';
@@ -44,6 +45,7 @@
 			examiner: Person | null;
 			waitlist: { ahead: number; waiting: number } | null;
 			lessons: OwnLessons;
+			timeline: TimelineStep[];
 			passedLessons: boolean;
 		};
 		/** From a refused `?/withdraw`. */
@@ -70,23 +72,18 @@
 	let rating = $derived(RATING_EXAMS[request.course as CredentialCode] ?? null);
 
 	const nameOf = (person: Person | null) => person?.name ?? person?.initials ?? null;
-	const labelOf = (person: Person | null) =>
-		person?.name && person.initials
-			? `${person.name} (${person.initials})`
-			: (person?.name ?? person?.initials ?? null);
 
-	// Step 2 replaces this with the request's timeline: a line per lesson among its steps.
+	// The request's steps, a line per lesson among them. Each date is a facility day, the same in
+	// every zone, written as text: Steps can't take a `Time` per step from a list.
 	let steps = $derived(
-		requestTimeline({
-			course: request.course,
-			status: request.status,
-			createdAt: request.createdAt,
-			teacher: labelOf(request.teacher),
-			examiner: labelOf(request.examiner),
-			vatusaAssignedOn: request.vatusaAssignedOn,
-			vatusaCompletedOn: request.vatusaCompletedOn,
-			certificationAppliedAt: request.certificationAppliedAt
-		}).map(({ label, state, date, detail }) => ({ label, state, date, detail }))
+		request.timeline.map(({ label, state, said, date, detail, link }) => ({
+			label,
+			state,
+			said,
+			date: date ? formatCardDate(date, 'long') : null,
+			detail,
+			link
+		}))
 	);
 
 	let withdrawWarning = $derived(

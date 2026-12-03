@@ -11,7 +11,12 @@ import { notifyInBackground } from '$lib/server/notify';
 import { issueUrl } from '$lib/server/jira/client';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import { requireSession } from '$lib/server/guards';
-import { ownLessons, ownRequestPeople } from '$lib/server/enrollments/own-request';
+import {
+	ownEdition,
+	ownLessons,
+	ownRequestPeople,
+	ownTimelineSteps
+} from '$lib/server/enrollments/own-request';
 import { getActiveTeacher, requestReads } from '$lib/server/teachers';
 import { loadTrainingContext } from '$lib/server/training-flow';
 import { validateEnrollment, type EnrollmentErrors } from '$lib/enrollment';
@@ -74,6 +79,29 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 		redirect(303, '/teach');
 	}
 
+	const now = new Date();
+	const own = openEnrollment
+		? await (async () => {
+				const read = await ownEdition(platform?.env, locals.db, openEnrollment, now);
+				const [people, lessons] = await Promise.all([
+					ownRequestPeople(locals.db, reads, openEnrollment),
+					ownLessons(locals.db, openEnrollment, read)
+				]);
+				const timeline = await ownTimelineSteps(
+					platform?.env,
+					locals.db,
+					openEnrollment,
+					read,
+					{
+						examiner: people.examiner?.name ?? people.examiner?.initials ?? null,
+						next: lessons.next
+					},
+					now
+				);
+				return { people, lessons, timeline };
+			})()
+		: null;
+
 	return {
 		flow,
 		consolidation,
@@ -89,33 +117,36 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 		// Deliberately excludes jiraIssueKey and jiraSyncError: whether the issue
 		// has been filed yet is our problem, not something to worry a student with.
 		// Deliberately no CID, the student's or a teacher's (decision 0051).
-		request: openEnrollment
-			? {
-					id: openEnrollment.id,
-					course: openEnrollment.course,
-					status: openEnrollment.status,
-					createdAt: openEnrollment.createdAt,
-					availability: openEnrollment.availability,
-					notificationPreference: openEnrollment.notificationPreference,
-					// Dates for the timeline on the request panel.
-					vatusaAssignedOn: openEnrollment.vatusaAssignedOn,
-					vatusaCompletedOn: openEnrollment.vatusaCompletedOn,
-					certificationAppliedAt: openEnrollment.certificationAppliedAt,
-					// Set while a roster removal can still be undone: what the paused
-					// copy tells them to be back by, as a facility day (`YYYY-MM-DD`) so
-					// the server and the browser show the same date.
-					restoreBy: openEnrollment.restoreBy ? toFacilityDate(openEnrollment.restoreBy) : null,
-					// Jira holds initials; the student is shown who that is.
-					...(await ownRequestPeople(locals.db, reads, openEnrollment)),
-					waitlist:
-						openEnrollment.status === 'waitlist'
-							? await getWaitlistPosition(locals.db, openEnrollment)
-							: null,
-					lessons: await ownLessons(platform?.env, locals.db, openEnrollment, new Date()),
-					// Whether withdrawing gives up a lesson plan passed: the confirmation says so.
-					passedLessons: Object.keys(openEnrollment.lessonPasses ?? {}).length > 0
-				}
-			: null,
+		request:
+			openEnrollment && own
+				? {
+						id: openEnrollment.id,
+						course: openEnrollment.course,
+						status: openEnrollment.status,
+						createdAt: openEnrollment.createdAt,
+						availability: openEnrollment.availability,
+						notificationPreference: openEnrollment.notificationPreference,
+						// Dates for the timeline on the request panel.
+						vatusaAssignedOn: openEnrollment.vatusaAssignedOn,
+						vatusaCompletedOn: openEnrollment.vatusaCompletedOn,
+						certificationAppliedAt: openEnrollment.certificationAppliedAt,
+						// Set while a roster removal can still be undone: what the paused
+						// copy tells them to be back by, as a facility day (`YYYY-MM-DD`) so
+						// the server and the browser show the same date.
+						restoreBy: openEnrollment.restoreBy ? toFacilityDate(openEnrollment.restoreBy) : null,
+						// Jira holds initials; the student is shown who that is.
+						...own.people,
+						waitlist:
+							openEnrollment.status === 'waitlist'
+								? await getWaitlistPosition(locals.db, openEnrollment)
+								: null,
+						lessons: own.lessons,
+						// "Your training request": its steps, with a line per lesson.
+						timeline: own.timeline,
+						// Whether withdrawing gives up a lesson plan passed: the confirmation says so.
+						passedLessons: Object.keys(openEnrollment.lessonPasses ?? {}).length > 0
+					}
+				: null,
 		enroll:
 			flow === 'enroll' && rosterMember
 				? {

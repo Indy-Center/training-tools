@@ -82,13 +82,31 @@ export async function lastLesson(
  * them: what decides passing, outstanding and next for its student.
  */
 export async function filedLessons(db: Database, enrollmentId: string): Promise<FiledLesson[]> {
+	return (await namedLessons(db, enrollmentId)).map(
+		({ planCode: _code, planTitle: _title, vatusaRecordId: _record, ...lesson }) => lesson
+	);
+}
+
+/** A filed lesson as passing reads it, with its plan's code and title and its VATUSA record. */
+export type NamedLesson = FiledLesson &
+	Pick<Gradesheet, 'planCode' | 'planTitle' | 'vatusaRecordId'>;
+
+/**
+ * The lessons filed for a request, in filing order, as `filedLessons()` gives
+ * them, each with what the student's timeline names it by and VATUSA's id for
+ * its record.
+ */
+export async function namedLessons(db: Database, enrollmentId: string): Promise<NamedLesson[]> {
 	const rows = await db
 		.select({
 			id: gradesheetsTable.id,
 			lessonPlanId: gradesheetsTable.lessonPlanId,
+			planCode: gradesheetsTable.planCode,
+			planTitle: gradesheetsTable.planTitle,
 			startedAt: gradesheetsTable.startedAt,
 			minimum: gradesheetsTable.minimum,
-			lines: gradesheetsTable.lines
+			lines: gradesheetsTable.lines,
+			vatusaRecordId: gradesheetsTable.vatusaRecordId
 		})
 		.from(gradesheetsTable)
 		.where(eq(gradesheetsTable.enrollmentId, enrollmentId))
@@ -96,8 +114,11 @@ export async function filedLessons(db: Database, enrollmentId: string): Promise<
 	return rows.map((row) => ({
 		id: row.id,
 		planId: row.lessonPlanId,
+		planCode: row.planCode,
+		planTitle: row.planTitle,
 		startedAt: row.startedAt,
 		minimumPosition: row.minimum?.position ?? null,
-		lines: row.lines.map(({ taskId, required, mark }) => ({ taskId, required, mark }))
+		lines: row.lines.map(({ taskId, required, mark }) => ({ taskId, required, mark })),
+		vatusaRecordId: row.vatusaRecordId
 	}));
 }

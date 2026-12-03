@@ -207,6 +207,22 @@ last lesson chose, else the first plan not passed). With the CMS down and no
 copy, the next lesson gives way to "You’re in training". Library links are
 `LIBRARY_URL`'s `/courses/{code}` and `/courses/{code}/lesson-plans/{id}`.
 
+"Your training request" is `ownTimeline()` in `src/lib/own-timeline.ts`, a
+plain function the load (`ownTimelineSteps()`) feeds: joined; VATUSA's written
+course where the course has one; Teacher assigned (the card's date); the
+edition's lesson plans, or one Training step; at Needs CATP the plan being put
+together; the rating exam; "Course complete". Plans are listed when the request
+has a kept edition, or on the waitlist of a course switched on (its current
+edition); the CMS down with no copy gives the Training step. Each lesson is a
+line by its start, with a "Gradesheet" link: `done` passed, `unmet` not passed,
+`note` short of a plan already passed or credited, `cancelled` ("voided")
+voided, none filed for the wrong student; a credited plan is `skipped`. Passing
+is `standing()`'s, voided lessons left out. Past the waitlist, VATUSA's records
+of ours since the request's day that no gradesheet filed, exams left out, are
+`note` lines among them: "Network monitoring" when live, else "Extra training";
+VATUSA unreadable leaves those out. Voiding and placing keep no mark yet, so the
+load passes none: each adds its own to the function's input when it lands.
+
 `?/withdraw` refuses a request paused by a roster removal ("Your request is
 paused.", 409) and one already closed or not the caller's ("That request is no
 longer open.", 404). Its confirmation says, in training, that lessons passed
@@ -492,11 +508,12 @@ src/
 │   ├── card-page.ts           a request's page path and the card's editable date fields (client-safe)
 │   ├── courses.ts             the six courses + their Jira option ids (client-safe)
 │   ├── own-request.ts         a student's lessons on `/`: outline titles, student resources, library links
+│   ├── own-timeline.ts        pure: "Your training request" on `/`, the request's steps with a line per lesson
 │   ├── enrollment.ts          pure enrollment-form validation
 │   ├── identity-links.ts      login/logout URL builders (client-safe)
 │   ├── training-flow.ts       pure request+roster+rating → view logic
 │   ├── home-panels.ts         pure: which panels `/` shows with no open request, and in which column
-│   ├── request-timeline.ts    pure open request → timeline steps, with the dates we hold
+│   ├── request-timeline.ts    pure open request → timeline steps, for the request at Audit
 │   ├── enrollment-status.ts   status and contact-method labels for `/waitlist`, `/teach` and the notices; `/students` and `/teachers/{cid}` use the shorter set in `routes/students/status.ts`
 │   ├── consolidation.ts       pure hours-on-position check that gates enrollment
 │   ├── user.ts                the session's shape, with display name + rating helpers

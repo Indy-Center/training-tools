@@ -9,8 +9,13 @@
 import type { Database } from '$lib/server/db';
 import type { Enrollment } from '$lib/db/schema/enrollments';
 import { CmsError } from '$lib/server/cms';
-import type { CourseEdition } from '$lib/server/cms/courseware';
-import { filedLessons, lastLesson } from '$lib/server/lessons/gradesheets';
+import { getCurrentEdition, type CourseEdition } from '$lib/server/cms/courseware';
+import { findGradesheetsCourse, isGradesheetsOn } from '$lib/server/courses/gradesheets';
+import { recordFacilityDay } from '$lib/server/ctrs-records';
+import { toFacilityDate } from '$lib/server/jira/progress';
+import { filedLessons, lastLesson, namedLessons } from '$lib/server/lessons/gradesheets';
+import { readTrainingRecords } from '$lib/server/vatusa-records';
+import { ownTimeline, type TimelineRecord, type TimelineStep } from '$lib/own-timeline';
 import { getPeople } from '$lib/server/roster';
 import {
 	findTeacherForStudent,
@@ -52,18 +57,55 @@ export async function ownRequestPeople(
 }
 
 /**
+ * The edition a request's lessons come from: the kept one, for a gradesheet
+ * student; on the waitlist of a course switched on, the course's current one.
+ * `unreadable` when there should be one and it can't be read (the CMS down
+ * with no copy, or a kept edition the CMS doesn't have).
+ */
+export type OwnEdition = { edition: CourseEdition | null; unreadable: boolean };
+
+/** The edition for `/`, read once for the lessons and the timeline. */
+export async function ownEdition(
+	env: Partial<Env> | undefined,
+	db: Database,
+	request: Pick<Enrollment, 'id' | 'course' | 'status' | 'editionId'>,
+	now: Date
+): Promise<OwnEdition> {
+	if (isGradesheetStudent(request)) {
+		const edition = await readEdition(env, db, request, now);
+		return { edition, unreadable: edition === null };
+	}
+	if (
+		request.status !== 'waitlist' ||
+		!findGradesheetsCourse(request.course) ||
+		!(await isGradesheetsOn(db, request.course))
+	) {
+		return { edition: null, unreadable: false };
+	}
+	try {
+		return { edition: await getCurrentEdition(env, db, request.course, now), unreadable: false };
+	} catch (err) {
+		if (!(err instanceof CmsError)) throw err;
+		console.error(
+			`[training-tools] the current edition of ${request.course} could not be read`,
+			err
+		);
+		return { edition: null, unreadable: true };
+	}
+}
+
+/**
  * The student's lessons: the last filed, for a gradesheet student; at In
  * Training the next, while their gradesheets haven't ended; at the rating
- * exam, the exam's plan. The edition is read only for those two.
+ * exam, the exam's plan. `read` is `ownEdition()`'s.
  */
 export async function ownLessons(
-	env: Partial<Env> | undefined,
 	db: Database,
 	request: Pick<
 		Enrollment,
 		'id' | 'status' | 'editionId' | 'gradesheetsEndedOn' | 'lessonPasses' | 'nextLessonPlanId'
 	>,
-	now: Date
+	read: OwnEdition
 ): Promise<OwnLessons> {
 	if (!isGradesheetStudent(request)) return NO_LESSONS;
 
@@ -72,7 +114,7 @@ export async function ownLessons(
 	const wantsExam = request.status === 'rating-exam';
 	if (!wantsNext && !wantsExam) return { ...NO_LESSONS, last };
 
-	const edition = await readEdition(env, db, request, now);
+	const edition = read.edition;
 	if (!edition) return { ...NO_LESSONS, last, unreadable: true };
 
 	const plans = edition.modules.flatMap((module) => module.lessonPlans);
@@ -103,6 +145,92 @@ export async function ownLessons(
 		libraryUrl: libraryPlanUrl(course, plan.id)
 	};
 	return { ...NO_LESSONS, last, next };
+}
+
+/**
+ * "Your training request": the request's steps with a line per lesson, from
+ * `ownTimeline()` in `$lib/own-timeline`. The edition's lesson plans are
+ * listed when `read` has one, else one Training step. Past the waitlist,
+ * VATUSA's records fill in training with no lesson plan; when VATUSA can't be
+ * read those lines are left out and nothing else.
+ *
+ * Nothing voids or places yet: each lesson's `voided` is null and no plan is
+ * credited until those keep their marks.
+ */
+export async function ownTimelineSteps(
+	env: Partial<Env> | undefined,
+	db: Database,
+	request: Pick<
+		Enrollment,
+		| 'id'
+		| 'cid'
+		| 'course'
+		| 'status'
+		| 'createdAt'
+		| 'vatusaAssignedOn'
+		| 'vatusaCompletedOn'
+		| 'teacherAssignedOn'
+	>,
+	read: OwnEdition,
+	shown: { examiner: string | null; next: Pick<NextLesson, 'code'> | null },
+	now: Date
+): Promise<TimelineStep[]> {
+	const plans =
+		read.edition?.modules.flatMap((module) =>
+			module.lessonPlans.map(({ id, code, title, isExam }) => ({ id, code, title, isExam }))
+		) ?? null;
+
+	const [lessons, records] = plans
+		? await Promise.all([
+				namedLessons(db, request.id),
+				request.status === 'waitlist' ? Promise.resolve(null) : readRecords(env, request.cid, now)
+			])
+		: [[], null];
+
+	return ownTimeline({
+		course: request.course,
+		status: request.status,
+		joinedOn: toFacilityDate(request.createdAt),
+		vatusaAssignedOn: request.vatusaAssignedOn,
+		vatusaCompletedOn: request.vatusaCompletedOn,
+		teacherAssignedOn: request.teacherAssignedOn,
+		examiner: shown.examiner,
+		plans,
+		lessons: lessons.map((lesson) => ({
+			...lesson,
+			code: lesson.planCode,
+			title: lesson.planTitle,
+			day: toFacilityDate(lesson.startedAt),
+			voided: null
+		})),
+		credited: [],
+		nextPlanId: plans?.find((plan) => plan.code === shown.next?.code)?.id ?? null,
+		records
+	});
+}
+
+/** The student's VATUSA records as the timeline reads them, or null when VATUSA can't be read. */
+async function readRecords(
+	env: Partial<Env> | undefined,
+	cid: string,
+	now: Date
+): Promise<TimelineRecord[] | null> {
+	try {
+		const records = await readTrainingRecords(env, cid, { now });
+		return records.map((record) => ({
+			id: record.id,
+			facility: record.facility,
+			day: recordFacilityDay(record),
+			at: new Date(
+				`${record.sessionDate.slice(0, 10)}T${record.sessionDate.slice(11, 19) || '00:00:00'}Z`
+			),
+			location: record.location,
+			otsStatus: record.otsStatus
+		}));
+	} catch (error) {
+		console.error("[training-tools] a student's training records could not be read", error);
+		return null;
+	}
 }
 
 async function readLast(db: Database, enrollmentId: string): Promise<LastLesson | null> {
