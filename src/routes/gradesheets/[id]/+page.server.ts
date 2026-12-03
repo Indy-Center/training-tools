@@ -1,0 +1,77 @@
+import { error } from '@sveltejs/kit';
+import { getEnrollment } from '$lib/server/enrollments';
+import { requireSession } from '$lib/server/guards';
+import { filedLessons, getGradesheet, gradesheetReader } from '$lib/server/lessons/gradesheets';
+import { getPeople } from '$lib/server/roster';
+import { mayOpenStudentPage } from '$lib/server/student-page';
+import type { PageServerLoad } from './$types';
+
+/**
+ * One gradesheet, as it was filed: for its student, a teacher who may teach
+ * its course, and a training admin (`gradesheetReader`). Anyone else gets the
+ * 404 an unknown id gets. Everything shown is the gradesheet's own copy;
+ * nothing is read from the CMS.
+ *
+ * Staff also see the student and the VATUSA row. Nothing here is sent to
+ * VATUSA yet, so the row says so.
+ */
+export const load: PageServerLoad = async ({ locals, params }) => {
+	const session = requireSession(locals);
+	const { db } = locals;
+	const sheet = await getGradesheet(db, params.id);
+	const reader = sheet ? await gradesheetReader(db, session, sheet) : null;
+	if (!sheet || !reader) error(404, 'Not found');
+
+	const [people, filed, request, studentPage] = await Promise.all([
+		getPeople(db),
+		filedLessons(db, sheet.enrollmentId),
+		getEnrollment(db, sheet.enrollmentId),
+		reader.own ? false : mayOpenStudentPage(db, session, sheet.cid)
+	]);
+
+	return {
+		own: reader.own,
+		staff: reader.staff,
+		student: {
+			cid: sheet.cid,
+			name: people.get(sheet.cid)?.name ?? request?.submittedName ?? sheet.cid,
+			/** Their page, for a reader who may open it. */
+			href: studentPage ? `/students/${sheet.cid}` : null
+		},
+		teacher: people.get(sheet.teacherCid)?.name ?? sheet.teacherCid,
+		sheet: {
+			id: sheet.id,
+			planCode: sheet.planCode,
+			planTitle: sheet.planTitle,
+			result: sheet.result,
+			/** Whether an earlier lesson was filed for this plan on the same request. */
+			repeat: filed.some(
+				(lesson) =>
+					lesson.id !== sheet.id &&
+					lesson.planId === sheet.lessonPlanId &&
+					lesson.startedAt.getTime() < sheet.startedAt.getTime()
+			),
+			next: sheet.nextPlanCode
+				? { code: sheet.nextPlanCode, title: sheet.nextPlanTitle ?? '' }
+				: null,
+			startedAt: sheet.startedAt,
+			durationMinutes: sheet.durationMinutes,
+			location: sheet.location,
+			position: sheet.position,
+			scenarioName: sheet.scenarioName,
+			difficulty: sheet.difficulty,
+			generalComments: sheet.generalComments,
+			outline: sheet.outline,
+			lines: sheet.lines.map(({ number, name, required, mark, reason, comment }) => ({
+				number,
+				name,
+				required,
+				mark,
+				reason,
+				comment
+			})),
+			minimumPosition: sheet.minimum?.position ?? null,
+			scale: sheet.scale
+		}
+	};
+};

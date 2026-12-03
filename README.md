@@ -101,6 +101,7 @@ part works, written for whoever maintains it.
 | `POST /teach/lesson/{id}`                | teacher       | `?/save` saves the outline's ticks (409 from an older revision); `?/discard` deletes the draft                     |
 | `GET /teach/lesson/{id}/finish`          | teacher       | Finish a lesson: what is left to fix, its result, next, time and position; its own teacher only, 404 otherwise     |
 | `POST /teach/lesson/{id}/finish`         | teacher       | `?/file` saves the gradesheet and deletes the draft (400 with what to fix, 409 from an older revision)             |
+| `GET /gradesheets/{id}`                  | member        | One gradesheet as filed: its student, a teacher who may teach its course, a training admin; 404 for anyone else    |
 | `GET /teachers`                          | admin         | The teacher roster, open slots                                                                                     |
 | `GET /teachers/{cid}`                    | admin/self    | One teacher's profile, students and timeline                                                                       |
 | `POST /teachers/{cid}`                   | admin/self    | `?/updateProfile` (self too), `?/updateAdmin`, `?/setQualifications`, `?/comment` (admin, never on their own page) |
@@ -1352,6 +1353,19 @@ the position, start and duration, the teacher, the general comments, the result
 and the next plan. A blank optional task is saved as not observed; on a repeat
 a blank task already met is left out. `$lib/server/lessons/gradesheets.ts`
 reads them (`filedLessons()` is what `$lib/passing` takes).
+
+**A gradesheet's page** is `/gradesheets/{id}`. `gradesheetReader()` in
+`$lib/server/lessons/gradesheets.ts` is the one place that says who may read
+one: its student, a teacher on the roster who is a Teacher or a Teacher and
+Evaluator on its course (on leave or not), and a training admin. Anyone else
+gets the 404 an unknown id gets, the teacher who filed it included once they
+no longer teach the course. It shows the gradesheet's own copy and reads
+nothing from the CMS: the result (and whether the lesson was a repeat), next,
+teacher, when, length, where, position, scenario, the outline's titles, the
+general comments, the tasks below the minimum, and every task with its grade,
+reason and comment; the scale opens from its header. No averages. Staff (the
+teacher and the admin) also see the student and a VATUSA row, which says "Not
+filed yet": nothing is sent to VATUSA yet.
 
 The request keeps two things from its lessons: `lesson_passes`, the plans
 passed with the gradesheet that earned each (`standing()` over every lesson
