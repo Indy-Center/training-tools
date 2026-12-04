@@ -775,9 +775,12 @@ card or a notice can still name them), with one lookup each
   teacher having none. A page shows the teacher without initials. A form action
   that matches or writes a teacher by initials (assigning or changing a teacher
   and Restore now on `/waitlist`, every `/teach` action and the training
-  report, Edit card) refuses first, with a 503 and "Couldn't read initials from
+  report, Edit card) refuses with a 503 and "Couldn't read initials from
   Indy Center sign-in. Try again in a few minutes.", before anything goes to
-  Jira, VATUSA or D1, so an outage never writes a CID where initials belong. A
+  Jira, VATUSA or D1, so an outage never writes a CID where initials belong.
+  Assigning and changing a teacher ask the request's stage first, so at Audit
+  (or a stage the action isn't for) the stage's 409 answers whether identity is
+  up or not. A
   cron job that needs them stops (see [Scheduled work](#scheduled-work)), and
   every teacher's group is served on hold.
 

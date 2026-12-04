@@ -103,6 +103,16 @@ describe('/waitlist: staff actions at Audit', () => {
 		expect(await onFile()).toEqual(before);
 		expect(outside.filter((url) => url.includes('jira') || url.includes('larry'))).toEqual([]);
 	});
+
+	it.each<Name>(['assignTeacher', 'changeTeacher'])(
+		'refuses %s with Audit’s 409 while identity is down, asking identity nothing',
+		async (action) => {
+			for (const cid of Object.keys(users)) users[cid] = 'down';
+			const result = await post(action, { id: 'req-1', teacher: '1000001' });
+			expect(result).toEqual({ status: 409, data: { sheetError: AT_AUDIT } });
+			expect(outside).toEqual([]);
+		}
+	);
 });
 
 describe('/waitlist: staff actions at a stage they are not for', () => {
