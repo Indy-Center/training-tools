@@ -1,4 +1,6 @@
+import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
+import { gradesheetsTable } from '$lib/db/schema/gradesheets';
 import { CLOSED_ENROLLMENT_STATUSES, type Enrollment } from '$lib/db/schema/enrollments';
 import { findCourse } from '$lib/courses';
 import { notificationLabel } from '$lib/enrollment-status';
@@ -40,6 +42,29 @@ const RESULT_BADGE: Record<LessonResult, RecordLesson['result']> = {
 	'not-passed': { label: 'Not passed', variant: 'orange' },
 	neutral: null
 };
+
+/**
+ * Every gradesheet of `cid`'s, on all their requests, for the student page's
+ * Training records: each with its result as its own request's lessons give it
+ * (`standing()`, voided ones left out), and linked for `session` as
+ * `gradesheetReader()` says.
+ */
+export async function studentGradesheets(
+	db: Database,
+	session: NonNullable<App.Locals['session']>,
+	cid: string
+) {
+	const requests = await db
+		.selectDistinct({ id: gradesheetsTable.enrollmentId })
+		.from(gradesheetsTable)
+		.where(eq(gradesheetsTable.cid, cid));
+	const results: Record<string, LessonResult> = {};
+	for (const { id } of requests) {
+		const lessons = await namedLessons(db, id);
+		Object.assign(results, standing(lessons.filter((lesson) => lesson.voided === null)).results);
+	}
+	return panelGradesheets(db, session, { cid }, (sheet) => RESULT_BADGE[results[sheet.id]] ?? null);
+}
 
 /**
  * Everything `/students/[cid]/enrollments/[key]` shows of one request: the

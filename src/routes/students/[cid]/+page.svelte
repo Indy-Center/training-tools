@@ -185,7 +185,7 @@
 			{/if}
 		</Panel>
 
-		<TrainingRecords records={data.records} />
+		<TrainingRecords records={data.records} readable={data.vatusaReadable} />
 	</div>
 
 	<div class="flex min-w-0 flex-col gap-6">
