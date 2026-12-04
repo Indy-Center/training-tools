@@ -221,7 +221,7 @@ describe('planChanges', () => {
 
 	it('says the plan is gone from the edition', () => {
 		expect(planChanges(started, now(null), scenario)).toEqual([
-			'This lesson plan is no longer in the course edition. It is shown as it was when the lesson started.'
+			'This lesson plan is no longer in the course edition. It is shown as it was when last read.'
 		]);
 	});
 
@@ -278,11 +278,11 @@ describe('planChanges', () => {
 		const seen = { ...started, plan: seenPlan };
 
 		expect(planChanges(started, now(null), scenario, seen)).toEqual([
-			'This lesson plan is no longer in the course edition. It is shown as it was when the lesson started.',
+			'This lesson plan is no longer in the course edition. It is shown as it was when last read.',
 			'Tasks added: 1.3 Cancel a made-up clearance.'
 		]);
 		expect(planChanges(started, now(null), scenario, started)).toEqual([
-			'This lesson plan is no longer in the course edition. It is shown as it was when the lesson started.'
+			'This lesson plan is no longer in the course edition. It is shown as it was when last read.'
 		]);
 	});
 

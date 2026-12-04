@@ -103,7 +103,9 @@
 			? `${lessonHref}#${taskRowId(item.taskId)}`
 			: item.field === 'position'
 				? '#position'
-				: '#general-comments';
+				: item.field === 'duration'
+					? '#duration'
+					: '#general-comments';
 
 	let pressed = $state(false);
 	let filing = $state(false);
@@ -234,6 +236,7 @@
 				</Field>
 				<Field
 					label="Duration"
+					id="duration"
 					required
 					hint="Hours and minutes, such as 1:30."
 					error={problems.duration}

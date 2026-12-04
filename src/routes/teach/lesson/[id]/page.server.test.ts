@@ -277,7 +277,7 @@ describe('/teach/lesson/[id] load', () => {
 		expect(data.plan.code).toBe('X-GC-2');
 		expect(data.scenario?.name).toBe('A quiet morning');
 		expect(data.changes).toEqual([
-			'This lesson plan is no longer in the course edition. It is shown as it was when the lesson started.'
+			'This lesson plan is no longer in the course edition. It is shown as it was when last read.'
 		]);
 	});
 

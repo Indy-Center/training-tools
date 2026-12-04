@@ -20,6 +20,10 @@ import { REASONS, type GradeMark, type Grades, type Reason } from '$lib/grading'
 /** Refuses a save made from a revision that is no longer the latest. */
 export const STALE_DRAFT = 'This lesson was changed in another tab. Reload to carry on.';
 
+/** Refuses a File when the student's request moved on after Finish read it. */
+export const requestMoved = (name: string, status: string) =>
+	`${name}'s request moved to ${status} while you were teaching, so this lesson can't be filed. Your draft is kept; ask a training admin.`;
+
 /** Shown in place of a lesson when neither its edition nor what was kept at Start can be read. */
 export const LESSON_UNREADABLE = "This lesson can't be opened right now: the course can't be read.";
 
@@ -206,7 +210,7 @@ export function planChanges(
 		const startIds = new Set(before.tasks.map((t) => t.id));
 		const addedSince = (seen?.plan.tasks ?? []).filter((t) => !startIds.has(t.id));
 		return [
-			'This lesson plan is no longer in the course edition. It is shown as it was when the lesson started.',
+			'This lesson plan is no longer in the course edition. It is shown as it was when last read.',
 			...(addedSince.length
 				? [`Tasks added: ${addedSince.map((t) => `${t.task.number} ${t.task.name}`).join(', ')}.`]
 				: [])

@@ -305,6 +305,7 @@ describe('/gradesheets/[id]/correct save', () => {
 		expect(result.problems.duration).toBe('Write it as hours and minutes, such as 1:30.');
 		expect(result.toFix.map((f) => f.message)).toEqual([
 			'is below the minimum, so it needs a reason and a comment',
+			'Write it as hours and minutes, such as 1:30.',
 			'Pick the position the lesson was worked on.'
 		]);
 		expect((await stored()).revision).toBe(0);

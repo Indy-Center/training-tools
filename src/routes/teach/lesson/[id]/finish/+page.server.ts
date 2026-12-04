@@ -1,9 +1,11 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import type { Enrollment } from '$lib/db/schema/enrollments';
+import { eq } from 'drizzle-orm';
+import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
+import { STATUS_LABELS } from '$lib/enrollment-status';
 import type { InsertGradesheet } from '$lib/db/schema/gradesheets';
 import { gradesheetRecord, tooLongMessage } from '$lib/gradesheet-ctrs';
 import type { LessonDraft } from '$lib/db/schema/lessons';
-import { LESSON_UNREADABLE, STALE_DRAFT, hm } from '$lib/lesson-draft';
+import { LESSON_UNREADABLE, STALE_DRAFT, hm, requestMoved } from '$lib/lesson-draft';
 import {
 	checkFinish,
 	gradesheetLines,
@@ -313,7 +315,20 @@ export const actions: Actions = {
 			}
 			redirect(303, filedAt(draft.id));
 		}
-		if (result.stale) return fail(409, { error: STALE_DRAFT });
+		if (result.stale) {
+			// A request that moved to another status since Finish read it has its own message.
+			const current = await db.query.enrollmentsTable.findFirst({
+				columns: { status: true },
+				where: eq(enrollmentsTable.id, request.id)
+			});
+			if (current && current.status !== request.status) {
+				const people = await getPeople(db);
+				const name = people.get(request.cid)?.name ?? request.submittedName;
+				const status = STATUS_LABELS[current.status] ?? current.status;
+				return fail(409, { error: requestMoved(name, status) });
+			}
+			return fail(409, { error: STALE_DRAFT });
+		}
 		error(404, 'Not found');
 	}
 };

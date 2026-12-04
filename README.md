@@ -1590,7 +1590,10 @@ answers 503 while the edition or the catalogue can't be read.
   the gradesheet, keeps the request's passes and next, and deletes the draft,
   in one batch that applies only while the draft is at the revision Finish was
   opened at; otherwise "This lesson was changed in another tab. Reload to carry
-  on." (409). The gradesheet takes the draft's id, so filing twice makes one,
+  on." (409); when the request has moved to another status since, "{name}'s
+  request moved to {status} while you were teaching, so this lesson can't be
+  filed. Your draft is kept; ask a training admin." (409). An empty Duration is
+  in the to-fix list, linking to the field, as well as on its own line. The gradesheet takes the draft's id, so filing twice makes one,
   and the second goes where the first did: `/teach?filed={id}`, which says what
   was filed, its result and next, with a link to `/gradesheets/{id}`. Once
   saved, the student and, on a cover, their teacher are told, and the
@@ -1816,8 +1819,9 @@ teach them a lesson, and **Resume** with the plan's code when the teacher has a
 draft open for them. Its Last line says whether that lesson passed, as the
 gradesheet kept it when filed. **Teach another student** (`/teach/students`)
 lists every gradesheet student at In Training or Rating Exam whom the teacher
-may teach a lesson and who is not their own (`teachesAnother()`), with the same
-controls, searched by name or CID on the page.
+may teach a lesson and who is not their own (`teachesAnother()`), and those at
+Needs CATP whose request page they may open (`listsAnother()`), each with its
+status badge and the same controls, searched by name or CID on the page.
 
 A request's drafts, every teacher's, are deleted when it closes for good
 (`deleteClosedDrafts()`): completed or withdrawn, or removed and not

@@ -119,7 +119,7 @@ export type FinishFields = {
 /** One thing to fix before filing: on a task of the lesson, or in a field of Finish. */
 export type ToFix = {
 	taskId?: string;
-	field?: 'position' | 'generalComments';
+	field?: 'duration' | 'position' | 'generalComments';
 	label: string;
 	message: string;
 };
@@ -341,6 +341,10 @@ export function checkFinish(input: FinishInput): FinishCheck {
 	}
 	if (hasEmoji(fields.generalComments)) {
 		toFix.push({ field: 'generalComments', label: 'General comments', message: NO_EMOJI });
+	}
+	// An empty Duration is said here as well as by its own line; a wrong one only by its line.
+	if (fields.duration.trim() === '') {
+		toFix.push({ field: 'duration', label: 'Duration', message: DURATION_FORMAT });
 	}
 	if (!input.positions.includes(fields.position)) {
 		toFix.push({ field: 'position', label: 'Position', message: PICK_A_POSITION });

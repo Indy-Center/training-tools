@@ -259,6 +259,19 @@ describe('checkFinish', () => {
 		expect(checkFinish(input({}, { position: 'QQQ_GND' })).toFix).toEqual([item]);
 	});
 
+	it('lists an empty duration, keeping its own line; a wrong one is only on its line', () => {
+		const empty = checkFinish(input({}, { duration: '' }));
+		expect(empty.toFix).toEqual([
+			{
+				field: 'duration',
+				label: 'Duration',
+				message: 'Write it as hours and minutes, such as 1:30.'
+			}
+		]);
+		expect(empty.problems.duration).toBeDefined();
+		expect(checkFinish(input({}, { duration: 'ninety' })).toFix).toEqual([]);
+	});
+
 	it('refuses a start in the future, and one it cannot read', () => {
 		expect(checkFinish(input({}, { start: '2026-11-20T18:01:00.000Z' })).problems).toEqual({
 			start: "The start can't be in the future."
