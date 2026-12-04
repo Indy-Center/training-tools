@@ -477,34 +477,39 @@
 			{/if}
 		</div>
 		<TaskRows {areas} level={3} children={gradeControls} />
-		{#if canGrade && graded.length > 0}
-			<div class="mt-4">
-				<Button variant="secondary" onclick={markTheRest}>Mark the rest not observed</Button>
-			</div>
-		{/if}
-		<div class="mt-6">
+		<!-- One row; on a phone it wraps in this order. Discard sits at the far end. -->
+		<div class="mt-6 flex flex-wrap items-center gap-3">
 			<Button href={finishHref} onclick={finish}>Finish</Button>
+			{#if canGrade && graded.length > 0}
+				<Button variant="secondary" onclick={markTheRest}>Mark the rest not observed</Button>
+			{/if}
+			<form
+				method="POST"
+				action="?/discard"
+				class="sm:ml-auto"
+				use:enhance={async ({ cancel }) => {
+					const sure = await confirmAction({
+						title: 'Discard this lesson?',
+						message: 'Its grades and comments are deleted. Nothing is filed.',
+						confirmLabel: 'Discard lesson',
+						danger: true
+					});
+					if (!sure) return cancel();
+					return async ({ result, update }) => {
+						if (result.type === 'redirect') localStorage.removeItem(copyKey);
+						await update();
+					};
+				}}
+			>
+				<!-- Centerline 0.4 has no outlined danger variant: the secondary button, in the danger colour. -->
+				<Button
+					type="submit"
+					variant="secondary"
+					class="border-destructive! text-destructive! hover:bg-destructive/10!"
+					>Discard this lesson</Button
+				>
+			</form>
 		</div>
-		<form
-			method="POST"
-			action="?/discard"
-			class="mt-6"
-			use:enhance={async ({ cancel }) => {
-				const sure = await confirmAction({
-					title: 'Discard this lesson?',
-					message: 'Its grades and comments are deleted. Nothing is filed.',
-					confirmLabel: 'Discard lesson',
-					danger: true
-				});
-				if (!sure) return cancel();
-				return async ({ result, update }) => {
-					if (result.type === 'redirect') localStorage.removeItem(copyKey);
-					await update();
-				};
-			}}
-		>
-			<Button type="submit" variant="danger">Discard this lesson</Button>
-		</form>
 	</section>
 {/snippet}
 

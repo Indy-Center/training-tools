@@ -218,7 +218,9 @@
 			</div>
 		</Panel>
 
-		<Panel title="Time and position" level={2}>
+		<!-- overflow-visible: Centerline's Combobox draws its list inside the panel, which clips it. Drop
+		     this when Centerline draws the list in the top layer. -->
+		<Panel title="Time and position" level={2} class="overflow-visible!">
 			<div class="flex flex-col gap-4">
 				<Field
 					label="Start"
