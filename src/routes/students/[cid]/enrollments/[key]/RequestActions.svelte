@@ -16,6 +16,7 @@
 		toast
 	} from '@indy-center/centerline-svelte';
 	import type { RemovalReasonChoice } from '$lib/card-page';
+	import ReleaseExamDialog from '$lib/components/teachers/ReleaseExamDialog.svelte';
 	import { COURSES } from '$lib/courses';
 	import { courseChangeWarnings } from '$lib/course-change';
 	import { SAY_WHY } from '$lib/placing';
@@ -36,7 +37,8 @@
 		place = null,
 		placedCode = null,
 		allow = null,
-		openLessons = []
+		openLessons = [],
+		release = false
 	}: {
 		row: WaitlistRow;
 		/** What Remove asks for. */
@@ -49,7 +51,11 @@
 		allow?: { choices: { cid: string; name: string }[] } | null;
 		/** The lessons open on the request, each of which a training admin may discard; empty for anyone else. */
 		openLessons?: { id: string; code: string | null; teacher: string }[];
+		/** Release this exam: a training admin, or the examiner the card names. */
+		release?: boolean;
 	} = $props();
+
+	let releasing = $state(false);
 
 	let busy = $state(false);
 	let choosing = $state(false);
@@ -267,6 +273,9 @@
 		{#if allow}
 			<DropdownMenuItem onclick={chooseAllow}>Allow an examiner</DropdownMenuItem>
 		{/if}
+		{#if release}
+			<DropdownMenuItem onclick={() => (releasing = true)}>Release this exam</DropdownMenuItem>
+		{/if}
 		{#each openLessons as lesson (lesson.id)}
 			<!-- Several open: each its own item, saying whose. -->
 			<DropdownMenuItem onclick={() => discardLesson(lesson)}>
@@ -371,6 +380,10 @@
 			<Button type="submit" form="place-form" {busy} busyLabel="Placing">Place</Button>
 		{/snippet}
 	</Modal>
+{/if}
+
+{#if release}
+	<ReleaseExamDialog bind:open={releasing} bind:busy enrollmentId={row.id} student={row.name} />
 {/if}
 
 {#if allow}

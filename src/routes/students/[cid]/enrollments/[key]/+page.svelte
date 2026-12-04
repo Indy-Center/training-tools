@@ -103,6 +103,7 @@
 				placedCode={data.placed?.code ?? null}
 				allow={data.allow}
 				openLessons={data.openLessons}
+				release={data.release}
 			/>
 		{:else if data.offer}
 			<StudentControls
