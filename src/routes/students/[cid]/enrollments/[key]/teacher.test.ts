@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import { gradesheetsTable } from '$lib/db/schema/gradesheets';
 import { teacherQualificationsTable, teachersTable } from '$lib/db/schema/teachers';
 import { saveShares } from '$lib/server/enrollments/training-share';
 import { NOT_YOURS } from '$lib/server/enrollments/completion';
@@ -402,8 +403,70 @@ describe('what a teacher sees of a gradesheet student', () => {
 
 		expect((await run()).outstanding).toEqual({
 			code: 'X-GC-2',
-			items: [{ number: '1.1', name: 'Issue a made-up clearance' }]
+			items: [{ number: '1.1', name: 'Issue a made-up clearance', reason: null }]
 		});
+	});
+
+	describe('Outstanding’s reasons', () => {
+		const task = 'plan-x-gc-2-t1';
+		const below = (reason: 'knowledge' | 'skill' | null) => ({
+			...lineAt(1, task),
+			reason
+		});
+		const sheet = (id: string, day: number, overrides: Record<string, unknown> = {}) =>
+			seedGradesheet(db, {
+				id,
+				lessonPlanId: 'plan-x-gc-2',
+				planCode: 'X-GC-2',
+				result: 'not-passed',
+				startedAt: new Date(`2026-11-${day}T15:00:00Z`),
+				filedAt: new Date(`2026-11-${day}T16:00:00Z`),
+				...overrides
+			});
+		const reasons = async () =>
+			(await run()).outstanding.items.map((i: { reason: string | null }) => i.reason);
+
+		beforeEach(() => setRequest({ nextLessonPlanId: 'plan-x-gc-2' }));
+
+		it('takes the reason from the newest lesson that graded the task', async () => {
+			await sheet('old', 10, { lines: [below('knowledge')] });
+			await sheet('new', 12, { lines: [below('skill')] });
+			expect(await reasons()).toEqual(['skill']);
+		});
+
+		it('skips a newer voided gradesheet', async () => {
+			await sheet('old', 10, { lines: [below('knowledge')] });
+			await sheet('new', 12, {
+				lines: [below('skill')],
+				voidedAt: new Date('2026-11-13T12:00:00Z')
+			});
+			expect(await reasons()).toEqual(['knowledge']);
+		});
+
+		it('shows none when the latest grade has no reason, or the task was never graded', async () => {
+			await sheet('old', 10, { lines: [below('knowledge')] });
+			await sheet('new', 12, { lines: [below(null)] });
+			expect(await reasons()).toEqual([null]);
+
+			await db.delete(gradesheetsTable);
+			await sheet('blank', 10, { lines: [{ ...lineAt(1, task), mark: 'not-observed' }] });
+			expect(await reasons()).toEqual([null]);
+		});
+
+		it('passes over a newer line with no grade to the older one that has it', async () => {
+			await sheet('old', 10, { lines: [below('knowledge')] });
+			await sheet('new', 12, { lines: [{ ...lineAt(1, task), mark: 'not-observed' }] });
+			expect(await reasons()).toEqual(['knowledge']);
+		});
+	});
+
+	it('flags identity down, and says nothing while identity answers', async () => {
+		expect((await run()).identityDown).toBe(false);
+
+		users[STUDENT.cid] = 'down';
+		const data = await run();
+		expect(data.identityDown).toBe(true);
+		expect(data.person.pronouns).toBeNull();
 	});
 
 	it('shows a gradesheet’s record as its lesson, and no other facility’s records', async () => {

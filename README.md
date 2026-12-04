@@ -2213,7 +2213,11 @@ else Not started, with how many lessons it took (`planStandings()` in
 `$lib/passing`); a plan's name links its latest gradesheet (a voided one aside).
 While the edition can't be read the panel says the CMS can't
 be read. When the next lesson is a repeat, **Outstanding on {plan}** lists the
-required tasks still below the minimum (`outstandingOn()`). Training records
+required tasks still below the minimum (`outstandingOn()`), each with the
+reason from the newest gradesheet of the plan (by start, a voided one aside)
+that graded it, none when that line has no reason (`reasonFor()`). While
+identity can't be read (`identityDown`) a caution Alert says "Names can't be
+read right now, so initials are shown." above the panels. Training records
 lists every gradesheet of the request from the moment it is filed, whatever
 its day or position (`panelGradesheets()`, `readRecordsPanel()`): its lesson
 plan, result, teacher, length and where taught, "Not filed yet" until VATUSA

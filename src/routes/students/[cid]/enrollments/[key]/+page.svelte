@@ -22,6 +22,7 @@
 	import TrainingRecords from '$lib/components/TrainingRecords.svelte';
 	import Report from '$lib/components/reports/Report.svelte';
 	import { CMS_UNREADABLE } from '$lib/gradesheets-switch';
+	import { REASON_LABELS } from '$lib/grading';
 	import type { PlanStanding } from '$lib/passing';
 	import { REQUEST_STATUS } from '../../../status';
 	import EnrollmentDetails from './EnrollmentDetails.svelte';
@@ -129,6 +130,10 @@
 	<Alert level="danger" class="mb-6">{form.flowError}</Alert>
 {:else if form?.flowDone}
 	<Alert level="success" class="mb-6">{form.flowDone}</Alert>
+{/if}
+
+{#if data.identityDown}
+	<Alert level="caution" class="mb-6">Names can't be read right now, so initials are shown.</Alert>
 {/if}
 
 {#if data.hold.length}
@@ -303,7 +308,11 @@
 			<Panel title="Outstanding on {data.outstanding.code}" level={2}>
 				<ul class="flex flex-col gap-2 text-sm">
 					{#each data.outstanding.items as item (item.number)}
-						<li><span class="font-mono text-muted-foreground">{item.number}</span> {item.name}</li>
+						<li>
+							<span class="font-mono text-muted-foreground">{item.number}</span>
+							{item.name}{#if item.reason}
+								<span class="text-muted-foreground">· {REASON_LABELS[item.reason]}</span>{/if}
+						</li>
 					{/each}
 				</ul>
 			</Panel>

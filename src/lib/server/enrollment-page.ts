@@ -1,6 +1,7 @@
-import { eq } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
-import { gradesheetsTable } from '$lib/db/schema/gradesheets';
+import { gradesheetsTable, type GradesheetLine } from '$lib/db/schema/gradesheets';
+import { isGrade, type Reason } from '$lib/grading';
 import { CLOSED_ENROLLMENT_STATUSES, type Enrollment } from '$lib/db/schema/enrollments';
 import { findCourse } from '$lib/courses';
 import { notificationLabel } from '$lib/enrollment-status';
@@ -100,14 +101,14 @@ export async function readEnrollmentPage(
 	);
 	const linked = new Set(gradesheets.filter((sheet) => sheet.linked).map((sheet) => sheet.id));
 
-	const [card, people, teachers, sheet, records, plans, pronouns, placing, shares] =
+	const [card, people, teachersRead, sheet, records, plans, identity, placing, shares] =
 		await Promise.all([
 			admin ? loadCardPage(db, env, enrollment) : Promise.resolve(null),
 			getPeople(db),
 			// Identity is asked only when the card names someone.
 			enrollment.teacher || enrollment.reInstructor
-				? readTeachers(db, reads).then((read) => read.teachers)
-				: Promise.resolve([]),
+				? readTeachers(db, reads)
+				: Promise.resolve(null),
 			// Staff's actions are the sheet's, on a request the sheet lists, with
 			// Change next lesson's choices read for this request alone.
 			admin && !closed
@@ -121,12 +122,20 @@ export async function readEnrollmentPage(
 			lessonPlans(env, db, enrollment, filed, linked, now),
 			reads.lookUp([cid]).then((answers) => {
 				const answer = answers.get(cid);
-				return typeof answer === 'object' ? answer.pronouns : null;
+				return {
+					pronouns: typeof answer === 'object' ? answer.pronouns : null,
+					failed: answer === 'failed'
+				};
 			}),
 			admin && !closed ? staffPlacing(env, db, enrollment, now) : Promise.resolve(null),
 			// Who taught them: the 40% rule's shares, a training admin's, as they see other facilities' records.
 			otherFacilities ? readTrainingShares(db, env ?? {}, enrollment) : Promise.resolve(null)
 		]);
+
+	const teachers = teachersRead?.teachers ?? [];
+	const pronouns = identity.pronouns;
+	/** Whether identity couldn't be asked: pronouns are left out and teachers show as initials. */
+	const identityDown = identity.failed || (teachersRead?.failed.length ?? 0) > 0;
 
 	/** A board value (initials, or `VATUSA`) as the teacher's name, or as it is. */
 	const nameOf = (value: string | null) => {
@@ -157,6 +166,8 @@ export async function readEnrollmentPage(
 
 	return {
 		viewer,
+		/** Identity couldn't be read: the page says names are shown as initials. */
+		identityDown,
 		person: {
 			cid,
 			name: people.get(cid)?.name ?? enrollment.submittedName,
@@ -274,6 +285,30 @@ function latestOn<L extends { planId: string; startedAt: Date }>(
 }
 
 /**
+ * The reason on a task's latest grade: the line of the newest gradesheet by
+ * start (the one filed later of two with the same start) that graded it. A
+ * line with no grade (not observed, blank) is passed over, so an older
+ * gradesheet's stands. Null when that line has no reason or none graded the
+ * task. `sheets` are the plan's, voided ones left out.
+ */
+export function reasonFor(
+	taskId: string,
+	sheets: readonly {
+		startedAt: Date;
+		lines: readonly Pick<GradesheetLine, 'taskId' | 'mark' | 'reason'>[];
+	}[]
+): Reason | null {
+	let found: { at: number; reason: Reason | null } | null = null;
+	for (const sheet of sheets) {
+		const line = sheet.lines.find((l) => l.taskId === taskId && isGrade(l.mark));
+		if (!line) continue;
+		const at = sheet.startedAt.getTime();
+		if (!found || at >= found.at) found = { at, reason: line.reason ?? null };
+	}
+	return found?.reason ?? null;
+}
+
+/**
  * A gradesheet student's lesson plans from their kept edition, each with its
  * standing and how many lessons it took (`planStandings()`), and the items
  * outstanding on their next lesson when it is a repeat (`outstandingOn()`).
@@ -322,11 +357,29 @@ async function lessonPlans(
 
 	const { next } = await ownLessons(db, enrollment, read);
 	const plan = next?.repeat ? all.find((p) => p.code === next.code) : undefined;
-	const items = plan
-		? outstandingOn(plan, (plan.minimum ?? edition.defaultMinimum)?.position ?? null, filed).map(
-				(t) => ({ number: t.task.number, name: t.task.name })
-			)
+	const outstanding = plan
+		? outstandingOn(plan, (plan.minimum ?? edition.defaultMinimum)?.position ?? null, filed)
 		: [];
+	// Each item's reason is looked up on its own; which items are outstanding is `outstandingOn()`'s alone.
+	const sheets =
+		plan && outstanding.length
+			? await db
+					.select({ startedAt: gradesheetsTable.startedAt, lines: gradesheetsTable.lines })
+					.from(gradesheetsTable)
+					.where(
+						and(
+							eq(gradesheetsTable.enrollmentId, enrollment.id),
+							eq(gradesheetsTable.lessonPlanId, plan.id),
+							isNull(gradesheetsTable.voidedAt)
+						)
+					)
+					.orderBy(asc(gradesheetsTable.filedAt))
+			: [];
+	const items = outstanding.map((t) => ({
+		number: t.task.number,
+		name: t.task.name,
+		reason: reasonFor(t.id, sheets)
+	}));
 
 	return {
 		plans: { unreadable: false, rows },
