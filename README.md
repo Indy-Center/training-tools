@@ -258,8 +258,8 @@ edition's lesson plans, or one Training step; at Needs CATP the plan being put
 together; the rating exam; "Course complete". Plans are listed when the request
 has a kept edition, or on the waitlist of a course switched on (its current
 edition); the CMS down with no copy gives the Training step. Each lesson is a
-line by its start, with a "Gradesheet" link: `done` passed, `unmet` not passed,
-`note` short of a plan already passed or credited, `cancelled` ("voided")
+line by its start, with a "Gradesheet" link: `done` passed, `unmet` not passed
+or incomplete (a screen reader hears which), `note` short of a plan already passed or credited, `cancelled` ("voided")
 voided, none filed for the wrong student; a credited plan is `skipped`. Passing
 is `standing()`'s, voided lessons left out. Past the waitlist, VATUSA's records
 of ours since the request's day that no gradesheet filed, exams left out, are
@@ -1510,6 +1510,11 @@ Needs CATP, doesn't close it.
   lesson plan on a pass, or after the last the first still outstanding, and to
   the same plan otherwise (`nextPreset()`); any lesson plan that is not an exam
   may be chosen (`mayBeNext()`).
+- **A result's words** are `$lib/lesson-result.ts`'s, the one map every page,
+  notice and VATUSA record reads: "Passed" (a green badge), "Not passed" and
+  "Incomplete" (both orange), and "Already passed" with no badge for a repeat
+  short of a plan already passed; a sentence uses the same words in lower case.
+  A lesson plan's standing on the request page is badged from it too.
 - **Saving:** each change goes to the server within half a second through
   `?/save`, with the revision the page last had; a copy waits in the browser's
   `localStorage` until the server has it, and a failed save is tried again every
@@ -1543,7 +1548,8 @@ answers 503 while the edition or the catalogue can't be read.
   ("VATUSA can't keep emoji: take it out."), and no position ("Pick the
   position the lesson was worked on.").
 - **Result:** passed, not passed, incomplete, or on a repeat that falls short
-  of a plan already passed, none of them (`lessonResult()`).
+  of a plan already passed, none of them (`lessonResult()`). Not passed and
+  incomplete are each a caution headed by the result's label.
 - **Next:** preset by `nextPreset()`; any lesson plan but an exam may be chosen.
   With nothing to preset (a pass that leaves nothing to teach, or a plan no
   longer in the edition) none may be chosen.

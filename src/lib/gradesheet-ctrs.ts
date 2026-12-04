@@ -13,6 +13,7 @@ import {
 	type GradesheetPoint
 } from '$lib/db/schema/gradesheets';
 import { REASON_LABELS, isGrade } from '$lib/grading';
+import { RESULT_LABELS } from '$lib/lesson-result';
 
 /** What VATUSA's notes column holds, in bytes; it cuts anything longer without saying so. */
 export const NOTES_LIMIT_BYTES = 65_535;
@@ -70,14 +71,6 @@ function outlineList(items: readonly GradesheetOutlineItem[]): string {
 	const rows = items.map((item) => `<li>${escaped(item.title)}${outlineList(item.items)}</li>`);
 	return `<ul>${rows.join('')}</ul>`;
 }
-
-/** A lesson's result, in the gradesheet page's words. */
-export const RESULT_LABELS: Record<Gradesheet['result'], string> = {
-	passed: 'Passed',
-	'not-passed': 'Not passed',
-	incomplete: 'Incomplete',
-	neutral: 'Already passed'
-};
 
 /** What `gradesheetNotes` reads of a gradesheet. */
 export type NotesSheet = Pick<

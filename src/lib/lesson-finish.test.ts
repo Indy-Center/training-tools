@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Grades } from './grading';
 import type { FiledLesson } from './passing';
+import { RESULT_LABELS } from './lesson-result';
 import {
 	checkFinish,
 	endedAroundLesson,
@@ -188,6 +189,8 @@ describe('checkFinish', () => {
 		);
 		expect(check.toFix).toEqual([]);
 		expect(check.result).toBe('incomplete');
+		// Finish's result line is headed by the result's label.
+		expect(RESULT_LABELS[check.result]).toBe('Incomplete');
 		expect(check.outstanding).toBe(1);
 		expect(check.preset).toBe('p1');
 	});

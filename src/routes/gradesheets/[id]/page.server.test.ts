@@ -10,6 +10,8 @@ import {
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { gradesheetsTable } from '$lib/db/schema/gradesheets';
 import { NOTES_LIMIT_BYTES } from '$lib/gradesheet-ctrs';
+import { LESSON_RESULT } from '$lib/lesson-result';
+import type { LessonResult } from '$lib/passing';
 import { testSession } from '$lib/testing/identity';
 import { rosterMember, seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { rosterMembersTable } from '$lib/db/schema/roster';
@@ -277,6 +279,20 @@ describe('/gradesheets/[id]', () => {
 				typeof load
 			>[0])
 		).rejects.toMatchObject({ status: 401 });
+	});
+
+	it('shows an incomplete gradesheet as Incomplete, with not passed’s badge', async () => {
+		await db
+			.update(gradesheetsTable)
+			.set({ result: 'incomplete' })
+			.where(eq(gradesheetsTable.id, 'sheet-1'));
+		const { sheet } = await loadAs(STUDENT.cid);
+
+		expect(sheet.result).toBe('incomplete');
+		expect(LESSON_RESULT[sheet.result as LessonResult]).toEqual({
+			label: 'Incomplete',
+			variant: 'orange'
+		});
 	});
 
 	it('says a lesson is a repeat when an earlier one was filed for its plan', async () => {

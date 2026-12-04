@@ -12,6 +12,7 @@ import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { teachersTable } from '$lib/db/schema/teachers';
 import { isOpenToStudent } from '$lib/own-standing';
 import { gradesheetLink } from '$lib/gradesheet-ctrs';
+import { RESULT_BADGE } from '$lib/lesson-result';
 import { examResultOf } from '$lib/ctrs';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
@@ -51,13 +52,6 @@ export type OwnRecord = {
 	result: OwnRecordRow['result'];
 	/** VATUSA's notes, cleaned to the tags VATUSA keeps (`cleanCtrsNotes`); `''` for none. */
 	notes: string;
-};
-
-const GRADESHEET_RESULT: Record<Gradesheet['result'], OwnRecordRow['result']> = {
-	passed: { label: 'Passed', variant: 'green' },
-	'not-passed': { label: 'Not passed', variant: 'orange' },
-	incomplete: { label: 'Incomplete', variant: 'orange' },
-	neutral: null
 };
 
 const EXAM_RESULT: Record<number, OwnRecordRow['result']> = {
@@ -160,7 +154,7 @@ export async function readOwnRecords(
 			minutes: sheet.durationMinutes,
 			result: sheet.voidedAt
 				? { label: 'Voided', variant: 'gray' as const }
-				: GRADESHEET_RESULT[sheet.result]
+				: RESULT_BADGE[sheet.result]
 		}));
 	const others: OwnRecordRow[] = (unfiled ?? []).map((record) => ({
 		key: `record:${record.id}`,

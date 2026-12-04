@@ -20,11 +20,13 @@
 	import type { GradesheetOutlineItem } from '$lib/db/schema/gradesheets';
 	import { REASON_LABELS, isBelowMinimum } from '$lib/grading';
 	import { hm } from '$lib/lesson-draft';
+	import { LESSON_RESULT } from '$lib/lesson-result';
 	import { LOCATION_LABELS } from '$lib/lesson-setup';
 
 	let { data, form } = $props();
 
 	const sheet = $derived(data.sheet);
+	const result = $derived(LESSON_RESULT[sheet.result]);
 	type Line = (typeof data.sheet.lines)[number];
 
 	const low = $derived(
@@ -197,12 +199,10 @@
 						<div>
 							<dt>Result</dt>
 							<dd>
-								{#if sheet.result === 'passed'}
-									<Badge size="sm" pill variant="green">Passed</Badge>
-								{:else if sheet.result === 'not-passed'}
-									<Badge size="sm" pill variant="orange">Not passed</Badge>
+								{#if result.variant}
+									<Badge size="sm" pill variant={result.variant}>{result.label}</Badge>
 								{:else}
-									Already passed
+									{result.label}
 								{/if}
 								{#if sheet.repeat}<Badge size="sm" variant="gray">Repeat</Badge>{/if}
 							</dd>

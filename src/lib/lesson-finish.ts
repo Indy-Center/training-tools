@@ -36,14 +36,6 @@ export const DURATION_FORMAT = 'Write it as hours and minutes, such as 1:30.';
 export const DURATION_RANGE = 'A lesson lasts more than 0 minutes and under 24 hours.';
 export const NEXT_UNKNOWN = 'Choose a lesson.';
 
-/** Each result as a sentence names it. */
-export const RESULT_WORDS: Record<LessonResult, string> = {
-	passed: 'passed',
-	'not-passed': 'not passed',
-	incomplete: 'incomplete',
-	neutral: 'already passed'
-};
-
 /**
  * The ends of a course Next offers, as Next's value: the course's place after
  * training (`afterTrainingOptions`). A lesson plan's id is never one of them.
