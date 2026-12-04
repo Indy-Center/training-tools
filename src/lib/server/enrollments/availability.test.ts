@@ -94,19 +94,44 @@ async function save(
 describe('saveAvailability: contact', () => {
 	const email = { id: JIRA_NOTIFICATION_OPTIONS.email };
 
-	it('changes contact alone: one card write, the row read back, nobody told', async () => {
+	it('changes contact alone: one card write, the row read back, the teacher told', async () => {
 		const { env, trk, larry } = await setUp({ notificationPreference: 'discord' });
 
 		const result = await save(env, 'Weekends', ADMIN_ACTOR, undefined, 'email');
 
-		expect(result).toEqual({ ok: true, changed: true, told: null });
+		expect(result).toEqual({ ok: true, changed: true, told: 'Sam Teacher' });
 		expect(trk.writes('TRK-1')).toEqual([{ [JIRA_FIELDS.notificationPreference]: email }]);
 		expect((await row()).notificationPreference).toBe('email');
 		expect((await row()).availability).toBe('Weekends');
-		expect(larry.direct).toHaveLength(0);
+		expect(larry.direct).toHaveLength(1);
+		expect(larry.direct[0]).toMatchObject({ cid: TEACHER.cid });
+		const embed = JSON.stringify(larry.direct[0]);
+		expect(embed).toContain('now prefers to be contacted by Email.');
+		expect(embed).not.toContain('Weekends');
 		expect(trk.comments('TRK-1')).toEqual([
 			'Contact edited by Pat Admin. (through training.flyindycenter.com)'
 		]);
+	});
+
+	it('words a Discord contact as a Discord message', async () => {
+		const { env, larry } = await setUp({ notificationPreference: 'email' });
+
+		await save(env, 'Weekends', STUDENT_ACTOR, undefined, 'discord');
+
+		expect(larry.direct).toHaveLength(1);
+		expect(JSON.stringify(larry.direct[0])).toContain(
+			'now prefers to be contacted by Discord message.'
+		);
+	});
+
+	it('does not tell the teacher of their own contact change, as a teacher or an admin', async () => {
+		const { env, larry } = await setUp({ notificationPreference: 'discord' });
+		const teacher: AvailabilityActor = { kind: 'teacher', name: 'Sam Teacher', cid: TEACHER.cid };
+		const both: AvailabilityActor = { kind: 'admin', name: 'Sam Teacher', cid: TEACHER.cid };
+
+		expect(await save(env, 'Weekends', teacher, undefined, 'email')).toMatchObject({ told: null });
+		expect(await save(env, 'Weekends', both, undefined, 'discord')).toMatchObject({ told: null });
+		expect(larry.direct).toHaveLength(0);
 	});
 
 	it('changes both in the same card write, and tells the teacher the availability', async () => {

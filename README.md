@@ -141,8 +141,10 @@ module; the stages are `staffOffers()`'s). Contact is written to the card's
 `Notification Prefrence` in the same Jira call as the availability, then both are
 read back onto the row (the status read takes the card's contact option, and an
 empty or unknown one never erases ours). The card is noted with the editor's
-name. The teacher is told of a changed availability unless they made the change;
-a change of contact alone tells nobody.
+name. The teacher is told of a changed availability or contact, in the same message
+("{student} now prefers to be contacted by Discord message | Email."), unless they
+made the change, as a teacher or as an admin who is that teacher; the same holds for
+`/waitlist`'s availability edit.
 
 `?/enroll` and `/enroll/tier-2` are open only to members `/` offers them to —
 both gate on `loadTrainingContext()`, the same call `/` renders from.
