@@ -17,9 +17,8 @@
 	} from '@indy-center/centerline-svelte';
 	import { taskRowId } from '$lib/lesson-draft';
 	import {
-		ENDING_LABELS,
-		ENDING_VALUES,
 		checkFinish,
+		nextOptions,
 		onlyTheirTeacher,
 		type FinishFields,
 		type ToFix
@@ -110,7 +109,7 @@
 	let filing = $state(false);
 	const problems = $derived(pressed ? check.problems : (form?.problems ?? {}));
 
-	const nextPlans = $derived(data.plans.filter((plan) => !plan.isExam));
+	const nextChoices = $derived(nextOptions(data.plans, check.endings));
 	const items = (n: number) => `${n} outstanding ${n === 1 ? 'item' : 'items'}`;
 </script>
 
@@ -207,17 +206,8 @@
 							onchange={(event) => (chosenNext = event.currentTarget.value)}
 						>
 							{#if preset === null}<option value="">No next lesson</option>{/if}
-							{#each nextPlans as plan (plan.id)}
-								<option value={plan.id}
-									>{plan.code} {plan.title}{plan.id === preset ? ' (suggested)' : ''}</option
-								>
-							{/each}
-							{#each check.endings as ending (ending)}
-								<option value={ENDING_VALUES[ending]}
-									>{ENDING_LABELS[ending]}{ENDING_VALUES[ending] === preset
-										? ' (suggested)'
-										: ''}</option
-								>
+							{#each nextChoices as choice (choice.value)}
+								<option value={choice.value}>{choice.label}</option>
 							{/each}
 						</Select>
 					{/snippet}

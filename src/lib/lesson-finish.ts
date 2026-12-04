@@ -64,6 +64,23 @@ export function endingOf(value: string): AfterTraining | null {
 }
 
 /**
+ * Next's options in order: each lesson plan that can be next, then each end of
+ * the course on offer. The label is the plain text, with nothing marking the
+ * preset: that is the one selected when Finish opens.
+ */
+export function nextOptions(
+	plans: readonly { id: string; code: string; title: string; isExam: boolean }[],
+	endings: readonly AfterTraining[]
+): { value: string; label: string }[] {
+	return [
+		...plans
+			.filter((plan) => !plan.isExam)
+			.map((plan) => ({ value: plan.id, label: `${plan.code} ${plan.title}` })),
+		...endings.map((ending) => ({ value: ENDING_VALUES[ending], label: ENDING_LABELS[ending] }))
+	];
+}
+
+/**
  * What a cover is told once everything is passed: who can end the course,
  * as the course ends (`endings`, its places after training).
  */

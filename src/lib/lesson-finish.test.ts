@@ -5,6 +5,7 @@ import {
 	checkFinish,
 	endedAroundLesson,
 	gradesheetLines,
+	nextOptions,
 	onlyTheirTeacher,
 	outlineTitles,
 	parseDuration,
@@ -420,6 +421,43 @@ describe('checkFinish', () => {
 			expect(check.ending).toBe('rating-exam');
 			expect(check.ok).toBe(true);
 		});
+	});
+});
+
+describe('nextOptions', () => {
+	const plans = [
+		{ id: 'p1', code: 'X-1', title: 'First made-up plan', isExam: false },
+		{ id: 'p2', code: 'X-2', title: 'Second made-up plan', isExam: false },
+		{ id: 'px', code: 'X-X', title: 'Made-up exam', isExam: true }
+	];
+
+	it('lists the plans then the endings, with plain labels and none marked', () => {
+		const options = nextOptions(plans, ['rating-exam', 'certification-update']);
+		expect(options).toEqual([
+			{ value: 'p1', label: 'X-1 First made-up plan' },
+			{ value: 'p2', label: 'X-2 Second made-up plan' },
+			{ value: 'end:rating-exam', label: 'Recommend for the rating exam' },
+			{ value: 'end:training-complete', label: 'Training complete' }
+		]);
+		for (const option of options) expect(option.label).not.toContain('(suggested)');
+	});
+
+	it('still has the preset among the options, a plan or an ending', () => {
+		const planCheck = checkFinish(input());
+		expect(nextOptions(plans, planCheck.endings).map((o) => o.value)).toContain(planCheck.preset);
+
+		const last = checkFinish(
+			input(
+				{
+					endings: ['rating-exam'],
+					plans: [{ id: 'p1', isExam: false }],
+					grades: GOOD
+				},
+				{ next: 'end:rating-exam' }
+			)
+		);
+		expect(last.preset).toBe('end:rating-exam');
+		expect(nextOptions(plans, last.endings).map((o) => o.value)).toContain(last.preset);
 	});
 });
 
