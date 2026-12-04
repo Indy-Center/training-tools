@@ -12,8 +12,10 @@ import {
 	usersWithInitials
 } from '$lib/testing/identity';
 import { routeFetch } from '$lib/testing/fetch';
+import { fakeLarry as sharedLarry } from '$lib/testing/larry';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { announceArrivals } from './announce';
+import { EXAM_WAITING } from './notices';
 import { saveShares } from './training-share';
 
 /** The rating exam's post: who it pings, by CID, and what a change to it sends. */
@@ -247,5 +249,85 @@ describe('announceArrivals: the rating exam post, by the 40% rule', () => {
 
 		expect(sent[0].mentionCids).toEqual([EVALUATOR, ANOTHER]);
 		expect(vatusa.calls).toEqual([]);
+	});
+});
+
+describe('announceArrivals: the rating exam post after a claim', () => {
+	const examiner = (reInstructor: string | null) =>
+		db.update(enrollmentsTable).set({ reInstructor }).where(eq(enrollmentsTable.id, 'exam'));
+
+	/** The exam posted as m1, then claimed by QZ and its post edited to say so. */
+	async function claimed() {
+		const larry = sharedLarry();
+		const env = { ...IDENTITY_ENV, LARRY: larry.binding } as unknown as Partial<Env>;
+		await announceArrivals(db, env);
+		await examiner('QZ');
+		await announceArrivals(db, env);
+		expect((await exam()).examMessageStatus).toMatch(/^Claimed by /);
+		return { env, larry };
+	}
+
+	it('posts again, pinging the evaluators, once the claim is released', async () => {
+		const { env, larry } = await claimed();
+		await examiner(null);
+
+		expect(await announceArrivals(db, env)).toMatchObject({
+			examPosts: { updated: 1, deleted: 0 }
+		});
+
+		expect(larry.deletes).toEqual([{ channel: 'instructor-actions', messageId: 'm1' }]);
+		expect(larry.edits).toHaveLength(1);
+		expect(larry.channel).toHaveLength(2);
+		expect(larry.channel[1].mentionCids).toEqual([EVALUATOR, ANOTHER]);
+		expect(larry.notices()[1]?.fields).toContainEqual(
+			expect.objectContaining({ name: 'Status', value: EXAM_WAITING })
+		);
+		expect(await exam()).toMatchObject({ examMessageId: 'm2', examMessageStatus: EXAM_WAITING });
+	});
+
+	it('keeps the claimed post when larry cannot post the new one, and tries again', async () => {
+		const { env, larry } = await claimed();
+		await examiner(null);
+		let down = true;
+		larry.refuse('send', () => down);
+		larry.refuse('enqueue', () => down);
+
+		await announceArrivals(db, env);
+
+		expect(larry.deletes).toEqual([]);
+		expect(await exam()).toMatchObject({ examMessageId: 'm1' });
+		expect((await exam()).examMessageStatus).toMatch(/^Claimed by /);
+
+		down = false;
+		await announceArrivals(db, env);
+
+		expect(larry.deletes).toEqual([{ channel: 'instructor-actions', messageId: 'm1' }]);
+		expect(await exam()).toMatchObject({ examMessageId: 'm2', examMessageStatus: EXAM_WAITING });
+	});
+
+	it('only deletes the post when the claimed exam is passed', async () => {
+		const { env, larry } = await claimed();
+		await db
+			.update(enrollmentsTable)
+			.set({ status: 'certification-update' })
+			.where(eq(enrollmentsTable.id, 'exam'));
+
+		expect(await announceArrivals(db, env)).toMatchObject({
+			examPosts: { updated: 0, deleted: 1 }
+		});
+
+		expect(larry.deletes).toEqual([{ channel: 'instructor-actions', messageId: 'm1' }]);
+		expect(larry.channel).toHaveLength(1);
+		expect(await exam()).toMatchObject({ examMessageId: null, examMessageStatus: null });
+	});
+
+	it('edits the waiting post when the exam is claimed', async () => {
+		const { larry } = await claimed();
+
+		expect(larry.channel).toHaveLength(1);
+		expect(larry.deletes).toEqual([]);
+		expect(larry.edits).toHaveLength(1);
+		expect(larry.edits[0]).toMatchObject({ messageId: 'm1' });
+		expect(await exam()).toMatchObject({ examMessageId: 'm1' });
 	});
 });

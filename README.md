@@ -860,6 +860,9 @@ The rating exam post is the one notice this app goes on looking after. It
 carries a **Status** line ("Waiting for an examiner", then "Claimed by …") and
 an **Open Teach** button, is changed in place as the exam is claimed, and is
 deleted once the exam is over (`updateExamPosts` in `enrollments/announce.ts`).
+A claim released, here or by clearing `RE Instructor` on the board, posts it
+afresh, pinging the evaluators again, and deletes the claimed post once the new
+one is out; a pass counts it as updated.
 That needs Larry 1.2.0 or later.
 
 **A status renamed on the board stops the app reading every card in it.** The
@@ -1991,7 +1994,8 @@ the claim does, clears `RE Instructor` and notes "Rating exam claim released by
 Rating Exam as the claim is (403); "This exam has no examiner to release." (409,
 the card read back); "This exam is claimed by {initials}, not you." (403); "Give
 a reason for releasing this exam." on the dialog's field (400). The student
-isn't told, and stays at Rating Exam; anyone allowed may claim it again.
+isn't told, and stays at Rating Exam; anyone allowed may claim it again. The
+exam post goes up again as a new "Waiting for an examiner" post.
 
 **A gradesheet student's course ends only once every lesson plan is passed**
 (decisions/0049): every plan of their kept edition, as it is now, that is not an
