@@ -19,6 +19,7 @@
 	} from '@indy-center/centerline-svelte';
 	import type { GradesheetOutlineItem } from '$lib/db/schema/gradesheets';
 	import { REASON_LABELS, isBelowMinimum } from '$lib/grading';
+	import { savedNotice } from '$lib/gradesheet-saved-notice';
 	import { hm } from '$lib/lesson-draft';
 	import { LESSON_RESULT } from '$lib/lesson-result';
 	import { LOCATION_LABELS } from '$lib/lesson-setup';
@@ -165,9 +166,7 @@
 		<div class="mb-6 flex flex-col gap-3">
 			{#if data.justCorrected}
 				<Alert level="success">
-					Saved, and {data.student.name} has been told if they asked for Discord messages. The next lesson
-					doesn’t change here.{#if data.cardStopped}
-						The card move waiting on this pass is stopped.{/if}
+					{savedNotice(data.student.name, data.cardStopped)}
 				</Alert>
 			{/if}
 			{#if data.actions.note}<Alert level="info">{data.actions.note}</Alert>{/if}
