@@ -710,4 +710,22 @@ describe('/ for a request paused by a roster removal', () => {
 		expect(data.flow).toBe('back-on-home-roster');
 		expect(data.request).toMatchObject({ course: 'S-GC' });
 	});
+
+	it.each([
+		['off the home roster', 'visit', 'left-home-roster'],
+		['home again', 'home', 'back-on-home-roster']
+	] as const)('%s: reads no bio, as no teacher panel is drawn', async (_when, membership, flow) => {
+		const getBio = vi.fn(async () => 'Made-up bio.');
+		community = { getBio };
+		({ users } = await seedStudent(db, {
+			member: { membership },
+			request: { ...removed, teacher: TEACHER.initials, rosterRemovedFrom: 'in-training' }
+		}));
+
+		const data = await visit();
+
+		expect(data.flow).toBe(flow);
+		expect(getBio).not.toHaveBeenCalled();
+		expect(data.request?.teacher?.bio ?? null).toBeNull();
+	});
 });

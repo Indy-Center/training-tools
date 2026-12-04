@@ -88,7 +88,10 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 		? await (async () => {
 				const read = await ownEdition(platform?.env, locals.db, openEnrollment, now);
 				const [people, lessons] = await Promise.all([
-					ownRequestPeople(platform?.env, locals.db, reads, openEnrollment),
+					// Paused, the page draws no teacher panel, so their bio isn't read.
+					ownRequestPeople(platform?.env, locals.db, reads, openEnrollment, {
+						paused: flow === 'left-home-roster' || flow === 'back-on-home-roster'
+					}),
 					ownLessons(locals.db, openEnrollment, read)
 				]);
 				const timeline = await ownTimelineSteps(

@@ -49,13 +49,15 @@ export type OwnRequestPeople = {
 
 /**
  * The request's teacher, and at the rating exam its examiner, as the student
- * sees them. The teacher's bio is read by their CID, which stays here.
+ * sees them. The teacher's bio is read by their CID, which stays here, and
+ * only where the teacher's panel is drawn: not for a paused request (`paused`).
  */
 export async function ownRequestPeople(
 	env: Partial<Env> | undefined,
 	db: Database,
 	reads: IdentityReads,
-	request: Pick<Enrollment, 'status' | 'teacher' | 'reInstructor'>
+	request: Pick<Enrollment, 'status' | 'teacher' | 'reInstructor'>,
+	{ paused = false }: { paused?: boolean } = {}
 ): Promise<OwnRequestPeople> {
 	const [found, examiner] = await Promise.all([
 		findTeacherWithCid(db, reads, request.teacher),
@@ -63,7 +65,7 @@ export async function ownRequestPeople(
 			? findTeacherForStudent(db, reads, request.reInstructor)
 			: Promise.resolve(null)
 	]);
-	const bio = found?.cid ? await readBio(env, found.cid) : null;
+	const bio = found?.cid && !paused ? await readBio(env, found.cid) : null;
 	return { teacher: found ? { ...found.shown, bio } : null, examiner };
 }
 
