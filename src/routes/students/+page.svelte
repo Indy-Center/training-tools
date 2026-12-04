@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import {
 		Badge,
@@ -7,6 +8,7 @@
 		FilterChip,
 		Member,
 		PageHeader,
+		Pagination,
 		Panel,
 		Rating,
 		SearchInput,
@@ -20,14 +22,58 @@
 
 	let { data } = $props();
 
-	// The box is the page's own until it is sent; Enter sends it, as a GET.
-	let query = $derived(data.query);
+	/** How long typing must stop for before the list follows the box. */
+	const SEARCH_DELAY_MS = 300;
+
+	// The box is the page's own: what the member types is never overwritten by a
+	// load it has already moved past. It follows the address only when that
+	// changes from elsewhere (a link, Back into the page).
+	let query = $state(untrack(() => data.query));
+	let sent = untrack(() => data.query);
+	$effect(() => {
+		const loaded = data.query;
+		untrack(() => {
+			if (loaded !== sent) query = sent = loaded;
+		});
+	});
+
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => () => clearTimeout(timer));
+
+	/** `/students` for a search, the chip and a page; page 1 is left out. */
+	function href(q: string, open: boolean, page = 1) {
+		const params = new URLSearchParams();
+		if (q) params.set('q', q);
+		if (open) params.set('open', '1');
+		if (page > 1) params.set('page', String(page));
+		return `/students${params.size ? `?${params}` : ''}`;
+	}
+
+	// Searching as you type: back to page 1, focus kept in the box, and the
+	// address replaced rather than pushed, so Back leaves the page instead of
+	// stepping through each letter. Without JavaScript the form submits as a GET.
+	function search() {
+		clearTimeout(timer);
+		timer = setTimeout(() => {
+			sent = query;
+			goto(href(query, data.open), { replaceState: true, keepFocus: true, noScroll: true });
+		}, SEARCH_DELAY_MS);
+	}
+
+	// Enter submits the form, which SvelteKit sends as a GET; drop the pending one.
+	function submitted() {
+		clearTimeout(timer);
+		sent = query;
+	}
 
 	function toggleOpen() {
-		const params = new URLSearchParams();
-		if (data.query) params.set('q', data.query);
-		if (!data.open) params.set('open', '1');
-		goto(`/students${params.size ? `?${params}` : ''}`, { keepFocus: true });
+		clearTimeout(timer);
+		sent = query;
+		goto(href(query, !data.open), { keepFocus: true });
+	}
+
+	function toPage(page: number) {
+		goto(href(data.query, data.open, page), { keepFocus: true, noScroll: true });
 	}
 
 	const name = (code: string) => findCredential(code)?.name ?? null;
@@ -90,12 +136,18 @@
 </PageHeader>
 
 <!-- A GET so a search is a shareable URL and the back button works. -->
-<form method="GET" role="search" class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+<form
+	method="GET"
+	role="search"
+	onsubmit={submitted}
+	class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end"
+>
 	<SearchInput
 		label="Search controllers and requests"
 		placeholder="Name or CID"
 		name="q"
 		bind:value={query}
+		oninput={search}
 		class="sm:w-80"
 	/>
 	{#if data.open}<input type="hidden" name="open" value="1" />{/if}
@@ -154,10 +206,12 @@
 				</li>
 			{/each}
 		</ul>
-		{#if data.truncated}
-			<Text size="small" class="border-t border-border px-4 py-3 text-muted-foreground">
-				Showing the first 50 roster matches. Narrow the search to see more.
-			</Text>
-		{/if}
+		<Pagination
+			page={data.page}
+			pageCount={data.pageCount}
+			onchange={toPage}
+			label="Student pages"
+			class="justify-center border-t border-border px-4 py-3"
+		/>
 	{/if}
 </Panel>
