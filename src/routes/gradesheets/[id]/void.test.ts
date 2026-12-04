@@ -460,6 +460,14 @@ describe('who still reads a voided gradesheet', () => {
 		expect(JSON.stringify(page)).not.toContain(REASON);
 	});
 
+	it('shows a teacher who manages students, but is no training admin, no reason either', async () => {
+		await voided(false);
+		const page = await loadAs(TEACHER.cid, ['training:students:manage']);
+		expect(page.voided).toEqual({ staff: false });
+		expect(page.vatusa).toBeNull();
+		expect(JSON.stringify(page)).not.toContain(REASON);
+	});
+
 	it('is a 404 for its student when it was filed for the wrong student', async () => {
 		await voided(true);
 		expect(await loadAs(STUDENT.cid)).toMatchObject({ status: 404 });

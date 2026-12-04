@@ -23,15 +23,15 @@ import { enrollmentPagePath } from '$lib/card-page';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * One gradesheet, as it was filed: for its student, a teacher who may teach
- * its course, and a training admin (`gradesheetReader`). Anyone else gets the
+ * One gradesheet, as it was filed: for its student, a teacher on its course
+ * (Training, Teacher, or Teacher and Evaluator), and a training admin
+ * (`gradesheetReader`). Anyone else gets the
  * 404 an unknown id gets. Everything shown is the gradesheet's own copy;
  * nothing is read from the CMS.
  *
- * Staff (`reader.staff`: whoever manages students) also get the VATUSA row:
+ * Staff (`reader.staff`: training admins, 0056) also get the VATUSA row:
  * where the gradesheet stands there (`vatusaStanding`, or for a voided one
- * `vatusaDeleteState`), which neither its student nor a teacher who isn't
- * staff is sent.
+ * `vatusaDeleteState`), which neither its student nor a teacher is sent.
  *
  * A voided gradesheet stays readable: staff are told who voided it, when, what
  * was wrong and why; everyone else only that it doesn't count. One filed for

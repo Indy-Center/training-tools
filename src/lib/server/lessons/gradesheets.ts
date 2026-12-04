@@ -12,7 +12,7 @@ import { getEnrollment } from '$lib/server/enrollments';
 import { getPeople } from '$lib/server/roster';
 import { getActiveTeacher, getCurrentQualifications } from '$lib/server/teachers';
 import { mayTeach } from '$lib/teachers';
-import { canManageStudents, isTrainingAdmin } from '$lib/utils/permissions';
+import { isTrainingAdmin } from '$lib/utils/permissions';
 
 /** A gradesheet by its id, whoever's it is: the caller decides who may read it. */
 export async function getGradesheet(db: Database, id: string): Promise<Gradesheet | null> {
@@ -41,17 +41,18 @@ export async function gradesheetStudentNames(
 type Session = NonNullable<App.Locals['session']>;
 
 /**
- * How someone reads a gradesheet: `own` as its student; `staff` as someone who
- * manages students (`training:students:manage`, which a training admin
- * holds), as `/waitlist`'s staff are. A teacher with neither is not staff.
+ * How someone reads a gradesheet: `own` as its student; `staff` as a training
+ * admin (0056), who alone gets the page's staff-only lines. Holding
+ * `training:students:manage` without being one is not staff here.
  */
 export type GradesheetReader = { own: boolean; staff: boolean };
 
 /**
- * Who may read a gradesheet: its student, a teacher on the roster who may
- * teach its course (`mayTeach`: Teacher, or Teacher and Evaluator), and a
- * training admin. Null for anyone else, which its page answers with a 404.
- * Being staff opens no gradesheet by itself.
+ * Who may read a gradesheet: its student, a teacher on the roster whose
+ * qualification on its course is Training, Teacher, or Teacher and Evaluator
+ * (any teacher, on a course with no exam), and a training admin. Null for
+ * anyone else, which its page answers with a 404. No exception for the filing
+ * teacher.
  */
 export async function gradesheetReader(
 	db: Database,
@@ -59,17 +60,20 @@ export async function gradesheetReader(
 	sheet: Pick<Gradesheet, 'cid' | 'course' | 'voidWrongStudent'>
 ): Promise<GradesheetReader | null> {
 	const own = sheet.cid === session.user.cid;
-	const staff = canManageStudents(session.roles);
-	if (isTrainingAdmin(session.roles)) return { own, staff };
+	const staff = isTrainingAdmin(session.roles);
+	if (staff) return { own, staff };
 	// Filed for the wrong student, and voided: its student gets the 404 of one never filed.
 	if (own) return sheet.voidWrongStudent && !staff ? null : { own, staff };
 
 	const teacher = await getActiveTeacher(db, session.user.cid);
 	if (!teacher) return null;
-	const levels = new Map(
+	const levels = new Map<string, string>(
 		(await getCurrentQualifications(db, teacher.cid)).map((row) => [row.code, row.level])
 	);
-	return mayTeach(sheet.course, levels) ? { own, staff } : null;
+	// A teacher in training reads the course they are learning to teach.
+	return mayTeach(sheet.course, levels) || levels.get(sheet.course) === 'training'
+		? { own, staff }
+		: null;
 }
 
 /** A lesson as its student's page names it: what was taught, when, by whom, and the comments. */

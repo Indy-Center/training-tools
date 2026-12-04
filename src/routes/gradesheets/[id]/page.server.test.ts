@@ -208,7 +208,7 @@ describe('/gradesheets/[id]', () => {
 		});
 	});
 
-	it.each(['teacher', 'evaluator'] as const)(
+	it.each(['training', 'teacher', 'evaluator'] as const)(
 		'shows another teacher on the roster who is a %s on the course',
 		async (level) => {
 			await teacher(OTHER_TEACHER, level);
@@ -233,7 +233,6 @@ describe('/gradesheets/[id]', () => {
 	});
 
 	it.each([
-		['a teacher in training on the course', 'training' as const, {}],
 		['a teacher with no qualification on the course', null, {}],
 		[
 			'a qualified teacher who has left the roster',
@@ -328,19 +327,18 @@ describe('/gradesheets/[id]', () => {
 		const again = (id: string, row: Parameters<typeof seedGradesheet>[1]) =>
 			seedGradesheet(db, { id, ...row });
 
-		it('tells staff it is not filed yet: an admin, and a teacher who manages students', async () => {
+		it('tells staff, a training admin, it is not filed yet', async () => {
 			expect(await stand('sheet-1')).toEqual({ state: 'not-filed' });
-			expect(await stand('sheet-1', TEACHER.cid, ['training:students:manage'])).toEqual({
-				state: 'not-filed'
-			});
 		});
 
-		it('tells a teacher with no staff role nothing, the one who filed it included', async () => {
-			await teacher(OTHER_TEACHER, 'teacher');
+		it('tells a teacher who is not a training admin nothing, the one who filed it included', async () => {
+			await teacher(OTHER_TEACHER, 'training');
 			await again('sheet-filed', { vatusaRecordId: 70_123 });
 			for (const [cid, roles] of [
 				[TEACHER.cid, []],
 				[OTHER_TEACHER, []],
+				[TEACHER.cid, ['training:students:manage']],
+				[OTHER_TEACHER, ['training:students:manage']],
 				[TEACHER.cid, ['training:certifications:edit', 'training:teachers:manage']]
 			] as [string, string[]][]) {
 				expect(await stand('sheet-1', cid, roles)).toBeNull();
@@ -441,7 +439,11 @@ describe('/gradesheets/[id]', () => {
 				still: ['VATUSA still shows Live network.'],
 				message: 'Made-up refusal'
 			});
-			for (const data of [await loadAs(STUDENT.cid), await loadAs(TEACHER.cid)]) {
+			for (const data of [
+				await loadAs(STUDENT.cid),
+				await loadAs(TEACHER.cid),
+				await loadAs(TEACHER.cid, ['training:students:manage'])
+			]) {
 				expect(data.corrected).toBeNull();
 				expect(data.correction).toBeNull();
 				expect(JSON.stringify(data)).not.toContain('Made-up refusal');
