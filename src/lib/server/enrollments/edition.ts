@@ -15,6 +15,7 @@
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
+import { syncStateTable } from '$lib/db/schema/sync-state';
 import { CmsError } from '$lib/server/cms';
 import { getCurrentEdition, getEdition, type CourseEdition } from '$lib/server/cms/courseware';
 import { isOpenEnrollmentStatus } from '$lib/training-flow';
@@ -177,17 +178,34 @@ export type OwedEditionsResult = {
 	filled: number;
 	/** Of those, how many are on a course the CMS says has no published edition. */
 	noEdition: number;
+	/** Of those, how many are on a course whose edition the CMS couldn't give. */
+	unreadable: number;
+	/** While `unreadable`: the first run in this stretch that couldn't read it. */
+	unreadableSince?: Date;
 };
+
+/** `sync_state` keys: since when the CMS has been unreadable, and when `noEdition` was last said. */
+const UNREADABLE_KEY = 'owed-editions-unreadable';
+const NO_EDITION_KEY = 'owed-editions-no-edition';
+
+/** How long the CMS may be unreadable before the job fails, which alerts the tech team. */
+const UNREADABLE_ALERT_MS = 60 * 60_000;
+
+/** How often the job says that requests are owed an edition their course hasn't published. */
+const NO_EDITION_EVERY_MS = 24 * 60 * 60_000;
 
 /**
  * Fill every request owed an edition with its course's current one: one read
  * of the CMS per course that has any. Whether the course is still switched on
  * is not asked: switching off does not cancel an edition already owed.
  *
- * Null when nothing is owed, without asking the CMS. A course whose edition
- * can't be read leaves its requests owed; the others are still filled, and
- * then the first such error is thrown, so the job shows as failed and the next
- * run tries again.
+ * Null when nothing is owed, without asking the CMS, and null when it filled
+ * nothing and nothing is wrong to say. A course whose edition can't be read
+ * leaves its requests owed and is counted (`unreadable`); the others are still
+ * filled. The job fails only once the CMS has been unreadable for an hour,
+ * counted from the first run that couldn't read it, so job health tells the
+ * tech team once, and again when it recovers. Requests on a course with no
+ * published edition are said once a day.
  */
 export async function fillOwedEditions(
 	db: Database,
@@ -198,22 +216,65 @@ export async function fillOwedEditions(
 		.select({ course: enrollmentsTable.course })
 		.from(enrollmentsTable)
 		.where(and(isNotNull(enrollmentsTable.editionOwedAt), isNull(enrollmentsTable.editionId)));
-	if (owed.length === 0) return null;
+	if (owed.length === 0) {
+		await forget(db, UNREADABLE_KEY);
+		return null;
+	}
 
-	const result: OwedEditionsResult = { owed: owed.length, filled: 0, noEdition: 0 };
-	let failure: unknown = null;
-
+	const result: OwedEditionsResult = { owed: owed.length, filled: 0, noEdition: 0, unreadable: 0 };
 	for (const course of new Set(owed.map((row) => row.course))) {
+		const onCourse = owed.filter((row) => row.course === course).length;
 		try {
 			const edition = await getCurrentEdition(env, db, course, now);
 			if (edition) result.filled += await writeEdition(db, edition, { course }, now);
-			else result.noEdition += owed.filter((row) => row.course === course).length;
+			else result.noEdition += onCourse;
 		} catch (err) {
 			if (!(err instanceof CmsError)) throw err;
-			failure ??= err;
+			console.error(
+				'[training-tools] owed editions: could not read the current edition',
+				JSON.stringify({ course }),
+				err.message
+			);
+			result.unreadable += onCourse;
 		}
 	}
 
-	if (failure) throw failure;
-	return result;
+	if (result.unreadable > 0) {
+		const since = await firstSeen(db, UNREADABLE_KEY, now);
+		if (now.getTime() - since.getTime() >= UNREADABLE_ALERT_MS) {
+			throw new CmsError(
+				`The CMS has been unreadable since ${since.toISOString()}: ${result.unreadable} of ${result.owed} requests are still owed an edition`
+			);
+		}
+		return { ...result, unreadableSince: since };
+	}
+	await forget(db, UNREADABLE_KEY);
+
+	if (result.noEdition > 0) {
+		const said = await db.query.syncStateTable.findFirst({
+			where: eq(syncStateTable.key, NO_EDITION_KEY)
+		});
+		if (!said || now.getTime() - said.cursorAt.getTime() >= NO_EDITION_EVERY_MS) {
+			await db
+				.insert(syncStateTable)
+				.values({ key: NO_EDITION_KEY, cursorAt: now })
+				.onConflictDoUpdate({ target: syncStateTable.key, set: { cursorAt: now } });
+			return result;
+		}
+	}
+	return result.filled > 0 ? result : null;
+}
+
+/** When `key` was first written in this stretch: now, if this is the first. */
+async function firstSeen(db: Database, key: string, now: Date): Promise<Date> {
+	await db
+		.insert(syncStateTable)
+		.values({ key, cursorAt: now })
+		.onConflictDoNothing({ target: syncStateTable.key });
+	const row = await db.query.syncStateTable.findFirst({ where: eq(syncStateTable.key, key) });
+	return row?.cursorAt ?? now;
+}
+
+async function forget(db: Database, key: string): Promise<void> {
+	await db.delete(syncStateTable).where(eq(syncStateTable.key, key));
 }

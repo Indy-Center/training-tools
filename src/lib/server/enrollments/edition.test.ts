@@ -25,7 +25,10 @@ import {
 	fakeBoard,
 	type BoardCard
 } from '$lib/testing/jira';
+import { fakeLarry } from '$lib/testing/larry';
 import { seedStudent } from '$lib/testing/seed';
+import { recordAndAlert } from '$lib/server/job-health';
+import { runScheduledJobs } from '$lib/server/scheduled';
 import { POST as webhook } from '../../../routes/api/jira/webhook/+server';
 import { actions as waitlistActions } from '../../../routes/waitlist/+page.server';
 import { fillOwedEditions, getKeptEdition } from './edition';
@@ -364,8 +367,14 @@ describe('when the CMS cannot be read at the read that keeps the edition', () =>
 		});
 		expect(isGradesheetStudent(await request())).toBe(false);
 
-		// Still down: the job fails, and the request stays owed.
-		await expect(fillOwedEditions(db, ENV, minutes(10))).rejects.toBeInstanceOf(CmsError);
+		// Still down: the job says so, and the request stays owed.
+		expect(await fillOwedEditions(db, ENV, minutes(10))).toEqual({
+			owed: 1,
+			filled: 0,
+			noEdition: 0,
+			unreadable: 1,
+			unreadableSince: minutes(10)
+		});
 		expect((await request()).editionOwedAt).toEqual(NOW);
 
 		// Switching off meanwhile does not cancel it.
@@ -376,7 +385,8 @@ describe('when the CMS cannot be read at the read that keeps the edition', () =>
 		expect(await fillOwedEditions(db, ENV, minutes(20))).toEqual({
 			owed: 1,
 			filled: 1,
-			noEdition: 0
+			noEdition: 0,
+			unreadable: 0
 		});
 		expect(await request()).toMatchObject({
 			editionId: 'a-gc-v2',
@@ -449,7 +459,8 @@ describe('the owed editions job', () => {
 		expect(await fillOwedEditions(db, ENV, minutes(10))).toEqual({
 			owed: 2,
 			filled: 2,
-			noEdition: 0
+			noEdition: 0,
+			unreadable: 0
 		});
 
 		expect(cms.calls.map((call) => call.path)).toEqual(['/api/courseware/courses/A-GC/current']);
@@ -464,7 +475,7 @@ describe('the owed editions job', () => {
 		expect(await fillOwedEditions(db, ENV, minutes(20))).toBeNull();
 	});
 
-	it('fills the courses it can read before failing for the one it cannot', async () => {
+	it('fills the courses it can read, and counts the one it cannot without failing', async () => {
 		const owed = { status: 'in-training', teacher: 'QV', editionOwedAt: NOW } as const;
 		await addRequest(owed);
 		await addRequest({ id: 'req-7302', jiraIssueKey: 'TRK-7302', course: 'S-LC', ...owed });
@@ -474,7 +485,13 @@ describe('the owed editions job', () => {
 		]);
 		cms.fail('down', (call) => call.key === COURSE);
 
-		await expect(fillOwedEditions(db, ENV, NOW)).rejects.toBeInstanceOf(CmsError);
+		expect(await fillOwedEditions(db, ENV, NOW)).toEqual({
+			owed: 2,
+			filled: 1,
+			noEdition: 0,
+			unreadable: 1,
+			unreadableSince: NOW
+		});
 
 		expect(await request()).toMatchObject({ editionId: null, editionOwedAt: NOW });
 		expect(await request('req-7302')).toMatchObject({
@@ -484,16 +501,85 @@ describe('the owed editions job', () => {
 		});
 	});
 
-	it('leaves a request owed, and says so, when its course has no published edition', async () => {
+	it('leaves a request owed, and says so once a day, when its course has no published edition', async () => {
 		await addRequest({ status: 'in-training', teacher: 'QV', editionOwedAt: NOW });
 		services({}, []);
+		const said = { owed: 1, filled: 0, noEdition: 1, unreadable: 0 };
 
-		expect(await fillOwedEditions(db, ENV, minutes(10))).toEqual({
-			owed: 1,
-			filled: 0,
-			noEdition: 1
-		});
+		expect(await fillOwedEditions(db, ENV, minutes(10))).toEqual(said);
 		expect(await request()).toMatchObject({ editionId: null, editionOwedAt: NOW });
+
+		expect(await fillOwedEditions(db, ENV, minutes(20))).toBeNull();
+		expect(await fillOwedEditions(db, ENV, minutes(10 + 24 * 60 - 10))).toBeNull();
+		expect(await fillOwedEditions(db, ENV, minutes(10 + 24 * 60))).toEqual(said);
+		expect(await fillOwedEditions(db, ENV, minutes(20 + 24 * 60))).toBeNull();
+	});
+
+	it('counts from the first run that could not read the CMS, and starts again once it can', async () => {
+		const owed = { status: 'in-training', teacher: 'QV', editionOwedAt: NOW } as const;
+		await addRequest(owed);
+		const { cms } = services({}, []);
+		cms.fail('down');
+
+		await fillOwedEditions(db, ENV, minutes(10));
+		expect(await fillOwedEditions(db, ENV, minutes(50))).toMatchObject({
+			unreadable: 1,
+			unreadableSince: minutes(10)
+		});
+
+		cms.recover();
+		expect(await fillOwedEditions(db, ENV, minutes(60))).toMatchObject({ noEdition: 1 });
+
+		cms.fail('down');
+		expect(await fillOwedEditions(db, ENV, minutes(80))).toMatchObject({
+			unreadableSince: minutes(80)
+		});
+		await expect(fillOwedEditions(db, ENV, minutes(139))).resolves.toMatchObject({
+			unreadable: 1
+		});
+	});
+
+	it('fails once the CMS has been unreadable for an hour, so the tech team is told once', async () => {
+		await addRequest({ status: 'in-training', teacher: 'QV', editionOwedAt: NOW });
+		await addRequest({
+			id: 'req-7302',
+			jiraIssueKey: 'TRK-7302',
+			cid: '9871102',
+			status: 'in-training',
+			teacher: 'QW',
+			editionOwedAt: NOW
+		});
+		const larry = fakeLarry();
+		const env = { ...ENV, LARRY: larry.binding } as unknown as Env;
+		const { cms } = services({});
+		cms.fail('down');
+		const run = (at: number) =>
+			runScheduledJobs(
+				[
+					{
+						name: 'owed editions',
+						description: 'As scheduled.',
+						run: async () => fillOwedEditions(db, env, minutes(at))
+					}
+				],
+				(r) => recordAndAlert(db, env, r)
+			);
+
+		await expect(run(10)).resolves.toBeUndefined();
+		await expect(run(60)).resolves.toBeUndefined();
+		expect(larry.channel).toHaveLength(0);
+
+		await expect(run(70)).rejects.toThrow(
+			'The CMS has been unreadable since 2026-11-12T15:10:00.000Z: 2 of 2 requests are still owed an edition'
+		);
+		await expect(run(80)).rejects.toBeInstanceOf(CmsError);
+		expect(larry.channel).toHaveLength(1);
+		expect(larry.channel[0].embeds?.[0].title).toBe('Background job failing: owed editions');
+
+		cms.recover();
+		await expect(run(90)).resolves.toBeUndefined();
+		expect(larry.channel).toHaveLength(2);
+		expect(larry.channel[1].embeds?.[0].title).toBe('Background job recovered: owed editions');
 	});
 });
 
