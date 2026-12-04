@@ -10,13 +10,18 @@
 		Time,
 		formatDuration
 	} from '@indy-center/centerline-svelte';
+	import { page } from '$app/state';
+	import { recordTrail } from '$lib/trails';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
-	const crumbs = [
-		{ href: '/', label: 'Your training' },
-		{ href: '/records', label: 'Training records' }
-	];
+	// The record's name when it was read; "Training record" when VATUSA can't be.
+	const crumbs = $derived(
+		recordTrail(
+			page.params.id ?? '',
+			data.state === 'unreadable' ? 'Training record' : data.record.name
+		)
+	);
 </script>
 
 <svelte:head>

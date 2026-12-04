@@ -88,12 +88,9 @@
 </svelte:head>
 
 <div class="mx-auto max-w-3xl px-4 py-8">
+	<!-- Breadcrumbs can't show a crumb as plain text: one the viewer may not open is left out. -->
 	<Breadcrumbs
-		items={[
-			{ href: `/students/${data.student.cid}`, label: data.student.name },
-			{ href: gradesheetHref, label: sheet.planCode },
-			{ href: `${gradesheetHref}/correct`, label: 'Correct' }
-		]}
+		items={data.crumbs.flatMap(({ href, label }) => (href === null ? [] : [{ href, label }]))}
 		class="mb-4"
 	/>
 	<PageHeader title="Correct {sheet.planCode}" class="mb-6">

@@ -33,14 +33,10 @@
 	const unobserved = $derived(
 		sheet.lines.filter((line) => line.required && line.mark === 'not-observed')
 	);
-	const crumbs = $derived([
-		...(data.own
-			? [{ href: '/', label: 'Your training' }]
-			: data.student.href
-				? [{ href: data.student.href, label: data.student.name }]
-				: []),
-		{ href: `/gradesheets/${sheet.id}`, label: sheet.planCode }
-	]);
+	// Breadcrumbs can't show a crumb as plain text: one the viewer may not open is left out.
+	const crumbs = $derived(
+		data.crumbs.flatMap(({ href, label }) => (href === null ? [] : [{ href, label }]))
+	);
 
 	let scaleOpen = $state(false);
 

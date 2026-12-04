@@ -1,16 +1,17 @@
 <script lang="ts">
 	import {
 		Badge,
+		Breadcrumbs,
 		Button,
 		Icon,
-		Link,
 		PageHeader,
 		Panel,
 		Rating
 	} from '@indy-center/centerline-svelte';
-	import { mdiArrowLeft, mdiInformationOutline, mdiSchool } from '@mdi/js';
+	import { mdiInformationOutline, mdiSchool } from '@mdi/js';
 	import NewTabMark from '$lib/components/NewTabMark.svelte';
 	import PageColumns from '$lib/components/PageColumns.svelte';
+	import { TIER_2_TRAIL } from '$lib/trails';
 
 	let { data } = $props();
 </script>
@@ -21,6 +22,7 @@
 
 <PageColumns>
 	<div>
+		<Breadcrumbs items={TIER_2_TRAIL} class="mb-4" />
 		<PageHeader title="Tier 2 Center" />
 		<div class="mt-3 flex flex-wrap items-center gap-2">
 			<Rating rating={data.ratingShort} focusable />
@@ -58,11 +60,6 @@
 			{:else}
 				<p>Please contact the training staff to enroll in ZID Tier 2 self-certification.</p>
 			{/if}
-			<p>
-				<Link href="/" class="inline-flex min-h-6 items-center gap-1"
-					><Icon path={mdiArrowLeft} />Back to training home</Link
-				>
-			</p>
 		</div>
 	</Panel>
 </PageColumns>
