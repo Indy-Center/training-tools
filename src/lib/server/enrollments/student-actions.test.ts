@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { testDb } from '$lib/server/test-db';
+import { testSession } from '$lib/testing/identity';
+import { STUDENT, TEACHER, seedStudent } from '$lib/testing/seed';
+import { getEnrollmentByIssueKey } from './card-page';
 import {
 	examListed,
 	isCover,
+	mayOpenRequestPage,
 	reportRole,
 	teacherOffers,
 	teachesAnother,
@@ -66,6 +71,7 @@ const nothing = {
 	claim: false,
 	claimRefused: null,
 	result: false,
+	release: false,
 	evaluation: false
 };
 
@@ -205,6 +211,7 @@ describe('teacherOffers', () => {
 			teach: true,
 			report: true,
 			result: true,
+			release: true,
 			evaluation: true
 		});
 		// Another qualified teacher covers: no result, no evaluation form.
@@ -396,5 +403,59 @@ describe('teachesAnother', () => {
 		expect(teachesAnother({ ...request, status: 'waitlist' }, cover, teaches)).toBe(false);
 		expect(teachesAnother(request, cover, levels(null))).toBe(false);
 		expect(teachesAnother(request, { ...cover, status: 'loa' }, teaches)).toBe(false);
+	});
+});
+
+describe('teacherOffers: Release this exam', () => {
+	const claimed = { ...atExam, reInstructor: 'EX' };
+
+	it('offers it to the examiner on the card, by initials or CID', async () => {
+		expect(await teacherOffers(claimed, examiner, evaluates, NONE)).toMatchObject({
+			release: true
+		});
+		expect(
+			await teacherOffers({ ...atExam, reInstructor: examiner.cid }, examiner, evaluates, NONE)
+		).toMatchObject({ release: true });
+	});
+
+	// The 40% rule keeps them from the result, not from giving the exam up.
+	it('offers it to the examiner the 40% rule keeps from the result', async () => {
+		expect(await teacherOffers(claimed, examiner, evaluates, examinerOver)).toMatchObject({
+			result: false,
+			release: true
+		});
+	});
+
+	it('offers it to no other teacher, and on no exam nobody has claimed', async () => {
+		expect(await teacherOffers(claimed, cover, evaluates, NONE)).toMatchObject({ release: false });
+		expect(await teacherOffers(claimed, owner, evaluates, NONE)).toMatchObject({ release: false });
+		expect(await teacherOffers(atExam, examiner, evaluates, NONE)).toMatchObject({
+			release: false
+		});
+		expect(
+			await teacherOffers({ ...claimed, status: 'needs-catp' }, examiner, evaluates, NONE)
+		).toMatchObject({ release: false });
+	});
+});
+
+describe('mayOpenRequestPage', () => {
+	/** The seeded student's request (`TRK-1`), and who may open it. */
+	async function opens(cid: string, roles: string[], request = {}) {
+		const db = testDb();
+		await seedStudent(db, { request: { status: 'in-training', ...request } });
+		const enrollment = (await getEnrollmentByIssueKey(db, 'TRK-1'))!;
+		return mayOpenRequestPage(db, testSession({ cid }, roles), enrollment);
+	}
+
+	it('lets a member who manages students open any request with a card, teacher or not', async () => {
+		expect(await opens('3000500', ['training:students:manage'])).toBe(true);
+		expect(await opens('3000500', ['training:students:manage'], { status: 'waitlist' })).toBe(true);
+	});
+
+	it('lets a training admin, and a teacher on the course, open it; nobody else', async () => {
+		expect(await opens('3000501', ['training:admin'])).toBe(true);
+		expect(await opens(TEACHER.cid, [])).toBe(true);
+		expect(await opens(STUDENT.cid, [])).toBe(false);
+		expect(await opens('3000502', ['training:certifications:edit'])).toBe(false);
 	});
 });

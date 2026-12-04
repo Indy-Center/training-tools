@@ -26,18 +26,22 @@
 	import PagedList from '$lib/components/PagedList.svelte';
 
 	/**
-	 * VATUSA training records, ten to a page, newest first as given. A record
-	 * filed through gradesheets shows as its lesson and opens the gradesheet;
-	 * any other opens in a popup. `records` null: VATUSA can't be read.
+	 * VATUSA training records and gradesheets, ten to a page, newest first as
+	 * given. A gradesheet shows as its lesson and opens the gradesheet, when
+	 * the viewer may read it; any other record opens in a popup. `records`
+	 * null, or `readable` false: VATUSA can't be read, and any rows given are
+	 * gradesheets, listed under the line saying so.
 	 */
 	let {
 		records,
+		readable = true,
 		person = 'instructor',
 		lead = null,
 		empty = 'No training records on VATUSA.',
 		class: cls = ''
 	}: {
 		records: TrainingRecordRow[] | null;
+		readable?: boolean;
 		/** Who each row names: the instructor (a student's page) or the student (a teacher's). */
 		person?: 'instructor' | 'student';
 		/** What a narrowed list is narrowed to: the line under the title. */
@@ -47,6 +51,8 @@
 	} = $props();
 
 	const PER_PAGE = 10;
+	const unreadable = $derived(records === null || !readable);
+	const rows = $derived(records ?? []);
 
 	let viewing = $state<TrainingRecordRow | null>(null);
 	let open = $state(false);
@@ -57,6 +63,9 @@
 
 	const named = (record: TrainingRecordRow) =>
 		person === 'student' ? record.student.name : record.instructor;
+	/** A gradesheet VATUSA doesn't hold yet; never a voided one, nor while VATUSA can't be read. */
+	const notFiled = (record: TrainingRecordRow) =>
+		record.lesson !== null && !record.lesson.voided && record.lesson.filed === false;
 	const duration = (minutes: number | null) =>
 		minutes === null ? null : formatDuration(minutes, 'short');
 </script>
@@ -81,63 +90,74 @@
 				{' '}to <Time value={lead.to} show="date" />{/if}.
 		</Text>
 	{/if}
-	{#if records === null}
+	{#if unreadable}
 		<div class="px-4 py-4">
 			<Alert level="caution">VATUSA's records can't be read right now.</Alert>
 		</div>
-	{:else if records.length === 0}
-		<EmptyState size="inline" class="px-4 py-6">{empty}</EmptyState>
+	{/if}
+	{#if rows.length === 0}
+		{#if !unreadable}<EmptyState size="inline" class="px-4 py-6">{empty}</EmptyState>{/if}
 	{:else}
-		<PagedList items={records} perPage={PER_PAGE} label="Training record pages">
-			{#snippet children(shown)}
-				{#each shown as record (record.id)}
-					<li class="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 px-4 py-3">
-						<div class="flex min-w-0 flex-col gap-1">
-							<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-								<span class="text-muted-foreground">{@render day(record)}</span>
-								{#if record.lesson}
-									<span class="font-semibold">
-										<span class="font-mono text-sm">{record.lesson.plan}</span>
-										{record.lesson.title}
-									</span>
-									{#if record.lesson.result}
-										<Badge size="sm" variant={record.lesson.result.variant}>
-											{record.lesson.result.label}
-										</Badge>
+		<div class={unreadable ? 'border-t border-border' : undefined}>
+			<PagedList items={rows} perPage={PER_PAGE} label="Training record pages">
+				{#snippet children(shown)}
+					{#each shown as record (record.key)}
+						<li class="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 px-4 py-3">
+							<div class="flex min-w-0 flex-col gap-1">
+								<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+									<span class="text-muted-foreground">{@render day(record)}</span>
+									{#if record.lesson}
+										<span class="font-semibold">
+											<span class="font-mono text-sm">{record.lesson.plan}</span>
+											{record.lesson.title}
+										</span>
+										{#if record.lesson.voided}
+											<Badge size="sm" variant="gray">Voided</Badge>
+										{:else if record.lesson.result}
+											<Badge size="sm" variant={record.lesson.result.variant}>
+												{record.lesson.result.label}
+											</Badge>
+										{/if}
+									{:else}
+										<span class="font-mono">{record.position}</span>
 									{/if}
-								{:else}
-									<span class="font-mono">{record.position}</span>
-								{/if}
-								{@render exam(record)}
+									{@render exam(record)}
+								</div>
+								<Text size="small">
+									{[
+										named(record),
+										duration(record.minutes),
+										record.location,
+										notFiled(record)
+											? 'Not filed yet'
+											: record.score === null
+												? null
+												: `Progress ${record.score} of 5`
+									]
+										.filter(Boolean)
+										.join(' · ')}
+								</Text>
 							</div>
-							<Text size="small">
-								{[
-									named(record),
-									duration(record.minutes),
-									record.location,
-									record.score === null ? null : `Progress ${record.score} of 5`
-								]
-									.filter(Boolean)
-									.join(' · ')}
-							</Text>
-						</div>
-						{#if record.lesson}
-							<Button size="sm" variant="secondary" href="/gradesheets/{record.lesson.id}">
-								Gradesheet<span class="sr-only"
-									>, {record.lesson.plan}, <Time value={record.day} show="date" /></span
-								>
-							</Button>
-						{:else}
-							<Button size="sm" variant="secondary" onclick={() => view(record)}>
-								View<span class="sr-only"
-									>, {record.position}, <Time value={record.day} show="date" /></span
-								>
-							</Button>
-						{/if}
-					</li>
-				{/each}
-			{/snippet}
-		</PagedList>
+							{#if record.lesson}
+								{#if record.lesson.linked}
+									<Button size="sm" variant="secondary" href="/gradesheets/{record.lesson.id}">
+										Gradesheet<span class="sr-only"
+											>, {record.lesson.plan}, <Time value={record.day} show="date" /></span
+										>
+									</Button>
+								{/if}
+							{:else}
+								<Button size="sm" variant="secondary" onclick={() => view(record)}>
+									View<span class="sr-only"
+										>, {record.position}, <Time value={record.day} show="date" /></span
+									>
+								</Button>
+							{/if}
+						</li>
+					{/each}
+				{/snippet}
+			</PagedList>
+		</div>
 	{/if}
 </Panel>
 

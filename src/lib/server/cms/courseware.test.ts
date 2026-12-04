@@ -69,6 +69,77 @@ describe('the courseware schema', () => {
 		]);
 	});
 
+	it('loads an edition with values payload added since: strings kept, an unknown location or difficulty falling back, logged once', () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const served = fakeEdition();
+		const [first, second, third] = served.modules[0].lessonPlans;
+		const scenario = first.scenarios[0];
+		const withNew = {
+			...served,
+			course: {
+				...served.course,
+				consolidation: { hours: 10, positionTypes: ['TWR', 'RMP'] },
+				ratingExam: 'S9',
+				academyExam: 'S9'
+			},
+			version: { ...served.version, status: 'archived' },
+			modules: [
+				{
+					...served.modules[0],
+					lessonPlans: [
+						{
+							...first,
+							locations: ['holodeck', 'live'],
+							scenarios: [
+								{
+									...scenario,
+									events: [
+										{ ...scenario.events[0], difficulty: 'brutal' },
+										...scenario.events.slice(1)
+									]
+								}
+							]
+						},
+						{ ...second, locations: ['moon'] },
+						third
+					]
+				}
+			]
+		};
+
+		const edition = parseCourseEdition(withNew);
+
+		expect(edition.course.consolidation?.positionTypes).toEqual(['TWR', 'RMP']);
+		expect(edition.course.ratingExam).toBe('S9');
+		expect(edition.course.academyExam).toBe('S9');
+		expect(edition.version.status).toBe('archived');
+		const plans = edition.modules[0].lessonPlans;
+		expect(plans.map((plan) => plan.locations)).toEqual([['classroom', 'live'], ['classroom'], []]);
+		expect(plans[0].scenarios[0].events[0].difficulty).toBeNull();
+		expect(plans[0].scenarios[0].events.slice(1)).toEqual(scenario.events.slice(1));
+
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(warn.mock.calls[0]).toEqual([
+			"[training-tools] X-GC edition 1 has values this app doesn't know; read as classroom (a location) or none (a difficulty):",
+			'location "holodeck" on X-GC-1; difficulty "brutal" on X-GC-1; location "moon" on X-GC-2'
+		]);
+
+		warn.mockClear();
+		parseCourseEdition(served);
+		expect(warn).not.toHaveBeenCalled();
+	});
+
+	it('reads the catalogue’s new credential kinds and ratings as strings', () => {
+		const catalogue = fakeCatalogue();
+		const credential = {
+			...catalogue.credentials[0],
+			kind: 'badge',
+			grantedOnArrival: ['S9']
+		};
+		const parsed = parseCatalogue({ ...catalogue, credentials: [credential] });
+		expect(parsed.credentials[0]).toMatchObject({ kind: 'badge', grantedOnArrival: ['S9'] });
+	});
+
 	it('drops fields it does not know, at every depth, rather than refusing them', () => {
 		const served = fakeEdition();
 		const plan = served.modules[0].lessonPlans[0];
@@ -166,12 +237,12 @@ describe('the courseware schema', () => {
 				}
 			]
 		};
-		const otherLocation = {
+		const numberLocation = {
 			...served,
 			modules: [
 				{
 					...served.modules[0],
-					lessonPlans: [{ ...served.modules[0].lessonPlans[0], locations: ['moon'] }]
+					lessonPlans: [{ ...served.modules[0].lessonPlans[0], locations: [3] }]
 				}
 			]
 		};
@@ -183,7 +254,7 @@ describe('the courseware schema', () => {
 		expect(() => parseCourseEdition(noLocations)).toThrow(
 			/modules\[0\]\.lessonPlans\[0\]\.locations/
 		);
-		expect(() => parseCourseEdition(otherLocation)).toThrow(CmsError);
+		expect(() => parseCourseEdition(numberLocation)).toThrow(CmsError);
 		expect(() => parseCourseEdition(null)).toThrow(CmsError);
 		expect(() => parseCourseList({ courses: [{ code: 'X-GC' }] })).toThrow(
 			/The course list breaks the contract/

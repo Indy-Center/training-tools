@@ -1,6 +1,6 @@
 /**
  * A training record as the Training records panel shows it: one of VATUSA's
- * CTRS records, or the gradesheet lesson it was filed for. Built on the server
+ * CTRS records, or a gradesheet, which stands for its record. Built on the server
  * (`$lib/server/training-records.ts`); shared with the panel.
  */
 import type { BadgeVariant } from '@indy-center/centerline-svelte';
@@ -17,20 +17,27 @@ export const EXAM_PILL: Record<ExamStatus, { label: string; variant: BadgeVarian
 
 export type RecordLocation = 'Classroom' | 'Live' | 'Sweatbox';
 
-/** The gradesheet a record was filed for, shown in its place. */
+/** A gradesheet listed in the panel, standing for its VATUSA record once VATUSA holds it. */
 export type RecordLesson = {
 	/** The gradesheet's id: `/gradesheets/[id]`. */
 	id: string;
 	/** The lesson plan's code, e.g. `S-GC-3`. */
 	plan: string;
 	title: string;
-	/** The gradesheet's result, as its badge; null for a repeat neither passed nor not passed. */
+	/** The gradesheet's result, as its badge; null for a repeat neither passed nor not passed, and a voided one. */
 	result: { label: string; variant: BadgeVariant } | null;
+	voided: boolean;
+	/** Whether VATUSA holds its record; null when VATUSA can't be read, so it can't be told. */
+	filed: boolean | null;
+	/** Whether the viewer may open `/gradesheets/[id]` (`gradesheetReader()`). */
+	linked: boolean;
 };
 
 export type TrainingRecordRow = {
-	/** VATUSA's id for the record. */
-	id: number;
+	/** `record:<VATUSA id>`, or `gradesheet:<id>` for a gradesheet's row. */
+	key: string;
+	/** VATUSA's id for the record; null for a gradesheet VATUSA doesn't hold. */
+	id: number | null;
 	student: { cid: string; name: string };
 	/** The session's day, as VATUSA files it (Zulu): `YYYY-MM-DD`. */
 	day: string;
@@ -47,7 +54,7 @@ export type TrainingRecordRow = {
 	facility: string;
 	/** VATUSA's notes as HTML, cleaned (`cleanCtrsNotes`); `''` for none. */
 	notes: string;
-	/** The gradesheet it was filed for, shown as its lesson; null for any other. */
+	/** The gradesheet the row is, shown as its lesson; null for any other record. */
 	lesson: RecordLesson | null;
 };
 

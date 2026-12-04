@@ -292,6 +292,10 @@ describe('/waitlist ?/assignTeacher and ?/changeTeacher', () => {
 		async (action) => {
 			// The teacher being assigned is readable; another one is not.
 			fake({ ...usersWithInitials({ '2000002': 'QZ' }), '2000001': 500 });
+			// Each at a stage it is for: the stage is asked first.
+			if (action === 'changeTeacher') {
+				await db.update(enrollmentsTable).set({ status: 'in-training', teacher: 'QX' });
+			}
 			const before = await db.select().from(enrollmentsTable);
 
 			const result = await post(action, '2000002');

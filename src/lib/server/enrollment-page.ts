@@ -1,4 +1,7 @@
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
+import { gradesheetsTable, type GradesheetLine } from '$lib/db/schema/gradesheets';
+import { isGrade, type Reason } from '$lib/grading';
 import { CLOSED_ENROLLMENT_STATUSES, type Enrollment } from '$lib/db/schema/enrollments';
 import { findCourse } from '$lib/courses';
 import { notificationLabel } from '$lib/enrollment-status';
@@ -23,7 +26,7 @@ import { getWaitlistSheet } from '$lib/server/enrollments/waitlist';
 import { namedLessons } from '$lib/server/lessons/gradesheets';
 import { getPeople } from '$lib/server/roster';
 import { readTeachers, type IdentityReads } from '$lib/server/teachers';
-import { narrowToRequest, readRecordsPanel } from '$lib/server/training-records';
+import { narrowToRequest, panelGradesheets, readRecordsPanel } from '$lib/server/training-records';
 
 /**
  * Who is looking at a request's page: a training admin, who gets its card,
@@ -39,10 +42,34 @@ export type PageViewer = 'admin' | 'staff' | 'teacher';
 export const RESULT_BADGE: Record<LessonResult, RecordLesson['result']> = LESSON_RESULT_BADGE;
 
 /**
+ * Every gradesheet of `cid`'s, on all their requests, for the student page's
+ * Training records: each with its result as its own request's lessons give it
+ * (`standing()`, voided ones left out), and linked for `session` as
+ * `gradesheetReader()` says.
+ */
+export async function studentPanelGradesheets(
+	db: Database,
+	session: NonNullable<App.Locals['session']>,
+	cid: string
+) {
+	const requests = await db
+		.selectDistinct({ id: gradesheetsTable.enrollmentId })
+		.from(gradesheetsTable)
+		.where(eq(gradesheetsTable.cid, cid));
+	const results: Record<string, LessonResult> = {};
+	for (const { id } of requests) {
+		const lessons = await namedLessons(db, id);
+		Object.assign(results, standing(lessons.filter((lesson) => lesson.voided === null)).results);
+	}
+	return panelGradesheets(db, session, { cid }, (sheet) => RESULT_BADGE[results[sheet.id]] ?? null);
+}
+
+/**
  * Everything `/students/[cid]/enrollments/[key]` shows of one request: the
  * request, its TRK card read live and staff's actions on it while it is open
- * (an admin only), its lesson plans rolled up, and its training records, each
- * gradesheet's record shown as its lesson.
+ * (an admin only), its lesson plans rolled up, and its training records with
+ * every gradesheet of the request among them. `session` is who is looking:
+ * each gradesheet is linked for them as `gradesheetReader()` says.
  */
 export async function readEnrollmentPage(
 	db: Database,
@@ -50,6 +77,7 @@ export async function readEnrollmentPage(
 	reads: IdentityReads,
 	enrollment: Enrollment,
 	viewer: PageViewer,
+	session: NonNullable<App.Locals['session']>,
 	now: Date
 ) {
 	const { cid } = enrollment;
@@ -61,33 +89,23 @@ export async function readEnrollmentPage(
 	const lessons = await namedLessons(db, enrollment.id);
 	const filed = lessons.filter((lesson) => lesson.voided === null);
 	const { results } = standing(filed);
-	// Each gradesheet's VATUSA record, shown as its lesson.
-	const recordLessons = new Map<number, RecordLesson>(
-		filed.flatMap((lesson) =>
-			lesson.vatusaRecordId === null
-				? []
-				: [
-						[
-							lesson.vatusaRecordId,
-							{
-								id: lesson.id,
-								plan: lesson.planCode,
-								title: lesson.planTitle,
-								result: RESULT_BADGE[results[lesson.id]]
-							}
-						] as const
-					]
-		)
+	// Every gradesheet of the request, for Training records, each linked for whoever may read it.
+	const gradesheets = await panelGradesheets(
+		db,
+		session,
+		{ enrollmentId: enrollment.id },
+		(sheet) => RESULT_BADGE[results[sheet.id]] ?? null
 	);
+	const linked = new Set(gradesheets.filter((sheet) => sheet.linked).map((sheet) => sheet.id));
 
-	const [card, people, teachers, sheet, records, plans, pronouns, placing, shares] =
+	const [card, people, teachersRead, sheet, records, plans, identity, placing, shares] =
 		await Promise.all([
 			admin ? loadCardPage(db, env, enrollment) : Promise.resolve(null),
 			getPeople(db),
 			// Identity is asked only when the card names someone.
 			enrollment.teacher || enrollment.reInstructor
-				? readTeachers(db, reads).then((read) => read.teachers)
-				: Promise.resolve([]),
+				? readTeachers(db, reads)
+				: Promise.resolve(null),
 			// Staff's actions are the sheet's, on a request the sheet lists, with
 			// Change next lesson's choices read for this request alone.
 			admin && !closed
@@ -97,16 +115,24 @@ export async function readEnrollmentPage(
 							: Promise.resolve({ lesson: null, choices: [] })
 					)
 				: Promise.resolve([]),
-			readRecordsPanel(db, env, cid, { otherFacilities, now, lessons: recordLessons }),
-			lessonPlans(env, db, enrollment, filed, now),
+			readRecordsPanel(db, env, cid, { otherFacilities, now, gradesheets }),
+			lessonPlans(env, db, enrollment, filed, linked, now),
 			reads.lookUp([cid]).then((answers) => {
 				const answer = answers.get(cid);
-				return typeof answer === 'object' ? answer.pronouns : null;
+				return {
+					pronouns: typeof answer === 'object' ? answer.pronouns : null,
+					failed: answer === 'failed'
+				};
 			}),
 			admin && !closed ? staffPlacing(env, db, enrollment, now) : Promise.resolve(null),
 			// Who taught them: the 40% rule's shares, a training admin's, as they see other facilities' records.
 			otherFacilities ? readTrainingShares(db, env ?? {}, enrollment) : Promise.resolve(null)
 		]);
+
+	const teachers = teachersRead?.teachers ?? [];
+	const pronouns = identity.pronouns;
+	/** Whether identity couldn't be asked: pronouns are left out and teachers show as initials. */
+	const identityDown = identity.failed || (teachersRead?.failed.length ?? 0) > 0;
 
 	/** A board value (initials, or `VATUSA`) as the teacher's name, or as it is. */
 	const nameOf = (value: string | null) => {
@@ -133,12 +159,12 @@ export async function readEnrollmentPage(
 			: null;
 	// Open lessons are a training admin's to see and discard.
 	const open = viewer === 'admin' ? await openLessons(db, enrollment, people, plans.codeOf) : [];
-	const narrowed = records.readable
-		? narrowToRequest(records.records, enrollment, now, otherFacilities)
-		: null;
+	const narrowed = narrowToRequest(records.records, enrollment, now, otherFacilities);
 
 	return {
 		viewer,
+		/** Identity couldn't be read: the page says names are shown as initials. */
+		identityDown,
 		person: {
 			cid,
 			name: people.get(cid)?.name ?? enrollment.submittedName,
@@ -234,23 +260,64 @@ export async function readEnrollmentPage(
 		/** What is outstanding on the next lesson, when it is a repeat; null otherwise. */
 		outstanding: plans.outstanding,
 		vatusaKeySet: Boolean(env?.VATUSA_API_KEY?.trim()),
-		/** Null: VATUSA can't be read. */
-		records: narrowed?.records ?? null,
-		lead: narrowed?.lead ?? null
+		/** The request's records and every gradesheet of it; the gradesheets alone when VATUSA can't be read. */
+		records: narrowed.records,
+		/** Whether VATUSA could be read: without it, no record but the gradesheets, and no lead. */
+		vatusaReadable: records.readable,
+		lead: records.readable ? narrowed.lead : null
 	};
+}
+
+/** A plan's latest lesson by its start, the later filed of two with the same; null before any. */
+function latestOn<L extends { planId: string; startedAt: Date }>(
+	planId: string,
+	filed: readonly L[]
+): L | null {
+	let latest: L | null = null;
+	for (const lesson of filed) {
+		if (lesson.planId !== planId) continue;
+		if (!latest || lesson.startedAt.getTime() >= latest.startedAt.getTime()) latest = lesson;
+	}
+	return latest;
+}
+
+/**
+ * The reason on a task's latest grade: the line of the newest gradesheet by
+ * start (the one filed later of two with the same start) that graded it. A
+ * line with no grade (not observed, blank) is passed over, so an older
+ * gradesheet's stands. Null when that line has no reason or none graded the
+ * task. `sheets` are the plan's, voided ones left out.
+ */
+export function reasonFor(
+	taskId: string,
+	sheets: readonly {
+		startedAt: Date;
+		lines: readonly Pick<GradesheetLine, 'taskId' | 'mark' | 'reason'>[];
+	}[]
+): Reason | null {
+	let found: { at: number; reason: Reason | null } | null = null;
+	for (const sheet of sheets) {
+		const line = sheet.lines.find((l) => l.taskId === taskId && isGrade(l.mark));
+		if (!line) continue;
+		const at = sheet.startedAt.getTime();
+		if (!found || at >= found.at) found = { at, reason: line.reason ?? null };
+	}
+	return found?.reason ?? null;
 }
 
 /**
  * A gradesheet student's lesson plans from their kept edition, each with its
  * standing and how many lessons it took (`planStandings()`), and the items
  * outstanding on their next lesson when it is a repeat (`outstandingOn()`).
- * `filed` is the request's lessons, voided ones left out.
+ * `filed` is the request's lessons, voided ones left out; each plan links its
+ * latest of them when it is one of `linked`, the gradesheets the viewer may read.
  */
 async function lessonPlans(
 	env: Partial<Env> | undefined,
 	db: Database,
 	enrollment: Enrollment,
 	filed: Awaited<ReturnType<typeof namedLessons>>,
+	linked: ReadonlySet<string>,
 	now: Date
 ) {
 	const unknown = () => null;
@@ -273,20 +340,43 @@ async function lessonPlans(
 		filed,
 		Object.keys(enrollment.lessonPasses ?? {}),
 		enrollment.creditedPlanIds ?? []
-	).map((row) => ({
-		code: row.plan.code,
-		title: row.plan.title,
-		lessons: row.lessons,
-		standing: row.standing
-	}));
+	).map((row) => {
+		const latest = latestOn(row.plan.id, filed);
+		return {
+			code: row.plan.code,
+			title: row.plan.title,
+			lessons: row.lessons,
+			standing: row.standing,
+			/** The plan's latest gradesheet, when the viewer may read it; null otherwise. */
+			gradesheet: latest && linked.has(latest.id) ? latest.id : null
+		};
+	});
 
 	const { next } = await ownLessons(db, enrollment, read);
 	const plan = next?.repeat ? all.find((p) => p.code === next.code) : undefined;
-	const items = plan
-		? outstandingOn(plan, (plan.minimum ?? edition.defaultMinimum)?.position ?? null, filed).map(
-				(t) => ({ number: t.task.number, name: t.task.name })
-			)
+	const outstanding = plan
+		? outstandingOn(plan, (plan.minimum ?? edition.defaultMinimum)?.position ?? null, filed)
 		: [];
+	// Each item's reason is looked up on its own; which items are outstanding is `outstandingOn()`'s alone.
+	const sheets =
+		plan && outstanding.length
+			? await db
+					.select({ startedAt: gradesheetsTable.startedAt, lines: gradesheetsTable.lines })
+					.from(gradesheetsTable)
+					.where(
+						and(
+							eq(gradesheetsTable.enrollmentId, enrollment.id),
+							eq(gradesheetsTable.lessonPlanId, plan.id),
+							isNull(gradesheetsTable.voidedAt)
+						)
+					)
+					.orderBy(asc(gradesheetsTable.filedAt))
+			: [];
+	const items = outstanding.map((t) => ({
+		number: t.task.number,
+		name: t.task.name,
+		reason: reasonFor(t.id, sheets)
+	}));
 
 	return {
 		plans: { unreadable: false, rows },

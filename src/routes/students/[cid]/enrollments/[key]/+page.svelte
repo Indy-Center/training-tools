@@ -20,7 +20,9 @@
 	import StudentControls from '$lib/components/teachers/StudentControls.svelte';
 	import TrainingRecords from '$lib/components/TrainingRecords.svelte';
 	import Report from '$lib/components/reports/Report.svelte';
+	import { REPORT_UNREADABLE } from '$lib/course-report';
 	import { CMS_UNREADABLE } from '$lib/gradesheets-switch';
+	import { REASON_LABELS } from '$lib/grading';
 	import { STANDING_BADGE } from '$lib/lesson-result';
 	import { REQUEST_STATUS } from '../../../status';
 	import EnrollmentDetails from './EnrollmentDetails.svelte';
@@ -92,6 +94,7 @@
 				placedCode={data.placed?.code ?? null}
 				allow={data.allow}
 				openLessons={data.openLessons}
+				release={data.release}
 			/>
 		{:else if data.offer}
 			<StudentControls
@@ -119,6 +122,10 @@
 	<Alert level="danger" class="mb-6">{form.flowError}</Alert>
 {:else if form?.flowDone}
 	<Alert level="success" class="mb-6">{form.flowDone}</Alert>
+{/if}
+
+{#if data.identityDown}
+	<Alert level="caution" class="mb-6">Names can't be read right now, so initials are shown.</Alert>
 {/if}
 
 {#if data.hold.length}
@@ -179,6 +186,7 @@
 		{/if}
 		<TrainingRecords
 			records={data.records}
+			readable={data.vatusaReadable}
 			lead={data.lead}
 			empty="No training records on VATUSA for this request."
 		/>
@@ -292,7 +300,11 @@
 			<Panel title="Outstanding on {data.outstanding.code}" level={2}>
 				<ul class="flex flex-col gap-2 text-sm">
 					{#each data.outstanding.items as item (item.number)}
-						<li><span class="font-mono text-muted-foreground">{item.number}</span> {item.name}</li>
+						<li>
+							<span class="font-mono text-muted-foreground">{item.number}</span>
+							{item.name}{#if item.reason}
+								<span class="text-muted-foreground">· {REASON_LABELS[item.reason]}</span>{/if}
+						</li>
 					{/each}
 				</ul>
 			</Panel>
@@ -346,10 +358,18 @@
 						{#each data.plans.rows as plan (plan.code)}
 							<li class="flex items-start justify-between gap-3 px-4 py-3">
 								<span class="flex min-w-0 flex-col">
-									<span
-										><span class="font-mono text-sm font-semibold">{plan.code}</span>
-										{plan.title}</span
-									>
+									{#if plan.gradesheet}
+										<!-- The plan's latest gradesheet; every one is in Training records. -->
+										<Link href="/gradesheets/{plan.gradesheet}"
+											><span class="font-mono text-sm font-semibold">{plan.code}</span>
+											{plan.title}</Link
+										>
+									{:else}
+										<span
+											><span class="font-mono text-sm font-semibold">{plan.code}</span>
+											{plan.title}</span
+										>
+									{/if}
 									{#if plan.lessons}
 										<span class="text-sm text-muted-foreground"
 											>{plan.lessons} {plan.lessons === 1 ? 'lesson' : 'lessons'}</span
@@ -371,4 +391,6 @@
 {#if data.report}
 	<!-- A training admin's: averages, reasons and times for this student. -->
 	<div class="mt-6 flex flex-col gap-6"><Report report={data.report} student /></div>
+{:else if data.reportUnreadable}
+	<Alert level="caution" class="mt-6">{REPORT_UNREADABLE}</Alert>
 {/if}

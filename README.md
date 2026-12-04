@@ -84,17 +84,17 @@ part works, written for whoever maintains it.
 | `GET /stats`                             | required      | Redirects to `/waitlist`, which replaced it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `GET /enroll`, `/dashboard`              | required      | Redirect to `/`, which replaced both                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `GET /students`                          | staff         | Find a controller: the roster and anyone with a request, by CID or name, searched as you type; `?open=1` keeps those with an open one; `?page=` pages them, 50 to a page (past the end shows the last)                                                                                                                                                                                                                                                                                                                                                                                      |
-| `GET /students/{cid}`                    | staff/teacher | One controller: timeline, every request, VATUSA training records, (staff) email and credentials                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `GET /students/{cid}`                    | staff/teacher | One controller: timeline, every request, VATUSA training records with every gradesheet of every request among them (alone when VATUSA can't be read), (staff) email and credentials                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `POST /students/{cid}`                   | staff/teacher | `?/setCertification`, `?/toggleEndorsement` (staff); `?/comment` (whoever may open the page)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `GET /students/{cid}/enrollments/{key}`  | staff/teacher | One request by its TRK key: its lesson plans and training records narrowed to it; (`training:students:manage`) the card read live, Enrollment details read only, and staff's actions while open; (admin) Enrollment details to change, other facilities' records, Who taught them, the lessons open on it and its report too; (teacher) `/teach`'s actions                                                                                                                                                                                                                                  |
-| `POST /students/{cid}/enrollments/{key}` | staff/teacher | `/waitlist`'s actions on the request (Change next lesson, `?/place`, `?/allowExaminer` and `?/discardLesson` included), as `POST /waitlist` takes them; `?/edit` (admin), as Edit card; `?/editAvailabilityAndContact` (admin, and the request's assigned teacher; others 404); `/teach`'s actions (teacher), as `POST /teach` takes them                                                                                                                                                                                                                                                   |
+| `POST /students/{cid}/enrollments/{key}` | staff/teacher | `/waitlist`'s actions on the request (Change next lesson, `?/place`, `?/allowExaminer` and `?/discardLesson` included), as `POST /waitlist` takes them; `?/edit` (admin), as Edit card; `?/editAvailabilityAndContact` (admin, and the request's assigned teacher; others 404); `/teach`'s actions (teacher), as `POST /teach` takes them; `?/releaseExam` (admin too)                                                                                                                                                                                                                      |
 | `GET /certifications`                    | required      | Redirects (308) to `/students`, keeping `q`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `GET /certifications/{cid}`              | required      | Redirects (308) to `/students/{cid}`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `POST /waitlist`                         | staff         | `?/assignVatusa`, `?/completeVatusa`, `?/assignTeacher`, `?/changeTeacher`, `?/changeNextLesson`, `?/place`, `?/allowExaminer` (admin), `?/discardLesson` (admin), `?/withdrawStudent`, `?/editAvailability`, `?/removeStudent`; each refused at Audit (409)                                                                                                                                                                                                                                                                                                                                |
 | `GET /waitlist/enroll`                   | staff         | Enroll a controller: anyone on the roster, in any course a student can enrol in; `?cid=&course=` shows an open request (refused) and the requirements not met (warned)                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `POST /waitlist/enroll`                  | staff         | `?/enroll` files the request through `enrol()`, as `/`'s `?/enroll` does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `GET /teach`                             | teacher       | Lessons open for other teachers, a teacher's own students (next and last lesson, their actions), rating exams, slots, qualifications, resources                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `POST /teach`                            | teacher       | `?/changeNext`, `?/completeTraining`, `?/claimExam`, `?/completeExam`, `?/failExam`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `POST /teach`                            | teacher       | `?/changeNext`, `?/completeTraining`, `?/claimExam`, `?/releaseExam`, `?/completeExam`, `?/failExam`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `GET /teach/students`                    | teacher       | Teach another student: gradesheet students they may teach who are not theirs, each with its actions; searched by name or CID on the page                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `POST /teach/students`                   | teacher       | `/teach`'s actions, for the rows here                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `GET /teach/report/{id}`                 | teacher       | A training report form for one of their students                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -135,7 +135,7 @@ message of the new text; saving the same text tells nobody. Last save wins.
 
 On a request's page the same dialog, with a "Contact by" select (Discord or Email),
 is opened by the Training panel's "Edit availability and contact" for a training
-admin and the request's assigned teacher
+admin and the request's assigned teacher, staff who manage students included
 (`?/editAvailabilityAndContact`, `availabilityActions` in the student-actions
 module; the stages are `staffOffers()`'s). Contact is written to the card's
 `Notification Prefrence` in the same Jira call as the availability, then both are
@@ -171,8 +171,10 @@ A request's page, `/students/{cid}/enrollments/{key}`, opens to the same
 teacher for that request alone (`teacherOnRequest()` in the student-actions
 module), and to `training:students:manage` (training admins included), who get
 staff's page there even if they also teach the student; it is a 404 to anyone
-else, certification staff included. Only training admins can change Enrollment
-details there (staff read it), and only they see other facilities' records and
+else, certification staff included. `mayOpenRequestPage()` in the
+student-actions module says who, for the page's load and for every link to it.
+Only training admins can change Enrollment details there (staff read it), and
+only they see other facilities' records and
 Who taught them on it.
 Roles are assigned in identity, not here.
 
@@ -256,8 +258,9 @@ copy, the next lesson gives way to "You’re in training". Library links are
 "Your training request" is `ownTimeline()` in `src/lib/own-timeline.ts`, a
 plain function the load (`ownTimelineSteps()`) feeds: joined; VATUSA's written
 course where the course has one; Teacher assigned (the card's date); the
-edition's lesson plans, or one Training step; at Needs CATP the plan being put
-together; the rating exam; "Course complete". Plans are listed when the request
+edition's lesson plans, or one Training step; at Needs CATP "Rating exam not
+passed" (`unmet`, on the card's `RE Failed` day, when the card has one) and the
+plan being put together; the rating exam; "Course complete". Plans are listed when the request
 has a kept edition, or on the waitlist of a course switched on (its current
 edition); the CMS down with no copy gives the Training step. Each lesson is a
 line by its start, with a "Gradesheet" link: `done` passed, `unmet` not passed
@@ -323,7 +326,7 @@ Every 10 minutes (`*/10 * * * *`), in this order:
 | jira board import         | Creates rows for TRK issues filed by hand on the board (`importBoardIssues`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | enrollment reconcile      | Files enrollments that never reached Jira (`reconcileEnrollments`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | enrollment status sweep   | Reads TRK status, Teacher and RE Instructor back (`sweepEnrollmentStatuses`), then dates up to 20 open rows from the changelog (`backfillStatusSince`)                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| owed editions             | Keeps the course's current edition for requests owed one since the CMS could not be read; asks the CMS nothing when none is owed (`fillOwedEditions`)                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| owed editions             | Keeps the course's current edition for requests owed one since the CMS could not be read; asks the CMS nothing when none is owed (`fillOwedEditions`). While the CMS can't be read it reports how many are still owed and doesn't fail, until it has been unreadable for an hour, when it fails (one alert to the tech team, and one when it recovers); requests on a course with no published edition are reported once a day                                                                                                                                              |
 | roster removals           | Removes requests whose student left the home roster, restores them on return (`processRosterRemovals`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | lesson drafts             | Deletes the lesson drafts of requests closed for good, such as a restore window that ran out (`deleteClosedDrafts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | gradesheet filing         | Sends the gradesheets not on VATUSA yet, oldest first, ten a run, after looking for each among the student's records, then alerts the training admins to one unfiled after an hour or too long, then sends the corrections VATUSA is behind on and alerts the training admins to one behind an hour, then retries the card moves gradesheets owe and alerts the training admins to one Jira has refused for an hour, then deletes the VATUSA records voided gradesheets owe and alerts the training admins to one still owed an hour after the void (`runGradesheetFiling`) |
@@ -503,12 +506,12 @@ set to ignore scripts, and would then publish nothing but `package.json`.
 
 ## Bindings
 
-| Binding     | Type                                                       | What it's for                                                                                                                                                                                                                                                                                                                                                                          |
-| ----------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LARRY`     | Service (→ `indy-larry`)                                   | Discord notices, and the group calls; see Notifications and Groups                                                                                                                                                                                                                                                                                                                     |
-| `COMMUNITY` | Service (→ `community-website`, entrypoint `CommunityRpc`) | A teacher's bio, for the student's "Your teacher" panel: `getBio(cid)`, plain text, asked for on each visit and kept nowhere. Null, an error, no binding or no answer in 2 seconds leaves the panel without it, logged. There is no types package: `src/lib/server/community.ts` copies `CommunityRpc` from community-website's README ("RPC for other Workers"); change both together |
-| `DB`        | D1 (`training-db`)                                         | Roster mirror, and the training data this app owns                                                                                                                                                                                                                                                                                                                                     |
-| `ASSETS`    | Static assets                                              | SvelteKit client build                                                                                                                                                                                                                                                                                                                                                                 |
+| Binding     | Type                                                       | What it's for                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LARRY`     | Service (→ `indy-larry`)                                   | Discord notices, and the group calls; see Notifications and Groups                                                                                                                                                                                                                                                                                                                                                                                   |
+| `COMMUNITY` | Service (→ `community-website`, entrypoint `CommunityRpc`) | A teacher's bio, for the student's "Your teacher" panel: `getBio(cid)`, plain text, asked for on each visit (not for a paused request, whose page draws no teacher panel) and kept nowhere. Null, an error, no binding or no answer in 2 seconds leaves the panel without it, logged. There is no types package: `src/lib/server/community.ts` copies `CommunityRpc` from community-website's README ("RPC for other Workers"); change both together |
+| `DB`        | D1 (`training-db`)                                         | Roster mirror, and the training data this app owns                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `ASSETS`    | Static assets                                              | SvelteKit client build                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 | Var                      | Value                                                              |
 | ------------------------ | ------------------------------------------------------------------ |
@@ -581,7 +584,7 @@ src/
 │   │   ├── PagedList          a panel's list in pages under Centerline's Pagination, its tallest page's height throughout
 │   │   ├── PersonHeader       a person's page header: name, CID, rating, what they are here
 │   │   ├── Timeline           a person's timeline on Centerline, five to a page
-│   │   └── TrainingRecords    the Training records panel: VATUSA's records, ten to a page, each in a popup
+│   │   └── TrainingRecords    the Training records panel: VATUSA's records and gradesheets, ten to a page
 │   ├── error-page.ts          the error page's tab title by status, and its links (a 404, signed in)
 │   ├── format.ts              date formatting, pinned to one locale
 │   ├── job-health.ts          the cron's interval (client-safe)
@@ -595,7 +598,7 @@ src/
 │   │   ├── vatusa.ts          VATUSA roster fetch (no API key needed) and the academy
 │   │   ├── vatusa-records.ts  VATUSA's training records (CTRS): the only code that calls them
 │   │   ├── vatusa-cache.ts    VATUSA reads kept 15 minutes, shared by every viewer
-│   │   ├── training-records.ts the Training records panel's records, and narrowing them to a request
+│   │   ├── training-records.ts the Training records panel's records and gradesheets, and narrowing them to a request
 │   │   ├── own-records.ts     a student's own `/records`: gradesheets and CTRS records with none
 │   │   ├── ctrs-notes.ts      a CTRS record's notes, cleaned to VATUSA's own tags for showing
 │   │   ├── vatsim.ts          VATSIM v2 controlling history, and a member's connection now (no API key needed)
@@ -779,9 +782,12 @@ card or a notice can still name them), with one lookup each
   teacher having none. A page shows the teacher without initials. A form action
   that matches or writes a teacher by initials (assigning or changing a teacher
   and Restore now on `/waitlist`, every `/teach` action and the training
-  report, Edit card) refuses first, with a 503 and "Couldn't read initials from
+  report, Edit card) refuses with a 503 and "Couldn't read initials from
   Indy Center sign-in. Try again in a few minutes.", before anything goes to
-  Jira, VATUSA or D1, so an outage never writes a CID where initials belong. A
+  Jira, VATUSA or D1, so an outage never writes a CID where initials belong.
+  Assigning and changing a teacher ask the request's stage first, so at Audit
+  (or a stage the action isn't for) the stage's 409 answers whether identity is
+  up or not. A
   cron job that needs them stops (see [Scheduled work](#scheduled-work)), and
   every teacher's group is served on hold.
 
@@ -864,6 +870,9 @@ The rating exam post is the one notice this app goes on looking after. It
 carries a **Status** line ("Waiting for an examiner", then "Claimed by …") and
 an **Open Teach** button, is changed in place as the exam is claimed, and is
 deleted once the exam is over (`updateExamPosts` in `enrollments/announce.ts`).
+A claim released, here or by clearing `RE Instructor` on the board, posts it
+afresh, pinging the evaluators again, and deletes the claimed post once the new
+one is out; a pass counts it as updated.
 That needs Larry 1.2.0 or later.
 
 **A status renamed on the board stops the app reading every card in it.** The
@@ -1059,7 +1068,8 @@ availability optional, stored empty if left so (the student may fill it on `/`).
 No reason is asked. Saving is `enrol()` (`$lib/server/enrollments/enrol.ts`),
 the same function `/`'s `?/enroll` calls: it reads the student's standing
 (`ownStanding()`) and refuses when a request is open to them (paused counts, Audit
-does not), then files the row, the card, the earlier-VATUSA-pass check and the
+does not; "<name> already has an open request for <course name>.", the course by
+name as Change course's refusal has it), then files the row, the card, the earlier-VATUSA-pass check and the
 training admins' notice. The row keeps who enrolled them (`enrolled_by`), which the
 card and the notice say, and the terms agreement stays empty. A student who chose
 Discord is messaged. What a student would be held to only warns
@@ -1131,7 +1141,9 @@ change course.` at any other stage): any other course. The date joined and
   Jira has accepted (a card read doesn't apply the course), and Jira refusing
   changes nothing. A request not filed yet changes its row alone. The dates and
   reminders sent clear, and so do a kept edition, its passes, a placing and the
-  plans it credited, and the next lesson; an open lesson draft is deleted, and
+  plans it credited, and the next lesson; for a request back from Needs CATP
+  (`gradesheets_ended_on` set), the day gradesheets ended and the day a teacher
+  was assigned clear too, so the new course gets gradesheets; an open lesson draft is deleted, and
   the request's `revision` moves on, so a Place dialog opened before is refused
   as stale. The dialog warns of each thing lost (`courseChangeWarnings()`:
   written-course dates, a placing and its credit, a kept edition). Enrollment
@@ -1224,7 +1236,7 @@ and not retried, so the count can run short, never long.
 are still stamped by the step that earns them, because the certification is
 held on a card that reaches Audit without them.
 
-**Reading a card also keeps three things on the request**, in the same write
+**Reading a card also keeps four things on the request**, in the same write
 that applies it (`applyIssueMove`, and the board import's insert), so the
 webhook, the sweep, the read-back after a step here and the import all do it:
 
@@ -1234,6 +1246,9 @@ webhook, the sweep, the read-back after a step here and the import all do it:
   filled at its next read; a closed one stays empty.
 - **Gradesheets end** (`gradesheets_ended_on`): the facility day the card is
   first read at Needs CATP. For that request for good.
+- **RE Failed** (`re_failed_on`): the card's `RE Failed`, the latest failed
+  rating exam's day, as each read has it (an imported card's at its first read
+  after the import); empty when the card's is. The student's timeline shows it at Needs CATP.
 - **The edition** (`edition_id`, `edition_number`): the course's current
   edition, kept the first time the card is read as In Training with a teacher,
   when before that read the request was on the waitlist or had no teacher, and
@@ -1883,8 +1898,11 @@ are read for one course and edition or one request, never by a list of CIDs.
 - **Times.** Per plan: planned (now, in the CMS), the average first lesson, the
   average total with repeats, and its students. A module's or the course's row
   counts the students who passed the whole of it (`standing()`); a module with
-  only the rating exam has no row. With the CMS unreadable and no copy, the
-  report goes without planned times and modules.
+  only the rating exam has no row. With the catalogue unreadable and no copy,
+  the report goes without task groups' names.
+- With the edition unreadable and no copy (the CMS down), there is no report:
+  exam lessons can't be told from the rest. `/stats/courses/{code}` and the
+  request's page say "The course report can't be read right now." instead.
 - A course with no gradesheets says "No gradesheets yet."
 
 ### The end of a course
@@ -1955,6 +1973,10 @@ teacher.", "Confirm the approval first."; answers 403 "Only a training admin can
 allow an examiner." to anyone else). The teachers offered
 (`examinerChoices()`) are active on the roster, evaluate the course, aren't the
 student, and are refused now, by the shares read live, and not already allowed.
+When two admins allow at once, the second (a teacher allowed already, or a write
+that finds the allowances changed while the request is still at Rating Exam) is
+refused with a 409 "<student>'s examiner was just allowed by someone else." and
+the page reloads.
 The allowance is kept on the request (`enrollments.allowed_examiners`: who and
 when, several allowed), noted on the card, and shown as "Allowed examiner" in
 the Training panel. The exam's post isn't sent again and the teacher isn't
@@ -1988,16 +2010,17 @@ teacher roster, not the student, Teacher or Teacher and Evaluator on the course,
 any teacher for Custom Training), asked when staff give a student a teacher and
 whenever a teacher reaches a student (`mayOpenRequest()`).
 
-| Step                        | Who                                                                  | What happens on the card                                                                    |
-| --------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Training report, ticked     | the teacher on the card (`/teach/report`)                            | `Training Completed` dated; moved to Rating Exam, or — for a course with no exam — to Audit |
-| Mark training complete      | the teacher on the card, at In Training (`/teach`)                   | the same, with no training report filed                                                     |
-| Claim this exam             | any evaluator on that course except the student's teacher (`/teach`) | they become its `RE Instructor`                                                             |
-| Training report: passed     | that examiner (`/teach/report`)                                      | `RE Completed` dated; moved to Audit                                                        |
-| Training report: not passed | that examiner (`/teach/report`)                                      | moved to Needs CATP; `Training Completed` kept                                              |
-| Passed / Not passed         | that examiner (`/teach`)                                             | the same, with no training report filed                                                     |
-| _(automatic)_               | the app                                                              | the certification is applied; `Certificate Updated` dated                                   |
-| Audit complete              | a training admin (`/admin/audit`)                                    | moved to Completed                                                                          |
+| Step                        | Who                                                                                    | What happens on the card                                                                    |
+| --------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Training report, ticked     | the teacher on the card (`/teach/report`)                                              | `Training Completed` dated; moved to Rating Exam, or — for a course with no exam — to Audit |
+| Mark training complete      | the teacher on the card, at In Training (`/teach`)                                     | the same, with no training report filed                                                     |
+| Claim this exam             | any evaluator on that course except the student's teacher (`/teach`)                   | they become its `RE Instructor`                                                             |
+| Release this exam           | that examiner (`/teach`, the request's page), or a training admin (the request's page) | `RE Instructor` cleared, the reason in the card's note; still at Rating Exam                |
+| Training report: passed     | that examiner (`/teach/report`)                                                        | `RE Completed` dated; moved to Audit                                                        |
+| Training report: not passed | that examiner (`/teach/report`)                                                        | moved to Needs CATP; `Training Completed` kept                                              |
+| Passed / Not passed         | that examiner (`/teach`)                                                               | the same, with no training report filed                                                     |
+| _(automatic)_               | the app                                                                                | the certification is applied; `Certificate Updated` dated                                   |
+| Audit complete              | a training admin (`/admin/audit`)                                                      | moved to Completed                                                                          |
 
 TRK's status for a finished course waiting on the TA is **Audit** (Certification
 Update until 2026-10-06). The app's own name for it is still
@@ -2014,6 +2037,19 @@ Custom Training it also asks whether a rating exam is required, and Mark
 complete stays disabled until one is chosen. The card comment says no training
 report was filed through the app, so the TA checks the CTRS record exists at
 audit. Claim this exam asks in the same dialog (`ConfirmDialog.svelte`).
+
+**An examiner can give a claimed exam up** (decisions/0055): **Release this
+exam**, in the examiner's menu on `/teach` and on the request's page, where a
+training admin has it too, for anyone's claim. Who may is one rule,
+`mayReleaseExam()` in `examiners.ts`; the step is `releaseExam()`. It asks for
+a reason (500 characters) in Centerline's `ConfirmDialog`, re-reads the card as
+the claim does, clears `RE Instructor` and notes "Rating exam claim released by
+{name}: {reason}." on the card. Refused, in this order: a request no longer at
+Rating Exam as the claim is (403); "This exam has no examiner to release." (409,
+the card read back); "This exam is claimed by {initials}, not you." (403); "Give
+a reason for releasing this exam." on the dialog's field (400). The student
+isn't told, and stays at Rating Exam; anyone allowed may claim it again. The
+exam post goes up again as a new "Waiting for an examiner" post.
 
 **A gradesheet student's course ends only once every lesson plan is passed**
 (decisions/0049): every plan of their kept edition, as it is now, that is not an
@@ -2245,11 +2281,22 @@ and Next, and the contact, and for a
 gradesheet student a **Lesson plans** panel: each lesson plan of the kept
 edition but the exam, passed (a counting pass), else its latest lesson's result,
 else Not started, with how many lessons it took (`planStandings()` in
-`$lib/passing`). While the edition can't be read the panel says the CMS can't
+`$lib/passing`); a plan's name links its latest gradesheet (a voided one aside).
+While the edition can't be read the panel says the CMS can't
 be read. When the next lesson is a repeat, **Outstanding on {plan}** lists the
-required tasks still below the minimum (`outstandingOn()`). A gradesheet's
-VATUSA record shows in Training records as its lesson, opening
-`/gradesheets/{id}`. A student's name on `/teach`, Teach another student, lesson
+required tasks still below the minimum (`outstandingOn()`), each with the
+reason from the newest gradesheet of the plan (by start, a voided one aside)
+that graded it, none when that line has no reason (`reasonFor()`). While
+identity can't be read (`identityDown`) a caution Alert says "Names can't be
+read right now, so initials are shown." above the panels. Training records
+lists every gradesheet of the request from the moment it is filed, whatever
+its day or position (`panelGradesheets()`, `readRecordsPanel()`): its lesson
+plan, result, teacher, length and where taught, "Not filed yet" until VATUSA
+holds its record and VATUSA's progress after, when it stands for that record,
+which isn't listed again. A voided one is marked Voided. While VATUSA can't be
+read the gradesheets are listed under the panel's line saying so, without
+whether VATUSA holds them. A gradesheet, in either panel, links
+`/gradesheets/{id}` only for someone `gradesheetReader()` lets read it. A student's name on `/teach`, Teach another student, lesson
 setup, the lesson's bar and a gradesheet opens the request's page
 (`studentLink()` in `$lib/card-page.ts`; `/students/{cid}` for a request with
 no card yet, or a gradesheet reader who may open only that).
@@ -2347,7 +2394,12 @@ copy is kept. There is no shared package: `courseware-schema.ts` is this app's
 own zod schema of those documents, copied by hand from the types in payload's
 `src/courseware/document.ts`, and a change there is copied here. It drops the
 fields it doesn't name, so an addition in payload breaks nothing; a field that
-is missing or of another type rejects the whole document. Unlike the teacher
+is missing or of another type rejects the whole document. A new value of one of
+payload's enums doesn't: those nothing here branches on (position types,
+ratings, a credential's kind, an edition's status) are read as strings, and a
+lesson plan location or a scenario event difficulty the app doesn't know is read
+as `classroom` or as none (shown at every difficulty), logged once per edition
+read. Unlike the teacher
 resources, an unset `CMS_URL` or `TRAINING_API_TOKEN` is an error for these
 reads (`CmsNotConfiguredError`), even when a copy is kept.
 

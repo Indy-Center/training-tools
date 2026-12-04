@@ -15,6 +15,7 @@
 	} from '@indy-center/centerline-svelte';
 	import { CMS_UNREADABLE, NO_PUBLISHED_EDITION } from '$lib/gradesheets-switch';
 	import Report from '$lib/components/reports/Report.svelte';
+	import { REPORT_UNREADABLE } from '$lib/course-report';
 
 	let { data, form } = $props();
 
@@ -111,6 +112,8 @@
 
 	{#if data.report}
 		<Report report={data.report} />
+	{:else if data.unreadable}
+		<Alert level="caution">{REPORT_UNREADABLE}</Alert>
 	{:else}
 		<EmptyState size="inline">No gradesheets yet.</EmptyState>
 	{/if}

@@ -22,6 +22,12 @@ import { standing, type FiledLesson } from '$lib/passing';
 import type { GradesheetLine } from '$lib/db/schema/gradesheets';
 
 /**
+ * Shown instead of a report while its edition can't be read (the CMS down, no
+ * copy kept): without the outline, exam lessons can't be told from the rest.
+ */
+export const REPORT_UNREADABLE = "The course report can't be read right now.";
+
+/**
  * One task of a lesson, as its gradesheet copied it. A null mark is a repeat's
  * hidden line (a required task left to an earlier lesson): passing reads it,
  * and no average, count or reason does.

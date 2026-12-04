@@ -153,19 +153,30 @@ describe('/stats/courses/[code] report', () => {
 		expect(await open()).toMatchObject({ chosen: 'a-gc-v1', report: null });
 	});
 
-	it('reports without planned times or modules while the CMS can’t be read', async () => {
+	it('shows no report, only that it can’t be read, while the CMS is down with no copy', async () => {
 		cmsWith().fail('down');
 		await lesson(3);
 
 		const data = await open();
 
 		expect(data.editions).toEqual([{ id: 'a-gc-v1', label: 'Edition 1' }]);
-		expect(data.report.averages.children.map((r: { label: string }) => r.label)).toEqual([
-			'A-GC-1 Made-up lesson A-GC-1'
-		]);
-		expect(data.report.times.map((r: { planned: number | null }) => r.planned)).toEqual([
-			null,
-			null
-		]);
+		expect(data).toMatchObject({ chosen: 'a-gc-v1', report: null, unreadable: true });
+	});
+
+	it('reports from the kept copy while the CMS is down', async () => {
+		const cms = cmsWith();
+		await lesson(3);
+		await open();
+		cms.fail('down');
+
+		const data = await open();
+
+		expect(data).toMatchObject({ unreadable: false, report: { lessons: 1 } });
+	});
+
+	it('says nothing can’t be read for a course with no gradesheets while the CMS is down', async () => {
+		cmsWith().fail('down');
+
+		expect(await open()).toMatchObject({ report: null, unreadable: false });
 	});
 });

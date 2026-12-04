@@ -17,6 +17,7 @@ import {
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
 import { describeNamedActions } from '$lib/testing/named-actions';
+import { fakeLarry } from '$lib/testing/larry';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { saveShares } from '$lib/server/enrollments/training-share';
 import { actions } from './+page.server';
@@ -26,7 +27,8 @@ describeNamedActions('/teach', actions, [
 	'claimExam',
 	'completeExam',
 	'completeTraining',
-	'failExam'
+	'failExam',
+	'releaseExam'
 ]);
 
 const ENV = { ...JIRA_ENV, ...IDENTITY_ENV, ...CMS_ENV } as unknown as Partial<Env>;
@@ -541,6 +543,188 @@ describe('/teach ?/claimExam', () => {
 
 		expect(await run('1000002')).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
 		expect(trk.writes()).toEqual([]);
+		expect(trk.comments()).toEqual([]);
+	});
+});
+
+describe('/teach ?/releaseExam', () => {
+	const REASON = 'Made-up reason: away for two weeks.';
+	const NOTE = (name: string) =>
+		`Rating exam claim released by ${name}: ${REASON}. (through training.flyindycenter.com)`;
+
+	/** A POST to `?/releaseExam` by `cid`, with `roles`. */
+	function release(cid: string, reason = REASON, roles: string[] = []) {
+		const event = post(cid, { id: 'req-1', reason });
+		event.locals.session = testSession({ cid, name: 'Sam Teacher' }, roles);
+		return actions.releaseExam(event);
+	}
+
+	/** TRK at `status`, its RE Instructor reading `examiner`. */
+	function examBoard(examiner: string | null, status = 'Rating Exam') {
+		const fields = examiner ? { [RE_INSTRUCTOR_FIELD]: { value: examiner } } : {};
+		const trk = fakeBoard(
+			{ 'TRK-1': { status, fields } },
+			{ options: { [RE_INSTRUCTOR_FIELD]: ['OT', 'ST', 'XX'] } }
+		);
+		vi.stubGlobal('fetch', identityBeside(routeFetch(trk), { users }).fetch);
+		return trk;
+	}
+
+	const row = async () =>
+		(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, 'req-1') }))!;
+
+	beforeEach(async () => {
+		await db.insert(teachersTable).values({ cid: '1000003', roles: ['INS'] });
+		await db.insert(teacherQualificationsTable).values([
+			{ id: 'q-ot', cid: '1000002', code: 'S-GC', level: 'evaluator', basis: 'manual' },
+			{ id: 'q-xx', cid: '1000003', code: 'S-GC', level: 'evaluator', basis: 'manual' }
+		]);
+	});
+
+	it('lets the examiner release it: the card’s examiner cleared, the reason in its note', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+		const trk = examBoard('OT');
+
+		expect(await release('1000002')).toEqual({ flowDone: 'Exam released for Jo Rivera.' });
+		expect(trk.writes('TRK-1')).toEqual([{ [RE_INSTRUCTOR_FIELD]: null }]);
+		expect(trk.comments()).toEqual([NOTE('Sam Teacher')]);
+		expect(trk.moves()).toEqual([]);
+		// Read back: nobody holds it now, and the student is still at Rating Exam.
+		expect(await row()).toMatchObject({ reInstructor: null, status: 'rating-exam' });
+	});
+
+	it('messages nobody directly: the student isn’t told', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+		examBoard('OT');
+		const larry = fakeLarry();
+		const event = post('1000002', { id: 'req-1', reason: REASON });
+		const withLarry = { ...event, platform: { env: { ...ENV, LARRY: larry.binding } } };
+
+		expect(await actions.releaseExam(withLarry as typeof event)).toEqual({
+			flowDone: 'Exam released for Jo Rivera.'
+		});
+		expect(larry.direct).toEqual([]);
+	});
+
+	it('lets the examiner the card names by CID release it', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: '1000002' });
+		const trk = examBoard('1000002');
+
+		expect(await release('1000002')).toEqual({ flowDone: 'Exam released for Jo Rivera.' });
+		expect(trk.writes('TRK-1')).toEqual([{ [RE_INSTRUCTOR_FIELD]: null }]);
+	});
+
+	it('lets a training admin who doesn’t teach release another’s claim', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+		const trk = examBoard('OT');
+
+		expect(await release('3000009', REASON, ['training:admin'])).toEqual({
+			flowDone: 'Exam released for Jo Rivera.'
+		});
+		expect(trk.writes('TRK-1')).toEqual([{ [RE_INSTRUCTOR_FIELD]: null }]);
+		expect(trk.comments()).toEqual([NOTE('Sam Teacher')]);
+	});
+
+	it('refuses another evaluator, saying whose claim it is', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+		const trk = examBoard('OT');
+
+		expect(await release('1000003')).toMatchObject({
+			status: 403,
+			data: { flowError: 'This exam is claimed by OT, not you.' }
+		});
+		expect(trk.calls).toEqual([]);
+	});
+
+	it('refuses the examiner our row names once the card names someone else, and reads it back', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+		const trk = examBoard('XX');
+
+		expect(await release('1000002')).toMatchObject({
+			status: 403,
+			data: { flowError: 'This exam is claimed by XX, not you.' }
+		});
+		expect(trk.writes()).toEqual([]);
+		expect(trk.comments()).toEqual([]);
+		expect(await row()).toMatchObject({ reInstructor: 'XX' });
+	});
+
+	it('refuses a card that names nobody, and reads it back', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+		const trk = examBoard(null);
+
+		expect(await release('1000002')).toMatchObject({
+			status: 409,
+			data: { flowError: 'This exam has no examiner to release.' }
+		});
+		expect(trk.writes()).toEqual([]);
+		expect(trk.comments()).toEqual([]);
+		expect(await row()).toMatchObject({ reInstructor: null });
+	});
+
+	it('refuses an exam our row says nobody holds, before asking Jira', async () => {
+		await addRequest({ status: 'rating-exam' });
+		const trk = examBoard(null);
+
+		expect(await release('3000009', REASON, ['training:admin'])).toMatchObject({
+			status: 409,
+			data: { flowError: 'This exam has no examiner to release.' }
+		});
+		expect(trk.calls).toEqual([]);
+	});
+
+	it('refuses a request no longer at Rating Exam as the claim does', async () => {
+		await addRequest({ status: 'needs-catp', reInstructor: 'OT' });
+		const trk = examBoard('OT', 'Needs CATP');
+
+		expect(await release('1000002')).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
+		expect(await release('3000009', REASON, ['training:admin'])).toMatchObject({
+			status: 403,
+			data: { flowError: NOT_YOURS }
+		});
+		expect(trk.calls).toEqual([]);
+	});
+
+	it('asks for a reason on the dialog’s field, after whose claim it is', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+		const trk = examBoard('OT');
+
+		expect(await release('1000002', '   ')).toMatchObject({
+			status: 400,
+			data: { releaseError: 'Give a reason for releasing this exam.' }
+		});
+		expect(await release('1000002', 'x'.repeat(501))).toMatchObject({
+			status: 400,
+			data: { releaseError: 'Keep this under 500 characters.' }
+		});
+		expect(await release('1000003', '')).toMatchObject({
+			status: 403,
+			data: { flowError: 'This exam is claimed by OT, not you.' }
+		});
+		expect(trk.calls).toEqual([]);
+	});
+
+	it('refuses someone who neither teaches nor is a training admin', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+		examBoard('OT');
+
+		await expect(release('3000009', REASON, ['training:students:manage'])).rejects.toMatchObject({
+			status: 403
+		});
+	});
+
+	it('says so when Jira won’t take it, as the claim does', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+		const trk = examBoard('OT');
+		trk.fail((call) => call.method === 'PUT', 400);
+
+		expect(await release('1000002')).toMatchObject({
+			status: 502,
+			data: {
+				flowError:
+					'Jira would not accept that for TRK-1, so nothing has changed. A training admin can see why on the card.'
+			}
+		});
 		expect(trk.comments()).toEqual([]);
 	});
 });

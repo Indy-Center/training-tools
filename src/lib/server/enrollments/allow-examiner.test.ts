@@ -199,7 +199,11 @@ describe('allowExaminer', () => {
 
 		expect(await allow(HEAVY)).toMatchObject({ ok: true });
 		expect(await allow(LIGHT)).toMatchObject({ ok: true });
-		expect(await allow(LIGHT)).toEqual({ ok: false, status: 400, message: CHOOSE_TEACHER });
+		expect(await allow(LIGHT)).toEqual({
+			ok: false,
+			status: 409,
+			message: "Jo Rivera's examiner was just allowed by someone else."
+		});
 		expect((await enrollment()).allowedExaminers?.map((a) => a.cid)).toEqual([HEAVY, LIGHT]);
 	});
 

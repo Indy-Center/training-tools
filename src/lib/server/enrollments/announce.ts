@@ -18,6 +18,7 @@ import {
 import {
 	announcementFor,
 	awaitingAuditNotice,
+	CLAIMED_BY,
 	EXAM_WAITING,
 	examReadyNotice,
 	examStatus,
@@ -292,6 +293,38 @@ async function updateExamPosts(
 			)
 			.returning({ id: enrollmentsTable.id });
 		if (claimed.length === 0) continue;
+
+		// A claim released, here or on the board: the exam is open again, so it is
+		// posted afresh, pinging the evaluators, rather than edited back without a ping.
+		if (shown?.startsWith(CLAIMED_BY) && status === EXAM_WAITING) {
+			const notice = examReadyNotice(
+				{
+					...describe(enrollment, people, env?.JIRA_BASE_URL),
+					availability: enrollment.availability
+				},
+				await people.evaluators(enrollment)
+			);
+			const { outcome, messageId: posted } = await notifyTracked(env, notice);
+
+			if (outcome === 'failed') {
+				// The claimed post stays up until the new one is out.
+				await db
+					.update(enrollmentsTable)
+					.set({ examMessageId: messageId, examMessageStatus: shown })
+					.where(eq(enrollmentsTable.id, enrollment.id));
+			} else {
+				// Out, posted or queued (or skipped, with no larry): the claimed post goes,
+				// as `announceArrivals` replaces one. Queued rather than posted has no id,
+				// and so is never changed afterwards.
+				await notifyDelete(env, 'instructors', messageId);
+				await db
+					.update(enrollmentsTable)
+					.set({ examMessageId: posted, examMessageStatus: posted ? EXAM_WAITING : null })
+					.where(eq(enrollmentsTable.id, enrollment.id));
+				if (outcome === 'sent') changed.updated += 1;
+			}
+			continue;
+		}
 
 		const outcome =
 			status === null

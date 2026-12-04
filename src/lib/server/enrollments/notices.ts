@@ -121,6 +121,9 @@ export function withdrawnNotice(request: NoticeRequest & { was: string }): Notic
 /** What the exam post says while nobody has claimed it. */
 export const EXAM_WAITING = 'Waiting for an examiner';
 
+/** How the exam post's status begins once someone has claimed it. */
+export const CLAIMED_BY = 'Claimed by ';
+
 /**
  * Where a rating exam stands, for its post in the instructors' channel: the
  * line it shows while the exam is open, or null once it is over — passed, not
@@ -134,7 +137,7 @@ export function examStatus(request: {
 	examiner: string | null;
 }): string | null {
 	if (request.withdrawn || request.status !== 'rating-exam') return null;
-	return request.examiner?.trim() ? `Claimed by ${request.examiner.trim()}` : EXAM_WAITING;
+	return request.examiner?.trim() ? `${CLAIMED_BY}${request.examiner.trim()}` : EXAM_WAITING;
 }
 
 /**

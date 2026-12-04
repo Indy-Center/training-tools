@@ -67,6 +67,8 @@ export type TimelineInput = {
 	vatusaCompletedOn: string | null;
 	/** The card's Teacher Assigned, the first kept. */
 	teacherAssignedOn: string | null;
+	/** The card's RE Failed: the latest failed rating exam's day. */
+	reFailedOn: string | null;
 	/** Who examines them, by name, at the rating exam. */
 	examiner: string | null;
 	/** The edition's lesson plans; null for one Training step. */
@@ -103,7 +105,8 @@ const step = (
 /**
  * The request's steps, first to last: joined; VATUSA's written course where
  * the course has one; Teacher assigned; the lessons (or one Training step);
- * at Needs CATP the plan being put together; the rating exam where the course
+ * at Needs CATP the exam not passed, on the card's RE Failed day when it has
+ * one, and the plan being put together; the rating exam where the course
  * has one; Course complete.
  */
 export function ownTimeline(input: TimelineInput): TimelineStep[] {
@@ -159,7 +162,16 @@ export function ownTimeline(input: TimelineInput): TimelineStep[] {
 	if (input.plans) steps.push(...lessonSteps(input, input.plans));
 	else steps.push(step('training', 'Training', catp ? 'done' : stage('in-training')));
 
-	if (catp) steps.push(step('catp', 'Corrective Action Training Plan', 'current'));
+	if (catp) {
+		// The exam they didn't pass, on the card's day, while the plan is put together. "Not
+		// passed" is in the label: Steps says `said` to screen readers only.
+		if (input.reFailedOn) {
+			steps.push(
+				step('exam-failed', 'Rating exam not passed', 'unmet', { date: input.reFailedOn })
+			);
+		}
+		steps.push(step('catp', 'Corrective Action Training Plan', 'current'));
+	}
 
 	// A course with an optional exam shows it only once it is in one.
 	if (afterTraining(input.course) === 'rating-exam' || input.status === 'rating-exam') {

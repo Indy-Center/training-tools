@@ -658,6 +658,32 @@ describe('/: your training request', () => {
 		]);
 	});
 
+	it('at Needs CATP: the rating exam not passed, on the day the card keeps', async () => {
+		await student({
+			...IN_TRAINING,
+			status: 'needs-catp',
+			createdAt: JOINED,
+			gradesheetsEndedOn: '2026-11-18',
+			reFailedOn: '2026-11-18'
+		});
+		await lessons();
+
+		const r = await request();
+
+		expect(shape(r).slice(-5)).toEqual([
+			'plan:plan-x-gc-2:upcoming',
+			'exam-failed:unmet',
+			'catp:current',
+			'exam:upcoming',
+			'complete:upcoming'
+		]);
+		expect(r.timeline.find((step: TimelineStep) => step.key === 'exam-failed')).toMatchObject({
+			label: 'Rating exam not passed',
+			said: null,
+			date: '2026-11-18'
+		});
+	});
+
 	it('names the examiner at the rating exam', async () => {
 		await db
 			.insert(rosterMembersTable)
@@ -709,5 +735,23 @@ describe('/ for a request paused by a roster removal', () => {
 
 		expect(data.flow).toBe('back-on-home-roster');
 		expect(data.request).toMatchObject({ course: 'S-GC' });
+	});
+
+	it.each([
+		['off the home roster', 'visit', 'left-home-roster'],
+		['home again', 'home', 'back-on-home-roster']
+	] as const)('%s: reads no bio, as no teacher panel is drawn', async (_when, membership, flow) => {
+		const getBio = vi.fn(async () => 'Made-up bio.');
+		community = { getBio };
+		({ users } = await seedStudent(db, {
+			member: { membership },
+			request: { ...removed, teacher: TEACHER.initials, rosterRemovedFrom: 'in-training' }
+		}));
+
+		const data = await visit();
+
+		expect(data.flow).toBe(flow);
+		expect(getBio).not.toHaveBeenCalled();
+		expect(data.request?.teacher?.bio ?? null).toBeNull();
 	});
 });

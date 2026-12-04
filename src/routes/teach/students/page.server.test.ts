@@ -81,6 +81,7 @@ const OFFERED_A_COVER = {
 	claim: false,
 	claimRefused: null,
 	result: false,
+	release: false,
 	evaluation: false
 };
 

@@ -7,8 +7,10 @@ import { getEnrollmentByIssueKey } from '$lib/server/enrollments/card-page';
 import { cardEditInput, editCard } from '$lib/server/enrollments/edit-card';
 import {
 	availabilityActions,
-	mayEditAvailabilityAndContact,
+	mayOpenRequestPage,
+	sessionMayEditAvailability,
 	staffActions,
+	staffMayRelease,
 	teacherActions,
 	teacherOnRequest
 } from '$lib/server/enrollments/student-actions';
@@ -26,8 +28,9 @@ import type { Actions, PageServerLoad } from './$types';
  * Enrollment details, other facilities' records and the request's report
  * (`$lib/server/courses/report`). A teacher who may open it
  * (`teacherOnRequest()` in the student-actions module) gets `/teach`'s actions
- * for the student instead. Anyone else, and a key that
- * isn't this controller's request, is a 404. Checked here and in every action:
+ * for the student instead. Who may open it is `mayOpenRequestPage()`'s; anyone
+ * else, and a key that isn't this controller's request, is a 404. Checked here
+ * and in every action:
  * `handle` only checks for a session, and a form action runs before any load.
  */
 export const load: PageServerLoad = async ({ locals, params, platform }) => {
@@ -39,6 +42,8 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
 	const enrollment = await getEnrollmentByIssueKey(locals.db, params.key);
 	if (!enrollment || enrollment.cid !== params.cid) missing();
 
+	if (!(await mayOpenRequestPage(locals.db, session, enrollment!))) missing();
+
 	// Staff who manage students get staff's page, even if they also teach the student.
 	const staff = canManageStudents(session.roles);
 	const teacher = staff
@@ -47,27 +52,37 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
 	if (!staff && !teacher) missing();
 
 	const admin = staff && isTrainingAdmin(session.roles);
-	const [data, report] = await Promise.all([
+	const [data, { report, unreadable: reportUnreadable }] = await Promise.all([
 		readEnrollmentPage(
 			locals.db,
 			platform?.env,
 			reads,
 			enrollment!,
 			!staff ? 'teacher' : admin ? 'admin' : 'staff',
+			session,
 			now
 		),
-		admin ? readRequestReport(platform?.env, locals.db, enrollment!, now) : Promise.resolve(null)
+		admin
+			? readRequestReport(platform?.env, locals.db, enrollment!, now)
+			: Promise.resolve({ report: null, unreadable: false })
 	]);
 
 	return {
 		...data,
 		/** A training admin's: averages, reasons and times for this request; null before a lesson counts. */
 		report,
+		/** A training admin's: the report's edition can't be read, so none is shown. */
+		reportUnreadable,
 		/** `/teach`'s actions for this student, as their row offers them; null for an admin. */
 		offer: teacher?.offer ?? null,
-		/** Edit availability and contact: a training admin's, and the assigned teacher's; never in the menu. */
-		mayEditAvailability: isTrainingAdmin(session.roles)
-			? mayEditAvailabilityAndContact(enrollment!, { admin: true, teacher: null })
+		/** Release this exam in staff's menu: a training admin's, or the examiner's (a teacher's is in `offer`). */
+		release: staff ? await staffMayRelease(locals.db, reads, session, enrollment!) : false,
+		/**
+		 * Edit availability and contact: a training admin's, and the assigned
+		 * teacher's, staff who manage students among them; never in the menu.
+		 */
+		mayEditAvailability: staff
+			? await sessionMayEditAvailability(locals.db, reads, session, enrollment!)
 			: (teacher?.editsAvailability ?? false),
 		choices: teacher?.choices ?? [],
 		nextCode: teacher?.nextCode ?? null,

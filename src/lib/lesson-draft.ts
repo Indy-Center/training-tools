@@ -179,14 +179,19 @@ export function pointText(point: GradePoint): string {
 	return String(point.number ?? point.label);
 }
 
-/** The events of a scenario taught at this difficulty: its own and every easier one's. All of them with no difficulty. */
+/**
+ * The events of a scenario taught at this difficulty: its own and every easier
+ * one's, and any with no difficulty. All of them with no difficulty.
+ */
 export function eventsAt(
 	scenario: Pick<Scenario, 'events'>,
 	difficulty: ScenarioDifficulty | null
 ): ScenarioEvent[] {
 	if (!difficulty) return scenario.events;
 	const level = SCENARIO_DIFFICULTIES.indexOf(difficulty);
-	return scenario.events.filter((e) => SCENARIO_DIFFICULTIES.indexOf(e.difficulty) <= level);
+	return scenario.events.filter(
+		(e) => e.difficulty === null || SCENARIO_DIFFICULTIES.indexOf(e.difficulty) <= level
+	);
 }
 
 type Plan = Omit<LessonPlan, 'body'>;

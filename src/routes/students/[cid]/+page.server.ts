@@ -1,6 +1,7 @@
 import { error, fail } from '@sveltejs/kit';
 import { canEditCertifications, isTrainingAdmin } from '$lib/utils/permissions';
 import { readRecordsPanel } from '$lib/server/training-records';
+import { studentPanelGradesheets } from '$lib/server/enrollment-page';
 import { requireRole, requireSession } from '$lib/server/guards';
 import { setCertification, toggleEndorsement } from '$lib/server/certifications';
 import { toastFromServer } from '@indy-center/centerline-svelte';
@@ -33,13 +34,15 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
 	);
 	if (!data) error(404, 'Not found');
 
-	// Another facility's records are for training admins only. Null: VATUSA
-	// can't be read, and the rest of the page loads.
+	// Another facility's records are for training admins only. Every gradesheet
+	// of the student's, on any request, is listed among them, and alone when
+	// VATUSA can't be read; the rest of the page loads either way.
 	const records = await readRecordsPanel(locals.db, platform?.env, params.cid, {
 		otherFacilities: isTrainingAdmin(session.roles),
-		now: new Date()
+		now: new Date(),
+		gradesheets: await studentPanelGradesheets(locals.db, session, params.cid)
 	});
-	return { ...data, records: records.readable ? records.records : null };
+	return { ...data, records: records.records, vatusaReadable: records.readable };
 };
 
 export const actions: Actions = {

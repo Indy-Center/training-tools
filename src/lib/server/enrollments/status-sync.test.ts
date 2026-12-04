@@ -4,6 +4,7 @@ import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { TEACHER_FIELD, type JiraStatusIssue } from '$lib/server/jira/status';
+import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { applyIssueMove, dateCardMove, sweepWindowMinutes } from './status-sync';
 
 const NOW = new Date('2026-09-23T12:00:00Z');
@@ -57,6 +58,49 @@ describe('applyIssueMove and status_since', () => {
 		const { outcome } = await applyIssueMove(db, issue('Rating Exam', 'AB'), older, NOW);
 		expect(outcome).toBe('stale');
 		expect(await since()).toEqual(SEEN);
+	});
+});
+
+describe('applyIssueMove and RE Failed', () => {
+	let db: Database;
+
+	beforeEach(async () => {
+		db = testDb();
+		await db.insert(enrollmentsTable).values({
+			id: 'e1',
+			cid: '1000001',
+			course: 'S-LC',
+			status: 'rating-exam',
+			submittedName: 'Jo Rivera',
+			teacher: 'AB',
+			jiraIssueKey: 'TRK-1'
+		});
+	});
+
+	const issue = (status: string, failed: string | null): JiraStatusIssue => ({
+		key: 'TRK-1',
+		fields: {
+			status: { name: status },
+			[TEACHER_FIELD]: { value: 'AB' },
+			[JIRA_FIELDS.reFailed]: failed
+		}
+	});
+	const reFailedOn = async () =>
+		(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, 'e1') }))!
+			.reFailedOn;
+
+	it('keeps the card’s RE Failed day on the row, and follows the card', async () => {
+		await applyIssueMove(db, issue('Needs CATP', '2026-09-22'), null, NOW);
+		expect(await reFailedOn()).toBe('2026-09-22');
+
+		const { outcome } = await applyIssueMove(db, issue('Needs CATP', '2026-09-23'), null, NOW);
+		expect(outcome).toBe('updated');
+		expect(await reFailedOn()).toBe('2026-09-23');
+	});
+
+	it('is null while the card has none', async () => {
+		await applyIssueMove(db, issue('Needs CATP', null), null, NOW);
+		expect(await reFailedOn()).toBeNull();
 	});
 });
 

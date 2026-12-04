@@ -30,6 +30,9 @@ import { readTrainingShares, type TrainingShares } from './training-share';
 export const CHOOSE_TEACHER = 'Choose a teacher.';
 export const CONFIRM_APPROVAL = 'Confirm the approval first.';
 const NOT_AT_EXAM = 'That request is no longer at Rating Exam. Reload the page.';
+/** The refusal when another admin allowed an examiner since this one's page was read. */
+const justAllowed = (enrollment: Pick<Enrollment, 'submittedName'>) =>
+	`${enrollment.submittedName}'s examiner was just allowed by someone else.`;
 
 export type ExaminerChoice = { cid: string; name: string };
 
@@ -73,7 +76,10 @@ export type AllowResult =
  * Allow `teacherCid` to examine. The request's stage and the admin's role are
  * the caller's to have checked. A teacher and the confirmation are required,
  * and the teacher must be one `examinerChoices()` offers, by the shares read
- * live now.
+ * live now. A teacher already allowed, or a write that finds the allowances
+ * changed since they were read while the request is still at Rating Exam, is
+ * another admin's allowing at the same time: refused (409) as just allowed by
+ * someone else; the page reloads on any refusal.
  */
 export async function allowExaminer(
 	env: Partial<Env> | undefined,
@@ -84,6 +90,10 @@ export async function allowExaminer(
 ): Promise<AllowResult> {
 	if (!input.teacherCid) return { ok: false, status: 400, message: CHOOSE_TEACHER };
 	if (!input.confirmed) return { ok: false, status: 400, message: CONFIRM_APPROVAL };
+
+	if (enrollment.allowedExaminers?.some((allowed) => allowed.cid === input.teacherCid)) {
+		return { ok: false, status: 409, message: justAllowed(enrollment) };
+	}
 
 	const { shares } = await readTrainingShares(db, env ?? {}, enrollment);
 	const choices = await examinerChoices(db, reads, enrollment, shares);
@@ -105,7 +115,14 @@ export async function allowExaminer(
 			)
 		)
 		.returning({ id: enrollmentsTable.id });
-	if (written.length === 0) return { ok: false, status: 409, message: NOT_AT_EXAM };
+	if (written.length === 0) {
+		const current = await db.query.enrollmentsTable.findFirst({
+			columns: { status: true },
+			where: eq(enrollmentsTable.id, enrollment.id)
+		});
+		const message = current?.status === 'rating-exam' ? justAllowed(enrollment) : NOT_AT_EXAM;
+		return { ok: false, status: 409, message };
+	}
 
 	// Noted only: the allowance stands though Jira can't be reached.
 	const config = resolveJiraConfig(env);

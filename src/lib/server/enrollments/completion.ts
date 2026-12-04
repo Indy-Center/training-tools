@@ -35,7 +35,20 @@ import { announceArrivals } from './announce';
 import { announcePairings } from './pairings';
 import { notify } from '$lib/server/notify';
 import { identityReads, type IdentityReads } from '$lib/server/teachers';
-import { examRefusal, mayClaimExam, mayRecordExam, type ExamStepAnswer } from './examiners';
+import {
+	examRefusal,
+	mayClaimExam,
+	mayRecordExam,
+	mayReleaseExam,
+	type ExamStepAnswer,
+	type ReleaseAnswer
+} from './examiners';
+import {
+	RELEASE_NO_EXAMINER,
+	releaseClaimedBy,
+	releaseNote,
+	releaseReasonError
+} from '$lib/exam-release';
 import { CANT_TELL, readTrainingShares } from './training-share';
 import { getCurrentQualifications } from '$lib/server/teachers/qualifications';
 import { certificationHeldNotice } from './notices';
@@ -73,6 +86,7 @@ import type { CourseEdition } from '$lib/server/cms/courseware';
  * `status`: the answer a route gives, where the step says (a course that
  * can't end yet, the CMS unreadable, Edit card's refusals). `detail`: what
  * Jira said, when it refused a write; `message` is what a person is told.
+ * `field`: the form field the message belongs on, where it is one.
  */
 export type FlowResult =
 	| { ok: true }
@@ -82,6 +96,7 @@ export type FlowResult =
 			refused?: boolean;
 			status?: 400 | 409 | 502 | 503;
 			detail?: string;
+			field?: 'reason';
 	  };
 
 /**
@@ -378,6 +393,71 @@ export async function claimExam(
 
 		await updateIssueFields(config, issueKey, { [RE_INSTRUCTOR_FIELD]: { id: option.id } });
 		await note(config, issueKey, `Rating exam claimed by ${examiner.name}.`);
+	});
+}
+
+/**
+ * Who releases a claim: a teacher (their initials say whether the card is
+ * theirs; null when they aren't one, or weren't read), or a training admin.
+ * `name` goes in the card's note.
+ */
+export type ReleaseActor = {
+	cid: string;
+	initials: string | null;
+	name: string;
+	admin: boolean;
+};
+
+/** Release this exam's refusal for `answer` and `reason`, in `mayReleaseExam()`'s order, the reason last. */
+function releaseRefusal(answer: ReleaseAnswer, reason: string): FlowResult | null {
+	if (!answer.ok) {
+		if (answer.reason === 'not-theirs') return refused();
+		if (answer.reason === 'no-examiner') {
+			return { ok: false, message: RELEASE_NO_EXAMINER, status: 409 };
+		}
+		return { ok: false, message: releaseClaimedBy(answer.examiner), refused: true };
+	}
+	const wrong = releaseReasonError(reason);
+	return wrong ? { ok: false, message: wrong, status: 400, field: 'reason' } : null;
+}
+
+/**
+ * The examiner who holds the claim on a rating exam, or a training admin,
+ * releases it (decisions/0055): `RE Instructor` is cleared, and the card's
+ * note gives the reason. The student isn't told; their status stays.
+ *
+ * Asked of our row first (`mayReleaseExam()`, then the reason), and asked
+ * again of the card, read just before the write as the claim reads it: a
+ * card that names nobody now, or someone else, is refused, and read back so
+ * the page shows it as it is. Our row follows through the read-back
+ * (`onCard()`), which also brings the exam post into line.
+ */
+export async function releaseExam(
+	db: Database,
+	env: Partial<Env> | undefined,
+	enrollment: Enrollment,
+	actor: ReleaseActor,
+	reason: string
+): Promise<FlowResult> {
+	const who = { admin: actor.admin, teacher: { cid: actor.cid, initials: actor.initials } };
+	const text = reason.trim();
+	const first = releaseRefusal(mayReleaseExam(enrollment, who), text);
+	if (first) return first;
+
+	return onCard(db, env, enrollment, 'release exam', async (config, issueKey) => {
+		const live = await fetchEnrollmentIssue(config, issueKey);
+		const named = live?.fields?.[RE_INSTRUCTOR_FIELD]?.value?.trim() || null;
+		const refusal = releaseRefusal(
+			mayReleaseExam({ status: enrollment.status, reInstructor: named }, who),
+			text
+		);
+		if (refusal) {
+			await syncEnrollmentIssue(db, env, issueKey);
+			return refusal;
+		}
+
+		await updateIssueFields(config, issueKey, { [RE_INSTRUCTOR_FIELD]: null });
+		await note(config, issueKey, releaseNote(actor.name, text));
 	});
 }
 

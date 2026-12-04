@@ -114,7 +114,7 @@ describe('/waitlist/enroll: the load', () => {
 	it('names an open request as the student would see it', async () => {
 		await post(ok);
 		const data = await visit(`?cid=${JO}&course=A-GC`);
-		expect(data.chosen.open).toEqual({ course: 'S-GC' });
+		expect(data.chosen.open).toEqual({ course: 'S-GC', name: 'Simple Ground Control' });
 		expect(data.chosen.warnings).toEqual([]);
 	});
 
@@ -212,7 +212,7 @@ describe('/waitlist/enroll: enrolling', () => {
 		const again = await post({ ...ok, course: 'A-GC' });
 		expect(again).toMatchObject({
 			status: 409,
-			data: { errors: { cid: 'Jo Rivera already has an open request for S-GC.' } }
+			data: { errors: { cid: 'Jo Rivera already has an open request for Simple Ground Control.' } }
 		});
 		expect(await rows()).toHaveLength(1);
 	});
@@ -225,7 +225,7 @@ describe('/waitlist/enroll: enrolling', () => {
 			.where(eq(enrollmentsTable.cid, JO));
 		expect(await post({ ...ok, course: 'A-GC' })).toMatchObject({
 			status: 409,
-			data: { errors: { cid: 'Jo Rivera already has an open request for S-GC.' } }
+			data: { errors: { cid: 'Jo Rivera already has an open request for Simple Ground Control.' } }
 		});
 	});
 

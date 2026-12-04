@@ -24,6 +24,12 @@ export type SyncState = InferSelectModel<typeof syncStateTable>;
  * The board import keeps one row per card it left unlinked
  * (`import-left-unlinked:<TRK key>`), so the training admins hear about each
  * once. Losing one sends that notice again.
+ *
+ * The owed editions job keeps when it first couldn't read the CMS
+ * (`owed-editions-unreadable`, deleted once it can, or nothing is owed), to
+ * fail only after an hour of it; and when it last said that requests are owed
+ * an edition their course hasn't published (`owed-editions-no-edition`), to
+ * say it once a day. Losing either restarts its count.
  */
 export const syncStateTable = sqliteTable('sync_state', {
 	key: text('key').primaryKey(),

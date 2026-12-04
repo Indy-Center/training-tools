@@ -17,12 +17,13 @@
 	import { vatusaEvaluationUrl } from '$lib/config';
 	import { examResultCopy } from '$lib/exam-result';
 	import { chosenStep, trainingCompleteCopy } from '$lib/mark-training-complete';
+	import ReleaseExamDialog from './ReleaseExamDialog.svelte';
 
 	/**
 	 * What a teacher may do to one student, as the student-actions module
 	 * offers it (`teacherOffers()`): Teach or Resume as the main button, with
-	 * Change next lesson, File training report, VATUSA's evaluation form and
-	 * Mark training complete behind its arrow; Claim, and Passed and Not passed,
+	 * Change next lesson, File training report, VATUSA's evaluation form,
+	 * Mark training complete and Release this exam behind its arrow; Claim, and Passed and Not passed,
 	 * beside it. The page it sits on spreads `teacherActions` into its actions:
 	 * each posts there, with the request's `id`.
 	 */
@@ -45,6 +46,8 @@
 			/** Why they can't claim it, when it is the 40% rule. */
 			claimRefused: string | null;
 			result: boolean;
+			/** Release this exam: the examiner on the card. */
+			release: boolean;
 			evaluation: boolean;
 		};
 		/** Change next lesson's lesson plans. */
@@ -58,6 +61,7 @@
 	let busy = $state(false);
 	let changing = $state(false);
 	let completing = $state(false);
+	let releasing = $state(false);
 	let pick = $state('');
 	/** Custom Training's choice in Mark training complete; empty until one is picked. */
 	let step = $state('');
@@ -85,7 +89,8 @@
 		...(offer.evaluation
 			? [{ label: 'VATUSA evaluation form', href: vatusaEvaluationUrl(student.cid), newTab: true }]
 			: []),
-		...(offer.completeTraining ? [{ label: 'Mark training complete', act: openComplete }] : [])
+		...(offer.completeTraining ? [{ label: 'Mark training complete', act: openComplete }] : []),
+		...(offer.release ? [{ label: 'Release this exam', act: () => (releasing = true) }] : [])
 	]);
 
 	/** Teach or Resume; else, unless Claim or the result is beside it, the first of the rest. */
@@ -197,6 +202,15 @@
 </div>
 {#if offer.claimRefused}
 	<p class="mt-2 text-sm text-muted-foreground">{offer.claimRefused}</p>
+{/if}
+
+{#if offer.release}
+	<ReleaseExamDialog
+		bind:open={releasing}
+		bind:busy
+		enrollmentId={student.enrollmentId}
+		student={student.name}
+	/>
 {/if}
 
 {#if offer.changeNext}

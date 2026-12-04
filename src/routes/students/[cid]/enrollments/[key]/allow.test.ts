@@ -4,7 +4,9 @@ import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { claimExam, failExam } from '$lib/server/enrollments/completion';
+import { allowExaminer } from '$lib/server/enrollments/allow-examiner';
 import { clearAllowedExaminers } from '$lib/server/enrollments/examiners';
+import { identityReads } from '$lib/server/teachers';
 import { applyIssueMove } from '$lib/server/enrollments/status-sync';
 import { TEACHER_FIELD, type JiraStatusIssue } from '$lib/server/jira/status';
 import { routeFetch } from '$lib/testing/fetch';
@@ -142,6 +144,60 @@ describe('?/allowExaminer', () => {
 			data: { sheetError: 'Choose a teacher.' }
 		});
 		expect((await request()).allowedExaminers).toBeNull();
+	});
+
+	const JUST_ALLOWED = {
+		status: 409,
+		data: { sheetError: "Jo Rivera's examiner was just allowed by someone else." }
+	};
+
+	it('tells the second admin allowing the same teacher that someone else just did', async () => {
+		await allow(OK);
+		expect(await allow(OK)).toEqual(JUST_ALLOWED);
+		expect((await request()).allowedExaminers).toEqual([
+			{ cid: COVER.cid, by: ADMIN.cid, at: NOW.getTime() }
+		]);
+		expect(board.comments('TRK-1')).toHaveLength(1);
+	});
+
+	it('allows once when two admins allow at the same moment', async () => {
+		const results = await Promise.all([allow(OK), allow(OK)]);
+		expect(results.filter((result) => 'sheetDone' in result)).toHaveLength(1);
+		expect(results.filter((result) => 'sheetDone' in result === false)).toEqual([JUST_ALLOWED]);
+		expect((await request()).allowedExaminers).toHaveLength(1);
+	});
+
+	it('refuses a write that finds the allowances changed since they were read', async () => {
+		const read = await request();
+		await allow(OK);
+		const result = await allowExaminer(env, db, identityReads(env), read, {
+			teacherCid: COVER.cid,
+			confirmed: true,
+			by: ADMIN,
+			now: NOW
+		});
+		expect(result).toEqual({
+			ok: false,
+			status: 409,
+			message: "Jo Rivera's examiner was just allowed by someone else."
+		});
+		expect((await request()).allowedExaminers).toHaveLength(1);
+	});
+
+	it('still says a request that left Rating Exam meanwhile is no longer there', async () => {
+		const read = await request();
+		await setRequest({ status: 'needs-catp' });
+		const result = await allowExaminer(env, db, identityReads(env), read, {
+			teacherCid: COVER.cid,
+			confirmed: true,
+			by: ADMIN,
+			now: NOW
+		});
+		expect(result).toEqual({
+			ok: false,
+			status: 409,
+			message: 'That request is no longer at Rating Exam. Reload the page.'
+		});
 	});
 
 	it('is refused to staff who only manage students, to teachers and to everyone else, writing nothing', async () => {

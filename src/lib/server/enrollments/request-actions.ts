@@ -146,8 +146,8 @@ export const requestActions = {
 	/** Give them a teacher: the card moves to In Training. */
 	assignTeacher: async (event: Event) => {
 		const acted = await actingOnSheet(event, 'assignTeacher');
-		if (await initialsUnread(event)) return unreadable();
 		if (acted.refused) return refuse(acted.refused);
+		if (await initialsUnread(event)) return unreadable();
 		const { by, form, enrollment } = acted;
 
 		const teacher = form.get('teacher');
@@ -171,8 +171,8 @@ export const requestActions = {
 	/** Move someone who is already in training to a different teacher. */
 	changeTeacher: async (event: Event) => {
 		const acted = await actingOnSheet(event, 'changeTeacher');
-		if (await initialsUnread(event)) return unreadable();
 		if (acted.refused) return refuse(acted.refused);
+		if (await initialsUnread(event)) return unreadable();
 		const { by, form, enrollment } = acted;
 
 		const teacher = form.get('teacher');
