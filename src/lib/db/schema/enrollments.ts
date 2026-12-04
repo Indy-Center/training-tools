@@ -291,6 +291,12 @@ export const enrollmentsTable = sqliteTable(
 		 */
 		gradesheetsEndedOn: text('gradesheets_ended_on'),
 		/**
+		 * The card's `RE Failed` (`YYYY-MM-DD`): the day of the latest failed
+		 * rating exam, as each read of the card has it. The student's timeline
+		 * shows it at Needs CATP.
+		 */
+		reFailedOn: text('re_failed_on'),
+		/**
 		 * The lesson plans this request's student has passed, by plan id, each
 		 * with the id of the gradesheet that earned it (`standing()` in
 		 * `$lib/passing`). Recorded when a lesson is filed and kept: a pass is

@@ -256,8 +256,9 @@ copy, the next lesson gives way to "You’re in training". Library links are
 "Your training request" is `ownTimeline()` in `src/lib/own-timeline.ts`, a
 plain function the load (`ownTimelineSteps()`) feeds: joined; VATUSA's written
 course where the course has one; Teacher assigned (the card's date); the
-edition's lesson plans, or one Training step; at Needs CATP the plan being put
-together; the rating exam; "Course complete". Plans are listed when the request
+edition's lesson plans, or one Training step; at Needs CATP the rating exam not
+passed (`unmet`, on the card's `RE Failed` day, when the card has one) and the
+plan being put together; the rating exam; "Course complete". Plans are listed when the request
 has a kept edition, or on the waitlist of a course switched on (its current
 edition); the CMS down with no copy gives the Training step. Each lesson is a
 line by its start, with a "Gradesheet" link: `done` passed, `unmet` not passed,
@@ -1229,7 +1230,7 @@ and not retried, so the count can run short, never long.
 are still stamped by the step that earns them, because the certification is
 held on a card that reaches Audit without them.
 
-**Reading a card also keeps three things on the request**, in the same write
+**Reading a card also keeps four things on the request**, in the same write
 that applies it (`applyIssueMove`, and the board import's insert), so the
 webhook, the sweep, the read-back after a step here and the import all do it:
 
@@ -1239,6 +1240,9 @@ webhook, the sweep, the read-back after a step here and the import all do it:
   filled at its next read; a closed one stays empty.
 - **Gradesheets end** (`gradesheets_ended_on`): the facility day the card is
   first read at Needs CATP. For that request for good.
+- **RE Failed** (`re_failed_on`): the card's `RE Failed`, the latest failed
+  rating exam's day, as each read has it (an imported card's at its first read
+  after the import); empty when the card's is. The student's timeline shows it at Needs CATP.
 - **The edition** (`edition_id`, `edition_number`): the course's current
   edition, kept the first time the card is read as In Training with a teacher,
   when before that read the request was on the waitlist or had no teacher, and

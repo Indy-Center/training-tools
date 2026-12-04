@@ -124,7 +124,8 @@ export async function applyIssueMove(
 		return settled('unknown-status');
 	}
 
-	const { status, teacher, reInstructor, vatusaAssignedOn, vatusaCompletedOn } = resolution.update;
+	const { status, teacher, reInstructor, vatusaAssignedOn, vatusaCompletedOn, reFailedOn } =
+		resolution.update;
 	const cardAvailability = resolution.update.availability;
 	const cardContact = resolution.update.notificationPreference;
 	const read = { status, teacher };
@@ -173,7 +174,8 @@ export async function applyIssueMove(
 			row.teacher !== teacher ||
 			row.reInstructor !== reInstructor ||
 			row.vatusaAssignedOn !== vatusaAssignedOn ||
-			row.vatusaCompletedOn !== vatusaCompletedOn;
+			row.vatusaCompletedOn !== vatusaCompletedOn ||
+			row.reFailedOn !== reFailedOn;
 		const jiraUpdatedAt = observedAt ?? row.jiraUpdatedAt;
 
 		const written = await db
@@ -188,6 +190,7 @@ export async function applyIssueMove(
 							notificationPreference,
 							vatusaAssignedOn,
 							vatusaCompletedOn,
+							reFailedOn,
 							teacherAssignedOn,
 							gradesheetsEndedOn,
 							editionOwedAt,

@@ -73,7 +73,8 @@ describe('resolveStatusUpdate', () => {
 				notificationPreference: null,
 				vatusaAssignedOn: null,
 				vatusaCompletedOn: null,
-				teacherAssignedOn: null
+				teacherAssignedOn: null,
+				reFailedOn: null
 			}
 		});
 	});
@@ -94,7 +95,8 @@ describe('resolveStatusUpdate', () => {
 				notificationPreference: null,
 				vatusaAssignedOn: null,
 				vatusaCompletedOn: null,
-				teacherAssignedOn: null
+				teacherAssignedOn: null,
+				reFailedOn: null
 			}
 		});
 	});
@@ -120,7 +122,8 @@ describe('resolveStatusUpdate', () => {
 				notificationPreference: null,
 				vatusaAssignedOn: null,
 				vatusaCompletedOn: null,
-				teacherAssignedOn: null
+				teacherAssignedOn: null,
+				reFailedOn: null
 			}
 		});
 	});
@@ -378,6 +381,26 @@ describe('resolveStatusUpdate, VATUSA course dates', () => {
 		});
 		expect(resolveStatusUpdate(issue('yesterday', '2026-10-05T10:00:00Z'))).toMatchObject({
 			update: { vatusaAssignedOn: null, vatusaCompletedOn: null }
+		});
+	});
+});
+
+describe('resolveStatusUpdate, RE Failed', () => {
+	const issue = (failed: unknown) => ({
+		key: 'TRK-1',
+		fields: { status: { name: 'Needs CATP' }, customfield_10324: failed as string | null }
+	});
+
+	it('reads the day of the latest failed rating exam off the card', () => {
+		expect(resolveStatusUpdate(issue('2026-11-18'))).toMatchObject({
+			update: { reFailedOn: '2026-11-18' }
+		});
+	});
+
+	it('treats a missing or malformed date as not set', () => {
+		expect(resolveStatusUpdate(issue(null))).toMatchObject({ update: { reFailedOn: null } });
+		expect(resolveStatusUpdate(issue('last week'))).toMatchObject({
+			update: { reFailedOn: null }
 		});
 	});
 });

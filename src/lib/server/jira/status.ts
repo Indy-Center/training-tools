@@ -222,6 +222,8 @@ export type StatusUpdate = {
 	vatusaCompletedOn: string | null;
 	/** The card's `Teacher Assigned`, or null while it is empty. */
 	teacherAssignedOn: string | null;
+	/** The card's `RE Failed`: the latest failed rating exam's day, or null while it is empty. */
+	reFailedOn: string | null;
 };
 
 type AdfNode = { type?: string; text?: string; content?: AdfNode[] };
@@ -280,7 +282,8 @@ export function resolveStatusUpdate(issue: JiraStatusIssue): StatusResolution {
 			notificationPreference: notificationOf(issue.fields?.[JIRA_FIELDS.notificationPreference]),
 			vatusaAssignedOn: dateOnly(issue.fields?.[JIRA_FIELDS.vatusaAssigned]),
 			vatusaCompletedOn: dateOnly(issue.fields?.[JIRA_FIELDS.vatusaCompleted]),
-			teacherAssignedOn: dateOnly(issue.fields?.[JIRA_FIELDS.teacherAssigned])
+			teacherAssignedOn: dateOnly(issue.fields?.[JIRA_FIELDS.teacherAssigned]),
+			reFailedOn: dateOnly(issue.fields?.[JIRA_FIELDS.reFailed])
 		}
 	};
 }

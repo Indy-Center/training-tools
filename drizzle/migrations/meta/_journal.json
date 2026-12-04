@@ -344,6 +344,13 @@
       "when": 1796323795251,
       "tag": "0049_parched_turbo",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1796370511114,
+      "tag": "0050_amazing_jackal",
+      "breakpoints": true
     }
   ]
 }

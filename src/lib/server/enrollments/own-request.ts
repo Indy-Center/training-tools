@@ -189,6 +189,7 @@ export async function ownTimelineSteps(
 		| 'vatusaAssignedOn'
 		| 'vatusaCompletedOn'
 		| 'teacherAssignedOn'
+		| 'reFailedOn'
 		| 'creditedPlanIds'
 	>,
 	read: OwnEdition,
@@ -216,6 +217,7 @@ export async function ownTimelineSteps(
 		vatusaAssignedOn: request.vatusaAssignedOn,
 		vatusaCompletedOn: request.vatusaCompletedOn,
 		teacherAssignedOn: request.teacherAssignedOn,
+		reFailedOn: request.reFailedOn,
 		examiner: shown.examiner,
 		plans,
 		lessons: lessons.map((lesson) => ({

@@ -25,6 +25,7 @@ const base: TimelineInput = {
 	vatusaAssignedOn: null,
 	vatusaCompletedOn: null,
 	teacherAssignedOn: '2026-10-01',
+	reFailedOn: null,
 	examiner: null,
 	plans: null,
 	lessons: [],
@@ -165,6 +166,33 @@ describe('ownTimeline, the request’s own steps', () => {
 			'complete:upcoming'
 		]);
 		expect(steps[3].label).toBe('Corrective Action Training Plan');
+	});
+
+	it('at Needs CATP: the rating exam not passed on the card’s RE Failed day, before the plan', () => {
+		const steps = ownTimeline({ ...base, status: 'needs-catp', reFailedOn: '2026-11-18' });
+		expect(steps.map((s) => `${s.key}:${s.state}`)).toEqual([
+			'waitlist:done',
+			'teacher:done',
+			'training:done',
+			'exam-failed:unmet',
+			'catp:current',
+			'exam:upcoming',
+			'complete:upcoming'
+		]);
+		expect(steps[3]).toMatchObject({
+			label: 'Rating exam',
+			said: 'not passed',
+			date: '2026-11-18'
+		});
+	});
+
+	it('has no failed exam line away from Needs CATP, whatever the card holds', () => {
+		expect(shape({ status: 'in-training', reFailedOn: '2026-11-18' })).not.toContain(
+			'exam-failed:unmet'
+		);
+		expect(shape({ status: 'rating-exam', reFailedOn: '2026-11-18' })).not.toContain(
+			'exam-failed:unmet'
+		);
 	});
 
 	it('lists the lesson plans in place of Training when there are some', () => {
