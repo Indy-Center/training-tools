@@ -1529,7 +1529,8 @@ Needs CATP, doesn't close it.
   exam: a plan added must be passed, one taken out no longer counts
   (`countingPasses()`, `plansOutstanding()`). Next is preset to the following
   lesson plan on a pass, or after the last the first still outstanding, and to
-  the same plan otherwise (`nextPreset()`); any lesson plan that is not an exam
+  the same plan otherwise; a plan no longer in the edition presets the first
+  outstanding one whatever the result (`nextPreset()`); any lesson plan that is not an exam
   may be chosen (`mayBeNext()`).
 - **A result's words** are `$lib/lesson-result.ts`'s, the one map every page,
   notice and VATUSA record reads: "Passed" (a green badge), "Not passed" and
@@ -1572,8 +1573,9 @@ answers 503 while the edition or the catalogue can't be read.
   of a plan already passed, none of them (`lessonResult()`). Not passed and
   incomplete are each a caution headed by the result's label.
 - **Next:** preset by `nextPreset()`; any lesson plan but an exam may be chosen.
-  With nothing to preset (a pass that leaves nothing to teach, or a plan no
-  longer in the edition) none may be chosen.
+  A plan no longer in the edition presets the first outstanding plan. With
+  nothing to preset (nothing outstanding: a pass that leaves nothing to teach,
+  or a completed course) none may be chosen.
 - **Ending the course** (decisions/0049): once this lesson leaves every lesson
   plan that isn't an exam passed or credited, Next also offers the assigned
   teacher, while the request is In Training, "Recommend for the rating exam",
