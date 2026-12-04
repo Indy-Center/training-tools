@@ -2,6 +2,7 @@ import { error, fail } from '@sveltejs/kit';
 import { shownLines } from '$lib/db/schema/gradesheets';
 import { getEnrollment } from '$lib/server/enrollments';
 import { requireSession } from '$lib/server/guards';
+import { movesWaitingOn, stopCardMoves } from '$lib/server/lessons/card-moves';
 import { CORRECTION_STALE, gradesheetActions } from '$lib/server/lessons/corrections';
 import {
 	filedLessons,
@@ -77,13 +78,13 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 						/** Filed for the wrong student, unless its reason already says so. */
 						wrongStudent:
 							sheet.voidWrongStudent === true &&
-							!sheet.voidReason?.toLowerCase().includes('filed for the wrong student'),
-						/** Whether it ended the course, so an admin moves the card. */
-						endedCourse: sheet.endsCourse !== null
+							!sheet.voidReason?.toLowerCase().includes('filed for the wrong student')
 					}
 				: { staff: false as const },
 		/** Just saved from Correct. */
 		justCorrected: url.searchParams.has('corrected'),
+		/** The correction also dropped the card move waiting on a pass it took away. */
+		cardStopped: url.searchParams.has('corrected') && url.searchParams.has('cardStopped'),
 		/** Who last corrected it and when: staff alone. */
 		corrected:
 			reader.staff && sheet.correctedByCid && sheet.correctedAt
@@ -191,6 +192,8 @@ export const actions: Actions = {
 			Object.entries(next.results).filter(([id, result]) => stored.get(id) !== result)
 		);
 
+		// A card move waiting on a pass this void takes away is dropped.
+		const stopping = await movesWaitingOn(db, sheet.enrollmentId, next.lost);
 		const saved = await saveVoid(
 			db,
 			{
@@ -207,6 +210,7 @@ export const actions: Actions = {
 		);
 		if (!saved.saved) return fail(409, { error: CORRECTION_STALE });
 
+		await stopCardMoves(db, stopping, now);
 		const voided = (await getGradesheet(db, sheet.id)) ?? sheet;
 		await deleteVoidedRecord(db, platform?.env, sheet.id, now).catch((err) =>
 			console.error('[training-tools] deleting a voided gradesheet’s record failed', err)
@@ -217,7 +221,7 @@ export const actions: Actions = {
 			voided: {
 				planCode: sheet.planCode,
 				noLongerPassed: next.lost.includes(sheet.lessonPlanId),
-				endedCourse: sheet.endsCourse !== null
+				cardStopped: stopping.length > 0
 			}
 		};
 	}

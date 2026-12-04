@@ -6,7 +6,8 @@
  * move itself is `completeTraining()`'s, dated the lesson's facility day.
  *
  * A move is **owed** while the gradesheet ended the course and it is neither
- * done, a test nor voided (a voided one's move stops; an admin moves the card). It is done once Jira takes it, or once the card is read as
+ * done, a test, stopped nor voided (a correction or void that takes away the
+ * pass it waited on stops it). It is done once Jira takes it, or once the card is read as
  * no longer In Training (an admin moved it, or the request left), whoever
  * the card's teacher is by then. Test mode (`CTRS_SUBMIT`) moves nothing:
  * one saved in test mode is marked as a test and never moved later, and the
@@ -17,7 +18,7 @@
  * (`cardMovesRefused`): Health (`/admin`) lists it, and the training admins
  * are alerted to it once.
  */
-import { and, asc, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
 import { advancedTo } from '$lib/mark-training-complete';
 import type { Database } from '$lib/server/db';
@@ -50,14 +51,52 @@ export type CardMovesRun = { moved: number; settled: number; refused: number };
 
 /** Whether a gradesheet owes its card a move. */
 export function owesCardMove(
-	sheet: Pick<Gradesheet, 'endsCourse' | 'cardMovedAt' | 'cardTestAt' | 'voidedAt'>
+	sheet: Pick<
+		Gradesheet,
+		'endsCourse' | 'cardMovedAt' | 'cardTestAt' | 'cardStoppedAt' | 'voidedAt'
+	>
 ): boolean {
 	return (
 		sheet.endsCourse !== null &&
 		sheet.cardMovedAt === null &&
 		sheet.cardTestAt === null &&
+		sheet.cardStoppedAt === null &&
 		sheet.voidedAt === null
 	);
+}
+
+/**
+ * The gradesheets of a request whose owed card move waits on a pass of one of
+ * these lesson plans: read before a correction or void is saved, so a void's
+ * own gradesheet is still among them.
+ */
+export async function movesWaitingOn(
+	db: Database,
+	enrollmentId: string,
+	planIds: readonly string[]
+): Promise<string[]> {
+	if (planIds.length === 0) return [];
+	const waiting = await db
+		.select({ id: gradesheetsTable.id })
+		.from(gradesheetsTable)
+		.where(
+			and(
+				owing,
+				eq(gradesheetsTable.enrollmentId, enrollmentId),
+				inArray(gradesheetsTable.lessonPlanId, [...planIds])
+			)
+		);
+	return waiting.map(({ id }) => id);
+}
+
+/** Drop these gradesheets' moves, their pass lost: never retried, and off Health's list. */
+export async function stopCardMoves(db: Database, ids: readonly string[], now: Date) {
+	for (const id of ids) {
+		await db
+			.update(gradesheetsTable)
+			.set({ cardStoppedAt: now })
+			.where(and(eq(gradesheetsTable.id, id), isNull(gradesheetsTable.cardStoppedAt)));
+	}
 }
 
 /**
@@ -183,6 +222,7 @@ const owing = and(
 	isNotNull(gradesheetsTable.endsCourse),
 	isNull(gradesheetsTable.cardMovedAt),
 	isNull(gradesheetsTable.cardTestAt),
+	isNull(gradesheetsTable.cardStoppedAt),
 	isNull(gradesheetsTable.voidedAt)
 )!;
 

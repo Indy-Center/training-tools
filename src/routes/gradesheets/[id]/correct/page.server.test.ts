@@ -175,6 +175,26 @@ describe('/gradesheets/[id]/correct load', () => {
 		expect(await open(ADMIN, ['training:admin'], 'no-such-sheet')).toMatchObject({ status: 404 });
 	});
 
+	it('lets its teacher in when the later gradesheet is voided, and not while it stands', async () => {
+		await sheetOne();
+		await sheetOne({
+			id: 'sheet-2',
+			lessonPlanId: 'plan-x-gc-2',
+			filedAt: new Date('2026-11-11T15:00:00Z')
+		});
+		expect(await open(TEACHER.cid)).toMatchObject({ status: 303 });
+
+		await db
+			.update(gradesheetsTable)
+			.set({ voidedAt: NOW, voidedByCid: ADMIN, voidReason: 'A made-up reason.' })
+			.where(eq(gradesheetsTable.id, 'sheet-2'));
+		expect(await open(TEACHER.cid)).toHaveProperty('sheet');
+		expect(await save(TEACHER.cid, { ...FIELDS, 'comment-t1': 'Fine.' })).toMatchObject({
+			status: 303,
+			location: '/gradesheets/sheet-1?corrected'
+		});
+	});
+
 	it('sends its teacher back to the gradesheet once a later one is filed, but not an admin', async () => {
 		await sheetOne();
 		await sheetOne({
@@ -236,16 +256,53 @@ describe('/gradesheets/[id]/correct save', () => {
 			['training:admin']
 		);
 
-		expect(result).toMatchObject({ status: 303 });
+		expect(result).toMatchObject({
+			status: 303,
+			location: '/gradesheets/sheet-1?corrected&cardStopped'
+		});
 		expect(await stored()).toMatchObject({
 			result: 'not-passed',
 			endsCourse: 'rating-exam',
 			cardMovedAt: null,
-			cardTestAt: null
+			cardTestAt: null,
+			cardStoppedAt: NOW
 		});
 		const after = await request();
 		expect(after.lessonPasses).toEqual({});
 		expect(after.nextLessonPlanId).toBe('plan-x-gc-2');
+	});
+
+	it('stops the card move waiting on a pass the 0054 rule turns into incomplete', async () => {
+		await sheetOne({ endsCourse: 'rating-exam' });
+
+		const result = await save(TEACHER.cid, { ...FIELDS, 'mark-t2': 'no' });
+
+		expect(result).toMatchObject({
+			status: 303,
+			location: '/gradesheets/sheet-1?corrected&cardStopped'
+		});
+		expect(await stored()).toMatchObject({ result: 'incomplete', cardStoppedAt: NOW });
+		expect((await request()).lessonPasses).toEqual({});
+		const { owesCardMove } = await import('$lib/server/lessons/card-moves');
+		expect(owesCardMove(await stored())).toBe(false);
+	});
+
+	it('says nothing of the card when the pass is lost but no move is owed', async () => {
+		await sheetOne();
+
+		const result = await save(TEACHER.cid, { ...FIELDS, 'mark-t2': 'no' });
+
+		expect(result).toMatchObject({ status: 303, location: '/gradesheets/sheet-1?corrected' });
+		expect((await stored()).cardStoppedAt).toBeNull();
+	});
+
+	it('leaves a move owed when the pass is kept', async () => {
+		await sheetOne({ endsCourse: 'rating-exam' });
+
+		const result = await save(TEACHER.cid, { ...FIELDS, 'comment-t1': 'Fine.' });
+
+		expect(result).toMatchObject({ status: 303, location: '/gradesheets/sheet-1?corrected' });
+		expect((await stored()).cardStoppedAt).toBeNull();
 	});
 
 	it('keeps the pass when another gradesheet still passes the plan', async () => {

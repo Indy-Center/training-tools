@@ -15,6 +15,8 @@ import { rosterMember, seedGradesheet, seedStudent, STUDENT, TEACHER } from '$li
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { actions, load } from './+page.server';
+import page from './+page.svelte?raw';
+import correctPage from './correct/+page.svelte?raw';
 
 /**
  * Voiding from `/gradesheets/[id]`: who is offered it and who is refused, what
@@ -134,6 +136,22 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+describe('the notices', () => {
+	it('mention the card only to say its move is stopped', () => {
+		for (const source of [page, correctPage]) {
+			const words = source.replace(/<script[\s\S]*?<\/script>/g, '');
+			const cards = words.match(/[^.\n]*\bcard\b[^.\n]*/gi) ?? [];
+			expect(cards.map((c) => c.trim())).toEqual(
+				cards.map(() =>
+					expect.stringMatching(/^(\{#if.*\})?\s*(The )?card move waiting on this pass is stopped$/)
+				)
+			);
+		}
+		expect(page).toContain('next lesson doesn’t change here.');
+		expect(correctPage).toContain('next lesson doesn’t change here.');
+	});
+});
+
 describe('who is offered Void', () => {
 	it('offers it to a training admin on a gradesheet not yet voided, and to nobody else', async () => {
 		await sheetOne();
@@ -219,7 +237,7 @@ describe('the void action', () => {
 		const result = await voidAs(ADMIN);
 
 		expect(result).toEqual({
-			voided: { planCode: 'X-GC-1', noLongerPassed: false, endedCourse: false }
+			voided: { planCode: 'X-GC-1', noLongerPassed: false, cardStopped: false }
 		});
 		expect(await stored()).toMatchObject({
 			voidedAt: NOW,
@@ -259,7 +277,7 @@ describe('the void action', () => {
 		});
 
 		expect(await voidAs(ADMIN)).toEqual({
-			voided: { planCode: 'X-GC-1', noLongerPassed: true, endedCourse: false }
+			voided: { planCode: 'X-GC-1', noLongerPassed: true, cardStopped: false }
 		});
 
 		expect((await stored('sheet-2')).result).toBe('incomplete');
@@ -283,14 +301,15 @@ describe('the void action', () => {
 		expect((await request()).lessonPasses).toEqual({});
 	});
 
-	it('says when the plan is no longer passed, and leaves next and the card as they were', async () => {
+	it('says when the plan is no longer passed and its card move is stopped, and leaves next and the card as they were', async () => {
 		live();
 		await sheetOne({ endsCourse: 'rating-exam' });
 		await db.update(enrollmentsTable).set({ nextLessonPlanId: 'plan-x-gc-2' });
 
 		expect(await voidAs(ADMIN)).toEqual({
-			voided: { planCode: 'X-GC-1', noLongerPassed: true, endedCourse: true }
+			voided: { planCode: 'X-GC-1', noLongerPassed: true, cardStopped: true }
 		});
+		expect((await stored()).cardStoppedAt).toEqual(NOW);
 
 		const after = await request();
 		expect(after.lessonPasses).toEqual({});
@@ -405,8 +424,7 @@ describe('who still reads a voided gradesheet', () => {
 			by: 'Ada Admin',
 			at: NOW,
 			reason: REASON,
-			wrongStudent: true,
-			endedCourse: true
+			wrongStudent: true
 		});
 		expect(page.vatusa).toEqual({ state: 'deleted' });
 	});

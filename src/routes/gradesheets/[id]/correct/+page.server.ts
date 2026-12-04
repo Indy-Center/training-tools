@@ -19,6 +19,7 @@ import {
 	correctionAccess,
 	saveCorrection
 } from '$lib/server/lessons/corrections';
+import { movesWaitingOn, stopCardMoves } from '$lib/server/lessons/card-moves';
 import { filedLessons, getGradesheet, storedResults } from '$lib/server/lessons/gradesheets';
 import { tellGradesheetCorrected } from '$lib/server/lessons/told';
 import { sendCorrection } from '$lib/server/lessons/vatusa-update';
@@ -179,6 +180,8 @@ export const actions: Actions = {
 			sheet.vatusaMissingAt === null &&
 			recordsSettings(event.platform?.env).mode === 'live';
 
+		// A card move waiting on a pass this correction takes away is dropped.
+		const stopping = await movesWaitingOn(db, sheet.enrollmentId, next.lost);
 		const saved = await saveCorrection(
 			db,
 			{
@@ -194,11 +197,12 @@ export const actions: Actions = {
 		);
 		if (!saved.saved) return fail(409, { error: CORRECTION_STALE });
 
+		await stopCardMoves(db, stopping, now);
 		const corrected = (await getGradesheet(db, sheet.id)) ?? sheet;
 		await tellGradesheetCorrected(db, event.platform?.env, corrected, request, session.user.cid);
 		await sendCorrection(db, event.platform?.env, sheet.id, now).catch((err) =>
 			console.error('[training-tools] sending a correction to VATUSA failed', err)
 		);
-		redirect(303, `/gradesheets/${sheet.id}?corrected`);
+		redirect(303, `/gradesheets/${sheet.id}?corrected${stopping.length > 0 ? '&cardStopped' : ''}`);
 	}
 };

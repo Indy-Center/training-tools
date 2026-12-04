@@ -168,6 +168,8 @@ export const gradesheetsTable = sqliteTable(
 		 */
 		cardMovedAt: integer('card_moved_at', { mode: 'timestamp_ms' }),
 		cardTestAt: integer('card_test_at', { mode: 'timestamp_ms' }),
+		/** When a correction or void took away the pass the move waited on: it is dropped, never retried. */
+		cardStoppedAt: integer('card_stopped_at', { mode: 'timestamp_ms' }),
 		/** When Jira first refused the move, and why the latest try didn't make it, in Jira's words. */
 		cardRefusedAt: integer('card_refused_at', { mode: 'timestamp_ms' }),
 		cardMessage: text('card_message'),

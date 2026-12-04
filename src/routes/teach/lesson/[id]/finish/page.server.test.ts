@@ -360,6 +360,7 @@ describe('/teach/lesson/[id]/finish file', () => {
 				endsCourse: null,
 				cardMovedAt: null,
 				cardTestAt: null,
+				cardStoppedAt: null,
 				cardRefusedAt: null,
 				cardMessage: null,
 				cardAlertedAt: null,

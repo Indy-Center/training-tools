@@ -10,7 +10,7 @@
  * and each lesson's result follow; its next lesson plan and the card are not
  * touched.
  */
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { CLOSED_ENROLLMENT_STATUSES, enrollmentsTable } from '$lib/db/schema/enrollments';
 import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
 import type { LessonResult } from '$lib/passing';
@@ -62,6 +62,7 @@ export async function correctionAccess(
 		columns: { id: true },
 		where: and(
 			eq(gradesheetsTable.enrollmentId, sheet.enrollmentId),
+			isNull(gradesheetsTable.voidedAt),
 			sql`${gradesheetsTable.filedAt} > ${sheet.filedAt.getTime()}`
 		)
 	});

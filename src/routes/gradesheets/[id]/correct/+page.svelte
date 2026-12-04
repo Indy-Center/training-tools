@@ -264,7 +264,7 @@
 				<Alert level="info">{data.student.name} will have {sheet.planCode} passed.</Alert>
 			{/if}
 			<p class="text-sm text-muted-foreground">
-				{data.student.name}’s next lesson and their card don’t change here.
+				{data.student.name}’s next lesson doesn’t change here.
 			</p>
 		</div>
 

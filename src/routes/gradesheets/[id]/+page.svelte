@@ -73,8 +73,8 @@
 			? [
 					'The gradesheet is voided.',
 					form.voided.noLongerPassed ? `${form.voided.planCode} is no longer passed.` : null,
-					`${data.student.name}’s next lesson and the card don’t change here.`,
-					form.voided.endedCourse ? 'It ended the course, so an admin moves the card.' : null
+					`${data.student.name}’s next lesson doesn’t change here.`,
+					form.voided.cardStopped ? 'The card move waiting on this pass is stopped.' : null
 				]
 					.filter(Boolean)
 					.join(' ')
@@ -152,7 +152,6 @@
 					{#if data.voided.staff}
 						{data.voided.by}, <Time value={data.voided.at} show="date" />. {data.voided.reason}
 						{#if data.voided.wrongStudent}Filed for the wrong student.{/if}
-						{#if data.voided.endedCourse}It ended the course, so an admin moves the card.{/if}
 					{:else}
 						This lesson doesn’t count.
 					{/if}
@@ -167,7 +166,8 @@
 			{#if data.justCorrected}
 				<Alert level="success">
 					Saved, and {data.student.name} has been told if they asked for Discord messages. The next lesson
-					and the card don’t change here.
+					doesn’t change here.{#if data.cardStopped}
+						The card move waiting on this pass is stopped.{/if}
 				</Alert>
 			{/if}
 			{#if data.actions.note}<Alert level="info">{data.actions.note}</Alert>{/if}

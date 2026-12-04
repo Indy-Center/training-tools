@@ -1749,7 +1749,7 @@ says what its reader may do there.
 
 - **Who** (`correctionAccess()`): a training admin, always; its teacher while
   they are on the teacher roster, the request is open and no later gradesheet
-  is filed for it, after which its page says "A later gradesheet is filed, so
+  that is not voided is filed for it, after which its page says "A later gradesheet is filed, so
   only a training admin can correct this one." Anyone else gets a 404. A
   teacher who may not is refused with "This request is closed, so only a
   training admin can correct its gradesheets." when it is closed.
@@ -1769,8 +1769,11 @@ says what its reader may do there.
   and incomplete, a pass only this gradesheet earned is lost, and a later
   repeat's result moves with it: a repeat that left a required task to this
   gradesheet (its hidden line) turns incomplete once the task is no longer
-  met, and a repeat of a plan still passed stays neutral. The request's next lesson plan and the card don't change, and the page
-  says so. The student is told, as for filing, that it was corrected.
+  met, and a repeat of a plan still passed stays neutral. The request's next lesson plan doesn't change, and the page
+  says so. A card move owed for a plan whose pass is lost (`rejudged()`'s
+  `lost`) is stopped (`card_stopped_at`, `stopCardMoves()`): never retried, off
+  Health's list, and the page adds "The card move waiting on this pass is
+  stopped." The student is told, as for filing, that it was corrected.
 - **VATUSA** (`./vatusa-update.ts`): once a gradesheet has VATUSA's record
   (and is not a test, nor in test mode, where a correction is ours only), a
   correction marks it behind (`vatusa_update_since`) and is sent at once: the
@@ -1801,9 +1804,10 @@ its record is `./vatusa-delete.ts`.
   required task to the voided lesson turns incomplete). It
   counts towards nothing: `filedLessons()` leaves it out, so passing, next's
   repeat check and every route that reads filed lessons never see it, and the
-  student's last lesson skips it. The request's next lesson plan and the card
-  don't change, and the page says so; one that ended the course says an admin
-  moves the card. Its card move stops (`owesCardMove()`).
+  student's last lesson skips it. The request's next lesson plan doesn't
+  change, and the page says so. Its card move stops (`owesCardMove()`), and so
+  does any move owed for a plan whose pass is lost, with "The card move waiting
+  on this pass is stopped."
 - **VATUSA's record is deleted** at once and, while that fails, by the
   `gradesheet filing` job (`deleteVoidedRecord()`): the student's records are
   listed and the record found by its id, or if the gradesheet was never
