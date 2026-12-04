@@ -64,6 +64,23 @@ export function endingOf(value: string): AfterTraining | null {
 }
 
 /**
+ * Next's options in order: each lesson plan that can be next, then each end of
+ * the course on offer. The label is the plain text, with nothing marking the
+ * preset: that is the one selected when Finish opens.
+ */
+export function nextOptions(
+	plans: readonly { id: string; code: string; title: string; isExam: boolean }[],
+	endings: readonly AfterTraining[]
+): { value: string; label: string }[] {
+	return [
+		...plans
+			.filter((plan) => !plan.isExam)
+			.map((plan) => ({ value: plan.id, label: `${plan.code} ${plan.title}` })),
+		...endings.map((ending) => ({ value: ENDING_VALUES[ending], label: ENDING_LABELS[ending] }))
+	];
+}
+
+/**
  * What a cover is told once everything is passed: who can end the course,
  * as the course ends (`endings`, its places after training).
  */
@@ -102,7 +119,7 @@ export type FinishFields = {
 /** One thing to fix before filing: on a task of the lesson, or in a field of Finish. */
 export type ToFix = {
 	taskId?: string;
-	field?: 'position' | 'generalComments';
+	field?: 'duration' | 'position' | 'generalComments';
 	label: string;
 	message: string;
 };
@@ -324,6 +341,10 @@ export function checkFinish(input: FinishInput): FinishCheck {
 	}
 	if (hasEmoji(fields.generalComments)) {
 		toFix.push({ field: 'generalComments', label: 'General comments', message: NO_EMOJI });
+	}
+	// An empty Duration is said here as well as by its own line; a wrong one only by its line.
+	if (fields.duration.trim() === '') {
+		toFix.push({ field: 'duration', label: 'Duration', message: DURATION_FORMAT });
 	}
 	if (!input.positions.includes(fields.position)) {
 		toFix.push({ field: 'position', label: 'Position', message: PICK_A_POSITION });

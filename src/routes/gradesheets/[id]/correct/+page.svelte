@@ -74,7 +74,9 @@
 			? `#task-${item.taskId}`
 			: item.field === 'position'
 				? '#position'
-				: '#general-comments';
+				: item.field === 'duration'
+					? '#duration'
+					: '#general-comments';
 	const items = (n: number) => `${n} outstanding ${n === 1 ? 'item' : 'items'}`;
 	const wasWord = { passed: 'passed', 'not-passed': 'not passed', neutral: 'already passed' };
 
@@ -144,6 +146,7 @@
 				</Field>
 				<Field
 					label="Duration"
+					id="duration"
 					required
 					hint="Hours and minutes, such as 1:30."
 					error={problems.duration}

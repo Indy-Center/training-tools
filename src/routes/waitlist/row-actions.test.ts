@@ -31,6 +31,7 @@ function row(facts: Partial<RowFacts> = {}): RowFacts {
 		mayKeepInLine: false,
 		keptInLineBy: null,
 		choices: [],
+		place: null,
 		...facts
 	};
 }
@@ -103,6 +104,20 @@ describe('rowActions', () => {
 			choices: [{ id: 'p2', code: 'X2', title: 'Ground' }]
 		});
 		expect(rowActions(offeredNot).menu).not.toContain('changeNextLesson');
+	});
+
+	it('lists Place after Change next lesson, only where it is offered and its plans were read', () => {
+		const place = {
+			choices: [{ id: 'p2', code: 'X2', title: 'Ground' }],
+			revision: 0,
+			placedCode: null
+		};
+		const both = rowActions(row({ place, choices: place.choices })).menu;
+		expect(both.indexOf('place')).toBe(both.indexOf('changeNextLesson') + 1);
+		expect(rowActions(row()).menu).not.toContain('place');
+		expect(rowActions(row({ place, offers: offers({ place: false }) })).menu).not.toContain(
+			'place'
+		);
 	});
 
 	it('offers nothing at all when the stage offers nothing, as at Audit', () => {

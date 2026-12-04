@@ -240,7 +240,10 @@
 		</Alert>
 	{/if}
 
-	<Panel title="Session" level={2}>
+	<!-- overflow-visible: Centerline's Combobox draws its list inside the panel, which clips it. Drop
+	     this when Centerline draws the list in the top layer. The panel's header has no background, so
+	     the rounded corners need no clip. -->
+	<Panel title="Session" level={2} class="overflow-visible!">
 		{#snippet icon()}<Icon path={mdiClipboardTextClock} />{/snippet}
 		<form
 			method="POST"

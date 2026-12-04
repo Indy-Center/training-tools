@@ -78,12 +78,15 @@ const IN_TRAINING_STATUS = 'In Training';
  * without them, and a card naming them shows its value as it is.
  *
  * `lessons`, where given, reads each row's lesson and Change next lesson's
- * choices (`staffLessons()`); without it every row shows its status.
+ * choices (`staffLessons()`) and, optionally, Place's (`staffPlacing()`);
+ * without it every row shows its status.
  */
 export async function getWaitlistSheet(
 	db: Database,
 	reads: IdentityReads,
-	lessons?: (enrollment: Enrollment) => Promise<Pick<WaitlistRow, 'lesson' | 'choices'>>
+	lessons?: (
+		enrollment: Enrollment
+	) => Promise<Pick<WaitlistRow, 'lesson' | 'choices'> & Partial<Pick<WaitlistRow, 'place'>>>
 ): Promise<WaitlistRow[]> {
 	const [waiting, people, { teachers }, levels, assigned, emails, discordIds, away] =
 		await Promise.all([
@@ -194,7 +197,8 @@ export async function getWaitlistSheet(
 			keptInLineBy: keptInLineLabel(enrollment, people),
 			offers: staffOffers(enrollment),
 			lesson: null,
-			choices: []
+			choices: [],
+			place: null
 		};
 	});
 

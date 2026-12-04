@@ -688,6 +688,32 @@ describe('/teach/lesson/[id]/finish file', () => {
 		expect(await request()).toMatchObject({ lessonPasses: null, nextLessonPlanId: null });
 	});
 
+	it('refuses a request that moved to another status while File ran, with its own message', async () => {
+		const id = await teach('X-GC-1', PASSING);
+		const reading = routeFetch(cms, vatusa);
+		let moved = false;
+		// The request moves on after File opened it, as Finish reads the course.
+		vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+			if (!moved) {
+				moved = true;
+				await db
+					.update(enrollmentsTable)
+					.set({ status: 'needs-catp', revision: 1 })
+					.where(eq(enrollmentsTable.id, 'req-1'));
+			}
+			return reading(...args);
+		});
+
+		expect(await filing(TEACHER.cid, id)).toEqual({
+			status: 409,
+			error:
+				"Jo Rivera's request moved to Needs CATP while you were teaching, so this lesson can't be filed. Your draft is kept; ask a training admin."
+		});
+		expect(moved).toBe(true);
+		expect(await sheets()).toEqual([]);
+		expect(await drafts()).toHaveLength(1);
+	});
+
 	describe('with something to fix', () => {
 		async function refused(given: Grades, fields: Partial<typeof FIELDS> = {}) {
 			const id = await teach('X-GC-1', given);
@@ -697,6 +723,18 @@ describe('/teach/lesson/[id]/finish file', () => {
 			expect(await drafts()).toHaveLength(1);
 			return answer as unknown as { toFix: ToFix[]; problems: Record<string, string> };
 		}
+
+		it('lists an empty duration, with its own line too', async () => {
+			const { toFix, problems } = await refused(PASSING, { duration: '' });
+			expect(toFix).toEqual([
+				{
+					field: 'duration',
+					label: 'Duration',
+					message: 'Write it as hours and minutes, such as 1:30.'
+				}
+			]);
+			expect(problems.duration).toBe('Write it as hours and minutes, such as 1:30.');
+		});
 
 		it('stops for a required task with no mark', async () => {
 			const { toFix } = await refused(grades({ 'p1-t1': point(3) }));

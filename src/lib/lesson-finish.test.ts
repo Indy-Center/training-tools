@@ -5,6 +5,7 @@ import {
 	checkFinish,
 	endedAroundLesson,
 	gradesheetLines,
+	nextOptions,
 	onlyTheirTeacher,
 	outlineTitles,
 	parseDuration,
@@ -258,6 +259,19 @@ describe('checkFinish', () => {
 		expect(checkFinish(input({}, { position: 'QQQ_GND' })).toFix).toEqual([item]);
 	});
 
+	it('lists an empty duration, keeping its own line; a wrong one is only on its line', () => {
+		const empty = checkFinish(input({}, { duration: '' }));
+		expect(empty.toFix).toEqual([
+			{
+				field: 'duration',
+				label: 'Duration',
+				message: 'Write it as hours and minutes, such as 1:30.'
+			}
+		]);
+		expect(empty.problems.duration).toBeDefined();
+		expect(checkFinish(input({}, { duration: 'ninety' })).toFix).toEqual([]);
+	});
+
 	it('refuses a start in the future, and one it cannot read', () => {
 		expect(checkFinish(input({}, { start: '2026-11-20T18:01:00.000Z' })).problems).toEqual({
 			start: "The start can't be in the future."
@@ -306,11 +320,17 @@ describe('checkFinish', () => {
 		expect(done.preset).toBeNull();
 		expect(done.problems).toEqual({});
 		expect(done.ok).toBe(true);
-		// A plan no longer in the edition.
-		const gone = checkFinish(input({ plan: { id: 'p9', time: 60, tasks: TASKS } }, { next: '' }));
-		expect(gone.preset).toBeNull();
-		expect(gone.ok).toBe(true);
-		expect(checkFinish(input({ plan: { id: 'p9', time: 60, tasks: TASKS } })).ok).toBe(true);
+	});
+
+	it('presets the first outstanding plan for a plan no longer in the edition, and refuses a blank', () => {
+		const left = { plan: { id: 'p9', time: 60, tasks: TASKS } };
+		const gone = checkFinish(input(left, { next: '' }));
+		expect(gone.preset).toBe('p1');
+		expect(gone.problems).toEqual({ next: 'Choose a lesson.' });
+		expect(gone.ok).toBe(false);
+		expect(checkFinish(input(left, { next: 'p2' })).ok).toBe(true);
+		const rest = checkFinish(input({ ...left, settled: ['p1'] }, { next: '' }));
+		expect(rest.preset).toBe('p2');
 	});
 
 	it('is neutral on a repeat that falls short of a plan already passed', () => {
@@ -414,6 +434,43 @@ describe('checkFinish', () => {
 			expect(check.ending).toBe('rating-exam');
 			expect(check.ok).toBe(true);
 		});
+	});
+});
+
+describe('nextOptions', () => {
+	const plans = [
+		{ id: 'p1', code: 'X-1', title: 'First made-up plan', isExam: false },
+		{ id: 'p2', code: 'X-2', title: 'Second made-up plan', isExam: false },
+		{ id: 'px', code: 'X-X', title: 'Made-up exam', isExam: true }
+	];
+
+	it('lists the plans then the endings, with plain labels and none marked', () => {
+		const options = nextOptions(plans, ['rating-exam', 'certification-update']);
+		expect(options).toEqual([
+			{ value: 'p1', label: 'X-1 First made-up plan' },
+			{ value: 'p2', label: 'X-2 Second made-up plan' },
+			{ value: 'end:rating-exam', label: 'Recommend for the rating exam' },
+			{ value: 'end:training-complete', label: 'Training complete' }
+		]);
+		for (const option of options) expect(option.label).not.toContain('(suggested)');
+	});
+
+	it('still has the preset among the options, a plan or an ending', () => {
+		const planCheck = checkFinish(input());
+		expect(nextOptions(plans, planCheck.endings).map((o) => o.value)).toContain(planCheck.preset);
+
+		const last = checkFinish(
+			input(
+				{
+					endings: ['rating-exam'],
+					plans: [{ id: 'p1', isExam: false }],
+					grades: GOOD
+				},
+				{ next: 'end:rating-exam' }
+			)
+		);
+		expect(last.preset).toBe('end:rating-exam');
+		expect(nextOptions(plans, last.endings).map((o) => o.value)).toContain(last.preset);
 	});
 });
 

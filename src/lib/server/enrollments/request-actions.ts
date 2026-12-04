@@ -267,14 +267,14 @@ export const requestActions = {
 		if (acted.refused) {
 			return fail(acted.refused.status, { availabilityError: acted.refused.message });
 		}
-		const { by, form, enrollment } = acted;
+		const { by, byCid, form, enrollment } = acted;
 
 		const result = await saveAvailability(
 			event.locals.db,
 			event.platform?.env,
 			enrollment,
 			form.get('availability'),
-			{ kind: 'admin', name: by },
+			{ kind: 'admin', name: by, cid: byCid },
 			requestReads(event)
 		);
 		if (!result.ok) return fail(result.status, { availabilityError: result.message });

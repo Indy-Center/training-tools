@@ -7,6 +7,7 @@ import {
 	type NotificationPreference
 } from '$lib/db/schema/enrollments';
 import { mayEditAvailability, validateAvailability } from '$lib/enrollment';
+import { NOTIFICATION_LABELS } from '$lib/enrollment-status';
 import { isInRestoreWindow } from '$lib/roster-removal';
 import { findTeacher } from '$lib/teachers';
 import { SITE_URL } from '$lib/config';
@@ -27,7 +28,8 @@ import { note, onCard } from './completion';
  * row (`onCard()`); Jira refusing leaves everything as it was. A request not
  * filed yet has the row alone, and the filing carries it. Two people saving at
  * once: the last save wins. The assigned teacher is told by Discord message of
- * the new text, old and new not compared; saving the same text tells nobody.
+ * the new text, old and new not compared, and of a changed contact; saving the
+ * same text and contact tells nobody.
  */
 
 /** What an action says of a request that is paused, closed, or past training. */
@@ -63,19 +65,29 @@ export function availabilitySaved(student: string | null, told: string | null): 
 /** What the teacher is sent. */
 export function availabilityMessage(input: {
 	student: string;
-	availability: string;
+	/** The new text; null when only the contact changed. */
+	availability: string | null;
+	/** The new way they are contacted, when it changed. */
+	contact?: NotificationPreference | null;
 	actor: AvailabilityActor;
 	link?: string;
 }): DirectNotice {
-	const { student, availability, actor, link } = input;
-	return {
-		title: `${student}’s availability changed`,
-		summary:
-			actor.kind !== 'student'
+	const { student, availability, contact, actor, link } = input;
+	const contactLine = contact
+		? `${student} now prefers to be contacted by ${NOTIFICATION_LABELS[contact]}.`
+		: null;
+	const changed =
+		availability === null
+			? null
+			: actor.kind !== 'student'
 				? `${actor.name} changed when ${student} can train. You are their teacher.`
-				: `${student} changed when they can train. You are their teacher.`,
+				: `${student} changed when they can train. You are their teacher.`;
+	return {
+		title:
+			availability === null ? `${student}’s contact changed` : `${student}’s availability changed`,
+		summary: [changed, contactLine].filter(Boolean).join(' '),
 		link,
-		fields: [{ label: 'Availability', value: availability }]
+		fields: availability === null ? [] : [{ label: 'Availability', value: availability }]
 	};
 }
 
@@ -148,10 +160,15 @@ export async function saveAvailability(
 	return {
 		ok: true,
 		changed: true,
-		// The message is of the availability: a change of contact alone tells nobody.
-		told: availabilityChanged
-			? await tellTeacher(db, env, reads, enrollment, availability, actor)
-			: null
+		told: await tellTeacher(
+			db,
+			env,
+			reads,
+			enrollment,
+			availabilityChanged ? availability : null,
+			contactChanged ? contact : null,
+			actor
+		)
 	};
 }
 
@@ -161,7 +178,8 @@ async function tellTeacher(
 	env: Partial<Env> | undefined,
 	reads: IdentityReads,
 	enrollment: Enrollment,
-	availability: string,
+	availability: string | null,
+	contact: NotificationPreference | null,
 	actor: AvailabilityActor
 ): Promise<string | null> {
 	if (!enrollment.teacher?.trim()) return null;
@@ -184,6 +202,7 @@ async function tellTeacher(
 			availabilityMessage({
 				student: people.get(enrollment.cid)?.name ?? enrollment.submittedName,
 				availability,
+				contact,
 				actor,
 				link: enrollment.jiraIssueKey
 					? `${SITE_URL}/students/${enrollment.cid}/enrollments/${enrollment.jiraIssueKey}`

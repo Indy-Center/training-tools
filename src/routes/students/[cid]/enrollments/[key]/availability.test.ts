@@ -148,14 +148,15 @@ describe('?/editAvailabilityAndContact: who may', () => {
 });
 
 describe('?/editAvailabilityAndContact: what is saved', () => {
-	it('changes contact alone', async () => {
+	it('changes contact alone, telling the teacher', async () => {
 		await edit({ availability: 'Weekends', notificationPreference: 'email' });
 
 		expect(await row()).toMatchObject({
 			availability: 'Weekends',
 			notificationPreference: 'email'
 		});
-		expect(larry.direct).toHaveLength(0);
+		expect(larry.direct).toHaveLength(1);
+		expect(JSON.stringify(larry.direct[0])).toContain('now prefers to be contacted by Email.');
 	});
 
 	it('changes availability alone', async () => {

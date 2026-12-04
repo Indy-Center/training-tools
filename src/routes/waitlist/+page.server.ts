@@ -5,7 +5,7 @@ import { getOwnStanding } from '$lib/server/enrollments/own-standing';
 import { getLeftTheRoster, getWaitlistSheet } from '$lib/server/enrollments/waitlist';
 import { closeRequestForGood, restoreRequestNow } from '$lib/server/enrollments/roster-admin';
 import { acting, answer } from '$lib/server/enrollments/request-actions';
-import { staffActions, staffLessons } from '$lib/server/enrollments/student-actions';
+import { staffActions, staffLessons, staffPlacing } from '$lib/server/enrollments/student-actions';
 import { ADMIN_REMOVAL_REASON_CHOICES } from '$lib/server/jira/fields';
 import { requestReads } from '$lib/server/teachers';
 import type { Actions, PageServerLoad } from './$types';
@@ -51,9 +51,11 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 		sheet: canManageStudents(session.roles)
 			? {
 					// A gradesheet student in training shows their lesson, from the module.
-					rows: await getWaitlistSheet(locals.db, reads, (enrollment) =>
-						staffLessons(env, locals.db, enrollment, now)
-					),
+					// Place's choices are read for each row it is offered on, as the request page reads them.
+					rows: await getWaitlistSheet(locals.db, reads, async (enrollment) => ({
+						...(await staffLessons(env, locals.db, enrollment, now)),
+						place: await staffPlacing(env, locals.db, enrollment, now)
+					})),
 					leftTheRoster: await getLeftTheRoster(locals.db, reads),
 					// Whether VATUSA can be asked to assign a course, or only the card dated.
 					vatusaKeySet: Boolean(env?.VATUSA_API_KEY?.trim()),

@@ -12,6 +12,7 @@ import {
 	type AfterTraining
 } from '$lib/course-completion';
 import { examResultNote } from '$lib/exam-result';
+import { isGradesheetStudent } from '$lib/gradesheet-student';
 import { mayTeachLesson } from '$lib/lesson-setup';
 import { trainingCompleteNote } from '$lib/mark-training-complete';
 import {
@@ -430,6 +431,26 @@ export function teachesAnother(
 	return mayTeachLesson(request, teacher, levels) && isCover(request, teacher);
 }
 
+/**
+ * Whether Teach another student lists a student for this teacher: those they
+ * may teach (`teachesAnother`), and a gradesheet student at Needs CATP they may
+ * open (`mayOpenRequest`) who is not their own, whose request page they cover.
+ * A Needs CATP student's gradesheets have ended, so no lesson is offered.
+ */
+export function listsAnother(
+	request: StudentRequest,
+	teacher: ActingTeacher,
+	levels: Levels
+): boolean {
+	if (teachesAnother(request, teacher, levels)) return true;
+	return (
+		request.status === 'needs-catp' &&
+		isGradesheetStudent(request) &&
+		isCover(request, teacher) &&
+		mayOpenRequest(request, teacher, levels)
+	);
+}
+
 type Event = Pick<RequestEvent, 'locals' | 'request' | 'platform'>;
 
 /**
@@ -661,7 +682,12 @@ export async function staffLessons(
 }
 
 /** What Place at a lesson plan offers: the plans to place at, and the revision the form carries. */
-export type StaffPlacing = { choices: PlanChoice[]; revision: number };
+export type StaffPlacing = {
+	choices: PlanChoice[];
+	revision: number;
+	/** The plan the latest placing was at, by code, which Start at begins on; null if never placed. */
+	placedCode: string | null;
+};
 
 /**
  * Place at a lesson plan, where it is offered: the request's stage allows it
@@ -679,9 +705,11 @@ export async function staffPlacing(
 	if (!staffOffers(enrollment).place) return null;
 	const read = await editionToPlaceOn(env, db, enrollment, now);
 	if (!read?.edition || !isPlaceable(read.edition)) return null;
+	const plans = read.edition.modules.flatMap((module) => module.lessonPlans);
 	return {
-		choices: planChoices(read.edition.modules.flatMap((module) => module.lessonPlans)),
-		revision: enrollment.revision
+		choices: planChoices(plans),
+		revision: enrollment.revision,
+		placedCode: plans.find((plan) => plan.id === enrollment.placedPlanId)?.code ?? null
 	};
 }
 

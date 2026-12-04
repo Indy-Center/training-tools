@@ -14,7 +14,7 @@ import {
 	listedShares,
 	teacherActions,
 	teacherOffers,
-	teachesAnother
+	listsAnother
 } from '$lib/server/enrollments/student-actions';
 import { teacherDrafts } from '$lib/server/lessons/drafts';
 import type { Enrollment } from '$lib/db/schema/enrollments';
@@ -22,7 +22,8 @@ import type { Actions, PageServerLoad } from './$types';
 
 /**
  * Teach another student: the gradesheet students a teacher may teach a lesson
- * who are not their own (`teachesAnother()`), each with what the
+ * who are not their own, and those at Needs CATP they may open
+ * (`listsAnother()`), each with what the
  * student-actions module offers them (`teacherOffers()`). The search is the
  * page's own, over this list.
  *
@@ -49,7 +50,7 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 		qualifications.map((row) => [row.code, row.level])
 	);
 	const draftFor = new Map(drafts.map((draft) => [draft.enrollmentId, draft]));
-	const listed = enrollments.filter((enrollment) => teachesAnother(enrollment, teacher, levels));
+	const listed = enrollments.filter((enrollment) => listsAnother(enrollment, teacher, levels));
 	const byId = new Map(listed.map((enrollment) => [enrollment.id, enrollment]));
 
 	const now = new Date();

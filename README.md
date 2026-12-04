@@ -141,8 +141,10 @@ module; the stages are `staffOffers()`'s). Contact is written to the card's
 `Notification Prefrence` in the same Jira call as the availability, then both are
 read back onto the row (the status read takes the card's contact option, and an
 empty or unknown one never erases ours). The card is noted with the editor's
-name. The teacher is told of a changed availability unless they made the change;
-a change of contact alone tells nobody.
+name. The teacher is told of a changed availability or contact, in the same message
+("{student} now prefers to be contacted by Discord message | Email."), unless they
+made the change, as a teacher or as an admin who is that teacher; the same holds for
+`/waitlist`'s availability edit.
 
 `?/enroll` and `/enroll/tier-2` are open only to members `/` offers them to —
 both gate on `loadTrainingContext()`, the same call `/` renders from.
@@ -1157,10 +1159,12 @@ every grade point, so no one can be placed yet.`). Any plan that is not an
 it.`) and nothing of it is written. Then the card is noted, without the
   reason (`Placed at <code> by <name>. The lesson plans before it are
 credited.`); Jira down loses only the note. `$lib/placing.ts` and
-  `$lib/server/enrollments/placing.ts`. Offered on a request's page alone
-  (the menu's "Place at a lesson plan": Start at, and Why), where the stage
-  allows it and that edition reads and is fully numbered (`staffPlacing()` in
-  the student-actions module); the page's Training panel shows "Placed: At
+  `$lib/server/enrollments/placing.ts`. Offered on a request's page and in
+  each row's menu on `/waitlist` (the menu's "Place at a lesson plan": Start
+  at, and Why, one dialog, `PlaceDialog.svelte`), for the same people: where
+  the stage allows it and that edition reads and is fully numbered
+  (`staffPlacing()` in the student-actions module, which `/waitlist` reads for
+  each row as `row.place`); the page's Training panel shows "Placed: At
   <code>, <date>.", with the reason to staff only.
   **Credit counts wherever a pass does:** `settledPlans()` in
   `$lib/passing.ts` is the passes that count plus the plans credited, read by
@@ -1588,7 +1592,10 @@ answers 503 while the edition or the catalogue can't be read.
   the gradesheet, keeps the request's passes and next, and deletes the draft,
   in one batch that applies only while the draft is at the revision Finish was
   opened at; otherwise "This lesson was changed in another tab. Reload to carry
-  on." (409). The gradesheet takes the draft's id, so filing twice makes one,
+  on." (409); when the request has moved to another status since, "{name}'s
+  request moved to {status} while you were teaching, so this lesson can't be
+  filed. Your draft is kept; ask a training admin." (409). An empty Duration is
+  in the to-fix list, linking to the field, as well as on its own line. The gradesheet takes the draft's id, so filing twice makes one,
   and the second goes where the first did: `/teach?filed={id}`, which says what
   was filed, its result and next, with a link to `/gradesheets/{id}`. Once
   saved, the student and, on a cover, their teacher are told, and the
@@ -1814,8 +1821,9 @@ teach them a lesson, and **Resume** with the plan's code when the teacher has a
 draft open for them. Its Last line says whether that lesson passed, as the
 gradesheet kept it when filed. **Teach another student** (`/teach/students`)
 lists every gradesheet student at In Training or Rating Exam whom the teacher
-may teach a lesson and who is not their own (`teachesAnother()`), with the same
-controls, searched by name or CID on the page.
+may teach a lesson and who is not their own (`teachesAnother()`), and those at
+Needs CATP whose request page they may open (`listsAnother()`), each with its
+status badge and the same controls, searched by name or CID on the page.
 
 A request's drafts, every teacher's, are deleted when it closes for good
 (`deleteClosedDrafts()`): completed or withdrawn, or removed and not
