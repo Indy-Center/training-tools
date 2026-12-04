@@ -21,7 +21,7 @@ export type NavViewer = {
 	roles: string[];
 	isTeacher: boolean;
 	landsOnTeach: boolean;
-	/** A gradesheet or an open request: what the Training records link waits for. */
+	/** Any Indy Center training record (`hasRecordsToShow`): what the Training records link waits for. */
 	hasRecords: boolean;
 };
 
@@ -71,15 +71,18 @@ export function navigation({
 
 /**
  * The path the header marks as current: the page's own, except where a page
- * belongs under another link than its path says.
+ * belongs under another link than its path says. `roles` are the viewer's:
+ * a student's pages sit under whichever link the viewer reaches them by.
  */
-export function currentNavPath(url: URL): string {
+export function currentNavPath(url: URL, roles: string[]): string {
 	const path = url.pathname;
 	// Reached from the student view.
 	if (path.startsWith('/enroll/')) return '/';
 	// So a teacher's Training link, which names the view, marks.
 	if (path === '/' && asksForStudentView(url)) return STUDENT_VIEW_HREF;
-	// A student, a training report and a lesson are reached from Teach.
-	if (path.startsWith('/students/') || path.startsWith('/teach/')) return '/teach';
+	// Admin › Students for whoever has that link; otherwise reached from Teach.
+	if (path.startsWith('/students/')) return canEditCertifications(roles) ? '/students' : '/teach';
+	// A training report and a lesson are reached from Teach.
+	if (path.startsWith('/teach/')) return '/teach';
 	return path;
 }

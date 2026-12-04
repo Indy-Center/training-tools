@@ -42,7 +42,7 @@
 	<Header
 		{app}
 		nav={navigation(data)}
-		current={currentNavPath(page.url)}
+		current={currentNavPath(page.url, data.roles)}
 		{member}
 		signInHref={loginUrl(page.url.href)}
 		signOutHref={LOGOUT_URL}
