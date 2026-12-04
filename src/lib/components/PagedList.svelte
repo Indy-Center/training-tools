@@ -1,0 +1,57 @@
+<script lang="ts" generics="T">
+	import type { Snippet } from 'svelte';
+	import { Pagination } from '@indy-center/centerline-svelte';
+
+	/**
+	 * A flush panel's list split into pages, with Centerline's `Pagination`
+	 * under it. Every page is drawn into one grid cell and all but the current
+	 * one hidden (`visibility: hidden` and `inert`, so out of the accessibility
+	 * tree and focus), so the list is its tallest page's height from the first
+	 * click, at any width, and moving page never moves what's below.
+	 *
+	 * Workaround: Centerline's `Pagination` will size the list to its tallest
+	 * page itself. Once training-tools is on the release that does, use that and
+	 * drop this component.
+	 */
+	let {
+		items,
+		perPage,
+		page = $bindable(1),
+		label,
+		children
+	}: {
+		items: T[];
+		perPage: number;
+		page?: number;
+		/** The pager's name for screen readers ("Timeline pages"). */
+		label: string;
+		/** One page's rows, as `<li>`s: drawn once for each page. */
+		children: Snippet<[rows: T[], page: number]>;
+	} = $props();
+
+	const pages = $derived(
+		Array.from({ length: Math.ceil(items.length / perPage) }, (_, index) =>
+			items.slice(index * perPage, (index + 1) * perPage)
+		)
+	);
+</script>
+
+<div class="grid">
+	{#each pages as rows, index (index)}
+		{@const current = index + 1 === page}
+		<ul
+			class="col-start-1 row-start-1 divide-y divide-border"
+			class:invisible={!current}
+			inert={!current}
+			aria-hidden={current ? undefined : 'true'}
+		>
+			{@render children(rows, index + 1)}
+		</ul>
+	{/each}
+</div>
+<Pagination
+	bind:page
+	pageCount={pages.length}
+	{label}
+	class="justify-center border-t border-border px-4 py-3"
+/>
