@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
 	import { enhance } from '$app/forms';
 	import {
 		Badge,
@@ -8,7 +7,6 @@
 		EmptyState,
 		Field,
 		Icon,
-		Pagination,
 		Panel,
 		Text,
 		Textarea,
@@ -23,6 +21,7 @@
 		mdiTimelineClockOutline
 	} from '@mdi/js';
 	import { findCredential } from '$lib/certifications';
+	import PagedList from '$lib/components/PagedList.svelte';
 	import type { TimelineEntry } from '$lib/server/timeline';
 
 	/**
@@ -51,8 +50,6 @@
 
 	const PER_PAGE = 5;
 	let page = $state(1);
-	const pageCount = $derived(Math.ceil(entries.length / PER_PAGE));
-	const shown = $derived(entries.slice((page - 1) * PER_PAGE, page * PER_PAGE));
 
 	const KINDS = {
 		roster: mdiAccountGroup,
@@ -61,19 +58,6 @@
 		certification: mdiCertificate,
 		comment: mdiCommentTextOutline
 	} as const;
-
-	// Keeps the tallest page's height, so a shorter page doesn't move what's
-	// below; a new width rewraps the rows, so it starts again from the page shown.
-	let height = $state(0);
-	let width = $state(0);
-	let tallest = $state(0);
-	$effect(() => {
-		if (height > tallest) tallest = height;
-	});
-	$effect(() => {
-		void width;
-		tallest = untrack(() => height);
-	});
 </script>
 
 <Panel title="Timeline" level={2} flush class={cls}>
@@ -112,9 +96,9 @@
 			Nothing has been recorded for this controller yet.
 		</EmptyState>
 	{:else}
-		<div style:min-height={tallest ? `${tallest}px` : undefined}>
-			<ul class="divide-y divide-border" bind:clientHeight={height} bind:clientWidth={width}>
-				{#each shown as entry, index (`${page}-${index}`)}
+		<PagedList items={entries} perPage={PER_PAGE} bind:page label="Timeline pages">
+			{#snippet children(shown)}
+				{#each shown as entry, index (index)}
 					{@const credential = entry.tag ? findCredential(entry.tag) : undefined}
 					<li class="flex gap-3 px-4 py-3">
 						<Icon path={KINDS[entry.kind]} class="mt-0.5 shrink-0 text-muted-foreground" />
@@ -155,13 +139,7 @@
 						</div>
 					</li>
 				{/each}
-			</ul>
-		</div>
-		<Pagination
-			bind:page
-			{pageCount}
-			label="Timeline pages"
-			class="justify-center border-t border-border px-4 py-3"
-		/>
+			{/snippet}
+		</PagedList>
 	{/if}
 </Panel>

@@ -13,6 +13,7 @@ import { deleteVoidedRecord, vatusaDeleteState } from '$lib/server/lessons/vatus
 import { vatusaStanding } from '$lib/server/lessons/vatusa-filing';
 import { vatusaCorrectionState } from '$lib/server/lessons/vatusa-update';
 import { checkVoid, recalculatedWithout, saveVoid, voidAccess } from '$lib/server/lessons/voiding';
+import { gradesheetTrail } from '$lib/server/lessons/gradesheet-trail';
 import { getPeople } from '$lib/server/roster';
 import { mayOpenStudentPage } from '$lib/server/student-page';
 import { mayOpenRequestPage } from '$lib/server/enrollments/student-actions';
@@ -55,6 +56,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 			: null;
 
 	return {
+		crumbs: await gradesheetTrail(db, session, sheet),
 		own: reader.own,
 		/** What this reader may do here: each button of the page's header is one of these. */
 		actions,

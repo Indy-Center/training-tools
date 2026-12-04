@@ -22,6 +22,7 @@ import {
 import { filedLessons, getGradesheet, storedResults } from '$lib/server/lessons/gradesheets';
 import { tellGradesheetCorrected } from '$lib/server/lessons/told';
 import { sendCorrection } from '$lib/server/lessons/vatusa-update';
+import { gradesheetTrail } from '$lib/server/lessons/gradesheet-trail';
 import { getPeople } from '$lib/server/roster';
 import { recordsSettings } from '$lib/server/vatusa-records';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
@@ -69,7 +70,7 @@ async function open(event: Pick<RequestEvent, 'locals' | 'params'>) {
 }
 
 export const load: PageServerLoad = async (event) => {
-	const { sheet, access } = await open(event);
+	const { session, sheet, access } = await open(event);
 	if (!access.ok) {
 		if (access.status === 404) error(404, 'Not found');
 		redirect(303, `/gradesheets/${sheet.id}`);
@@ -84,6 +85,7 @@ export const load: PageServerLoad = async (event) => {
 	const grades = correctionGrades(sheet.lines);
 
 	return {
+		crumbs: await gradesheetTrail(db, session, sheet, { correct: true }),
 		sheet: {
 			id: sheet.id,
 			revision: sheet.revision,

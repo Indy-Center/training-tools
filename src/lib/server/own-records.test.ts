@@ -281,20 +281,54 @@ describe('readOwnRecord', () => {
 
 describe('hasRecordsToShow', () => {
 	const closed = { status: 'completed' as const };
+	const has = (db: ReturnType<typeof testDb>, cid: string = STUDENT.cid, env: object = ENV) =>
+		hasRecordsToShow(db, env, cid, OPTIONS);
 
-	it('is false for someone with no gradesheet and no open request', async () => {
+	it('is false for someone with no gradesheet, no open request and no CTRS record', async () => {
 		const { db } = await setup();
 		await db.update(enrollmentsTable).set(closed);
-		expect(await hasRecordsToShow(db, STUDENT.cid)).toBe(false);
-		expect(await hasRecordsToShow(db, OTHER_STUDENT)).toBe(false);
+		expect(await has(db)).toBe(false);
+		expect(await has(db, OTHER_STUDENT)).toBe(false);
 	});
 
 	it('is true with an open request, and with a gradesheet after it closes', async () => {
 		const { db } = await setup();
-		expect(await hasRecordsToShow(db, STUDENT.cid)).toBe(true);
+		expect(await has(db)).toBe(true);
 		await db.update(enrollmentsTable).set(closed);
 		await seedGradesheet(db, { id: 'past' });
-		expect(await hasRecordsToShow(db, STUDENT.cid)).toBe(true);
+		expect(await has(db)).toBe(true);
+	});
+
+	it('does not ask VATUSA when a gradesheet or an open request already counts', async () => {
+		const { db, ctrs } = await setup([{ id: 501 }]);
+		expect(await has(db)).toBe(true);
+		expect(ctrs.calls).toEqual([]);
+	});
+
+	it('is true with an Indy Center CTRS record alone', async () => {
+		const { db } = await setup([{ id: 501, session_date: '2026-11-05 18:00:00' }]);
+		await db.update(enrollmentsTable).set(closed);
+		expect(await has(db)).toBe(true);
+	});
+
+	it("does not count another facility's CTRS record", async () => {
+		const { db } = await setup([{ id: 501, facility_id: 'ZXX' }]);
+		await db.update(enrollmentsTable).set(closed);
+		expect(await has(db)).toBe(false);
+	});
+
+	it('is false with VATUSA down and no gradesheet or open request', async () => {
+		const { db, ctrs } = await setup([{ id: 501 }]);
+		await db.update(enrollmentsTable).set(closed);
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		ctrs.answer('list', 'down');
+		expect(await has(db)).toBe(false);
+	});
+
+	it('is still true with VATUSA down for someone with an open request', async () => {
+		const { db, ctrs } = await setup();
+		ctrs.answer('list', 'down');
+		expect(await has(db)).toBe(true);
 	});
 
 	it('does not count a request at Audit, or a gradesheet filed for the wrong student', async () => {
@@ -306,7 +340,7 @@ describe('hasRecordsToShow', () => {
 			voidedByCid: TEACHER.cid,
 			voidWrongStudent: true
 		});
-		expect(await hasRecordsToShow(db, STUDENT.cid)).toBe(false);
+		expect(await has(db)).toBe(false);
 	});
 });
 

@@ -105,7 +105,8 @@ describe('navigation', () => {
 });
 
 describe('currentNavPath', () => {
-	const at = (path: string) => currentNavPath(new URL(path, 'https://training.example.test'));
+	const at = (path: string, roles: string[] = []) =>
+		currentNavPath(new URL(path, 'https://training.example.test'), roles);
 
 	it('is the path for most pages', () => {
 		expect(at('/waitlist')).toBe('/waitlist');
@@ -121,9 +122,19 @@ describe('currentNavPath', () => {
 		expect(at('/?view=student')).toBe('/?view=student');
 	});
 
-	it('marks Teach from a training report, a lesson and a student', () => {
+	it('marks Teach from a training report and a lesson', () => {
 		expect(at('/teach/report/1')).toBe('/teach');
 		expect(at('/teach/lesson/new')).toBe('/teach');
-		expect(at('/students/1700123')).toBe('/teach');
+	});
+
+	it("marks Admin › Students from a student's pages for anyone with the Students link", () => {
+		expect(at('/students/1000123', [Role.ADMIN])).toBe('/students');
+		expect(at('/students/1000123/certifications', [Role.CERTIFICATIONS])).toBe('/students');
+		expect(at('/students', [Role.CERTIFICATIONS])).toBe('/students');
+	});
+
+	it("marks Teach from a student's pages for a teacher without the Students link", () => {
+		expect(at('/students/1000123')).toBe('/teach');
+		expect(at('/students/1000123', [Role.STUDENTS, Role.TEACHERS])).toBe('/teach');
 	});
 });

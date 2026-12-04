@@ -98,20 +98,36 @@ async function readUnfiled(
 }
 
 /**
- * Whether `/records` has anything to show without asking VATUSA: a gradesheet
- * of theirs (one filed for the wrong student is not theirs to see), or a
- * request open to them. VATUSA's own records are not read here, so someone
- * with only those is not counted.
+ * Whether the member has any Indy Center training record, for the Training
+ * records links: a gradesheet of theirs (one filed for the wrong student is
+ * not theirs to see), a request open to them, or an Indy Center CTRS record
+ * on VATUSA that `/records` lists. VATUSA is asked, through the shared cache,
+ * only when the first two don't settle it; when it can't be read, they decide
+ * alone.
  */
-export async function hasRecordsToShow(db: Database, cid: string): Promise<boolean> {
+export async function hasRecordsToShow(
+	db: Database,
+	env: RecordsEnv,
+	cid: string,
+	options: CacheOptions
+): Promise<boolean> {
 	const [sheets, requests] = await Promise.all([
 		db
-			.select({ voidedAt: gradesheetsTable.voidedAt, wrong: gradesheetsTable.voidWrongStudent })
+			.select({
+				id: gradesheetsTable.id,
+				vatusaRecordId: gradesheetsTable.vatusaRecordId,
+				voidedAt: gradesheetsTable.voidedAt,
+				wrong: gradesheetsTable.voidWrongStudent
+			})
 			.from(gradesheetsTable)
 			.where(eq(gradesheetsTable.cid, cid)),
 		db.select().from(enrollmentsTable).where(eq(enrollmentsTable.cid, cid))
 	]);
-	return sheets.some((sheet) => !(sheet.voidedAt && sheet.wrong)) || requests.some(isOpenToStudent);
+	if (sheets.some((sheet) => !(sheet.voidedAt && sheet.wrong)) || requests.some(isOpenToStudent)) {
+		return true;
+	}
+	const unfiled = await readUnfiled(env, cid, sheets, options);
+	return unfiled !== null && unfiled.length > 0;
 }
 
 async function teacherNames(db: Database) {

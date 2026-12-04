@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
 	import {
 		Alert,
 		Badge,
@@ -9,7 +8,6 @@
 		Icon,
 		Link,
 		Modal,
-		Pagination,
 		Panel,
 		Prose,
 		Text,
@@ -25,6 +23,7 @@
 		type RecordsLead,
 		type TrainingRecordRow
 	} from '$lib/training-records';
+	import PagedList from '$lib/components/PagedList.svelte';
 
 	/**
 	 * VATUSA training records, ten to a page, newest first as given. A record
@@ -48,9 +47,6 @@
 	} = $props();
 
 	const PER_PAGE = 10;
-	let page = $state(1);
-	const pageCount = $derived(Math.ceil((records?.length ?? 0) / PER_PAGE));
-	const shown = $derived((records ?? []).slice((page - 1) * PER_PAGE, page * PER_PAGE));
 
 	let viewing = $state<TrainingRecordRow | null>(null);
 	let open = $state(false);
@@ -63,19 +59,6 @@
 		person === 'student' ? record.student.name : record.instructor;
 	const duration = (minutes: number | null) =>
 		minutes === null ? null : formatDuration(minutes, 'short');
-
-	// Keeps the tallest page's height, so a shorter page doesn't move what's
-	// below; a new width rewraps the rows, so it starts again from the page shown.
-	let height = $state(0);
-	let width = $state(0);
-	let tallest = $state(0);
-	$effect(() => {
-		if (height > tallest) tallest = height;
-	});
-	$effect(() => {
-		void width;
-		tallest = untrack(() => height);
-	});
 </script>
 
 {#snippet day(record: TrainingRecordRow)}
@@ -105,8 +88,8 @@
 	{:else if records.length === 0}
 		<EmptyState size="inline" class="px-4 py-6">{empty}</EmptyState>
 	{:else}
-		<div style:min-height={tallest ? `${tallest}px` : undefined}>
-			<ul class="divide-y divide-border" bind:clientHeight={height} bind:clientWidth={width}>
+		<PagedList items={records} perPage={PER_PAGE} label="Training record pages">
+			{#snippet children(shown)}
 				{#each shown as record (record.id)}
 					<li class="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 px-4 py-3">
 						<div class="flex min-w-0 flex-col gap-1">
@@ -153,14 +136,8 @@
 						{/if}
 					</li>
 				{/each}
-			</ul>
-		</div>
-		<Pagination
-			bind:page
-			{pageCount}
-			label="Training record pages"
-			class="justify-center border-t border-border px-4 py-3"
-		/>
+			{/snippet}
+		</PagedList>
 	{/if}
 </Panel>
 

@@ -211,11 +211,7 @@
 					{#if form?.profileError}
 						<Alert level="danger">{form.profileError}</Alert>
 					{/if}
-					<Field
-						id="studentSlots"
-						label="Students you can take at once"
-						error={profileError('studentSlots')}
-					>
+					<Field id="studentSlots" label="Student slots" error={profileError('studentSlots')}>
 						{#snippet children(control)}
 							<Input
 								{...control}
@@ -230,7 +226,7 @@
 							/>
 						{/snippet}
 					</Field>
-					<Field id="availability" label="When you can teach" error={profileError('availability')}>
+					<Field id="availability" label="Availability" error={profileError('availability')}>
 						{#snippet children(control)}
 							<Textarea
 								{...control}
@@ -244,7 +240,7 @@
 					</Field>
 					<Field
 						id="studentMessage"
-						label="Message to your students"
+						label="Message to students"
 						hint="Sent to each new student in Discord when you are paired: a booking link, how you like to work, anything they should know."
 						error={profileError('studentMessage')}
 					>

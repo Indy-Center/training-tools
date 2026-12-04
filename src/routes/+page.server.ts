@@ -114,8 +114,8 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 
 	return {
 		flow,
-		// A gradesheet of theirs or an open request: the link to /records waits for it.
-		hasRecords: await hasRecordsToShow(locals.db, session.user.cid),
+		// Any Indy Center training record of theirs, as the header's link: /records waits for it.
+		hasRecords: await hasRecordsToShow(locals.db, platform?.env, session.user.cid, { now }),
 		consolidation,
 		rosterMember: rosterMember ? { membership: rosterMember.membership } : null,
 		// Leads the extra-courses and visitor views; `/enroll/tier-2` gates on the same test.
