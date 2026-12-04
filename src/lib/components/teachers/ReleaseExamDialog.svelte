@@ -31,21 +31,15 @@
 	let error = $state<string | undefined>(undefined);
 	let form = $state<HTMLFormElement>();
 
-	// Each time it opens from the menu it starts empty; reopened for an error, it keeps both.
-	let reopening = false;
-	$effect(() => {
-		if (!open) return;
-		if (reopening) {
-			reopening = false;
-			return;
-		}
+	// Emptied whenever it is done with (cancelled, or the action answered other than
+	// on the field), so it opens from the menu empty; reopened for an error, it keeps both.
+	function reset() {
 		reason = '';
 		error = undefined;
-	});
+	}
 
 	function showError(message: string) {
 		error = message;
-		reopening = true;
 		open = true;
 	}
 
@@ -63,6 +57,7 @@
 				showError(result.data.releaseError);
 				return;
 			}
+			reset();
 			await update();
 			// A refused release can still have changed what is on the card.
 			if (result.type !== 'success') await invalidateAll();
@@ -76,6 +71,7 @@
 	confirmLabel="Release"
 	danger
 	onconfirm={confirm}
+	oncancel={reset}
 >
 	<!-- novalidate: an empty Reason shows its own words rather than the browser's bubble. -->
 	<form method="POST" action="?/releaseExam" novalidate bind:this={form} use:enhance={submitted}>
