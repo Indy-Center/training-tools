@@ -312,14 +312,16 @@ async function updateExamPosts(
 					.update(enrollmentsTable)
 					.set({ examMessageId: messageId, examMessageStatus: shown })
 					.where(eq(enrollmentsTable.id, enrollment.id));
-			} else if (outcome === 'sent') {
+			} else {
+				// Out, posted or queued (or skipped, with no larry): the claimed post goes,
+				// as `announceArrivals` replaces one. Queued rather than posted has no id,
+				// and so is never changed afterwards.
 				await notifyDelete(env, 'instructors', messageId);
-				// Queued rather than posted has no id, and so is never changed afterwards.
 				await db
 					.update(enrollmentsTable)
 					.set({ examMessageId: posted, examMessageStatus: posted ? EXAM_WAITING : null })
 					.where(eq(enrollmentsTable.id, enrollment.id));
-				changed.updated += 1;
+				if (outcome === 'sent') changed.updated += 1;
 			}
 			continue;
 		}

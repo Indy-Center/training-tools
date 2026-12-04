@@ -305,6 +305,33 @@ describe('announceArrivals: the rating exam post after a claim', () => {
 		expect(await exam()).toMatchObject({ examMessageId: 'm2', examMessageStatus: EXAM_WAITING });
 	});
 
+	it('deletes the claimed post when the new one can only be queued, and tracks neither', async () => {
+		const { env, larry } = await claimed();
+		await examiner(null);
+		larry.refuse('send');
+
+		expect(await announceArrivals(db, env)).toMatchObject({ examPosts: { updated: 1 } });
+
+		expect(larry.channel).toHaveLength(2);
+		expect(larry.channel[1].mentionCids).toEqual([EVALUATOR, ANOTHER]);
+		expect(larry.deletes).toEqual([{ channel: 'instructor-actions', messageId: 'm1' }]);
+		expect(await exam()).toMatchObject({ examMessageId: null, examMessageStatus: null });
+
+		// A later claim finds no post to edit.
+		await examiner('QZ');
+		await announceArrivals(db, env);
+		expect(larry.edits).toHaveLength(1);
+	});
+
+	it('stops tracking the claimed post when there is no larry to post the new one', async () => {
+		await claimed();
+		await examiner(null);
+
+		await announceArrivals(db, { ...IDENTITY_ENV } as unknown as Partial<Env>);
+
+		expect(await exam()).toMatchObject({ examMessageId: null, examMessageStatus: null });
+	});
+
 	it('only deletes the post when the claimed exam is passed', async () => {
 		const { env, larry } = await claimed();
 		await db
