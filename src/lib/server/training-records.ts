@@ -1,10 +1,14 @@
 /**
  * The Training records panel's records: a controller's VATUSA training
  * records, read through the shared cache, with our teachers' names, cleaned
- * notes and gradesheet lessons in place; and the narrowing to one request.
+ * notes and their gradesheets listed among them; and the narrowing to one
+ * request.
  */
 import { FACILITY_ID } from '$lib/config';
 import type { Database } from '$lib/server/db';
+import { asc, eq } from 'drizzle-orm';
+import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
+import { gradesheetReader } from '$lib/server/lessons/gradesheets';
 import { teachersTable } from '$lib/db/schema/teachers';
 import { CLOSED_ENROLLMENT_STATUSES, type Enrollment } from '$lib/db/schema/enrollments';
 import { getPeople } from '$lib/server/roster';
@@ -21,8 +25,75 @@ import { recordFacilityDay, type CtrsRecord } from './ctrs-records';
 import type { CacheOptions } from './vatusa-cache';
 import { readFacilityRecords, readTrainingRecords, type RecordsEnv } from './vatusa-records';
 
-/** The records, or that VATUSA can't be read (refused, no answer, no key) and none is kept. */
-export type RecordsPanel = { readable: true; records: TrainingRecordRow[] } | { readable: false };
+/**
+ * The rows, and whether VATUSA could be read (not when it refused, gave no
+ * answer or has no key, and none is kept). Unreadable, the rows are the
+ * gradesheets alone.
+ */
+export type RecordsPanel = { readable: boolean; records: TrainingRecordRow[] };
+
+/**
+ * A gradesheet as the panel lists it. The caller gives its result's badge and
+ * whether the viewer may open it (`gradesheetReader()`).
+ */
+export type PanelGradesheet = Pick<
+	Gradesheet,
+	| 'id'
+	| 'planCode'
+	| 'planTitle'
+	| 'teacherCid'
+	| 'startedAt'
+	| 'durationMinutes'
+	| 'location'
+	| 'position'
+	| 'vatusaRecordId'
+> &
+	Pick<RecordLesson, 'voided' | 'result' | 'linked'>;
+
+const LESSON_LOCATION: Record<PanelGradesheet['location'], RecordLocation> = {
+	classroom: 'Classroom',
+	live: 'Live',
+	sweatbox: 'Sweatbox'
+};
+
+/**
+ * The gradesheets the panel lists: one request's, or (`cid`) a student's on
+ * every request, voided ones too. Each takes its result's badge from
+ * `resultOf` (none for a voided one), and is linked when `gradesheetReader()`
+ * lets `session` read it.
+ */
+export async function panelGradesheets(
+	db: Database,
+	session: NonNullable<App.Locals['session']>,
+	of: { enrollmentId: string } | { cid: string },
+	resultOf: (sheet: Pick<Gradesheet, 'id' | 'enrollmentId'>) => RecordLesson['result']
+): Promise<PanelGradesheet[]> {
+	const sheets = await db
+		.select()
+		.from(gradesheetsTable)
+		.where(
+			'enrollmentId' in of
+				? eq(gradesheetsTable.enrollmentId, of.enrollmentId)
+				: eq(gradesheetsTable.cid, of.cid)
+		)
+		.orderBy(asc(gradesheetsTable.filedAt));
+	return Promise.all(
+		sheets.map(async (sheet) => ({
+			id: sheet.id,
+			planCode: sheet.planCode,
+			planTitle: sheet.planTitle,
+			teacherCid: sheet.teacherCid,
+			startedAt: sheet.startedAt,
+			durationMinutes: sheet.durationMinutes,
+			location: sheet.location,
+			position: sheet.position,
+			vatusaRecordId: sheet.vatusaRecordId,
+			voided: sheet.voidedAt !== null,
+			result: sheet.voidedAt === null ? resultOf(sheet) : null,
+			linked: (await gradesheetReader(db, session, sheet)) !== null
+		}))
+	);
+}
 
 const EXAM: Record<number, ExamStatus | undefined> = { 1: 'passed', 2: 'failed', 3: 'recommended' };
 const LOCATION: Record<number, RecordLocation | undefined> = {
@@ -32,10 +103,12 @@ const LOCATION: Record<number, RecordLocation | undefined> = {
 };
 
 /**
- * Every training record `cid` has on VATUSA, newest first, as the panel shows
- * them: Indy Center's, and every facility's with `otherFacilities` (training
- * admins only). A record whose VATUSA id is in `lessons` is that gradesheet's
- * and shows as its lesson; none are until gradesheets keep their ids.
+ * Every training record `cid` has on VATUSA, and every one of `gradesheets`
+ * from the moment it is filed, newest first, as the panel shows them: Indy
+ * Center's records, and every facility's with `otherFacilities` (training
+ * admins only). A gradesheet whose record VATUSA holds (by the id it kept)
+ * stands for that record, which isn't listed again. When VATUSA can't be read,
+ * the gradesheets alone, without whether VATUSA holds them.
  */
 export async function readRecordsPanel(
 	db: Database,
@@ -43,16 +116,18 @@ export async function readRecordsPanel(
 	cid: string,
 	options: CacheOptions & {
 		otherFacilities: boolean;
-		lessons?: ReadonlyMap<number, RecordLesson>;
+		gradesheets?: readonly PanelGradesheet[];
 	}
 ): Promise<RecordsPanel> {
-	let records: CtrsRecord[];
+	let records: CtrsRecord[] | null;
 	try {
 		records = await readTrainingRecords(env, cid, options);
 	} catch (error) {
 		console.error('[training-tools] training records: VATUSA could not be read', error);
-		return { readable: false };
+		records = null;
 	}
+	const sheets = options.gradesheets ?? [];
+	if (records === null && sheets.length === 0) return { readable: false, records: [] };
 
 	const [people, teachers] = await Promise.all([
 		getPeople(db),
@@ -65,20 +140,48 @@ export async function readRecordsPanel(
 		return name ?? `CID ${person}`;
 	};
 
-	const shown = records
+	const student = { cid, name: people.get(cid)?.name ?? `CID ${cid}` };
+	const held = new Map((records ?? []).map((record) => [record.id, record]));
+	const lessons = sheets.map((sheet): TrainingRecordRow => {
+		const record = sheet.vatusaRecordId === null ? undefined : held.get(sheet.vatusaRecordId);
+		return {
+			key: `gradesheet:${sheet.id}`,
+			id: sheet.vatusaRecordId,
+			student,
+			day: sheet.startedAt.toISOString().slice(0, 10),
+			at: `${sheet.startedAt.toISOString().slice(0, 19)}Z`,
+			position: sheet.position,
+			exam: record ? (EXAM[record.otsStatus] ?? null) : null,
+			instructor: nameOf(Number(sheet.teacherCid)),
+			minutes: sheet.durationMinutes,
+			location: LESSON_LOCATION[sheet.location],
+			score: record?.score ?? null,
+			facility: FACILITY_ID,
+			notes: '',
+			lesson: {
+				id: sheet.id,
+				plan: sheet.planCode,
+				title: sheet.planTitle,
+				result: sheet.result,
+				voided: sheet.voided,
+				filed: records === null ? null : sheet.vatusaRecordId !== null,
+				linked: sheet.linked
+			}
+		};
+	});
+
+	const theirs = new Set(sheets.map((sheet) => sheet.vatusaRecordId));
+	const others = (records ?? [])
 		.filter((record) => options.otherFacilities || record.facility === FACILITY_ID)
-		.sort((a, b) => b.sessionDate.localeCompare(a.sessionDate) || b.id - a.id);
+		.filter((record) => !theirs.has(record.id))
+		.map((record) =>
+			rowOf(record, String(record.studentId || cid), people, nameOf(record.instructorId))
+		);
 
 	return {
-		readable: true,
-		records: shown.map((record) =>
-			rowOf(
-				record,
-				String(record.studentId || cid),
-				people,
-				nameOf(record.instructorId),
-				options.lessons
-			)
+		readable: records !== null,
+		records: [...lessons, ...others].sort(
+			(a, b) => b.at.localeCompare(a.at) || (b.id ?? 0) - (a.id ?? 0) || b.key.localeCompare(a.key)
 		)
 	};
 }
@@ -93,14 +196,14 @@ export async function readTeacherRecordsPanel(
 	db: Database,
 	env: RecordsEnv,
 	teacherCid: string,
-	options: CacheOptions & { lessons?: ReadonlyMap<number, RecordLesson> }
+	options: CacheOptions
 ): Promise<RecordsPanel> {
 	let records: CtrsRecord[];
 	try {
 		records = await readFacilityRecords(env, options);
 	} catch (error) {
 		console.error('[training-tools] teacher records: VATUSA could not be read', error);
-		return { readable: false };
+		return { readable: false, records: [] };
 	}
 
 	const people = await getPeople(db);
@@ -111,9 +214,7 @@ export async function readTeacherRecordsPanel(
 
 	return {
 		readable: true,
-		records: shown.map((record) =>
-			rowOf(record, String(record.studentId), people, instructor, options.lessons)
-		)
+		records: shown.map((record) => rowOf(record, String(record.studentId), people, instructor))
 	};
 }
 
@@ -121,10 +222,10 @@ function rowOf(
 	record: CtrsRecord,
 	student: string,
 	people: Awaited<ReturnType<typeof getPeople>>,
-	instructor: string,
-	lessons: ReadonlyMap<number, RecordLesson> | undefined
+	instructor: string
 ): TrainingRecordRow {
 	return {
+		key: `record:${record.id}`,
 		id: record.id,
 		student: { cid: student, name: people.get(student)?.name ?? `CID ${student}` },
 		day: recordFacilityDay(record),
@@ -137,7 +238,7 @@ function rowOf(
 		score: record.score,
 		facility: record.facility,
 		notes: cleanCtrsNotes(record.notes),
-		lesson: lessons?.get(record.id) ?? null
+		lesson: null
 	};
 }
 
@@ -166,7 +267,7 @@ const COURSE_POSITION_TYPES: Partial<Record<string, string[]>> = {
  * from the facility day the request was made to the day it closed, or today.
  * None on the waitlist, and none for a course with no position types listed;
  * `lead` is what the line under the title says, null when there are none to
- * narrow to.
+ * narrow to. The request's gradesheets, the rows with a lesson, all stay.
  */
 export function narrowToRequest(
 	records: readonly TrainingRecordRow[],
@@ -175,7 +276,9 @@ export function narrowToRequest(
 	otherFacilities = false
 ): { records: TrainingRecordRow[]; lead: RecordsLead | null } {
 	const types = COURSE_POSITION_TYPES[request.course];
-	if (request.status === 'waitlist' || !types) return { records: [], lead: null };
+	if (request.status === 'waitlist' || !types) {
+		return { records: records.filter((record) => record.lesson), lead: null };
+	}
 
 	const closed = (CLOSED_ENROLLMENT_STATUSES as readonly string[]).includes(request.status);
 	const from = toFacilityDate(request.createdAt);
@@ -185,10 +288,11 @@ export function narrowToRequest(
 	return {
 		records: records.filter(
 			(record) =>
-				(otherFacilities || record.facility === FACILITY_ID) &&
-				types.includes(record.position.split('_').at(-1) ?? '') &&
-				record.day >= from &&
-				record.day <= last
+				Boolean(record.lesson) ||
+				((otherFacilities || record.facility === FACILITY_ID) &&
+					types.includes(record.position.split('_').at(-1) ?? '') &&
+					record.day >= from &&
+					record.day <= last)
 		),
 		lead: { types, from, to }
 	};

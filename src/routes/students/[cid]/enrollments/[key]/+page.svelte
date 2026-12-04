@@ -189,6 +189,7 @@
 		{/if}
 		<TrainingRecords
 			records={data.records}
+			readable={data.vatusaReadable}
 			lead={data.lead}
 			empty="No training records on VATUSA for this request."
 		/>
@@ -356,10 +357,18 @@
 						{#each data.plans.rows as plan (plan.code)}
 							<li class="flex items-start justify-between gap-3 px-4 py-3">
 								<span class="flex min-w-0 flex-col">
-									<span
-										><span class="font-mono text-sm font-semibold">{plan.code}</span>
-										{plan.title}</span
-									>
+									{#if plan.gradesheet}
+										<!-- The plan's latest gradesheet; every one is in Training records. -->
+										<Link href="/gradesheets/{plan.gradesheet}"
+											><span class="font-mono text-sm font-semibold">{plan.code}</span>
+											{plan.title}</Link
+										>
+									{:else}
+										<span
+											><span class="font-mono text-sm font-semibold">{plan.code}</span>
+											{plan.title}</span
+										>
+									{/if}
 									{#if plan.lessons}
 										<span class="text-sm text-muted-foreground"
 											>{plan.lessons} {plan.lessons === 1 ? 'lesson' : 'lessons'}</span

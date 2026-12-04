@@ -578,7 +578,7 @@ src/
 │   │   ├── reports/           Report: the gradesheet report's tables; Dumbbell: two values on one scale, first against latest
 │   │   ├── PersonHeader       a person's page header: name, CID, rating, what they are here
 │   │   ├── Timeline           a person's timeline on Centerline, five to a page
-│   │   └── TrainingRecords    the Training records panel: VATUSA's records, ten to a page, each in a popup
+│   │   └── TrainingRecords    the Training records panel: VATUSA's records and gradesheets, ten to a page
 │   ├── error-page.ts          the error page's tab title by status, and its links (a 404, signed in)
 │   ├── format.ts              date formatting, pinned to one locale
 │   ├── job-health.ts          the cron's interval (client-safe)
@@ -592,7 +592,7 @@ src/
 │   │   ├── vatusa.ts          VATUSA roster fetch (no API key needed) and the academy
 │   │   ├── vatusa-records.ts  VATUSA's training records (CTRS): the only code that calls them
 │   │   ├── vatusa-cache.ts    VATUSA reads kept 15 minutes, shared by every viewer
-│   │   ├── training-records.ts the Training records panel's records, and narrowing them to a request
+│   │   ├── training-records.ts the Training records panel's records and gradesheets, and narrowing them to a request
 │   │   ├── own-records.ts     a student's own `/records`: gradesheets and CTRS records with none
 │   │   ├── ctrs-notes.ts      a CTRS record's notes, cleaned to VATUSA's own tags for showing
 │   │   ├── vatsim.ts          VATSIM v2 controlling history, and a member's connection now (no API key needed)
@@ -2210,11 +2210,18 @@ and Next, and the contact, and for a
 gradesheet student a **Lesson plans** panel: each lesson plan of the kept
 edition but the exam, passed (a counting pass), else its latest lesson's result,
 else Not started, with how many lessons it took (`planStandings()` in
-`$lib/passing`). While the edition can't be read the panel says the CMS can't
+`$lib/passing`); a plan's name links its latest gradesheet (a voided one aside).
+While the edition can't be read the panel says the CMS can't
 be read. When the next lesson is a repeat, **Outstanding on {plan}** lists the
-required tasks still below the minimum (`outstandingOn()`). A gradesheet's
-VATUSA record shows in Training records as its lesson, opening
-`/gradesheets/{id}`. A student's name on `/teach`, Teach another student, lesson
+required tasks still below the minimum (`outstandingOn()`). Training records
+lists every gradesheet of the request from the moment it is filed, whatever
+its day or position (`panelGradesheets()`, `readRecordsPanel()`): its lesson
+plan, result, teacher, length and where taught, "Not filed yet" until VATUSA
+holds its record and VATUSA's progress after, when it stands for that record,
+which isn't listed again. A voided one is marked Voided. While VATUSA can't be
+read the gradesheets are listed under the panel's line saying so, without
+whether VATUSA holds them. A gradesheet, in either panel, links
+`/gradesheets/{id}` only for someone `gradesheetReader()` lets read it. A student's name on `/teach`, Teach another student, lesson
 setup, the lesson's bar and a gradesheet opens the request's page
 (`studentLink()` in `$lib/card-page.ts`; `/students/{cid}` for a request with
 no card yet, or a gradesheet reader who may open only that).

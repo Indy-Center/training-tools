@@ -54,6 +54,7 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
 			reads,
 			enrollment!,
 			!staff ? 'teacher' : admin ? 'admin' : 'staff',
+			session,
 			now
 		),
 		admin ? readRequestReport(platform?.env, locals.db, enrollment!, now) : Promise.resolve(null)

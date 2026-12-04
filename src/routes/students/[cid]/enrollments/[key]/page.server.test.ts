@@ -5,7 +5,7 @@ import type { InsertEnrollment } from '$lib/db/schema/enrollments';
 import { IDENTITY_ENV, identityBeside, testSession } from '$lib/testing/identity';
 import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
 import { routeFetch } from '$lib/testing/fetch';
-import { STUDENT, TEACHER, seedStudent } from '$lib/testing/seed';
+import { STUDENT, TEACHER, seedGradesheet, seedStudent } from '$lib/testing/seed';
 import { saveShares } from '$lib/server/enrollments/training-share';
 import { fakeVatusaRecords, type SeededRecord } from '$lib/testing/vatusa';
 import { describeNamedActions } from '$lib/testing/named-actions';
@@ -174,8 +174,30 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 		ctrs.answer('list', 'down');
 
 		const data = await run(db);
-		expect(data.records).toBeNull();
+		expect(data.records).toEqual([]);
+		expect(data.vatusaReadable).toBe(false);
+		expect(data.lead).toBeNull();
 		expect(data.request.key).toBe('TRK-1');
+	});
+
+	it('still lists the gradesheets when VATUSA is down, not saying whether VATUSA holds them', async () => {
+		const { db, ctrs } = await setUp();
+		await seedGradesheet(db, { startedAt: new Date('2026-10-05T15:00:00Z') });
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			vatusaRecordId: 71,
+			startedAt: new Date('2026-10-06T15:00:00Z')
+		});
+		ctrs.answer('list', 'down');
+
+		const data = await run(db);
+		expect(data.vatusaReadable).toBe(false);
+		expect(
+			data.records.map((record: any) => [record.key, record.score, record.lesson.filed])
+		).toEqual([
+			['gradesheet:sheet-2', null, null],
+			['gradesheet:sheet-1', null, null]
+		]);
 	});
 
 	it('loads without the card, and so no form, when Jira is down', async () => {

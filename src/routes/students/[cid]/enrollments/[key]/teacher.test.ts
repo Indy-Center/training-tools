@@ -299,8 +299,20 @@ describe('what a teacher sees of a gradesheet student', () => {
 		expect(data.plans).toEqual({
 			unreadable: false,
 			rows: [
-				{ code: 'X-GC-1', title: 'Made-up lesson X-GC-1', lessons: 0, standing: 'not-started' },
-				{ code: 'X-GC-2', title: 'Made-up lesson X-GC-2', lessons: 0, standing: 'not-started' }
+				{
+					code: 'X-GC-1',
+					title: 'Made-up lesson X-GC-1',
+					lessons: 0,
+					standing: 'not-started',
+					gradesheet: null
+				},
+				{
+					code: 'X-GC-2',
+					title: 'Made-up lesson X-GC-2',
+					lessons: 0,
+					standing: 'not-started',
+					gradesheet: null
+				}
 			]
 		});
 
@@ -328,10 +340,54 @@ describe('what a teacher sees of a gradesheet student', () => {
 
 		data = await run();
 		expect(data.plans.rows).toEqual([
-			{ code: 'X-GC-1', title: 'Made-up lesson X-GC-1', lessons: 1, standing: 'passed' },
-			{ code: 'X-GC-2', title: 'Made-up lesson X-GC-2', lessons: 1, standing: 'not-passed' }
+			{
+				code: 'X-GC-1',
+				title: 'Made-up lesson X-GC-1',
+				lessons: 1,
+				standing: 'passed',
+				gradesheet: 'sheet-1'
+			},
+			{
+				code: 'X-GC-2',
+				title: 'Made-up lesson X-GC-2',
+				lessons: 1,
+				standing: 'not-passed',
+				gradesheet: 'sheet-2'
+			}
 		]);
 	});
+
+	it.each<[string, string, string[]]>([
+		['the request’s teacher', TEACHER.cid, []],
+		['a training admin', '3000009', ['training:admin']]
+	])(
+		'links each lesson plan to its latest gradesheet, a voided one aside, for %s',
+		async (_, viewer, roles) => {
+			await seedGradesheet(db, { result: 'not-passed', lines: [lineAt(1, 'plan-x-gc-1-t1')] });
+			await seedGradesheet(db, {
+				id: 'sheet-2',
+				startedAt: new Date('2026-11-12T15:00:00Z'),
+				filedAt: new Date('2026-11-12T16:00:00Z')
+			});
+			await seedGradesheet(db, {
+				id: 'sheet-3',
+				startedAt: new Date('2026-11-13T15:00:00Z'),
+				filedAt: new Date('2026-11-13T16:00:00Z'),
+				voidedAt: new Date('2026-11-14T12:00:00Z')
+			});
+
+			const data = await run(viewer, roles);
+			expect(
+				data.plans.rows.map((row: { code: string; gradesheet: string | null }) => [
+					row.code,
+					row.gradesheet
+				])
+			).toEqual([
+				['X-GC-1', 'sheet-2'],
+				['X-GC-2', null]
+			]);
+		}
+	);
 
 	it('lists what is outstanding on a next lesson that is a repeat, and nothing on a first', async () => {
 		expect((await run()).outstanding).toBeNull();
@@ -359,9 +415,44 @@ describe('what a teacher sees of a gradesheet student', () => {
 			id: 'sheet-1',
 			plan: 'X-GC-1',
 			title: 'Made-up lesson X-GC-1',
-			result: { label: 'Passed', variant: 'green' }
+			result: { label: 'Passed', variant: 'green' },
+			voided: false,
+			filed: true,
+			linked: true
 		});
 		expect(data.records.find((record: any) => record.id === 82).lesson).toBeNull();
+	});
+
+	it('lists every gradesheet of the request: one VATUSA doesn’t hold yet, and a voided one', async () => {
+		await seedGradesheet(db, { vatusaRecordId: 81 });
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			startedAt: new Date('2026-11-14T15:00:00Z'),
+			filedAt: new Date('2026-11-14T16:00:00Z')
+		});
+		await seedGradesheet(db, {
+			id: 'sheet-3',
+			startedAt: new Date('2026-11-13T15:00:00Z'),
+			filedAt: new Date('2026-11-13T16:00:00Z'),
+			voidedAt: new Date('2026-11-13T18:00:00Z')
+		});
+
+		const data = await run();
+		expect(
+			data.records.map((record: any) => [
+				record.key,
+				record.lesson && {
+					voided: record.lesson.voided,
+					filed: record.lesson.filed,
+					result: record.lesson.result?.label ?? null
+				}
+			])
+		).toEqual([
+			['gradesheet:sheet-2', { voided: false, filed: false, result: 'Passed' }],
+			['gradesheet:sheet-3', { voided: true, filed: false, result: null }],
+			['record:82', null],
+			['gradesheet:sheet-1', { voided: false, filed: true, result: 'Passed' }]
+		]);
 	});
 
 	it('says the lesson plans can’t be read while the CMS is down, and loads the rest', async () => {

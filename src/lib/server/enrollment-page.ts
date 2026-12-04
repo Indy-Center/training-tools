@@ -22,7 +22,7 @@ import { getWaitlistSheet } from '$lib/server/enrollments/waitlist';
 import { namedLessons } from '$lib/server/lessons/gradesheets';
 import { getPeople } from '$lib/server/roster';
 import { readTeachers, type IdentityReads } from '$lib/server/teachers';
-import { narrowToRequest, readRecordsPanel } from '$lib/server/training-records';
+import { narrowToRequest, panelGradesheets, readRecordsPanel } from '$lib/server/training-records';
 
 /**
  * Who is looking at a request's page: a training admin, who gets its card,
@@ -44,8 +44,9 @@ const RESULT_BADGE: Record<LessonResult, RecordLesson['result']> = {
 /**
  * Everything `/students/[cid]/enrollments/[key]` shows of one request: the
  * request, its TRK card read live and staff's actions on it while it is open
- * (an admin only), its lesson plans rolled up, and its training records, each
- * gradesheet's record shown as its lesson.
+ * (an admin only), its lesson plans rolled up, and its training records with
+ * every gradesheet of the request among them. `session` is who is looking:
+ * each gradesheet is linked for them as `gradesheetReader()` says.
  */
 export async function readEnrollmentPage(
 	db: Database,
@@ -53,6 +54,7 @@ export async function readEnrollmentPage(
 	reads: IdentityReads,
 	enrollment: Enrollment,
 	viewer: PageViewer,
+	session: NonNullable<App.Locals['session']>,
 	now: Date
 ) {
 	const { cid } = enrollment;
@@ -64,24 +66,14 @@ export async function readEnrollmentPage(
 	const lessons = await namedLessons(db, enrollment.id);
 	const filed = lessons.filter((lesson) => lesson.voided === null);
 	const { results } = standing(filed);
-	// Each gradesheet's VATUSA record, shown as its lesson.
-	const recordLessons = new Map<number, RecordLesson>(
-		filed.flatMap((lesson) =>
-			lesson.vatusaRecordId === null
-				? []
-				: [
-						[
-							lesson.vatusaRecordId,
-							{
-								id: lesson.id,
-								plan: lesson.planCode,
-								title: lesson.planTitle,
-								result: RESULT_BADGE[results[lesson.id]]
-							}
-						] as const
-					]
-		)
+	// Every gradesheet of the request, for Training records, each linked for whoever may read it.
+	const gradesheets = await panelGradesheets(
+		db,
+		session,
+		{ enrollmentId: enrollment.id },
+		(sheet) => RESULT_BADGE[results[sheet.id]] ?? null
 	);
+	const linked = new Set(gradesheets.filter((sheet) => sheet.linked).map((sheet) => sheet.id));
 
 	const [card, people, teachers, sheet, records, plans, pronouns, placing, shares] =
 		await Promise.all([
@@ -100,8 +92,8 @@ export async function readEnrollmentPage(
 							: Promise.resolve({ lesson: null, choices: [] })
 					)
 				: Promise.resolve([]),
-			readRecordsPanel(db, env, cid, { otherFacilities, now, lessons: recordLessons }),
-			lessonPlans(env, db, enrollment, filed, now),
+			readRecordsPanel(db, env, cid, { otherFacilities, now, gradesheets }),
+			lessonPlans(env, db, enrollment, filed, linked, now),
 			reads.lookUp([cid]).then((answers) => {
 				const answer = answers.get(cid);
 				return typeof answer === 'object' ? answer.pronouns : null;
@@ -136,9 +128,7 @@ export async function readEnrollmentPage(
 			: null;
 	// Open lessons are a training admin's to see and discard.
 	const open = viewer === 'admin' ? await openLessons(db, enrollment, people, plans.codeOf) : [];
-	const narrowed = records.readable
-		? narrowToRequest(records.records, enrollment, now, otherFacilities)
-		: null;
+	const narrowed = narrowToRequest(records.records, enrollment, now, otherFacilities);
 
 	return {
 		viewer,
@@ -237,23 +227,40 @@ export async function readEnrollmentPage(
 		/** What is outstanding on the next lesson, when it is a repeat; null otherwise. */
 		outstanding: plans.outstanding,
 		vatusaKeySet: Boolean(env?.VATUSA_API_KEY?.trim()),
-		/** Null: VATUSA can't be read. */
-		records: narrowed?.records ?? null,
-		lead: narrowed?.lead ?? null
+		/** The request's records and every gradesheet of it; the gradesheets alone when VATUSA can't be read. */
+		records: narrowed.records,
+		/** Whether VATUSA could be read: without it, no record but the gradesheets, and no lead. */
+		vatusaReadable: records.readable,
+		lead: records.readable ? narrowed.lead : null
 	};
+}
+
+/** A plan's latest lesson by its start, the later filed of two with the same; null before any. */
+function latestOn<L extends { planId: string; startedAt: Date }>(
+	planId: string,
+	filed: readonly L[]
+): L | null {
+	let latest: L | null = null;
+	for (const lesson of filed) {
+		if (lesson.planId !== planId) continue;
+		if (!latest || lesson.startedAt.getTime() >= latest.startedAt.getTime()) latest = lesson;
+	}
+	return latest;
 }
 
 /**
  * A gradesheet student's lesson plans from their kept edition, each with its
  * standing and how many lessons it took (`planStandings()`), and the items
  * outstanding on their next lesson when it is a repeat (`outstandingOn()`).
- * `filed` is the request's lessons, voided ones left out.
+ * `filed` is the request's lessons, voided ones left out; each plan links its
+ * latest of them when it is one of `linked`, the gradesheets the viewer may read.
  */
 async function lessonPlans(
 	env: Partial<Env> | undefined,
 	db: Database,
 	enrollment: Enrollment,
 	filed: Awaited<ReturnType<typeof namedLessons>>,
+	linked: ReadonlySet<string>,
 	now: Date
 ) {
 	const unknown = () => null;
@@ -276,12 +283,17 @@ async function lessonPlans(
 		filed,
 		Object.keys(enrollment.lessonPasses ?? {}),
 		enrollment.creditedPlanIds ?? []
-	).map((row) => ({
-		code: row.plan.code,
-		title: row.plan.title,
-		lessons: row.lessons,
-		standing: row.standing
-	}));
+	).map((row) => {
+		const latest = latestOn(row.plan.id, filed);
+		return {
+			code: row.plan.code,
+			title: row.plan.title,
+			lessons: row.lessons,
+			standing: row.standing,
+			/** The plan's latest gradesheet, when the viewer may read it; null otherwise. */
+			gradesheet: latest && linked.has(latest.id) ? latest.id : null
+		};
+	});
 
 	const { next } = await ownLessons(db, enrollment, read);
 	const plan = next?.repeat ? all.find((p) => p.code === next.code) : undefined;
