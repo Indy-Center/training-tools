@@ -4,14 +4,15 @@
  * `./vatusa-delete`'s; the page and the action are
  * `/gradesheets/[id]`'s.
  *
- * A voided gradesheet stays, counting towards nothing. Voiding recalculates
- * what the request has passed and each lesson's result; the request's next
- * lesson plan and the card are not touched, and it can't be undone.
+ * A voided gradesheet stays, counting towards nothing. The request is judged
+ * again without it (`rejudged()` in `$lib/passing`): what it has passed and
+ * each lesson's result follow; its next lesson plan and the card are not
+ * touched, and it can't be undone.
  */
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { gradesheetsTable } from '$lib/db/schema/gradesheets';
-import { standing, type FiledLesson, type LessonResult } from '$lib/passing';
+import type { LessonResult } from '$lib/passing';
 import type { Database } from '$lib/server/db';
 import { isTrainingAdmin } from '$lib/utils/permissions';
 
@@ -43,25 +44,6 @@ export function checkVoid(answers: VoidAnswers): VoidChecked {
 	if (!reason) errors.why = 'Say why.';
 	if (errors.what || errors.why) return { ok: false, errors };
 	return { ok: true, wrongStudent: answers.what === 'student', reason };
-}
-
-/**
- * What voiding a lesson changes for the request: the plans it has passed, and
- * each lesson's result, worked out afresh (`standing`) over the other lessons
- * filed. A pass only the voided lesson earned is lost; an entry of the
- * passes that no gradesheet of the request earned stays. `filed` holds the
- * lessons not yet voided, the one being voided among them.
- */
-export function recalculatedWithout(
-	filed: readonly FiledLesson[],
-	voidedId: string,
-	passes: Record<string, string>
-): { passes: Record<string, string>; results: Record<string, LessonResult> } {
-	const lessons = filed.filter((lesson) => lesson.id !== voidedId);
-	const { results, passedBy } = standing(lessons);
-	const ids = new Set(filed.map((lesson) => lesson.id));
-	const kept = Object.fromEntries(Object.entries(passes).filter(([, by]) => !ids.has(by)));
-	return { passes: { ...kept, ...passedBy }, results };
 }
 
 /**

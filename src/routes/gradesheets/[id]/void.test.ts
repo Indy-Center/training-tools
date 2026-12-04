@@ -234,6 +234,55 @@ describe('the void action', () => {
 		expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-2' });
 	});
 
+	it('turns a repeat incomplete when the earlier lesson that met its required task is voided', async () => {
+		await sheetOne({
+			lines: [line(3), { ...line(3), taskId: 't2', number: '1.2' }]
+		});
+		// The repeat graded task 1 again and left task 2 to the first lesson: its hidden line.
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			scale,
+			lines: [
+				line(3),
+				{
+					taskId: 't2',
+					number: '1.2',
+					name: 'Made-up task',
+					required: true,
+					mark: null,
+					metBy: 'sheet-1'
+				}
+			],
+			result: 'passed',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z')
+		});
+
+		expect(await voidAs(ADMIN)).toEqual({
+			voided: { planCode: 'X-GC-1', noLongerPassed: true, endedCourse: false }
+		});
+
+		expect((await stored('sheet-2')).result).toBe('incomplete');
+		expect((await request()).lessonPasses).toEqual({});
+	});
+
+	it('turns a repeat that was neutral into a not-passed one, the pass gone', async () => {
+		await sheetOne();
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			scale,
+			lines: [{ ...line(1), reason: 'skill', comment: 'A made-up slip.' }],
+			result: 'neutral',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z')
+		});
+
+		await voidAs(ADMIN);
+
+		expect((await stored('sheet-2')).result).toBe('not-passed');
+		expect((await request()).lessonPasses).toEqual({});
+	});
+
 	it('says when the plan is no longer passed, and leaves next and the card as they were', async () => {
 		live();
 		await sheetOne({ endsCourse: 'rating-exam' });

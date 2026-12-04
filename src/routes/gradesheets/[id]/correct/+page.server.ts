@@ -13,10 +13,10 @@ import { CmsError } from '$lib/server/cms';
 import { getCatalogue } from '$lib/server/cms/courseware';
 import { getEnrollment } from '$lib/server/enrollments';
 import { requireSession } from '$lib/server/guards';
+import { rejudged } from '$lib/passing';
 import {
 	CORRECTION_STALE,
 	correctionAccess,
-	recalculated,
 	saveCorrection
 } from '$lib/server/lessons/corrections';
 import { filedLessons, getGradesheet, storedResults } from '$lib/server/lessons/gradesheets';
@@ -153,19 +153,20 @@ export const actions: Actions = {
 			return fail(400, { toFix: check.toFix, problems: check.problems });
 		}
 
+		// The whole request judged again: this lesson's result and every other's.
+		const next = rejudged(filed, { corrected: check.lesson }, request.lessonPasses ?? {});
 		const values = {
 			lines: correctedLines(sheet, grades, check.earlier, check.metBy),
 			startedAt: check.startedAt,
 			durationMinutes: check.durationMinutes,
 			position: text('position'),
 			generalComments: text('generalComments').trim(),
-			result: check.result
+			result: next.results[sheet.id] ?? check.result
 		};
 		// VATUSA cuts notes that are too long without saying so: counted, never trimmed.
 		const over = gradesheetRecord({ ...sheet, ...values }).tooLongBy;
 		if (over > 0) return fail(400, { error: tooLongMessage(over) });
 
-		const next = recalculated(filed, check.lesson, request.lessonPasses ?? {});
 		const stored = await storedResults(db, sheet.enrollmentId);
 		const results = Object.fromEntries(
 			Object.entries(next.results).filter(

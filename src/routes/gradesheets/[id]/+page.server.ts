@@ -13,7 +13,8 @@ import { tellGradesheetVoided } from '$lib/server/lessons/told';
 import { deleteVoidedRecord, vatusaDeleteState } from '$lib/server/lessons/vatusa-delete';
 import { vatusaStanding } from '$lib/server/lessons/vatusa-filing';
 import { vatusaCorrectionState } from '$lib/server/lessons/vatusa-update';
-import { checkVoid, recalculatedWithout, saveVoid, voidAccess } from '$lib/server/lessons/voiding';
+import { checkVoid, saveVoid, voidAccess } from '$lib/server/lessons/voiding';
+import { rejudged } from '$lib/passing';
 import { getPeople } from '$lib/server/roster';
 import { mayOpenStudentPage } from '$lib/server/student-page';
 import { mayOpenRequestPage } from '$lib/server/enrollments/student-actions';
@@ -184,7 +185,7 @@ export const actions: Actions = {
 		const now = new Date();
 		const passes = enrollment.lessonPasses ?? {};
 		const filed = await filedLessons(db, sheet.enrollmentId);
-		const next = recalculatedWithout(filed, sheet.id, passes);
+		const next = rejudged(filed, { voided: sheet.id }, passes);
 		const stored = await storedResults(db, sheet.enrollmentId);
 		const results = Object.fromEntries(
 			Object.entries(next.results).filter(([id, result]) => stored.get(id) !== result)
@@ -215,7 +216,7 @@ export const actions: Actions = {
 		return {
 			voided: {
 				planCode: sheet.planCode,
-				noLongerPassed: sheet.lessonPlanId in passes && !(sheet.lessonPlanId in next.passes),
+				noLongerPassed: next.lost.includes(sheet.lessonPlanId),
 				endedCourse: sheet.endsCourse !== null
 			}
 		};

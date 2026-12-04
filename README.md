@@ -1757,10 +1757,13 @@ says what its reader may do there.
   opened it. Reload to see it." (409) and nothing is written. The latest
   corrector and when (`corrected_by_cid`, `corrected_at`) are shown to staff;
   earlier wording isn't kept.
-- **Passing is recalculated** over the request (`recalculated()`, which is
-  `standing()`): `lesson_passes` and every lesson's result follow, so a pass
-  only this gradesheet earned is lost and a later repeat's result moves with
-  it. The request's next lesson plan and the card don't change, and the page
+- **The request is judged again** (`rejudged()` in `$lib/passing`, the one
+  place a correction or a void re-runs `standing()`): `lesson_passes` and
+  every lesson's result follow, so a lesson moves between passed, not passed
+  and incomplete, a pass only this gradesheet earned is lost, and a later
+  repeat's result moves with it: a repeat that left a required task to this
+  gradesheet (its hidden line) turns incomplete once the task is no longer
+  met, and a repeat of a plan still passed stays neutral. The request's next lesson plan and the card don't change, and the page
   says so. The student is told, as for filing, that it was corrected.
 - **VATUSA** (`./vatusa-update.ts`): once a gradesheet has VATUSA's record
   (and is not a test, nor in test mode, where a correction is ours only), a
@@ -1787,8 +1790,9 @@ its record is `./vatusa-delete.ts`.
   gradesheet can't be corrected (`correctionAccess()`).
 - **Saved** by `saveVoid()`, one batch: `voided_at`, `voided_by_cid`,
   `void_wrong_student`, `void_reason` (staff see who, when and why; nobody
-  else sees the reason), the revision up, and passing recalculated
-  (`recalculatedWithout()`, which is `standing()` over the other lessons). It
+  else sees the reason), the revision up, and the request judged again
+  without it (`rejudged()`, as for a correction: a repeat that left a
+  required task to the voided lesson turns incomplete). It
   counts towards nothing: `filedLessons()` leaves it out, so passing, next's
   repeat check and every route that reads filed lessons never see it, and the
   student's last lesson skips it. The request's next lesson plan and the card

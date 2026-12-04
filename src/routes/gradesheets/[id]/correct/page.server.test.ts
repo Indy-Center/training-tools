@@ -291,6 +291,150 @@ describe('/gradesheets/[id]/correct save', () => {
 		expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
 	});
 
+	it('turns not passed into passed when the only grade below the minimum is raised', async () => {
+		// An optional task below the minimum is all that failed the lesson.
+		await sheetOne({
+			result: 'not-passed',
+			lines: [
+				line(1, 3),
+				{ ...line(2, 2), required: false, reason: 'skill', comment: 'A made-up slip.' }
+			]
+		});
+		await db.update(enrollmentsTable).set({ lessonPasses: {} });
+
+		const result = await save(TEACHER.cid);
+
+		expect(result).toMatchObject({ status: 303 });
+		expect((await stored()).result).toBe('passed');
+		expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
+	});
+
+	it('turns passed into incomplete when a required task becomes not observed, losing the pass', async () => {
+		await sheetOne();
+
+		const result = await save(TEACHER.cid, { ...FIELDS, 'mark-t2': 'no' });
+
+		expect(result).toMatchObject({ status: 303 });
+		expect((await stored()).result).toBe('incomplete');
+		expect((await request()).lessonPasses).toEqual({});
+	});
+
+	it('moves between not passed and incomplete', async () => {
+		await sheetOne({
+			result: 'not-passed',
+			lines: [line(1, 3), { ...line(2, 1), reason: 'skill', comment: 'A made-up slip.' }]
+		});
+		await db.update(enrollmentsTable).set({ lessonPasses: {} });
+
+		await save(TEACHER.cid, { ...FIELDS, 'mark-t2': 'no' });
+		expect((await stored()).result).toBe('incomplete');
+
+		await save(TEACHER.cid, {
+			...FIELDS,
+			revision: '1',
+			'mark-t2': '1',
+			'reason-t2': 'skill',
+			'comment-t2': 'A made-up slip.'
+		});
+		expect((await stored()).result).toBe('not-passed');
+		expect((await request()).lessonPasses).toEqual({});
+	});
+
+	describe('with a repeat that left a required task to this lesson', () => {
+		/** The repeat: task 1 graded again, task 2 its hidden line, met by sheet-1. */
+		const repeat = (over: Partial<InsertGradesheet> = {}) =>
+			sheetOne({
+				id: 'sheet-2',
+				startedAt: new Date('2026-11-11T15:00:00Z'),
+				filedAt: new Date('2026-11-11T15:00:00Z'),
+				lines: [
+					line(1, 3),
+					{
+						taskId: 't2',
+						number: '1.2',
+						name: 'Made-up task 2',
+						required: true,
+						mark: null,
+						metBy: 'sheet-1'
+					}
+				],
+				...over
+			});
+
+		it('turns the repeat incomplete when the task is no longer met, and the pass is lost', async () => {
+			await sheetOne();
+			await repeat();
+
+			const result = await save(
+				ADMIN,
+				{ ...FIELDS, 'mark-t2': '1', 'reason-t2': 'skill', 'comment-t2': 'Missed.' },
+				['training:admin']
+			);
+
+			expect(result).toMatchObject({ status: 303 });
+			expect((await stored()).result).toBe('not-passed');
+			expect((await stored('sheet-2')).result).toBe('incomplete');
+			expect((await request()).lessonPasses).toEqual({});
+		});
+
+		it('passes the repeat again when the task is met again', async () => {
+			await sheetOne({
+				result: 'not-passed',
+				lines: [line(1, 3), { ...line(2, 1), reason: 'skill', comment: 'Missed.' }]
+			});
+			await repeat({ result: 'incomplete' });
+			await db.update(enrollmentsTable).set({ lessonPasses: {} });
+
+			await save(ADMIN, FIELDS, ['training:admin']);
+
+			expect((await stored()).result).toBe('passed');
+			expect((await stored('sheet-2')).result).toBe('passed');
+			expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
+		});
+
+		it('keeps the hidden line when the repeat itself is corrected, and its result', async () => {
+			await sheetOne();
+			await repeat();
+
+			const fields: Record<string, string> = {
+				...FIELDS,
+				start: '2026-11-11T15:00:00.000Z',
+				generalComments: 'Changed.'
+			};
+			delete fields['mark-t2'];
+			const result = await save(ADMIN, fields, ['training:admin'], 'sheet-2');
+
+			expect(result).toMatchObject({ status: 303 });
+			const after = await stored('sheet-2');
+			expect(after.result).toBe('passed');
+			expect(after.lines[1]).toMatchObject({ taskId: 't2', mark: null, metBy: 'sheet-1' });
+			expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
+		});
+	});
+
+	it('leaves a repeat of a plan already passed neutral, whatever it is corrected to', async () => {
+		await sheetOne();
+		await sheetOne({
+			id: 'sheet-2',
+			result: 'neutral',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z'),
+			lines: [line(1, 3), { ...line(2, 2), reason: 'skill', comment: 'Missed.' }]
+		});
+		const fields = { ...FIELDS, start: '2026-11-11T15:00:00.000Z' };
+
+		// Still below the minimum, on another task.
+		await save(
+			ADMIN,
+			{ ...fields, 'mark-t1': '1', 'reason-t1': 'skill', 'comment-t1': 'Missed.' },
+			['training:admin'],
+			'sheet-2'
+		);
+		expect((await stored('sheet-2')).result).toBe('neutral');
+		expect((await stored()).result).toBe('passed');
+		expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
+	});
+
 	it('refuses what Finish refuses, with what is left to fix, and saves nothing', async () => {
 		await sheetOne();
 

@@ -160,6 +160,54 @@ export function lessonResult(lesson: FiledLesson, filed: readonly FiledLesson[])
 	return standing([...filed.filter((other) => other.id !== lesson.id), lesson]).results[lesson.id];
 }
 
+/** What is done to a filed gradesheet: a correction, standing in for the lesson with its id, or a void. */
+export type Rejudging = { corrected: FiledLesson } | { voided: string };
+
+/** What a correction or a void leaves a request with. */
+export type Rejudged = {
+	/** Each remaining lesson's result, by its id; a voided lesson has none. */
+	results: Record<string, LessonResult>;
+	/** The request's passes afterwards, by plan id. */
+	passes: Record<string, string>;
+	/** The plans that were passed and no longer are, by id. */
+	lost: string[];
+	/** The plans that are passed now and were not, by id. */
+	gained: string[];
+};
+
+/**
+ * A request judged again after a correction or a void: the one place either
+ * re-runs the rule (`standing()`), so anything that follows a lesson moving
+ * between passed, not passed and incomplete, or a pass being lost, reads it
+ * here. `filed` holds the request's lessons not yet voided, the one changed
+ * among them as it was; `passes` is what the request has passed now.
+ *
+ * A pass only the changed lesson earned is lost, unless another lesson earns
+ * it; a repeat that stood on a task the changed lesson met is judged without
+ * it; a repeat of a plan still passed stays neutral. An entry of the passes
+ * that no gradesheet of the request earned stays.
+ */
+export function rejudged(
+	filed: readonly FiledLesson[],
+	change: Rejudging,
+	passes: Readonly<Record<string, string>>
+): Rejudged {
+	const lessons =
+		'voided' in change
+			? filed.filter((lesson) => lesson.id !== change.voided)
+			: filed.map((lesson) => (lesson.id === change.corrected.id ? change.corrected : lesson));
+	const { results, passedBy } = standing(lessons);
+	const ids = new Set(filed.map((lesson) => lesson.id));
+	const kept = Object.fromEntries(Object.entries(passes).filter(([, by]) => !ids.has(by)));
+	const now = { ...kept, ...passedBy };
+	return {
+		results,
+		passes: now,
+		lost: Object.keys(passes).filter((planId) => !(planId in now)),
+		gained: Object.keys(now).filter((planId) => !(planId in passes))
+	};
+}
+
 /**
  * What a correction does to whether the student has the corrected lesson's
  * plan passed: lost or gained across all the request's lessons, or null when
@@ -169,12 +217,9 @@ export function passChange(
 	filed: readonly FiledLesson[],
 	corrected: FiledLesson
 ): 'lost' | 'gained' | null {
-	const was = corrected.planId in standing(filed).passedBy;
-	const is =
-		corrected.planId in
-		standing(filed.map((l) => (l.id === corrected.id ? corrected : l))).passedBy;
-	if (was && !is) return 'lost';
-	if (!was && is) return 'gained';
+	const { lost, gained } = rejudged(filed, { corrected }, standing(filed).passedBy);
+	if (lost.includes(corrected.planId)) return 'lost';
+	if (gained.includes(corrected.planId)) return 'gained';
 	return null;
 }
 
