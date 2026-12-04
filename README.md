@@ -1058,7 +1058,8 @@ availability optional, stored empty if left so (the student may fill it on `/`).
 No reason is asked. Saving is `enrol()` (`$lib/server/enrollments/enrol.ts`),
 the same function `/`'s `?/enroll` calls: it reads the student's standing
 (`ownStanding()`) and refuses when a request is open to them (paused counts, Audit
-does not), then files the row, the card, the earlier-VATUSA-pass check and the
+does not; "<name> already has an open request for <course name>.", the course by
+name as Change course's refusal has it), then files the row, the card, the earlier-VATUSA-pass check and the
 training admins' notice. The row keeps who enrolled them (`enrolled_by`), which the
 card and the notice say, and the terms agreement stays empty. A student who chose
 Discord is messaged. What a student would be held to only warns

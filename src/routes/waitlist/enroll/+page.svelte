@@ -57,7 +57,7 @@
 	let chosen = $derived(data.chosen && data.chosen.cid === who?.cid ? data.chosen : null);
 	let controllerError = $derived(
 		chosen?.open
-			? `${chosen.name} already has an open request for ${chosen.open.course}.`
+			? `${chosen.name} already has an open request for ${chosen.open.name}.`
 			: (form?.errors?.cid ?? (tried && !who ? 'Choose a controller.' : undefined))
 	);
 </script>

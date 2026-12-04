@@ -1,6 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import { asc, isNull } from 'drizzle-orm';
-import { COURSES, findCourse, isEnrollableCourseCode } from '$lib/courses';
+import { COURSES, courseName, findCourse, isEnrollableCourseCode } from '$lib/courses';
 import { NOTIFICATION_PREFERENCES, type NotificationPreference } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { AVAILABILITY_MAX_LENGTH } from '$lib/enrollment';
@@ -32,7 +32,10 @@ const PERSON_MISSING = 'Choose a controller.';
 /** The open request, and the warnings, for this controller in this course. */
 async function readStanding(db: Database, cid: string, course: string | null) {
 	const standing = await getStanding(db, cid);
-	if (standing.open) return { open: { course: standing.open.course }, warnings: [] as string[] };
+	if (standing.open) {
+		const open = standing.open.course;
+		return { open: { course: open, name: courseName(open) }, warnings: [] as string[] };
+	}
 	if (!course || !isEnrollableCourseCode(course)) return { open: null, warnings: [] as string[] };
 	const consolidation = await getConsolidation(cid, course);
 	return {
@@ -121,7 +124,7 @@ export const actions: Actions = {
 		});
 		if (!result.ok) {
 			const conflict: typeof errors = {
-				cid: `${name} already has an open request for ${result.open.course}.`
+				cid: `${name} already has an open request for ${courseName(result.open.course)}.`
 			};
 			return fail(409, { errors: conflict, values });
 		}
