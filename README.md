@@ -728,7 +728,8 @@ count as open anywhere. On `/teachers` and in the assignment dropdown a teacher'
 count is yellow with room to spare, green when exactly full, red when over their
 slots, and grey with no slots set (`slotsTone()` in `$lib/teachers.ts`). On LOA
 the dropdown greys it, and `/teachers` shows an orange "LOA" pill in place of the
-count (`slotsPill()` in `$lib/teacher-roster.ts`). `/teachers` says when identity
+count; `/teachers` also greys a 0 / 0 count (`slotsPill()` in
+`$lib/teacher-roster.ts`). `/teachers` says when identity
 couldn't be read for a teacher's initials.
 Students are matched to a teacher by TRK's `Teacher`
 value — their initials, or their CID while they count as having none. A teacher

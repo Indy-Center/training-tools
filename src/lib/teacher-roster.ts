@@ -25,7 +25,7 @@ const TONE_VARIANT: Record<Exclude<SlotsTone, 'closed'>, RosterBadgeVariant> = {
 
 /**
  * A teacher's Students / Slots pill: `{in training} / {slots}`, coloured by
- * `slotsTone`, with words for screen readers. On LOA the count doesn't matter
+ * `slotsTone` (grey at 0 / 0), with words for screen readers. On LOA the count doesn't matter
  * here (students left with a teacher on LOA are flagged elsewhere), so the
  * pill says "LOA" alone.
  */
@@ -45,7 +45,9 @@ export function slotsPill(
 				: used > total
 					? `Over by ${used - total}`
 					: `${total - used} open`;
-	return { variant: TONE_VARIANT[tone], text: `${used} / ${total ?? '—'}`, words };
+	// 0 / 0 is full, but nothing to call out: neutral rather than full's green.
+	const variant = total === 0 && used === 0 ? 'gray' : TONE_VARIANT[tone];
+	return { variant, text: `${used} / ${total ?? '—'}`, words };
 }
 
 const LEVEL_VARIANT: Record<QualificationLevel, RosterBadgeVariant> = {

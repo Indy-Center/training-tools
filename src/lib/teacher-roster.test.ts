@@ -18,6 +18,14 @@ describe('slotsPill', () => {
 		});
 	});
 
+	it('is grey at 0 / 0, a teacher with no slots and no students', () => {
+		expect(slotsPill({ total: 0, used: 0 }, 'active')).toEqual({
+			variant: 'gray',
+			text: '0 / 0',
+			words: 'Full'
+		});
+	});
+
 	it('is red and says by how many when over', () => {
 		expect(slotsPill({ total: 1, used: 3 }, 'active')).toEqual({
 			variant: 'red',
