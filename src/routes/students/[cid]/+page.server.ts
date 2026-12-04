@@ -1,7 +1,7 @@
 import { error, fail } from '@sveltejs/kit';
 import { canEditCertifications, isTrainingAdmin } from '$lib/utils/permissions';
 import { readRecordsPanel } from '$lib/server/training-records';
-import { studentGradesheets } from '$lib/server/enrollment-page';
+import { studentPanelGradesheets } from '$lib/server/enrollment-page';
 import { requireRole, requireSession } from '$lib/server/guards';
 import { setCertification, toggleEndorsement } from '$lib/server/certifications';
 import { toastFromServer } from '@indy-center/centerline-svelte';
@@ -40,7 +40,7 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
 	const records = await readRecordsPanel(locals.db, platform?.env, params.cid, {
 		otherFacilities: isTrainingAdmin(session.roles),
 		now: new Date(),
-		gradesheets: await studentGradesheets(locals.db, session, params.cid)
+		gradesheets: await studentPanelGradesheets(locals.db, session, params.cid)
 	});
 	return { ...data, records: records.records, vatusaReadable: records.readable };
 };

@@ -49,7 +49,7 @@ const RESULT_BADGE: Record<LessonResult, RecordLesson['result']> = {
  * (`standing()`, voided ones left out), and linked for `session` as
  * `gradesheetReader()` says.
  */
-export async function studentGradesheets(
+export async function studentPanelGradesheets(
 	db: Database,
 	session: NonNullable<App.Locals['session']>,
 	cid: string
