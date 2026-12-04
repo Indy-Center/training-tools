@@ -10,7 +10,7 @@ import type { LayoutServerLoad } from './$types';
  * per ADR 0004 a layout load is the wrong place for that, and every route
  * checks access itself.
  */
-export const load: LayoutServerLoad = async ({ locals, cookies }) => {
+export const load: LayoutServerLoad = async ({ locals, cookies, platform }) => {
 	const session = locals.session;
 
 	const teacher = session ? await getActiveTeacher(locals.db, session.user.cid) : null;
@@ -23,9 +23,11 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 		standing !== null &&
 		hasFinishedTraining({ hasOpenRequest: standing.open !== null, held: standing.heldForNext });
 
-	// For the header's Training records link: a gradesheet or an open request.
-	// VATUSA's records alone are not read here.
-	const hasRecords = session ? await hasRecordsToShow(locals.db, session.user.cid) : false;
+	// For the header's Training records link: a gradesheet, an open request, or
+	// an Indy Center CTRS record (VATUSA through the shared 15-minute cache).
+	const hasRecords = session
+		? await hasRecordsToShow(locals.db, platform?.env, session.user.cid, { now: new Date() })
+		: false;
 
 	return {
 		user: session?.user,
