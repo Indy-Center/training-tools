@@ -162,10 +162,11 @@ export function ownTimeline(input: TimelineInput): TimelineStep[] {
 	else steps.push(step('training', 'Training', catp ? 'done' : stage('in-training')));
 
 	if (catp) {
-		// The exam they didn't pass, on the card's day, while the plan is put together.
+		// The exam they didn't pass, on the card's day, while the plan is put together. "Not
+		// passed" is in the label: Steps says `said` to screen readers only.
 		if (input.reFailedOn) {
 			steps.push(
-				step('exam-failed', 'Rating exam', 'unmet', { said: 'not passed', date: input.reFailedOn })
+				step('exam-failed', 'Rating exam not passed', 'unmet', { date: input.reFailedOn })
 			);
 		}
 		steps.push(step('catp', 'Corrective Action Training Plan', 'current'));

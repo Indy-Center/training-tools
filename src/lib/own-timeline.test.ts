@@ -180,8 +180,8 @@ describe('ownTimeline, the request’s own steps', () => {
 			'complete:upcoming'
 		]);
 		expect(steps[3]).toMatchObject({
-			label: 'Rating exam',
-			said: 'not passed',
+			label: 'Rating exam not passed',
+			said: null,
 			date: '2026-11-18'
 		});
 	});
