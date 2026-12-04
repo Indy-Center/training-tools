@@ -130,6 +130,18 @@ describe('eventsAt', () => {
 	it('takes every event with no difficulty', () => {
 		expect(eventsAt(scenario, null)).toHaveLength(3);
 	});
+
+	it('takes an event of no difficulty at every difficulty', () => {
+		const unknown = {
+			id: 'none',
+			difficulty: null,
+			callsign: '',
+			aircraftType: '',
+			description: ''
+		};
+		const events = { events: [unknown, ...scenario.events] };
+		expect(eventsAt(events, 'easy').map((e) => e.id)).toEqual(['none', 'easy']);
+	});
 });
 
 describe('taskAreas', () => {

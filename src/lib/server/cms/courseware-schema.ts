@@ -5,7 +5,8 @@
  * `src/courseware/document.ts`; keep the two in step.
  *
  * Every object drops the fields it doesn't name, so an addition in payload
- * breaks nothing here. A field that is missing, or of another type, refuses
+ * breaks nothing here, and so does a new value of one of payload's enums (see
+ * `courseEditionSchema`). A field that is missing, or of another type, refuses
  * the whole document.
  */
 import { z } from 'zod';
@@ -61,10 +62,16 @@ const lessonPlanResourceSchema = z.object({
 	note: z.string()
 });
 
+const DIFFICULTIES = ['easy', 'medium', 'hard'] as const;
+
 const scenarioEventSchema = z.object({
 	id: z.string(),
-	/** The difficulty it first appears at; harder ones keep what easier ones have. */
-	difficulty: z.enum(['easy', 'medium', 'hard']),
+	/**
+	 * The difficulty it first appears at; harder ones keep what easier ones have.
+	 * Null for one this app doesn't know (`fallBackOnNewValues`): it appears at
+	 * every difficulty.
+	 */
+	difficulty: z.enum(DIFFICULTIES).nullable(),
 	callsign: z.string(),
 	aircraftType: z.string(),
 	description: z.string()
@@ -98,8 +105,9 @@ const outlineItemSchema = z.object({
 	}
 });
 
-/** Where a lesson plan can be taught. */
-const locationSchema = z.enum(['classroom', 'live', 'sweatbox']);
+/** Where a lesson plan can be taught, in this order. */
+const LOCATIONS = ['classroom', 'live', 'sweatbox'] as const;
+const locationSchema = z.enum(LOCATIONS);
 
 const lessonPlanSchema = z.object({
 	id: z.string(),
@@ -128,47 +136,121 @@ const moduleSchema = z.object({
 	lessonPlans: z.array(lessonPlanSchema)
 });
 
-const positionTypeSchema = z.enum(['DEL', 'GND', 'TWR', 'APP', 'DEP', 'CTR', 'FSS']);
-
 /**
  * `GET /api/courseware/courses/:code/current` and
  * `GET /api/courseware/versions/:id`: one whole edition of a course.
+ *
+ * Payload's enums that nothing here branches on (position types, ratings, the
+ * version's status) are read as strings, so a value payload adds doesn't
+ * refuse the edition. The two that lesson setup branches on fall back instead
+ * (`fallBackOnNewValues`).
  */
-export const courseEditionSchema = z.object({
-	course: z.object({
-		id: z.string(),
-		code: z.string(),
-		title: z.string(),
-		authors: z.array(z.string()),
-		prerequisitesNote: z.string(),
-		/** Hours counted across all the listed position types together. */
-		consolidation: z
-			.object({ hours: z.number(), positionTypes: z.array(positionTypeSchema) })
+export const courseEditionSchema = z.preprocess(
+	fallBackOnNewValues,
+	z.object({
+		course: z.object({
+			id: z.string(),
+			code: z.string(),
+			title: z.string(),
+			authors: z.array(z.string()),
+			prerequisitesNote: z.string(),
+			/** Hours counted across all the listed position types together, e.g. `TWR`. */
+			consolidation: z.object({ hours: z.number(), positionTypes: z.array(z.string()) }).nullable(),
+			/** A rating, e.g. `S2`. */
+			ratingExam: z.string().nullable(),
+			/** A rating, e.g. `S2`. */
+			academyExam: z.string().nullable(),
+			estimatedWeeks: z.object({ min: z.number(), max: z.number() }).nullable(),
+			moodleUrl: z.string().nullable(),
+			/** Every row must be met; a row is met by holding any one of its credentials. */
+			prerequisites: z.array(z.object({ anyOf: z.array(z.string()) })),
+			credentialIssued: z.string().nullable()
+		}),
+		version: z.object({
+			id: z.string(),
+			number: z.number(),
+			/** `published` for every edition this app reads. */
+			status: z.string(),
+			description: z.string(),
+			/** Minutes. */
+			time: z.number().nullable(),
+			completionStandard: z.string(),
+			updatedAt: z.string()
+		}),
+		scale: z
+			.object({ id: z.string(), name: z.string(), points: z.array(gradePointSchema) })
 			.nullable(),
-		ratingExam: z.enum(['S1', 'S2', 'S3', 'C1']).nullable(),
-		academyExam: z.enum(['S2', 'S3', 'C1']).nullable(),
-		estimatedWeeks: z.object({ min: z.number(), max: z.number() }).nullable(),
-		moodleUrl: z.string().nullable(),
-		/** Every row must be met; a row is met by holding any one of its credentials. */
-		prerequisites: z.array(z.object({ anyOf: z.array(z.string()) })),
-		credentialIssued: z.string().nullable()
-	}),
-	version: z.object({
-		id: z.string(),
-		number: z.number(),
-		status: z.enum(['draft', 'published']),
-		description: z.string(),
-		/** Minutes. */
-		time: z.number().nullable(),
-		completionStandard: z.string(),
-		updatedAt: z.string()
-	}),
-	scale: z
-		.object({ id: z.string(), name: z.string(), points: z.array(gradePointSchema) })
-		.nullable(),
-	defaultMinimum: gradePointSchema.nullable(),
-	modules: z.array(moduleSchema)
-});
+		defaultMinimum: gradePointSchema.nullable(),
+		modules: z.array(moduleSchema)
+	})
+);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const known = <T extends string>(values: readonly T[], value: unknown): value is T =>
+	(values as readonly string[]).includes(value as string);
+
+/**
+ * An edition as served, with each lesson plan location this app doesn't know
+ * read as `classroom`, and each scenario event difficulty it doesn't know as
+ * none, logged once for the whole document. Anything not shaped as the schema
+ * expects is left for the schema to refuse.
+ */
+function fallBackOnNewValues(body: unknown): unknown {
+	if (!isRecord(body) || !Array.isArray(body.modules)) return body;
+	const unknown: string[] = [];
+
+	const plan = (plan: unknown): unknown => {
+		if (!isRecord(plan)) return plan;
+		let next = plan;
+		const locations = plan.locations;
+		if (
+			Array.isArray(locations) &&
+			locations.every((value) => typeof value === 'string') &&
+			!locations.every((value) => known(LOCATIONS, value))
+		) {
+			for (const value of locations.filter((value) => !known(LOCATIONS, value))) {
+				unknown.push(`location "${value}" on ${String(plan.code)}`);
+			}
+			const read = new Set(
+				locations.map((value) => (known(LOCATIONS, value) ? value : 'classroom'))
+			);
+			next = { ...next, locations: LOCATIONS.filter((value) => read.has(value)) };
+		}
+		if (Array.isArray(plan.scenarios)) {
+			next = { ...next, scenarios: plan.scenarios.map((s) => scenario(s, plan.code)) };
+		}
+		return next;
+	};
+
+	const scenario = (scenario: unknown, code: unknown): unknown => {
+		if (!isRecord(scenario) || !Array.isArray(scenario.events)) return scenario;
+		const events = scenario.events.map((event) => {
+			if (!isRecord(event)) return event;
+			const { difficulty } = event;
+			if (typeof difficulty !== 'string' || known(DIFFICULTIES, difficulty)) return event;
+			unknown.push(`difficulty "${difficulty}" on ${String(code)}`);
+			return { ...event, difficulty: null };
+		});
+		return { ...scenario, events };
+	};
+
+	const modules = body.modules.map((module) =>
+		isRecord(module) && Array.isArray(module.lessonPlans)
+			? { ...module, lessonPlans: module.lessonPlans.map(plan) }
+			: module
+	);
+	if (unknown.length === 0) return body;
+
+	const course = isRecord(body.course) ? body.course.code : undefined;
+	const number = isRecord(body.version) ? body.version.number : undefined;
+	console.warn(
+		`[training-tools] ${String(course)} edition ${String(number)} has values this app doesn't know; read as classroom (a location) or none (a difficulty):`,
+		unknown.join('; ')
+	);
+	return { ...body, modules };
+}
 
 const facilitySchema = z.object({ id: z.string(), name: z.string() });
 
@@ -235,11 +317,13 @@ export const catalogueSchema = z.object({
 		z.object({
 			id: z.string(),
 			code: z.string(),
-			kind: z.enum(['certification', 'endorsement']),
+			/** `certification` or `endorsement`, so far. */
+			kind: z.string(),
 			name: z.string(),
 			description: z.string(),
 			rank: z.number().nullable(),
-			grantedOnArrival: z.array(z.enum(['S1', 'S2', 'S3', 'C1', 'C3', 'I1', 'I3'])),
+			/** Ratings, e.g. `S1`. */
+			grantedOnArrival: z.array(z.string()),
 			retired: z.boolean()
 		})
 	),

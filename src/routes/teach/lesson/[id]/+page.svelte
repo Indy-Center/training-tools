@@ -366,7 +366,11 @@
 	<ol class="divide-y divide-border px-4 py-1 text-sm">
 		{#each events as event (event.id)}
 			<li class="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2">
-				<Badge size="sm" variant={difficultyBadge[event.difficulty]}>{cap(event.difficulty)}</Badge>
+				{#if event.difficulty}
+					<Badge size="sm" variant={difficultyBadge[event.difficulty]}
+						>{cap(event.difficulty)}</Badge
+					>
+				{/if}
 				{#if event.callsign || event.aircraftType}
 					<span class="font-mono text-foreground"
 						>{event.callsign} <span class="text-muted-foreground">{event.aircraftType}</span></span

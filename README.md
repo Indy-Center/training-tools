@@ -2340,7 +2340,12 @@ copy is kept. There is no shared package: `courseware-schema.ts` is this app's
 own zod schema of those documents, copied by hand from the types in payload's
 `src/courseware/document.ts`, and a change there is copied here. It drops the
 fields it doesn't name, so an addition in payload breaks nothing; a field that
-is missing or of another type rejects the whole document. Unlike the teacher
+is missing or of another type rejects the whole document. A new value of one of
+payload's enums doesn't: those nothing here branches on (position types,
+ratings, a credential's kind, an edition's status) are read as strings, and a
+lesson plan location or a scenario event difficulty the app doesn't know is read
+as `classroom` or as none (shown at every difficulty), logged once per edition
+read. Unlike the teacher
 resources, an unset `CMS_URL` or `TRAINING_API_TOKEN` is an error for these
 reads (`CmsNotConfiguredError`), even when a copy is kept.
 
