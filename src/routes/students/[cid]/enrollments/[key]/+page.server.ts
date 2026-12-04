@@ -9,6 +9,7 @@ import {
 	availabilityActions,
 	mayEditAvailabilityAndContact,
 	staffActions,
+	staffMayRelease,
 	teacherActions,
 	teacherOnRequest
 } from '$lib/server/enrollments/student-actions';
@@ -66,6 +67,8 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
 		report,
 		/** `/teach`'s actions for this student, as their row offers them; null for an admin. */
 		offer: teacher?.offer ?? null,
+		/** Release this exam in staff's menu: a training admin's, or the examiner's (a teacher's is in `offer`). */
+		release: staff ? await staffMayRelease(locals.db, reads, session, enrollment!) : false,
 		/** Edit availability and contact: a training admin's, and the assigned teacher's; never in the menu. */
 		mayEditAvailability: isTrainingAdmin(session.roles)
 			? mayEditAvailabilityAndContact(enrollment!, { admin: true, teacher: null })

@@ -206,6 +206,15 @@ describe('who may open a request’s page, as a teacher', () => {
 		expect((await run(COVER.cid)).offer).toMatchObject({ claim: true, claimRefused: null });
 	});
 
+	it('offers Release this exam to the examiner on the card, and not to another teacher', async () => {
+		await setRequest({ status: 'rating-exam', reInstructor: COVER.initials });
+
+		const examiner = await run(COVER.cid);
+		expect(examiner.offer).toMatchObject({ release: true });
+		expect(examiner.release).toBe(false);
+		expect((await run()).offer).toMatchObject({ release: false });
+	});
+
 	it('says why the assigned teacher who gave more than 40% can’t claim, as for anyone', async () => {
 		await setRequest({ status: 'rating-exam' });
 		await db

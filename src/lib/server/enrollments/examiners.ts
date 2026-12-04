@@ -171,6 +171,36 @@ export async function mayRecordExam(
 }
 
 /**
+ * Release this exam's answer (decisions/0055): `not-theirs` when the request
+ * isn't at Rating Exam, `no-examiner` when the card names nobody,
+ * `someone-else` when it names another (`examiner`, the card's value) and the
+ * actor isn't a training admin. Asked in that order.
+ */
+export type ReleaseAnswer =
+	| { ok: true }
+	| { ok: false; reason: 'not-theirs' }
+	| { ok: false; reason: 'no-examiner' }
+	| { ok: false; reason: 'someone-else'; examiner: string };
+
+/**
+ * Who may release a claim on a rating exam: the examiner the card's `RE
+ * Instructor` names (matched as the claim writes it, their initials or CID),
+ * or a training admin, while the request is at Rating Exam. The one rule
+ * `/teach`, a request's page and the step itself ask. `teacher` is null for
+ * someone who isn't one, or whose initials weren't read.
+ */
+export function mayReleaseExam(
+	request: Pick<Request, 'status' | 'reInstructor'>,
+	who: { admin: boolean; teacher: Person | null }
+): ReleaseAnswer {
+	if (request.status !== 'rating-exam') return { ok: false, reason: 'not-theirs' };
+	const examiner = request.reInstructor?.trim();
+	if (!examiner) return { ok: false, reason: 'no-examiner' };
+	if (who.admin || (who.teacher && isAssignedTo(examiner, who.teacher))) return { ok: true };
+	return { ok: false, reason: 'someone-else', examiner };
+}
+
+/**
  * What a teacher refused a claim or a result is told, when it is the 40% rule
  * that refuses them: "You gave 45% of their training, so you can't examine."
  * Null for any other answer; the caller says what it always has.

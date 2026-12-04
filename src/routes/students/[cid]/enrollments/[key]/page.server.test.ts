@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { testDb } from '$lib/server/test-db';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import type { InsertEnrollment } from '$lib/db/schema/enrollments';
-import { IDENTITY_ENV, identityBeside, testSession } from '$lib/testing/identity';
+import {
+	IDENTITY_ENV,
+	identityBeside,
+	testSession,
+	usersWithInitials
+} from '$lib/testing/identity';
 import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
 import { routeFetch } from '$lib/testing/fetch';
 import { STUDENT, TEACHER, seedGradesheet, seedStudent } from '$lib/testing/seed';
@@ -404,6 +409,39 @@ describeNamedActions('/students/[cid]/enrollments/[key]', actions, [
 	'completeTraining',
 	'changeNext',
 	'claimExam',
+	'releaseExam',
 	'completeExam',
 	'failExam'
 ]);
+
+describe('/students/[cid]/enrollments/[key]: who is offered Release this exam', () => {
+	/** The request at Rating Exam, claimed by `examiner`, with an active teacher whose initials are EX. */
+	async function atExam(examiner: string | null) {
+		const set = await setUp({ status: 'rating-exam', reInstructor: examiner });
+		await seedStudent(set.db, {
+			member: null,
+			request: null,
+			teacher: { cid: VIEWER, initials: 'EX' },
+			teacherMember: { firstName: 'Eve', lastName: 'Examiner' }
+		});
+		const trk = fakeBoard({ 'TRK-1': { status: 'Rating Exam' } });
+		const users = usersWithInitials({ [TEACHER.cid]: TEACHER.initials, [VIEWER]: 'EX' });
+		vi.stubGlobal('fetch', identityBeside(routeFetch(trk, set.ctrs), { users }).fetch);
+		return set.db;
+	}
+
+	it('offers it to a training admin on a claimed exam, in their menu', async () => {
+		const db = await atExam('OT');
+		expect((await run(db)).release).toBe(true);
+	});
+
+	it('offers it to staff who are the examiner on the card, and not to other staff', async () => {
+		const staff = { roles: ['training:students:manage'] };
+		expect((await run(await atExam('EX'), staff)).release).toBe(true);
+		expect((await run(await atExam('OT'), staff)).release).toBe(false);
+	});
+
+	it('offers it to nobody on an exam nobody has claimed', async () => {
+		expect((await run(await atExam(null))).release).toBe(false);
+	});
+});

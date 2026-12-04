@@ -66,6 +66,7 @@ const nothing = {
 	claim: false,
 	claimRefused: null,
 	result: false,
+	release: false,
 	evaluation: false
 };
 
@@ -205,6 +206,7 @@ describe('teacherOffers', () => {
 			teach: true,
 			report: true,
 			result: true,
+			release: true,
 			evaluation: true
 		});
 		// Another qualified teacher covers: no result, no evaluation form.
@@ -396,5 +398,37 @@ describe('teachesAnother', () => {
 		expect(teachesAnother({ ...request, status: 'waitlist' }, cover, teaches)).toBe(false);
 		expect(teachesAnother(request, cover, levels(null))).toBe(false);
 		expect(teachesAnother(request, { ...cover, status: 'loa' }, teaches)).toBe(false);
+	});
+});
+
+describe('teacherOffers: Release this exam', () => {
+	const claimed = { ...atExam, reInstructor: 'EX' };
+
+	it('offers it to the examiner on the card, by initials or CID', async () => {
+		expect(await teacherOffers(claimed, examiner, evaluates, NONE)).toMatchObject({
+			release: true
+		});
+		expect(
+			await teacherOffers({ ...atExam, reInstructor: examiner.cid }, examiner, evaluates, NONE)
+		).toMatchObject({ release: true });
+	});
+
+	// The 40% rule keeps them from the result, not from giving the exam up.
+	it('offers it to the examiner the 40% rule keeps from the result', async () => {
+		expect(await teacherOffers(claimed, examiner, evaluates, examinerOver)).toMatchObject({
+			result: false,
+			release: true
+		});
+	});
+
+	it('offers it to no other teacher, and on no exam nobody has claimed', async () => {
+		expect(await teacherOffers(claimed, cover, evaluates, NONE)).toMatchObject({ release: false });
+		expect(await teacherOffers(claimed, owner, evaluates, NONE)).toMatchObject({ release: false });
+		expect(await teacherOffers(atExam, examiner, evaluates, NONE)).toMatchObject({
+			release: false
+		});
+		expect(
+			await teacherOffers({ ...claimed, status: 'needs-catp' }, examiner, evaluates, NONE)
+		).toMatchObject({ release: false });
 	});
 });

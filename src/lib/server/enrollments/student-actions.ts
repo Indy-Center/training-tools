@@ -44,11 +44,12 @@ import {
 	failExam,
 	getEnrollment,
 	NOT_YOURS,
+	releaseExam,
 	type FlowResult,
 	type TeacherActor
 } from './completion';
 import { allowExaminer } from './allow-examiner';
-import { examRefusal, mayClaimExam, mayRecordExam } from './examiners';
+import { examRefusal, mayClaimExam, mayRecordExam, mayReleaseExam } from './examiners';
 import {
 	CANT_TELL,
 	readAllSavedShares,
@@ -154,6 +155,8 @@ export type TeacherOffers = {
 	claimRefused: string | null;
 	/** Passed and Not passed: the examiner on the card. */
 	result: boolean;
+	/** Release this exam: the examiner on the card (`mayReleaseExam()`). */
+	release: boolean;
 	/** VATUSA's evaluation form: the examiner on the card, as for the result. */
 	evaluation: boolean;
 };
@@ -263,8 +266,29 @@ export async function teacherOffers(
 		claim: claim.ok,
 		claimRefused: examRefusal(claim),
 		result,
+		release: mayReleaseExam(request, { admin: false, teacher }).ok,
 		evaluation: result
 	};
+}
+
+/**
+ * Whether staff on a request's page (`training:students:manage`) are offered
+ * Release this exam: a training admin on any claimed exam, anyone else only as
+ * the examiner the card names (`mayReleaseExam()`, as `/teach` asks it).
+ * Identity is asked for their initials only when they aren't an admin.
+ */
+export async function staffMayRelease(
+	db: Database,
+	reads: IdentityReads,
+	session: { user: { cid: string }; roles: string[] },
+	enrollment: Pick<StudentRequest, 'status' | 'reInstructor'>
+): Promise<boolean> {
+	const admin = isTrainingAdmin(session.roles);
+	// Only whose claim it is waits on their initials.
+	const unread = mayReleaseExam(enrollment, { admin, teacher: null });
+	if (unread.ok || unread.reason !== 'someone-else') return unread.ok;
+	const { teacher } = await readActiveTeacher(db, reads, session.user.cid);
+	return mayReleaseExam(enrollment, { admin, teacher }).ok;
 }
 
 /**
@@ -551,6 +575,46 @@ export const teacherActions = {
 
 		const result = await claimExam(event.locals.db, event.platform?.env, enrollment, actor);
 		return finish(result, 'Exam claimed', enrollment);
+	},
+
+	/**
+	 * The examiner on the card, or a training admin, releases the claim with a
+	 * `reason` (`releaseExam()`): a training admin needn't teach, so this is
+	 * not `acting()`. A missing reason answers `{ releaseError }`, for the
+	 * dialog's field; every other refusal `{ flowError }`.
+	 */
+	releaseExam: async (event: Event) => {
+		const session = requireSession(event.locals);
+		const admin = isTrainingAdmin(session.roles);
+		const { teacher, unavailable } = admin
+			? { teacher: null, unavailable: false }
+			: await readActiveTeacher(event.locals.db, requestReads(event), session.user.cid);
+		if (!admin && !teacher) error(403, 'Only teachers can do this.');
+		if (unavailable) return unreadable();
+
+		const form = await event.request.formData();
+		const id = form.get('id');
+		const enrollment =
+			typeof id === 'string' && id ? await getEnrollment(event.locals.db, id) : null;
+		if (!enrollment) return fail(404, { flowError: GONE });
+
+		const reason = form.get('reason');
+		const result = await releaseExam(
+			event.locals.db,
+			event.platform?.env,
+			enrollment,
+			{
+				cid: session.user.cid,
+				initials: teacher?.initials ?? null,
+				name: displayName(session.user),
+				admin
+			},
+			typeof reason === 'string' ? reason : ''
+		);
+		if (!result.ok && result.field === 'reason') {
+			return fail(400, { releaseError: result.message });
+		}
+		return finish(result, 'Exam released', enrollment);
 	},
 
 	/** The examiner on the card, after a pass: the exam is dated, and the card moves on. */

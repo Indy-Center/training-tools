@@ -288,6 +288,30 @@ describe('/teach load: exams', () => {
 		});
 	});
 
+	it('offers Release this exam on a claimed exam to its examiner, and on no other', async () => {
+		const teachers = await import('$lib/server/teachers');
+		vi.mocked(teachers.getAssignedEnrollments).mockResolvedValueOnce([
+			{ ...waiting, reInstructor: 'TT' },
+			{ ...waiting, id: 'e2', jiraIssueKey: 'TRK-8' }
+		] as never);
+		vi.mocked(teachers.getCurrentQualifications).mockResolvedValueOnce([
+			{ code: 'S-GC', level: 'evaluator' }
+		] as never);
+
+		const data = (await loaded(event())) as unknown as { exams: Record<string, unknown>[] };
+
+		expect(data.exams).toEqual([
+			expect.objectContaining({
+				enrollmentId: 'e1',
+				offer: expect.objectContaining({ release: true })
+			}),
+			expect.objectContaining({
+				enrollmentId: 'e2',
+				offer: expect.objectContaining({ release: false })
+			})
+		]);
+	});
+
 	describe('by the saved shares (the 40% rule)', () => {
 		beforeEach(async () => {
 			const teachers = await import('$lib/server/teachers');
