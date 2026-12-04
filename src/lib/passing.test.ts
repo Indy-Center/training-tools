@@ -460,9 +460,20 @@ describe('next', () => {
 		expect(preset('p3', 'passed', ['p1', 'p2', 'p3'])).toBeNull();
 	});
 
-	it('is none when the plan taught is no longer in the edition', () => {
-		expect(preset('gone', 'passed', [])).toBeNull();
-		expect(preset('gone', 'not-passed', [])).toBeNull();
+	it('is the first plan outstanding when the plan taught is no longer in the edition', () => {
+		expect(preset('gone', 'passed', [])).toBe('p1');
+		expect(preset('gone', 'not-passed', [])).toBe('p1');
+		expect(preset('gone', 'passed', ['p1'])).toBe('p2');
+		expect(preset('gone', 'neutral', ['p1', 'p2'])).toBe('p3');
+	});
+
+	it('is none when the plan taught left the edition and nothing is outstanding', () => {
+		expect(preset('gone', 'passed', ['p1', 'p2', 'p3'])).toBeNull();
+	});
+
+	it('never presets an exam, even for a plan that left the edition', () => {
+		expect(preset('gone', 'passed', ['p1', 'p2', 'p3', 'exam', 'final-exam'])).toBeNull();
+		expect(preset('gone', 'passed', ['p1', 'p2'])).toBe('p3');
 	});
 
 	it('may be set to any lesson plan of the edition that is not an exam', () => {

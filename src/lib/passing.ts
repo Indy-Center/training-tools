@@ -348,8 +348,10 @@ export function mayBeNext(plans: readonly Plan[], planId: string): boolean {
 /**
  * The next lesson plan Finish offers first. On a pass, the plan that follows
  * the one taught, exams skipped, or after the last the first still
- * outstanding. Otherwise the one taught again. Null when a pass leaves
- * nothing to teach, or the plan taught is no longer in the edition.
+ * outstanding. Otherwise the one taught again. When the plan taught is no
+ * longer in the edition, whatever the result, the first plan still
+ * outstanding. Null only when nothing is left to teach (a pass that leaves
+ * nothing outstanding, or a completed course).
  *
  * `plans` is the edition's in the course's order; `settled` the plans passed
  * or credited before this lesson.
@@ -361,7 +363,7 @@ export function nextPreset<P extends Plan>(
 	settled: Iterable<string>
 ): P | null {
 	const place = plans.findIndex((p) => p.id === taughtPlanId);
-	if (place === -1) return null;
+	if (place === -1) return plansOutstanding(plans, settled)[0] ?? null;
 	if (result !== 'passed') return plans[place].isExam ? null : plans[place];
 	return (
 		plans.slice(place + 1).find((p) => !p.isExam) ??

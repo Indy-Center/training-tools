@@ -306,11 +306,17 @@ describe('checkFinish', () => {
 		expect(done.preset).toBeNull();
 		expect(done.problems).toEqual({});
 		expect(done.ok).toBe(true);
-		// A plan no longer in the edition.
-		const gone = checkFinish(input({ plan: { id: 'p9', time: 60, tasks: TASKS } }, { next: '' }));
-		expect(gone.preset).toBeNull();
-		expect(gone.ok).toBe(true);
-		expect(checkFinish(input({ plan: { id: 'p9', time: 60, tasks: TASKS } })).ok).toBe(true);
+	});
+
+	it('presets the first outstanding plan for a plan no longer in the edition, and refuses a blank', () => {
+		const left = { plan: { id: 'p9', time: 60, tasks: TASKS } };
+		const gone = checkFinish(input(left, { next: '' }));
+		expect(gone.preset).toBe('p1');
+		expect(gone.problems).toEqual({ next: 'Choose a lesson.' });
+		expect(gone.ok).toBe(false);
+		expect(checkFinish(input(left, { next: 'p2' })).ok).toBe(true);
+		const rest = checkFinish(input({ ...left, settled: ['p1'] }, { next: '' }));
+		expect(rest.preset).toBe('p2');
 	});
 
 	it('is neutral on a repeat that falls short of a plan already passed', () => {
