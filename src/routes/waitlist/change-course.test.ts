@@ -184,6 +184,22 @@ describe('/waitlist ?/changeCourse', () => {
 		});
 	});
 
+	it('clears the teacher-assigned and gradesheets-ended days of a request back from Needs CATP', async () => {
+		await setRequest({ teacherAssignedOn: '2026-09-10', gradesheetsEndedOn: '2026-11-01' });
+		await post({ id: 'req-1', course: 'T-RC' });
+		expect(await onFile()).toMatchObject({
+			course: 'T-RC',
+			teacherAssignedOn: null,
+			gradesheetsEndedOn: null
+		});
+	});
+
+	it('keeps the teacher-assigned day of a request that never reached Needs CATP', async () => {
+		await setRequest({ teacherAssignedOn: '2026-09-10' });
+		await post({ id: 'req-1', course: 'T-RC' });
+		expect(await onFile()).toMatchObject({ teacherAssignedOn: '2026-09-10' });
+	});
+
 	it('deletes an open lesson draft left from training', async () => {
 		await db.insert(lessonDraftsTable).values({
 			id: 'draft-1',

@@ -1130,7 +1130,9 @@ change course.` at any other stage): any other course. The date joined and
   Jira has accepted (a card read doesn't apply the course), and Jira refusing
   changes nothing. A request not filed yet changes its row alone. The dates and
   reminders sent clear, and so do a kept edition, its passes, a placing and the
-  plans it credited, and the next lesson; an open lesson draft is deleted, and
+  plans it credited, and the next lesson; for a request back from Needs CATP
+  (`gradesheets_ended_on` set), the day gradesheets ended and the day a teacher
+  was assigned clear too, so the new course gets gradesheets; an open lesson draft is deleted, and
   the request's `revision` moves on, so a Place dialog opened before is refused
   as stale. The dialog warns of each thing lost (`courseChangeWarnings()`:
   written-course dates, a placing and its credit, a kept edition). Enrollment

@@ -590,7 +590,9 @@ export async function changeTeacher(
  *
  * The kept edition and what it earned go with the old course (its passes, a
  * placing and the plans it credited), and so does a lesson draft left from
- * training. The student isn't messaged, and
+ * training. Back on the waitlist from Needs CATP (`gradesheetsEndedOn` set),
+ * the day a teacher was assigned and the day gradesheets ended go too, so the
+ * new course gets gradesheets. The student isn't messaged, and
  * requirements aren't checked.
  *
  * Refused (409) while the student has another open request for the course
@@ -643,6 +645,9 @@ export async function changeCourse(
 		.set({
 			course: target.code as Enrollment['course'],
 			...(clears ? { vatusaAssignedOn: null, vatusaCompletedOn: null, vatusaReminder: null } : {}),
+			...(enrollment.gradesheetsEndedOn !== null
+				? { teacherAssignedOn: null, gradesheetsEndedOn: null }
+				: {}),
 			editionId: null,
 			editionNumber: null,
 			editionOwedAt: null,
