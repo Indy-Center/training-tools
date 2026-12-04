@@ -105,7 +105,7 @@ part works, written for whoever maintains it.
 | `POST /teach/lesson/{id}`                | teacher       | `?/save` saves the outline's ticks (409 from an older revision); `?/discard` deletes the draft                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `GET /teach/lesson/{id}/finish`          | teacher       | Finish a lesson: what is left to fix, its result, next, time and position; its own teacher only, 404 otherwise                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `POST /teach/lesson/{id}/finish`         | teacher       | `?/file` saves the gradesheet and deletes the draft (400 with what to fix, 409 from an older revision); a Next that ends the course moves the card                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `GET /gradesheets/{id}`                  | member        | One gradesheet as filed: its student, a teacher who may teach its course, a training admin; 404 for anyone else, and for its student when voided as filed for the wrong student                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `GET /gradesheets/{id}`                  | member        | One gradesheet as filed: its student, a teacher on the roster at Training, Teacher, or Teacher and Evaluator on its course, a training admin; 404 for anyone else, and for its student when voided as filed for the wrong student                                                                                                                                                                                                                                                                                                                                                           |
 | `GET /records`                           | member        | (Linked from the header and `/` for anyone with any Indy Center training record, `hasRecordsToShow()`: a gradesheet, an open request, or an Indy Center CTRS record on VATUSA, read through the shared cache only when the first two don't settle it; with VATUSA unreadable, the first two alone.) Your own training records, newest first: every gradesheet of yours (a voided one marked, one filed for the wrong student left out) and Indy Center's CTRS records with none, exams included; "VATUSA's records can't be read right now." with the gradesheets alone when VATUSA is down |
 | `GET /records/{id}`                      | member        | One of those CTRS records by VATUSA's id, its notes cleaned to VATUSA's own tags; 404 for any other id (another student's, another facility's, a gradesheet's)                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `POST /gradesheets/{id}`                 | admin         | `?/void` voids it (403 for anyone else, 400 without what was wrong and why, 409 from an older revision or one already voided)                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -1751,8 +1751,9 @@ before VATUSA is asked: people are told it is saved, not that it is filed.
 
 **A gradesheet's page** is `/gradesheets/{id}`. `gradesheetReader()` in
 `$lib/server/lessons/gradesheets.ts` is the one place that says who may read
-one: its student, a teacher on the roster who is a Teacher or a Teacher and
-Evaluator on its course (on leave or not), and a training admin. Anyone else
+one: its student, a teacher on the roster whose qualification on its course is
+Training, Teacher, or Teacher and Evaluator (on leave or not), and a training
+admin. Anyone else
 gets the 404 an unknown id gets, the teacher who filed it included once they
 no longer teach the course. It shows the gradesheet's own copy and reads
 nothing from the CMS: the result (and whether the lesson was a repeat), next,
@@ -1760,11 +1761,13 @@ teacher, when, length, where, position, scenario, the edition's number (when
 the gradesheet copied one), the outline's titles, the
 general comments, the tasks below the minimum, and every task with its grade,
 reason and comment; the scale opens from its header. No averages. Everyone
-but its student also sees the student's row. Staff, here whoever holds
-`training:students:manage` (which `training:admin` covers), also see a VATUSA
-row (`vatusaStanding()`): "Filed, record {VATUSA's id}", "Test: not filed",
-"Too long for VATUSA" or "Not filed yet". The student, and a teacher who isn't
-staff, are sent none of it; the role opens no gradesheet by itself.
+but its student also sees the student's row. Staff, here training admins
+alone, also see a VATUSA row (`vatusaStanding()`): "Filed, record {VATUSA's
+id}", "Test: not filed", "Too long for VATUSA" or "Not filed yet", and the
+lines about a void or a correction (who, when, what was wrong and why).
+The student, and a teacher who isn't staff, are sent none of it; holding
+`training:students:manage` without being a training admin opens none of it, and
+the role opens no gradesheet by itself.
 
 **Correcting a gradesheet** is `/gradesheets/{id}/correct`, with its rules in
 `$lib/server/lessons/corrections.ts` and `$lib/gradesheet-correction.ts`. The
