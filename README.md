@@ -1269,9 +1269,11 @@ reader then asks the CMS for the current one and keeps it (`keepOwedEdition`;
 after the response, for the webhook). If the CMS can't be read and no copy is
 kept, or its settings are unset, the request stays owed, and the `owed editions`
 job keeps the edition that is current when it can, whether or not the switch
-is still on. That job fails while a course's edition can't be read, so the tech
-team is told, and still fills the other courses first. A course the CMS says
-has no published edition leaves its requests owed, and the job says how many.
+is still on. While a course's edition can't be read, the job fills the other
+courses first and reports how many requests are still owed without failing; it
+fails, so the tech team is told, only once the CMS has been unreadable for an
+hour. A course the CMS says has no published edition leaves its requests owed,
+and the job reports it once a day.
 
 **Passing is picked up automatically.** The cron reads the VATUSA transcript of
 everyone whose course is assigned and not yet passed, and dates
