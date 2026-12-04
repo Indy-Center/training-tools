@@ -110,6 +110,26 @@ describe('/teach/students: who Teach another student lists', () => {
 		]);
 	});
 
+	it('lists a student at Needs CATP, with no next and no lesson to teach', async () => {
+		await setRequest({ status: 'needs-catp', gradesheetsEndedOn: '2026-11-15' });
+		expect(await listFor()).toMatchObject([
+			{
+				cid: STUDENT.cid,
+				status: 'needs-catp',
+				taughtBy: TEACHER.initials,
+				next: null,
+				offer: { teach: false, report: true }
+			}
+		]);
+	});
+
+	it('does not list a Needs CATP student to their own teacher, or one without gradesheets', async () => {
+		await setRequest({ status: 'needs-catp', gradesheetsEndedOn: '2026-11-15' });
+		expect(await listFor(TEACHER.cid)).toEqual([]);
+		await setRequest({ editionId: null, editionNumber: null });
+		expect(await listFor()).toEqual([]);
+	});
+
 	it('never lists the teacher’s own students, nor themselves', async () => {
 		expect(await listFor(TEACHER.cid)).toEqual([]);
 		await setRequest({ cid: COVER.cid });
@@ -120,7 +140,6 @@ describe('/teach/students: who Teach another student lists', () => {
 		const cases: [string, Partial<InsertEnrollment>][] = [
 			['no gradesheets', { editionId: null, editionNumber: null }],
 			['gradesheets ended', { gradesheetsEndedOn: '2026-11-15' }],
-			['needs CATP', { status: 'needs-catp' }],
 			['waitlist', { status: 'waitlist' }],
 			['completed', { status: 'completed' }]
 		];

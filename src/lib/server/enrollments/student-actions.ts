@@ -12,6 +12,7 @@ import {
 	type AfterTraining
 } from '$lib/course-completion';
 import { examResultNote } from '$lib/exam-result';
+import { isGradesheetStudent } from '$lib/gradesheet-student';
 import { mayTeachLesson } from '$lib/lesson-setup';
 import { trainingCompleteNote } from '$lib/mark-training-complete';
 import {
@@ -428,6 +429,26 @@ export function teachesAnother(
 	levels: Levels
 ): boolean {
 	return mayTeachLesson(request, teacher, levels) && isCover(request, teacher);
+}
+
+/**
+ * Whether Teach another student lists a student for this teacher: those they
+ * may teach (`teachesAnother`), and a gradesheet student at Needs CATP they may
+ * open (`mayOpenRequest`) who is not their own, whose request page they cover.
+ * A Needs CATP student's gradesheets have ended, so no lesson is offered.
+ */
+export function listsAnother(
+	request: StudentRequest,
+	teacher: ActingTeacher,
+	levels: Levels
+): boolean {
+	if (teachesAnother(request, teacher, levels)) return true;
+	return (
+		request.status === 'needs-catp' &&
+		isGradesheetStudent(request) &&
+		isCover(request, teacher) &&
+		mayOpenRequest(request, teacher, levels)
+	);
 }
 
 type Event = Pick<RequestEvent, 'locals' | 'request' | 'platform'>;
