@@ -1491,11 +1491,15 @@ Needs CATP, doesn't close it.
   Start it is given.
 - **Passing, outstanding and next** (`$lib/passing.ts`, plain functions) is the
   one place that decides them; nothing else compares a grade with a minimum to
-  say what passed. A lesson passes its plan when every required task reached
-  the minimum in it or, with no grade there (blank or not observed), by its
-  latest grade in an earlier lesson. Earlier and latest go by the lesson's
-  start, not by when it was filed. A pass is earned once and stands after a
-  worse repeat, which is then neither passed nor not passed. Each lesson is
+  say what passed. A lesson's result follows from every task on it
+  (decisions/0054): any task graded below the minimum, optional or required,
+  makes it not passed; otherwise a required task with no grade there (blank or
+  not observed), and not met by its latest grade in an earlier lesson, makes it
+  incomplete; otherwise it passes. An optional task with no grade changes
+  nothing. Like not passed, incomplete leaves the plan outstanding. Earlier and
+  latest go by the lesson's start, not by when it was filed. A pass is earned
+  once and stands after a worse repeat, which is then neutral: neither passed,
+  not passed nor incomplete. Each lesson is
   judged on the lines and minimum it was filed with, so an edit to the edition
   changes no result (`standing()`, `lessonResult()`). Outstanding items are the
   required tasks of the plan as it is now whose latest grade is below the
@@ -1538,8 +1542,8 @@ answers 503 while the edition or the catalogue can't be read.
   a comment or the general comments with a character outside the basic plane
   ("VATUSA can't keep emoji: take it out."), and no position ("Pick the
   position the lesson was worked on.").
-- **Result:** passed, not passed, or on a repeat that falls short of a plan
-  already passed, neither (`lessonResult()`).
+- **Result:** passed, not passed, incomplete, or on a repeat that falls short
+  of a plan already passed, none of them (`lessonResult()`).
 - **Next:** preset by `nextPreset()`; any lesson plan but an exam may be chosen.
   With nothing to preset (a pass that leaves nothing to teach, or a plan no
   longer in the edition) none may be chosen.
@@ -1604,8 +1608,15 @@ it), the outline's titles, each graded task (`lines`: plan task id, number,
 name, required, the grade's place, number and label or not observed, reason,
 comment), the minimum and the whole scale, where, the scenario and difficulty,
 the position, start and duration, the teacher, the general comments, the result
-and the next plan. A blank optional task is saved as not observed; on a repeat
-a blank task already met is left out. `$lib/server/lessons/gradesheets.ts`
+and the next plan. A blank optional task is saved as not observed, or on a
+repeat left out when already met. On a repeat, a blank required task already
+met is kept in `lines` as a hidden line: no mark, and `metBy`, the gradesheet
+that met it (`metEarlierBy()`). It is there so that correcting or voiding that
+earlier gradesheet judges the repeat again, which is then incomplete if nothing
+meets the task any more; it is not shown on the gradesheet or on Correct, not
+sent in VATUSA's notes or progress, and not counted in a report's averages or
+reasons (`shownLines()` in `$lib/db/schema/gradesheets.ts` is the lines
+without them). A correction keeps it. `$lib/server/lessons/gradesheets.ts`
 reads them (`filedLessons()` is what `$lib/passing` takes).
 
 **A gradesheet as a CTRS record** is `gradesheetRecord()` in

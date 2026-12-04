@@ -38,6 +38,7 @@ export type PageViewer = 'admin' | 'staff' | 'teacher';
 const RESULT_BADGE: Record<LessonResult, RecordLesson['result']> = {
 	passed: { label: 'Passed', variant: 'green' },
 	'not-passed': { label: 'Not passed', variant: 'orange' },
+	incomplete: { label: 'Incomplete', variant: 'orange' },
 	neutral: null
 };
 

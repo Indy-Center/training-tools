@@ -154,7 +154,7 @@ export const actions: Actions = {
 		}
 
 		const values = {
-			lines: correctedLines(sheet, grades, check.earlier),
+			lines: correctedLines(sheet, grades, check.earlier, check.metBy),
 			startedAt: check.startedAt,
 			durationMinutes: check.durationMinutes,
 			position: text('position'),

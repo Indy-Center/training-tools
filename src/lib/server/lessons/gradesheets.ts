@@ -200,13 +200,13 @@ export async function reportLessons(
 		startedAt: row.startedAt,
 		durationMinutes: row.durationMinutes,
 		minimumPosition: row.minimum?.position ?? null,
-		lines: row.lines.map(({ taskId, number, name, required, mark, reason }) => ({
-			taskId,
-			number,
-			name,
-			required,
-			mark,
-			reason
+		lines: row.lines.map((line) => ({
+			taskId: line.taskId,
+			number: line.number,
+			name: line.name,
+			required: line.required,
+			mark: line.mark,
+			reason: line.mark === null ? null : line.reason
 		})),
 		voided: row.voidedAt !== null,
 		test: row.vatusaTestAt !== null

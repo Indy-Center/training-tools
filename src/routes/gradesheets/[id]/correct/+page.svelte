@@ -18,6 +18,7 @@
 	} from '@indy-center/centerline-svelte';
 	import { REASONS, REASON_LABELS, isBelowMinimum, type Grades } from '$lib/grading';
 	import { checkCorrection, gradesFromForm } from '$lib/gradesheet-correction';
+	import { shownLines } from '$lib/db/schema/gradesheets';
 	import { passChange } from '$lib/passing';
 	import type { ToFix } from '$lib/lesson-finish';
 
@@ -30,7 +31,7 @@
 	const text = (mark: unknown) =>
 		mark === 'not-observed' ? 'no' : String((mark as { position: number }).position);
 	let marks = $state<Record<string, string>>(
-		untrack(() => Object.fromEntries(sheet.lines.map((l) => [l.taskId, text(l.mark)])))
+		untrack(() => Object.fromEntries(shownLines(sheet.lines).map((l) => [l.taskId, text(l.mark)])))
 	);
 	let reasons = $state<Record<string, string>>(untrack(() => ({ ...data.grades.reasons })));
 	let comments = $state<Record<string, string>>(untrack(() => ({ ...data.grades.comments })));
@@ -76,7 +77,12 @@
 				? '#position'
 				: '#general-comments';
 	const items = (n: number) => `${n} outstanding ${n === 1 ? 'item' : 'items'}`;
-	const wasWord = { passed: 'passed', 'not-passed': 'not passed', neutral: 'already passed' };
+	const wasWord = {
+		passed: 'passed',
+		'not-passed': 'not passed',
+		incomplete: 'incomplete',
+		neutral: 'already passed'
+	};
 
 	let pressed = $state(false);
 	let saving = $state(false);
@@ -174,7 +180,7 @@
 
 		<Panel title="Tasks" level={2} flush>
 			<ol class="divide-y divide-border">
-				{#each sheet.lines as line (line.taskId)}
+				{#each shownLines(sheet.lines) as line (line.taskId)}
 					{@const mark = grades.marks[line.taskId]}
 					{@const below = isBelowMinimum(mark, sheet.minimum?.position ?? null)}
 					<li id="task-{line.taskId}" class="flex flex-col gap-3 px-4 py-3">

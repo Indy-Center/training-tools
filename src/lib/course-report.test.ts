@@ -149,6 +149,28 @@ describe('averages', () => {
 		expect(report.averages.summary).toEqual({ first: 2.5, latest: 3.5, grades: 2, below: 1 });
 	});
 
+	it('counts a repeat’s hidden line in no average, grade or reason', () => {
+		const first = [
+			lesson('a', 1, [line('t1', grade(3)), line('t2', grade(2), { reason: 'skill' })])
+		];
+		const hidden: ReportLine = { ...line('t1', grade(3)), mark: null, reason: null };
+		const repeat = lesson('a', 5, [hidden, line('t2', grade(4))]);
+		const options = { label: 'X-GC', minStudents: 5 };
+
+		const without = courseReport([...first, lesson('a', 5, [line('t2', grade(4))])], outline, {
+			...options
+		});
+		const report = courseReport([...first, repeat], outline, options);
+		expect(report.averages).toEqual(without.averages);
+		expect(report.reasons).toEqual(without.reasons);
+		expect(row(report.averages, '1.1 Issue a made-up clearance')!.summary).toEqual({
+			first: 3,
+			latest: 3,
+			grades: 1,
+			below: 0
+		});
+	});
+
 	it('orders attempts by the lesson’s start, not by when it was filed', () => {
 		const report = courseReport(
 			[lesson('a', 9, [line('t1', grade(4))]), lesson('a', 1, [line('t1', grade(1))])],

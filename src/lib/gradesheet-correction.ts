@@ -12,7 +12,7 @@ import {
 	type Grades,
 	type Reason
 } from '$lib/grading';
-import type { Gradesheet } from '$lib/db/schema/gradesheets';
+import { hiddenLines, shownLines, type Gradesheet } from '$lib/db/schema/gradesheets';
 import {
 	checkFinish,
 	gradesheetLines,
@@ -20,7 +20,7 @@ import {
 	type FinishFields,
 	type FinishTask
 } from '$lib/lesson-finish';
-import type { FiledLesson } from '$lib/passing';
+import { lessonResult, type FiledLesson } from '$lib/passing';
 
 /** What a correction reads of a gradesheet. */
 export type CorrectionSheet = Pick<
@@ -31,9 +31,13 @@ export type CorrectionSheet = Pick<
 /** Finish's fields, less Next, which a correction never changes. */
 export type CorrectionFields = Omit<FinishFields, 'next'>;
 
-/** The gradesheet's lines as the tasks Finish checks: each one is graded. */
+/**
+ * The gradesheet's lines as the tasks Finish checks: each one is graded. Its
+ * hidden lines (the required tasks it left to an earlier lesson) are not
+ * among them: a correction neither shows nor grades one.
+ */
 function tasksOf(sheet: CorrectionSheet): FinishTask[] {
-	return sheet.lines.map((line) => ({
+	return shownLines(sheet.lines).map((line) => ({
 		id: line.taskId,
 		number: line.number,
 		name: line.name,
@@ -46,7 +50,7 @@ function tasksOf(sheet: CorrectionSheet): FinishTask[] {
 /** The grades a gradesheet's lines hold, as the form starts from them. */
 export function correctionGrades(lines: Gradesheet['lines']): Grades {
 	const grades: Grades = { marks: {}, reasons: {}, comments: {} };
-	for (const line of lines) {
+	for (const line of shownLines(lines)) {
 		grades.marks[line.taskId] = line.mark;
 		if (line.reason) grades.reasons[line.taskId] = line.reason;
 		if (line.comment) grades.comments[line.taskId] = line.comment;
@@ -66,7 +70,7 @@ export function gradesFromForm(sheet: CorrectionSheet, form: FormData): Grades {
 		const value = form.get(name);
 		return typeof value === 'string' ? value : '';
 	};
-	for (const line of sheet.lines) {
+	for (const line of shownLines(sheet.lines)) {
 		const given = text(`mark-${line.taskId}`);
 		let mark: GradeMark | null = null;
 		if (given === 'no') mark = 'not-observed';
@@ -89,6 +93,11 @@ export function gradesFromForm(sheet: CorrectionSheet, form: FormData): Grades {
  * The correction, checked as Finish checks a lesson: what is left to fix,
  * each field's refusal, and the lesson's result among `others`, the lessons
  * filed for the request. Its own earlier version is left out of them.
+ *
+ * The gradesheet's hidden lines stay part of the lesson: each is a required
+ * task with no grade, so the result is incomplete where no earlier lesson
+ * meets one any more, and it counts among the outstanding items. It is
+ * nothing to fix, since the correction can't grade it.
  */
 export function checkCorrection(input: {
 	sheet: CorrectionSheet;
@@ -101,13 +110,14 @@ export function checkCorrection(input: {
 	now: Date;
 }): FinishCheck {
 	const { sheet } = input;
-	return checkFinish({
+	const filed = input.others.filter((lesson) => lesson.id !== sheet.id);
+	const check = checkFinish({
 		draftId: sheet.id,
 		draftStartedAt: sheet.startedAt,
 		plan: { id: sheet.lessonPlanId, time: null, tasks: tasksOf(sheet) },
 		minimumPosition: sheet.minimum?.position ?? null,
 		grades: input.grades ?? correctionGrades(sheet.lines),
-		filed: input.others.filter((lesson) => lesson.id !== sheet.id),
+		filed,
 		// Next is not corrected, so nothing here needs the edition's plans.
 		plans: [],
 		settled: [],
@@ -115,14 +125,46 @@ export function checkCorrection(input: {
 		fields: { ...input.fields, next: '' },
 		now: input.now
 	});
+	const hidden = hiddenLines(sheet.lines);
+	if (hidden.length === 0) return check;
+
+	const lesson: FiledLesson = {
+		...check.lesson,
+		lines: [
+			...check.lesson.lines,
+			...hidden.map((line) => ({ taskId: line.taskId, required: true, mark: null }))
+		]
+	};
+	return {
+		...check,
+		lesson,
+		result: lessonResult(lesson, filed),
+		outstanding: check.outstanding + hidden.filter((line) => !(line.taskId in check.metBy)).length
+	};
 }
 
-/** The lines a correction saves: each line's task as copied, with its new mark, reason and comment. */
+/**
+ * The lines a correction saves, in the gradesheet's order: each line's task
+ * as copied, with its new mark, reason and comment. A hidden line stays one,
+ * naming the gradesheet that meets its task now (`metBy`, `checkCorrection`'s)
+ * or, when none does, the one it named before; a required task the correction
+ * blanked because an earlier lesson meets it becomes one.
+ */
 export function correctedLines(
 	sheet: CorrectionSheet,
 	grades: Grades,
-	earlier: Earlier = { repeat: false, metBefore: [] }
+	earlier: Earlier = { repeat: false, metBefore: [] },
+	metBy: Readonly<Record<string, string>> = {}
 ): Gradesheet['lines'] {
 	const minimumPosition = sheet.minimum?.position ?? null;
-	return gradesheetLines(tasksOf(sheet), grades, earlier, minimumPosition);
+	const made = new Map(
+		gradesheetLines(tasksOf(sheet), grades, earlier, minimumPosition, metBy).map((line) => [
+			line.taskId,
+			line
+		])
+	);
+	return sheet.lines.flatMap((line) => {
+		if (line.mark === null) return [{ ...line, metBy: metBy[line.taskId] ?? line.metBy }];
+		return made.get(line.taskId) ?? [];
+	});
 }

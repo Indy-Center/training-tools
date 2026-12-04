@@ -646,6 +646,31 @@ describe('/teach/lesson/[id]/finish file', () => {
 		});
 	});
 
+	it('stores not passed for an optional task below the minimum, and records no pass', async () => {
+		const id = await teach(
+			'X-GC-1',
+			grades(
+				{ 'p1-t1': point(3), 'p1-t2': point(4), 'p1-t3': point(2) },
+				{ reasons: { 'p1-t3': 'knowledge' }, comments: { 'p1-t3': 'Misread the made-up strip.' } }
+			)
+		);
+		expect(await filing(TEACHER.cid, id, { next: 'plan-x-gc-1' })).toMatchObject({ status: 303 });
+
+		expect((await sheets())[0]).toMatchObject({ result: 'not-passed' });
+		expect(await request()).toMatchObject({ lessonPasses: {}, nextLessonPlanId: 'plan-x-gc-1' });
+	});
+
+	it('stores incomplete for a required task not observed, and records no pass', async () => {
+		const id = await teach(
+			'X-GC-1',
+			grades({ 'p1-t1': point(3), 'p1-t2': 'not-observed', 'p1-t3': point(3) })
+		);
+		expect(await filing(TEACHER.cid, id, { next: 'plan-x-gc-1' })).toMatchObject({ status: 303 });
+
+		expect((await sheets())[0]).toMatchObject({ result: 'incomplete' });
+		expect(await request()).toMatchObject({ lessonPasses: {}, nextLessonPlanId: 'plan-x-gc-1' });
+	});
+
 	it('makes one gradesheet when the same draft is filed twice', async () => {
 		const id = await teach('X-GC-1', PASSING);
 		const first = await filing(TEACHER.cid, id);
@@ -833,8 +858,8 @@ describe('/teach/lesson/[id]/finish file', () => {
 			return id;
 		}
 
-		it('leaves out the blanks already met, and passes on the earlier grade', async () => {
-			await firstLesson();
+		it('keeps a blank required task already met as a hidden line naming the first gradesheet, and passes on the earlier grade', async () => {
+			const first = await firstLesson();
 			const id = await teach('X-GC-1', grades({ 'p1-t2': point(3) }));
 
 			const data = await loadAs(TEACHER.cid, id);
@@ -842,9 +867,40 @@ describe('/teach/lesson/[id]/finish file', () => {
 
 			expect(await filing(TEACHER.cid, id)).toMatchObject({ status: 303 });
 			const sheet = (await sheets()).find((row) => row.id === id)!;
-			expect(sheet.lines.map((line) => line.taskId)).toEqual(['p1-t2']);
+			// The optional task, met before and blank now, is left out.
+			expect(sheet.lines).toEqual([
+				{
+					taskId: 'p1-t1',
+					number: '1.1',
+					name: 'Taxi a made-up aircraft',
+					required: true,
+					mark: null,
+					metBy: first
+				},
+				{
+					taskId: 'p1-t2',
+					number: '1.2',
+					name: 'Hold a made-up aircraft',
+					required: true,
+					mark: point(3),
+					reason: null,
+					comment: ''
+				}
+			]);
 			expect(sheet.result).toBe('passed');
 			expect(await request()).toMatchObject({ lessonPasses: { 'plan-x-gc-1': id } });
+		});
+
+		it('sends VATUSA no hidden line', async () => {
+			env = { ...ENV, VATUSA_API_KEY: 'made-up-key', CTRS_SUBMIT: 'live' } as Partial<Env>;
+			await firstLesson();
+			const id = await teach('X-GC-1', grades({ 'p1-t2': point(3) }));
+			expect(await filing(TEACHER.cid, id)).toMatchObject({ status: 303 });
+
+			const notes = vatusa.sent('file').at(-1)!.form.notes;
+			expect(notes).toContain('1.2 Hold a made-up aircraft: 3 Steady');
+			expect(notes).not.toContain('Taxi a made-up aircraft');
+			expect(notes).not.toContain('Not observed');
 		});
 
 		it('still stops for a blank required task that was not met', async () => {

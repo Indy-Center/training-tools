@@ -6,7 +6,7 @@
  */
 import type { AfterTraining } from '$lib/course-completion';
 import { POSITION_PATTERN } from '$lib/ctrs';
-import type { GradesheetLine, GradesheetOutlineItem } from '$lib/db/schema/gradesheets';
+import type { GradesheetOutlineItem, StoredLine } from '$lib/db/schema/gradesheets';
 import {
 	gradedTasks,
 	isBelowMinimum,
@@ -20,6 +20,7 @@ import {
 	lessonResult,
 	linesOf,
 	mayBeNext,
+	metEarlierBy,
 	nextPreset,
 	plansOutstanding,
 	type FiledLesson,
@@ -39,6 +40,7 @@ export const NEXT_UNKNOWN = 'Choose a lesson.';
 export const RESULT_WORDS: Record<LessonResult, string> = {
 	passed: 'passed',
 	'not-passed': 'not passed',
+	incomplete: 'incomplete',
 	neutral: 'already passed'
 };
 
@@ -184,18 +186,36 @@ export function outlineTitles(
 
 /**
  * The lines a gradesheet saves: each graded task with a mark; a blank
- * optional task as not observed; on a repeat, a blank already met left out.
- * A blank required task that isn't met is something to fix, and no line.
+ * optional task as not observed, or on a repeat left out when already met.
+ * On a repeat, a blank required task already met is kept as a hidden line
+ * naming the gradesheet that met it (`metBy`, from `metEarlierBy()`), so the
+ * lesson is judged again if that one is corrected or voided. A blank required
+ * task that isn't met is something to fix, and no line.
  */
 export function gradesheetLines(
 	tasks: readonly FinishTask[],
 	grades: Grades,
 	earlier: Earlier,
-	minimumPosition: number | null
-): GradesheetLine[] {
-	return gradedTasks(tasks).flatMap((task) => {
+	minimumPosition: number | null,
+	metBy: Readonly<Record<string, string>>
+): StoredLine[] {
+	return gradedTasks(tasks).flatMap((task): StoredLine[] => {
 		const given = grades.marks[task.id];
-		if (given === undefined && (earlier.metBefore.includes(task.id) || task.required)) return [];
+		if (given === undefined && earlier.metBefore.includes(task.id)) {
+			const by = metBy[task.id];
+			if (!task.required || by === undefined) return [];
+			return [
+				{
+					taskId: task.id,
+					number: task.number,
+					name: task.name,
+					required: true,
+					mark: null,
+					metBy: by
+				}
+			];
+		}
+		if (given === undefined && task.required) return [];
 		const mark = given ?? 'not-observed';
 		return [
 			{
@@ -264,6 +284,8 @@ export type FinishCheck = {
 	durationMinutes: number | null;
 	/** What earlier lessons say to this one, by its start. */
 	earlier: Earlier;
+	/** The earlier lesson that met each task `earlier` calls met before, by task id. */
+	metBy: Record<string, string>;
 	/** The lesson as `$lib/passing` reads it. */
 	lesson: FiledLesson;
 };
@@ -304,7 +326,7 @@ export function checkFinish(input: FinishInput): FinishCheck {
 			if (task.required && !earlier.metBefore.includes(task.id)) {
 				toFix.push({ taskId: task.id, label, message: NEEDS_A_GRADE });
 			}
-			// Already met, it is left out of the gradesheet, its comment with it.
+			// Already met, it gets no grade on the gradesheet, and its comment is left out.
 			if (task.required || earlier.metBefore.includes(task.id)) continue;
 		}
 		if (isBelowMinimum(mark, minimumPosition)) {
@@ -367,6 +389,7 @@ export function checkFinish(input: FinishInput): FinishCheck {
 		startedAt,
 		durationMinutes,
 		earlier,
+		metBy: metEarlierBy(plan.id, minimumPosition, input.filed, start),
 		lesson
 	};
 }

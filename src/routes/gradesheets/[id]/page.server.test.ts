@@ -155,6 +155,41 @@ describe('/gradesheets/[id]', () => {
 		});
 	});
 
+	it('shows none of a repeat’s hidden lines, to its student or to an admin', async () => {
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z'),
+			lines: [
+				{
+					taskId: 'plan-x-gc-1-t0',
+					number: '1.0',
+					name: 'Read a made-up strip',
+					required: true,
+					mark: null,
+					metBy: 'sheet-1'
+				},
+				{
+					taskId: 'plan-x-gc-1-t1',
+					number: '1.1',
+					name: 'Issue a made-up clearance',
+					required: true,
+					mark: { position: 3, number: 3, label: 'Steady' },
+					reason: null,
+					comment: ''
+				}
+			]
+		});
+
+		for (const data of [
+			await loadAs(STUDENT.cid, [], 'sheet-2'),
+			await loadAs('1000900', ['training:admin'], 'sheet-2')
+		]) {
+			expect(data.sheet.lines.map((line) => line.number)).toEqual(['1.1']);
+			expect(JSON.stringify(data)).not.toMatch(/Read a made-up strip|metBy/);
+		}
+	});
+
 	it('gives no average, anywhere in what it returns', async () => {
 		const data = await loadAs(TEACHER.cid);
 		expect(JSON.stringify(data)).not.toMatch(/average|progress|score/i);

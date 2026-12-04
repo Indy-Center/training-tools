@@ -1,4 +1,5 @@
 import { error, fail } from '@sveltejs/kit';
+import { shownLines } from '$lib/db/schema/gradesheets';
 import { getEnrollment } from '$lib/server/enrollments';
 import { requireSession } from '$lib/server/guards';
 import { CORRECTION_STALE, gradesheetActions } from '$lib/server/lessons/corrections';
@@ -132,7 +133,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 			difficulty: sheet.difficulty,
 			generalComments: sheet.generalComments,
 			outline: sheet.outline,
-			lines: sheet.lines.map(({ number, name, required, mark, reason, comment }) => ({
+			lines: shownLines(sheet.lines).map(({ number, name, required, mark, reason, comment }) => ({
 				number,
 				name,
 				required,

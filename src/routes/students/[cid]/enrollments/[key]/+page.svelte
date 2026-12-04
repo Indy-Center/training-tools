@@ -63,6 +63,7 @@
 		passed: ['Passed', 'green'],
 		neutral: ['Passed', 'green'],
 		'not-passed': ['Not passed', 'orange'],
+		incomplete: ['Incomplete', 'orange'],
 		'not-started': ['Not started', 'gray']
 	};
 </script>

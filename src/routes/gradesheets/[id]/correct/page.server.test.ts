@@ -217,7 +217,7 @@ describe('/gradesheets/[id]/correct save', () => {
 			lessonPlanId: 'plan-x-gc-1',
 			nextLessonPlanId: 'plan-x-gc-2'
 		});
-		expect((await stored()).lines[0].comment).toBe('Fine.');
+		expect((await stored()).lines[0]).toMatchObject({ taskId: 't1', comment: 'Fine.' });
 		expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
 	});
 

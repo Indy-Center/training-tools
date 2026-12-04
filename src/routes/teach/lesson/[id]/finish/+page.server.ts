@@ -254,7 +254,13 @@ export const actions: Actions = {
 			// The edition the lesson was read from says its own number.
 			editionNumber: finish.edition.version.number,
 			outline: outlineTitles(plan.outline),
-			lines: gradesheetLines(finish.tasks, finish.grades, check.earlier, minimumPosition),
+			lines: gradesheetLines(
+				finish.tasks,
+				finish.grades,
+				check.earlier,
+				minimumPosition,
+				check.metBy
+			),
 			minimum: minimum ? point(minimum) : null,
 			scaleName: scale?.name ?? null,
 			scale: (scale?.points ?? []).map(point),

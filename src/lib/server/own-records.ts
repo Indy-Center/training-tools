@@ -56,6 +56,7 @@ export type OwnRecord = {
 const GRADESHEET_RESULT: Record<Gradesheet['result'], OwnRecordRow['result']> = {
 	passed: { label: 'Passed', variant: 'green' },
 	'not-passed': { label: 'Not passed', variant: 'orange' },
+	incomplete: { label: 'Incomplete', variant: 'orange' },
 	neutral: null
 };
 
