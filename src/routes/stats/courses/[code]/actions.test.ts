@@ -128,7 +128,8 @@ describe('/stats/courses/[code] load', () => {
 			edition: 'ready',
 			editions: [{ id: 'a-gc-v1', label: 'Edition 1 (current)' }],
 			chosen: 'a-gc-v1',
-			report: null
+			report: null,
+			unreadable: false
 		});
 	});
 

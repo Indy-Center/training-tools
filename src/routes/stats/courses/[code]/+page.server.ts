@@ -35,7 +35,10 @@ export const load: PageServerLoad = async ({ locals, params, platform, url }) =>
 		course: { code: course.code, label: course.label },
 		on,
 		edition,
-		/** The report's edition picker, the edition shown, and the report: null with no gradesheets. */
+		/**
+		 * The report's edition picker, the edition shown, and the report: null with
+		 * no gradesheets, and while the edition can't be read (`unreadable`).
+		 */
 		...report
 	};
 };

@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { testDb } from '$lib/server/test-db';
+import { testSession } from '$lib/testing/identity';
+import { STUDENT, TEACHER, seedStudent } from '$lib/testing/seed';
+import { getEnrollmentByIssueKey } from './card-page';
 import {
 	examListed,
 	isCover,
+	mayOpenRequestPage,
 	reportRole,
 	teacherOffers,
 	teachesAnother,
@@ -430,5 +435,27 @@ describe('teacherOffers: Release this exam', () => {
 		expect(
 			await teacherOffers({ ...claimed, status: 'needs-catp' }, examiner, evaluates, NONE)
 		).toMatchObject({ release: false });
+	});
+});
+
+describe('mayOpenRequestPage', () => {
+	/** The seeded student's request (`TRK-1`), and who may open it. */
+	async function opens(cid: string, roles: string[], request = {}) {
+		const db = testDb();
+		await seedStudent(db, { request: { status: 'in-training', ...request } });
+		const enrollment = (await getEnrollmentByIssueKey(db, 'TRK-1'))!;
+		return mayOpenRequestPage(db, testSession({ cid }, roles), enrollment);
+	}
+
+	it('lets a member who manages students open any request with a card, teacher or not', async () => {
+		expect(await opens('3000500', ['training:students:manage'])).toBe(true);
+		expect(await opens('3000500', ['training:students:manage'], { status: 'waitlist' })).toBe(true);
+	});
+
+	it('lets a training admin, and a teacher on the course, open it; nobody else', async () => {
+		expect(await opens('3000501', ['training:admin'])).toBe(true);
+		expect(await opens(TEACHER.cid, [])).toBe(true);
+		expect(await opens(STUDENT.cid, [])).toBe(false);
+		expect(await opens('3000502', ['training:certifications:edit'])).toBe(false);
 	});
 });

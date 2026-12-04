@@ -21,6 +21,7 @@
 	import StudentControls from '$lib/components/teachers/StudentControls.svelte';
 	import TrainingRecords from '$lib/components/TrainingRecords.svelte';
 	import Report from '$lib/components/reports/Report.svelte';
+	import { REPORT_UNREADABLE } from '$lib/course-report';
 	import { CMS_UNREADABLE } from '$lib/gradesheets-switch';
 	import { REASON_LABELS } from '$lib/grading';
 	import type { PlanStanding } from '$lib/passing';
@@ -400,4 +401,6 @@
 {#if data.report}
 	<!-- A training admin's: averages, reasons and times for this student. -->
 	<div class="mt-6 flex flex-col gap-6"><Report report={data.report} student /></div>
+{:else if data.reportUnreadable}
+	<Alert level="caution" class="mt-6">{REPORT_UNREADABLE}</Alert>
 {/if}

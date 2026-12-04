@@ -135,7 +135,7 @@ message of the new text; saving the same text tells nobody. Last save wins.
 
 On a request's page the same dialog, with a "Contact by" select (Discord or Email),
 is opened by the Training panel's "Edit availability and contact" for a training
-admin and the request's assigned teacher
+admin and the request's assigned teacher, staff who manage students included
 (`?/editAvailabilityAndContact`, `availabilityActions` in the student-actions
 module; the stages are `staffOffers()`'s). Contact is written to the card's
 `Notification Prefrence` in the same Jira call as the availability, then both are
@@ -169,8 +169,10 @@ A request's page, `/students/{cid}/enrollments/{key}`, opens to the same
 teacher for that request alone (`teacherOnRequest()` in the student-actions
 module), and to `training:students:manage` (training admins included), who get
 staff's page there even if they also teach the student; it is a 404 to anyone
-else, certification staff included. Only training admins can change Enrollment
-details there (staff read it), and only they see other facilities' records and
+else, certification staff included. `mayOpenRequestPage()` in the
+student-actions module says who, for the page's load and for every link to it.
+Only training admins can change Enrollment details there (staff read it), and
+only they see other facilities' records and
 Who taught them on it.
 Roles are assigned in identity, not here.
 
@@ -1857,8 +1859,11 @@ are read for one course and edition or one request, never by a list of CIDs.
 - **Times.** Per plan: planned (now, in the CMS), the average first lesson, the
   average total with repeats, and its students. A module's or the course's row
   counts the students who passed the whole of it (`standing()`); a module with
-  only the rating exam has no row. With the CMS unreadable and no copy, the
-  report goes without planned times and modules.
+  only the rating exam has no row. With the catalogue unreadable and no copy,
+  the report goes without task groups' names.
+- With the edition unreadable and no copy (the CMS down), there is no report:
+  exam lessons can't be told from the rest. `/stats/courses/{code}` and the
+  request's page say "The course report can't be read right now." instead.
 - A course with no gradesheets says "No gradesheets yet."
 
 ### The end of a course

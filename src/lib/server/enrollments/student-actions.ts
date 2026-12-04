@@ -21,7 +21,7 @@ import {
 	type QualificationLevel
 } from '$lib/teachers';
 import { displayName } from '$lib/user';
-import { isTrainingAdmin } from '$lib/utils/permissions';
+import { canManageStudents, isTrainingAdmin } from '$lib/utils/permissions';
 import type { Enrollment } from '$lib/db/schema/enrollments';
 import { requireRole, requireSession } from '$lib/server/guards';
 import { toFacilityDate } from '$lib/server/jira/progress';
@@ -325,9 +325,10 @@ async function openingLevels(
 }
 
 /**
- * Whether this person may open a student's request page: a training admin
- * any, a teacher one `mayOpenRequest` lets them. What a student's name links
- * to, where a page offers the link.
+ * Whether this person may open a student's request page: staff who manage
+ * students (`training:students:manage`, or a training admin) any, a teacher
+ * one `mayOpenRequest` lets them. What a student's name links to, where a page
+ * offers the link, and what the page's own load asks.
  */
 export async function mayOpenRequestPage(
 	db: Database,
@@ -335,7 +336,7 @@ export async function mayOpenRequestPage(
 	enrollment: Enrollment
 ): Promise<boolean> {
 	if (!enrollment.jiraIssueKey) return false;
-	if (isTrainingAdmin(session.roles)) return true;
+	if (canManageStudents(session.roles)) return true;
 	return (await openingLevels(db, session.user.cid, enrollment)) !== null;
 }
 
@@ -361,6 +362,25 @@ export function mayEditAvailabilityAndContact(
 ): boolean {
 	if (!staffOffers(request).editAvailability) return false;
 	return who.admin || (who.teacher !== null && isAssignedTo(request.teacher, who.teacher));
+}
+
+/**
+ * `mayEditAvailabilityAndContact()` for whoever is signed in: a training admin,
+ * or anyone else (staff who manage students included) as the active teacher
+ * they are, by their initials. What the page offers and the save allows alike.
+ */
+export async function sessionMayEditAvailability(
+	db: Database,
+	reads: IdentityReads,
+	session: { user: { cid: string }; roles: string[] },
+	request: StudentRequest
+): Promise<boolean> {
+	const admin = isTrainingAdmin(session.roles);
+	if (admin || !staffOffers(request).editAvailability) {
+		return mayEditAvailabilityAndContact(request, { admin, teacher: null });
+	}
+	const { teacher } = await readActiveTeacher(db, reads, session.user.cid);
+	return mayEditAvailabilityAndContact(request, { admin, teacher });
 }
 
 /**
@@ -666,10 +686,11 @@ export const availabilityActions = {
 		if (!enrollment) return refused();
 
 		const admin = isTrainingAdmin(session.roles);
-		const { teacher } = admin
-			? { teacher: null }
-			: await readActiveTeacher(event.locals.db, requestReads(event), session.user.cid);
-		if (!mayEditAvailabilityAndContact(enrollment, { admin, teacher })) return refused();
+		if (
+			!(await sessionMayEditAvailability(event.locals.db, requestReads(event), session, enrollment))
+		) {
+			return refused();
+		}
 
 		const name = displayName(session.user);
 		const actor: AvailabilityActor = {

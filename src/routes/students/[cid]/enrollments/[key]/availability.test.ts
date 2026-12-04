@@ -220,6 +220,19 @@ describe('the page offers it', () => {
 		expect((await page(TEACHER.cid, [])).mayEditAvailability).toBe(false);
 	});
 
+	it('to staff who manage students and are the assigned teacher, whose save it accepts', async () => {
+		const page_ = await page(TEACHER.cid, ['training:students:manage']);
+		expect(page_.viewer).toBe('staff');
+		expect(page_.mayEditAvailability).toBe(true);
+		expect(
+			await edit(NEW, { cid: TEACHER.cid, name: 'Sam Teacher' }, ['training:students:manage'])
+		).toEqual({ sheetDone: 'Saved Jo Rivera’s availability and contact.' });
+	});
+
+	it('not to staff who manage students and teach, but not this request', async () => {
+		expect((await page(COVER.cid, ['training:students:manage'])).mayEditAvailability).toBe(false);
+	});
+
 	it('not to staff without admin, and not once training is past', async () => {
 		expect((await page('3000002', ['training:students:manage'])).mayEditAvailability).toBe(false);
 		await setRequest({ status: 'rating-exam' });

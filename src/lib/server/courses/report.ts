@@ -5,8 +5,10 @@
  *
  * Gradesheets are read for one course and edition, or one request, never by
  * a list of CIDs. The edition and the catalogue are read from the CMS for
- * modules, planned times and task groups' names; while they can't be, the
- * report goes without them.
+ * modules, planned times, task groups' names and which plans are exams. While
+ * the catalogue can't be read the report goes without task groups' names;
+ * while the edition can't be (the CMS down, no copy kept) there is no report,
+ * only `unreadable`, since exam lessons would count as lessons.
  */
 import type { Database } from '$lib/server/db';
 import type { Enrollment } from '$lib/db/schema/enrollments';
@@ -39,10 +41,9 @@ async function orNull<T>(read: () => Promise<T | null>, what: string): Promise<T
 async function outline(
 	env: Partial<Env> | undefined,
 	db: Database,
-	edition: CourseEdition | null,
+	edition: CourseEdition,
 	now: Date
 ) {
-	if (!edition) return null;
 	return outlineOf(edition, await orNull(() => getCatalogue(env, db, now), 'the catalogue'));
 }
 
@@ -53,7 +54,8 @@ export type ReportEdition = { id: string; label: string };
  * A course's report on one edition: `asked` (its id, from the page's
  * picker) when it is one of the editions offered, else the current one, else
  * the newest with gradesheets. Offered: the editions with gradesheets, and
- * the current one. `report` is null while the edition has none that count.
+ * the current one. `report` is null while the edition has none that count,
+ * and while it can't be read (`unreadable`).
  */
 export async function readCourseReport(
 	env: Partial<Env> | undefined,
@@ -61,7 +63,12 @@ export async function readCourseReport(
 	course: Pick<Course, 'code'>,
 	asked: string | null,
 	now: Date
-): Promise<{ editions: ReportEdition[]; chosen: string | null; report: Report | null }> {
+): Promise<{
+	editions: ReportEdition[];
+	chosen: string | null;
+	report: Report | null;
+	unreadable: boolean;
+}> {
 	const [current, filed] = await Promise.all([
 		orNull(
 			() => getCurrentEdition(env, db, course.code, now),
@@ -85,50 +92,58 @@ export async function readCourseReport(
 		current?.version.id ??
 		editions[0]?.id ??
 		null;
-	if (!chosen || !filed.some((e) => e.id === chosen)) return { editions, chosen, report: null };
+	const none = { editions, chosen, report: null, unreadable: false };
+	if (!chosen || !filed.some((e) => e.id === chosen)) return none;
+
+	const all = countedLessons(
+		await reportLessons(db, { course: course.code, editionId: chosen }),
+		chosen
+	);
+	if (!all.length) return none;
 
 	const edition =
 		chosen === current?.version.id
 			? current
 			: await orNull(() => getEdition(env, db, chosen, now), `edition ${chosen}`);
+	if (!edition) return { ...none, unreadable: true };
 	const shape = await outline(env, db, edition, now);
-	const lessons = countedLessons(
-		await reportLessons(db, { course: course.code, editionId: chosen }),
-		chosen,
-		shape
-	);
+	const lessons = countedLessons(all, chosen, shape);
 	return {
-		editions,
-		chosen,
+		...none,
 		report: lessons.length
 			? courseReport(lessons, shape, { label: course.code, minStudents: MOST_OFTEN_STUDENTS })
 			: null
 	};
 }
 
+/** A request's report, or why there is none to show. */
+export type RequestReport = { report: Report | null; unreadable: boolean };
+
 /**
- * One request's report, on its kept edition: null for a student without
- * gradesheets, or before a lesson counts.
+ * One request's report, on its kept edition: `report` null for a student
+ * without gradesheets, before a lesson counts, and while the edition can't be
+ * read (`unreadable`).
  */
 export async function readRequestReport(
 	env: Partial<Env> | undefined,
 	db: Database,
 	request: Pick<Enrollment, 'id' | 'course' | 'editionId'>,
 	now: Date
-): Promise<Report | null> {
-	if (!isGradesheetStudent(request)) return null;
+): Promise<RequestReport> {
+	const none = { report: null, unreadable: false };
+	if (!isGradesheetStudent(request)) return none;
 	const editionId = request.editionId!;
 	const filed = countedLessons(await reportLessons(db, { enrollmentId: request.id }), editionId);
-	if (!filed.length) return null;
+	if (!filed.length) return none;
 
-	const shape = await outline(
-		env,
-		db,
-		await orNull(() => getEdition(env, db, editionId, now), `edition ${editionId}`),
-		now
-	);
+	const edition = await orNull(() => getEdition(env, db, editionId, now), `edition ${editionId}`);
+	if (!edition) return { ...none, unreadable: true };
+	const shape = await outline(env, db, edition, now);
 	const lessons = countedLessons(filed, editionId, shape);
-	return lessons.length
-		? courseReport(lessons, shape, { label: request.course, minStudents: 1 })
-		: null;
+	return {
+		...none,
+		report: lessons.length
+			? courseReport(lessons, shape, { label: request.course, minStudents: 1 })
+			: null
+	};
 }

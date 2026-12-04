@@ -20,6 +20,7 @@ const STAFF = testSession({ cid: '3000012', name: 'Lee Staff' }, ['training:stud
 const TEACHING = testSession({ cid: TEACHER.cid, name: 'Sam Teacher' }, []);
 
 let db: Database;
+let cms: ReturnType<typeof fakeCms>;
 const env = { ...IDENTITY_ENV, ...CMS_ENV, ...JIRA_ENV } as unknown as Partial<Env>;
 
 beforeEach(async () => {
@@ -33,7 +34,8 @@ beforeEach(async () => {
 		request: { status: 'in-training', editionId: 'x-gc-v1', editionNumber: 1 }
 	});
 	const trk = fakeBoard({ 'TRK-1': { status: 'In Training' } });
-	vi.stubGlobal('fetch', identityBeside(routeFetch(fakeCms(), trk), { users }).fetch);
+	cms = fakeCms();
+	vi.stubGlobal('fetch', identityBeside(routeFetch(cms, trk), { users }).fetch);
 });
 
 afterEach(() => {
@@ -123,7 +125,14 @@ describe('/students/[cid]/enrollments/[key] report', () => {
 	});
 
 	it('has no report before a lesson is filed', async () => {
-		expect((await open()).report).toBeNull();
+		expect(await open()).toMatchObject({ report: null, reportUnreadable: false });
+	});
+
+	it('shows no report, only that it can’t be read, while the CMS is down with no copy', async () => {
+		await seedLessons();
+		cms.fail('down');
+
+		expect(await open()).toMatchObject({ report: null, reportUnreadable: true });
 	});
 
 	it('gives no report to staff who aren’t training admins, or to a teacher', async () => {
