@@ -4,6 +4,7 @@ import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { cmsCopiesTable } from '$lib/db/schema/cms-copies';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
+import { shownLines } from '$lib/db/schema/gradesheets';
 import { lessonDraftsTable } from '$lib/db/schema/lessons';
 import { teachersTable, teacherQualificationsTable } from '$lib/db/schema/teachers';
 import { isGraded } from '$lib/grading';
@@ -383,7 +384,7 @@ describe('/teach/lesson/[id] grading', () => {
 
 	it('is a repeat once a lesson on its plan is filed, with the tasks that lesson met', async () => {
 		// A lesson on another plan says nothing to this one.
-		const [line] = (await seedGradesheet(db)).lines;
+		const [line] = shownLines((await seedGradesheet(db)).lines);
 		expect((await loadAs(TEACHER.cid)).earlier).toEqual({ repeat: false, metBefore: [] });
 
 		// X-GC-2's minimum is the second point: a first lesson below it, then one that met it.

@@ -100,6 +100,15 @@ describe('readOwnRecords', () => {
 		});
 	});
 
+	it('gives an incomplete gradesheet the Incomplete badge', async () => {
+		const { db } = await setup();
+		await seedGradesheet(db, { result: 'incomplete' });
+		const { rows } = await list(db);
+		expect(rows.map((row) => [row.key, row.result])).toEqual([
+			['gradesheet:sheet-1', { label: 'Incomplete', variant: 'orange' }]
+		]);
+	});
+
 	it('leaves out other facilities’ records', async () => {
 		const { db } = await setup([
 			{ id: 601, facility_id: 'ZXX', session_date: '2026-11-05 18:00:00' },

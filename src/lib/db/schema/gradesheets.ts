@@ -10,13 +10,13 @@ export type Gradesheet = InferSelectModel<typeof gradesheetsTable>;
 export type InsertGradesheet = InferInsertModel<typeof gradesheetsTable>;
 
 /** A lesson's result as its gradesheet keeps it (`LessonResult` in `$lib/passing`). */
-export const LESSON_RESULTS = ['passed', 'not-passed', 'neutral'] as const;
+export const LESSON_RESULTS = ['passed', 'not-passed', 'incomplete', 'neutral'] as const;
 
 /**
  * One graded task of a gradesheet, as the plan had it when filed: the plan
  * task's id, the task's number and name, whether it was required, its mark (a
  * grade's place, number and label, or not observed), and below the minimum
- * its reason. A task left blank is not a line.
+ * its reason. A task left blank is not one of these.
  */
 export type GradesheetLine = {
 	taskId: string;
@@ -27,6 +27,36 @@ export type GradesheetLine = {
 	reason: Reason | null;
 	comment: string;
 };
+
+/**
+ * A required task a repeat left blank because an earlier lesson met it, kept
+ * as a hidden line: no mark, and `metBy`, the gradesheet that met it when
+ * this one was filed. It is there so the lesson is judged again when that
+ * earlier gradesheet is corrected or voided (`standing()` in `$lib/passing`),
+ * and for nothing else: it is not shown on the gradesheet, not sent in
+ * VATUSA's notes, and not counted in an average or a reason.
+ */
+export type MetEarlierLine = {
+	taskId: string;
+	number: string;
+	name: string;
+	required: true;
+	mark: null;
+	metBy: string;
+};
+
+/** A line as a gradesheet stores it: a graded task, or a hidden one met earlier. */
+export type StoredLine = GradesheetLine | MetEarlierLine;
+
+/** The lines a gradesheet shows, sends and counts: its graded tasks, the hidden ones left out. */
+export function shownLines(lines: readonly StoredLine[]): GradesheetLine[] {
+	return lines.filter((line): line is GradesheetLine => line.mark !== null);
+}
+
+/** A gradesheet's hidden lines: the required tasks it left to an earlier lesson. */
+export function hiddenLines(lines: readonly StoredLine[]): MetEarlierLine[] {
+	return lines.filter((line): line is MetEarlierLine => line.mark === null);
+}
 
 /** An outline item's title, and those of the items under it. */
 export type GradesheetOutlineItem = { title: string; items: GradesheetOutlineItem[] };
@@ -77,8 +107,8 @@ export const gradesheetsTable = sqliteTable(
 
 		/** The outline's titles. */
 		outline: text('outline', { mode: 'json' }).$type<GradesheetOutlineItem[]>().notNull(),
-		/** Each graded task, in the plan's order. */
-		lines: text('lines', { mode: 'json' }).$type<GradesheetLine[]>().notNull(),
+		/** Each graded task, in the plan's order, and among them a repeat's hidden lines. */
+		lines: text('lines', { mode: 'json' }).$type<StoredLine[]>().notNull(),
 		/** The minimum the lesson was graded against; null when the plan and edition had none. */
 		minimum: text('minimum', { mode: 'json' }).$type<GradesheetPoint>(),
 		/** The whole scale: its name and points. */
@@ -138,6 +168,8 @@ export const gradesheetsTable = sqliteTable(
 		 */
 		cardMovedAt: integer('card_moved_at', { mode: 'timestamp_ms' }),
 		cardTestAt: integer('card_test_at', { mode: 'timestamp_ms' }),
+		/** When a correction or void took away the pass the move waited on: it is dropped, never retried. */
+		cardStoppedAt: integer('card_stopped_at', { mode: 'timestamp_ms' }),
 		/** When Jira first refused the move, and why the latest try didn't make it, in Jira's words. */
 		cardRefusedAt: integer('card_refused_at', { mode: 'timestamp_ms' }),
 		cardMessage: text('card_message'),

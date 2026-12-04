@@ -10,6 +10,8 @@ import {
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { gradesheetsTable } from '$lib/db/schema/gradesheets';
 import { NOTES_LIMIT_BYTES } from '$lib/gradesheet-ctrs';
+import { LESSON_RESULT } from '$lib/lesson-result';
+import type { LessonResult } from '$lib/passing';
 import { testSession } from '$lib/testing/identity';
 import { rosterMember, seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { rosterMembersTable } from '$lib/db/schema/roster';
@@ -155,6 +157,41 @@ describe('/gradesheets/[id]', () => {
 		});
 	});
 
+	it('shows none of a repeat’s hidden lines, to its student or to an admin', async () => {
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z'),
+			lines: [
+				{
+					taskId: 'plan-x-gc-1-t0',
+					number: '1.0',
+					name: 'Read a made-up strip',
+					required: true,
+					mark: null,
+					metBy: 'sheet-1'
+				},
+				{
+					taskId: 'plan-x-gc-1-t1',
+					number: '1.1',
+					name: 'Issue a made-up clearance',
+					required: true,
+					mark: { position: 3, number: 3, label: 'Steady' },
+					reason: null,
+					comment: ''
+				}
+			]
+		});
+
+		for (const data of [
+			await loadAs(STUDENT.cid, [], 'sheet-2'),
+			await loadAs('1000900', ['training:admin'], 'sheet-2')
+		]) {
+			expect(data.sheet.lines.map((line) => line.number)).toEqual(['1.1']);
+			expect(JSON.stringify(data)).not.toMatch(/Read a made-up strip|metBy/);
+		}
+	});
+
 	it('gives no average, anywhere in what it returns', async () => {
 		const data = await loadAs(TEACHER.cid);
 		expect(JSON.stringify(data)).not.toMatch(/average|progress|score/i);
@@ -171,7 +208,7 @@ describe('/gradesheets/[id]', () => {
 		});
 	});
 
-	it.each(['teacher', 'evaluator'] as const)(
+	it.each(['training', 'teacher', 'evaluator'] as const)(
 		'shows another teacher on the roster who is a %s on the course',
 		async (level) => {
 			await teacher(OTHER_TEACHER, level);
@@ -196,7 +233,6 @@ describe('/gradesheets/[id]', () => {
 	});
 
 	it.each([
-		['a teacher in training on the course', 'training' as const, {}],
 		['a teacher with no qualification on the course', null, {}],
 		[
 			'a qualified teacher who has left the roster',
@@ -244,6 +280,20 @@ describe('/gradesheets/[id]', () => {
 		).rejects.toMatchObject({ status: 401 });
 	});
 
+	it('shows an incomplete gradesheet as Incomplete, with not passed’s badge', async () => {
+		await db
+			.update(gradesheetsTable)
+			.set({ result: 'incomplete' })
+			.where(eq(gradesheetsTable.id, 'sheet-1'));
+		const { sheet } = await loadAs(STUDENT.cid);
+
+		expect(sheet.result).toBe('incomplete');
+		expect(LESSON_RESULT[sheet.result as LessonResult]).toEqual({
+			label: 'Incomplete',
+			variant: 'orange'
+		});
+	});
+
 	it('says a lesson is a repeat when an earlier one was filed for its plan', async () => {
 		await seedGradesheet(db, {
 			id: 'sheet-2',
@@ -277,19 +327,18 @@ describe('/gradesheets/[id]', () => {
 		const again = (id: string, row: Parameters<typeof seedGradesheet>[1]) =>
 			seedGradesheet(db, { id, ...row });
 
-		it('tells staff it is not filed yet: an admin, and a teacher who manages students', async () => {
+		it('tells staff, a training admin, it is not filed yet', async () => {
 			expect(await stand('sheet-1')).toEqual({ state: 'not-filed' });
-			expect(await stand('sheet-1', TEACHER.cid, ['training:students:manage'])).toEqual({
-				state: 'not-filed'
-			});
 		});
 
-		it('tells a teacher with no staff role nothing, the one who filed it included', async () => {
-			await teacher(OTHER_TEACHER, 'teacher');
+		it('tells a teacher who is not a training admin nothing, the one who filed it included', async () => {
+			await teacher(OTHER_TEACHER, 'training');
 			await again('sheet-filed', { vatusaRecordId: 70_123 });
 			for (const [cid, roles] of [
 				[TEACHER.cid, []],
 				[OTHER_TEACHER, []],
+				[TEACHER.cid, ['training:students:manage']],
+				[OTHER_TEACHER, ['training:students:manage']],
 				[TEACHER.cid, ['training:certifications:edit', 'training:teachers:manage']]
 			] as [string, string[]][]) {
 				expect(await stand('sheet-1', cid, roles)).toBeNull();
@@ -390,7 +439,11 @@ describe('/gradesheets/[id]', () => {
 				still: ['VATUSA still shows Live network.'],
 				message: 'Made-up refusal'
 			});
-			for (const data of [await loadAs(STUDENT.cid), await loadAs(TEACHER.cid)]) {
+			for (const data of [
+				await loadAs(STUDENT.cid),
+				await loadAs(TEACHER.cid),
+				await loadAs(TEACHER.cid, ['training:students:manage'])
+			]) {
 				expect(data.corrected).toBeNull();
 				expect(data.correction).toBeNull();
 				expect(JSON.stringify(data)).not.toContain('Made-up refusal');

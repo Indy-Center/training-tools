@@ -260,8 +260,8 @@ edition's lesson plans, or one Training step; at Needs CATP the plan being put
 together; the rating exam; "Course complete". Plans are listed when the request
 has a kept edition, or on the waitlist of a course switched on (its current
 edition); the CMS down with no copy gives the Training step. Each lesson is a
-line by its start, with a "Gradesheet" link: `done` passed, `unmet` not passed,
-`note` short of a plan already passed or credited, `cancelled` ("voided")
+line by its start, with a "Gradesheet" link: `done` passed, `unmet` not passed
+or incomplete (a screen reader hears which), `note` short of a plan already passed or credited, `cancelled` ("voided")
 voided, none filed for the wrong student; a credited plan is `skipped`. Passing
 is `standing()`'s, voided lessons left out. Past the waitlist, VATUSA's records
 of ours since the request's day that no gradesheet filed, exams left out, are
@@ -1497,11 +1497,15 @@ Needs CATP, doesn't close it.
   Start it is given.
 - **Passing, outstanding and next** (`$lib/passing.ts`, plain functions) is the
   one place that decides them; nothing else compares a grade with a minimum to
-  say what passed. A lesson passes its plan when every required task reached
-  the minimum in it or, with no grade there (blank or not observed), by its
-  latest grade in an earlier lesson. Earlier and latest go by the lesson's
-  start, not by when it was filed. A pass is earned once and stands after a
-  worse repeat, which is then neither passed nor not passed. Each lesson is
+  say what passed. A lesson's result follows from every task on it
+  (decisions/0054): any task graded below the minimum, optional or required,
+  makes it not passed; otherwise a required task with no grade there (blank or
+  not observed), and not met by its latest grade in an earlier lesson, makes it
+  incomplete; otherwise it passes. An optional task with no grade changes
+  nothing. Like not passed, incomplete leaves the plan outstanding. Earlier and
+  latest go by the lesson's start, not by when it was filed. A pass is earned
+  once and stands after a worse repeat, which is then neutral: neither passed,
+  not passed nor incomplete. Each lesson is
   judged on the lines and minimum it was filed with, so an edit to the edition
   changes no result (`standing()`, `lessonResult()`). Outstanding items are the
   required tasks of the plan as it is now whose latest grade is below the
@@ -1512,6 +1516,11 @@ Needs CATP, doesn't close it.
   lesson plan on a pass, or after the last the first still outstanding, and to
   the same plan otherwise (`nextPreset()`); any lesson plan that is not an exam
   may be chosen (`mayBeNext()`).
+- **A result's words** are `$lib/lesson-result.ts`'s, the one map every page,
+  notice and VATUSA record reads: "Passed" (a green badge), "Not passed" and
+  "Incomplete" (both orange), and "Already passed" with no badge for a repeat
+  short of a plan already passed; a sentence uses the same words in lower case.
+  A lesson plan's standing on the request page is badged from it too.
 - **Saving:** each change goes to the server within half a second through
   `?/save`, with the revision the page last had; a copy waits in the browser's
   `localStorage` until the server has it, and a failed save is tried again every
@@ -1544,8 +1553,9 @@ answers 503 while the edition or the catalogue can't be read.
   a comment or the general comments with a character outside the basic plane
   ("VATUSA can't keep emoji: take it out."), and no position ("Pick the
   position the lesson was worked on.").
-- **Result:** passed, not passed, or on a repeat that falls short of a plan
-  already passed, neither (`lessonResult()`).
+- **Result:** passed, not passed, incomplete, or on a repeat that falls short
+  of a plan already passed, none of them (`lessonResult()`). Not passed and
+  incomplete are each a caution headed by the result's label.
 - **Next:** preset by `nextPreset()`; any lesson plan but an exam may be chosen.
   With nothing to preset (a pass that leaves nothing to teach, or a plan no
   longer in the edition) none may be chosen.
@@ -1613,8 +1623,15 @@ it), the outline's titles, each graded task (`lines`: plan task id, number,
 name, required, the grade's place, number and label or not observed, reason,
 comment), the minimum and the whole scale, where, the scenario and difficulty,
 the position, start and duration, the teacher, the general comments, the result
-and the next plan. A blank optional task is saved as not observed; on a repeat
-a blank task already met is left out. `$lib/server/lessons/gradesheets.ts`
+and the next plan. A blank optional task is saved as not observed, or on a
+repeat left out when already met. On a repeat, a blank required task already
+met is kept in `lines` as a hidden line: no mark, and `metBy`, the gradesheet
+that met it (`metEarlierBy()`). It is there so that correcting or voiding that
+earlier gradesheet judges the repeat again, which is then incomplete if nothing
+meets the task any more; it is not shown on the gradesheet or on Correct, not
+sent in VATUSA's notes or progress, and not counted in a report's averages or
+reasons (`shownLines()` in `$lib/db/schema/gradesheets.ts` is the lines
+without them). A correction keeps it. `$lib/server/lessons/gradesheets.ts`
 reads them (`filedLessons()` is what `$lib/passing` takes).
 
 **A gradesheet as a CTRS record** is `gradesheetRecord()` in
@@ -1741,7 +1758,7 @@ says what its reader may do there.
 
 - **Who** (`correctionAccess()`): a training admin, always; its teacher while
   they are on the teacher roster, the request is open and no later gradesheet
-  is filed for it, after which its page says "A later gradesheet is filed, so
+  that is not voided is filed for it, after which its page says "A later gradesheet is filed, so
   only a training admin can correct this one." Anyone else gets a 404. A
   teacher who may not is refused with "This request is closed, so only a
   training admin can correct its gradesheets." when it is closed.
@@ -1755,11 +1772,17 @@ says what its reader may do there.
   opened it. Reload to see it." (409) and nothing is written. The latest
   corrector and when (`corrected_by_cid`, `corrected_at`) are shown to staff;
   earlier wording isn't kept.
-- **Passing is recalculated** over the request (`recalculated()`, which is
-  `standing()`): `lesson_passes` and every lesson's result follow, so a pass
-  only this gradesheet earned is lost and a later repeat's result moves with
-  it. The request's next lesson plan and the card don't change, and the page
-  says so. The student is told, as for filing, that it was corrected.
+- **The request is judged again** (`rejudged()` in `$lib/passing`, the one
+  place a correction or a void re-runs `standing()`): `lesson_passes` and
+  every lesson's result follow, so a lesson moves between passed, not passed
+  and incomplete, a pass only this gradesheet earned is lost, and a later
+  repeat's result moves with it: a repeat that left a required task to this
+  gradesheet (its hidden line) turns incomplete once the task is no longer
+  met, and a repeat of a plan still passed stays neutral. The request's next lesson plan doesn't change, and the page
+  says so. A card move owed for a plan whose pass is lost (`rejudged()`'s
+  `lost`) is stopped (`card_stopped_at`, `stopCardMoves()`): never retried, off
+  Health's list, and the page adds "The card move waiting on this pass is
+  stopped." The student is told, as for filing, that it was corrected.
 - **VATUSA** (`./vatusa-update.ts`): once a gradesheet has VATUSA's record
   (and is not a test, nor in test mode, where a correction is ours only), a
   correction marks it behind (`vatusa_update_since`) and is sent at once: the
@@ -1785,13 +1808,15 @@ its record is `./vatusa-delete.ts`.
   gradesheet can't be corrected (`correctionAccess()`).
 - **Saved** by `saveVoid()`, one batch: `voided_at`, `voided_by_cid`,
   `void_wrong_student`, `void_reason` (staff see who, when and why; nobody
-  else sees the reason), the revision up, and passing recalculated
-  (`recalculatedWithout()`, which is `standing()` over the other lessons). It
+  else sees the reason), the revision up, and the request judged again
+  without it (`rejudged()`, as for a correction: a repeat that left a
+  required task to the voided lesson turns incomplete). It
   counts towards nothing: `filedLessons()` leaves it out, so passing, next's
   repeat check and every route that reads filed lessons never see it, and the
-  student's last lesson skips it. The request's next lesson plan and the card
-  don't change, and the page says so; one that ended the course says an admin
-  moves the card. Its card move stops (`owesCardMove()`).
+  student's last lesson skips it. The request's next lesson plan doesn't
+  change, and the page says so. Its card move stops (`owesCardMove()`), and so
+  does any move owed for a plan whose pass is lost, with "The card move waiting
+  on this pass is stopped."
 - **VATUSA's record is deleted** at once and, while that fails, by the
   `gradesheet filing` job (`deleteVoidedRecord()`): the student's records are
   listed and the record found by its id, or if the gradesheet was never

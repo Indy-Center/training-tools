@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Grades } from './grading';
 import type { FiledLesson } from './passing';
+import { RESULT_LABELS } from './lesson-result';
 import {
 	checkFinish,
 	endedAroundLesson,
@@ -183,14 +184,38 @@ describe('checkFinish', () => {
 		]);
 	});
 
-	it('takes not observed on a required task, which then does not pass', () => {
+	it('takes not observed on a required task, which leaves the lesson incomplete', () => {
 		const check = checkFinish(
 			input({ grades: { marks: { t1: point(3), t2: 'not-observed' }, reasons: {}, comments: {} } })
 		);
 		expect(check.toFix).toEqual([]);
-		expect(check.result).toBe('not-passed');
+		expect(check.result).toBe('incomplete');
+		// Finish's result line is headed by the result's label.
+		expect(RESULT_LABELS[check.result]).toBe('Incomplete');
 		expect(check.outstanding).toBe(1);
 		expect(check.preset).toBe('p1');
+	});
+
+	it('does not pass with an optional task below the minimum, and offers the plan again', () => {
+		const check = checkFinish(
+			input({
+				grades: {
+					marks: { t1: point(3), t2: point(3), t3: point(2) },
+					reasons: { t3: 'skill' },
+					comments: { t3: 'Misread the made-up strip.' }
+				}
+			})
+		);
+		expect(check.ok).toBe(true);
+		expect(check.result).toBe('not-passed');
+		expect(check.allPassed).toBe(false);
+		expect(check.preset).toBe('p1');
+	});
+
+	it('names the earlier lesson that met each task already met', () => {
+		const check = checkFinish(input({ filed: [EARLIER], grades: { ...GOOD, marks: {} } }));
+		expect(check.earlier.metBefore).toEqual(['t1']);
+		expect(check.metBy).toEqual({ t1: 'sheet-1' });
 	});
 
 	it('on a repeat lists a blank required task only if it is not already met', () => {
@@ -498,7 +523,8 @@ describe('gradesheetLines', () => {
 				comments: { t1: 'Mixed up the route.' }
 			},
 			{ repeat: false, metBefore: [] },
-			3
+			3,
+			{}
 		);
 		expect(lines).toEqual([
 			{
@@ -536,7 +562,8 @@ describe('gradesheetLines', () => {
 			TASKS,
 			{ marks: { t1: point(3), t2: point(3) }, reasons: {}, comments: {} },
 			{ repeat: false, metBefore: [] },
-			3
+			3,
+			{}
 		);
 		expect(lines.map((line) => [line.taskId, line.mark])).toEqual([
 			['t1', point(3)],
@@ -545,14 +572,48 @@ describe('gradesheetLines', () => {
 		]);
 	});
 
-	it('on a repeat leaves out the blanks already met', () => {
+	it('on a repeat keeps a blank required task already met as a hidden line, and leaves out an optional one', () => {
 		const lines = gradesheetLines(
 			TASKS,
-			{ marks: { t2: point(3) }, reasons: {}, comments: {} },
+			{ marks: { t2: point(3) }, reasons: {}, comments: { t1: 'Not kept.' } },
 			{ repeat: true, metBefore: ['t1', 't3'] },
-			3
+			3,
+			{ t1: 'sheet-1', t3: 'sheet-1' }
 		);
-		expect(lines.map((line) => line.taskId)).toEqual(['t2']);
+		expect(lines).toEqual([
+			{
+				taskId: 't1',
+				number: '1.1',
+				name: 'Taxi a made-up aircraft',
+				required: true,
+				mark: null,
+				metBy: 'sheet-1'
+			},
+			{
+				taskId: 't2',
+				number: '1.2',
+				name: 'Hold a made-up aircraft',
+				required: true,
+				mark: point(3),
+				reason: null,
+				comment: ''
+			}
+		]);
+	});
+
+	it('on a repeat grades a task already met as any other when it has a mark', () => {
+		const lines = gradesheetLines(
+			TASKS,
+			{ marks: { t1: point(4), t2: point(3) }, reasons: {}, comments: {} },
+			{ repeat: true, metBefore: ['t1'] },
+			3,
+			{ t1: 'sheet-1' }
+		);
+		expect(lines.map((line) => [line.taskId, line.mark])).toEqual([
+			['t1', point(4)],
+			['t2', point(3)],
+			['t3', 'not-observed']
+		]);
 	});
 });
 

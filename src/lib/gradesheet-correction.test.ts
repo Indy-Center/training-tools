@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Gradesheet } from '$lib/db/schema/gradesheets';
+import type { Gradesheet, GradesheetLine, MetEarlierLine } from '$lib/db/schema/gradesheets';
 import {
 	correctedLines,
 	correctionGrades,
@@ -15,7 +15,7 @@ const point = (position: number) => ({
 });
 const scale = [1, 2, 3, 4].map((p) => ({ ...point(p), description: '' }));
 
-const line = (n: number, mark: Gradesheet['lines'][number]['mark'], required = true) => ({
+const line = (n: number, mark: GradesheetLine['mark'], required = true): GradesheetLine => ({
 	taskId: `t${n}`,
 	number: `1.${n}`,
 	name: `Made-up task ${n}`,
@@ -23,6 +23,25 @@ const line = (n: number, mark: Gradesheet['lines'][number]['mark'], required = t
 	mark,
 	reason: null,
 	comment: ''
+});
+
+/** A repeat's hidden line: a required task left to the earlier gradesheet that met it. */
+const hidden = (n: number, metBy: string): MetEarlierLine => ({
+	taskId: `t${n}`,
+	number: `1.${n}`,
+	name: `Made-up task ${n}`,
+	required: true,
+	mark: null,
+	metBy
+});
+
+/** An earlier lesson on the same plan, as passing reads it. */
+const earlierLesson = (id: string, day: number, marks: Record<string, GradesheetLine['mark']>) => ({
+	id,
+	planId: 'plan-1',
+	startedAt: new Date(Date.UTC(2026, 10, day, 15)),
+	minimumPosition: 3,
+	lines: Object.entries(marks).map(([taskId, mark]) => ({ taskId, required: true, mark }))
 });
 
 const sheet = (
@@ -145,9 +164,79 @@ describe('checkCorrection', () => {
 		});
 		expect(check.result).toBe('passed');
 	});
+
+	describe('on a repeat with a hidden line', () => {
+		const repeat = sheet([hidden(1, 'earlier'), line(2, point(3))]);
+		const check = (others: Parameters<typeof checkCorrection>[0]['others']) =>
+			checkCorrection({ sheet: repeat, others, fields, positions: ['ZID_GND'], now: NOW });
+
+		it('starts from no grade on it, and reads none for it from the form', () => {
+			expect(correctionGrades(repeat.lines).marks).toEqual({ t2: point(3) });
+			const form = new FormData();
+			form.set('mark-t1', '4');
+			form.set('mark-t2', '4');
+			expect(gradesFromForm(repeat, form).marks).toEqual({ t2: point(4) });
+		});
+
+		it('passes while the earlier lesson still meets its task', () => {
+			const met = check([earlierLesson('earlier', 1, { t1: point(3), t2: point(1) })]);
+			expect(met).toMatchObject({ ok: true, result: 'passed', outstanding: 0 });
+			expect(met.lesson.lines).toEqual([
+				{ taskId: 't2', required: true, mark: point(3) },
+				{ taskId: 't1', required: true, mark: null }
+			]);
+		});
+
+		it('is incomplete, with nothing to fix, once no earlier lesson meets its task', () => {
+			expect(check([])).toMatchObject({
+				ok: true,
+				toFix: [],
+				result: 'incomplete',
+				outstanding: 1
+			});
+			const lowered = check([earlierLesson('earlier', 1, { t1: point(2), t2: point(1) })]);
+			expect(lowered).toMatchObject({ ok: true, toFix: [], result: 'incomplete', outstanding: 1 });
+		});
+
+		it('is not passed with a grade below the minimum, whatever its hidden line', () => {
+			const low = checkCorrection({
+				sheet: repeat,
+				others: [],
+				grades: {
+					marks: { t2: point(1) },
+					reasons: { t2: 'skill' },
+					comments: { t2: 'Missed the made-up readback.' }
+				},
+				fields,
+				positions: ['ZID_GND'],
+				now: NOW
+			});
+			expect(low).toMatchObject({ ok: true, result: 'not-passed', outstanding: 2 });
+		});
+	});
 });
 
 describe('correctedLines', () => {
+	it('keeps a hidden line in its place, naming the gradesheet that meets its task now', () => {
+		const s = sheet([hidden(1, 'earlier'), line(2, point(3))]);
+		const grades = { marks: { t2: point(4) }, reasons: {}, comments: {} };
+		const kept = [hidden(1, 'earlier'), line(2, point(4))];
+		// None meets it any more: it names the one it named before.
+		expect(correctedLines(s, grades)).toEqual(kept);
+		expect(correctedLines(s, grades, { repeat: true, metBefore: [] }, { t1: 'another' })).toEqual([
+			hidden(1, 'another'),
+			line(2, point(4))
+		]);
+	});
+
+	it('makes a hidden line of a required task blanked because an earlier lesson meets it', () => {
+		const s = sheet([line(1, point(3)), line(2, point(3))]);
+		const grades = { marks: { t2: point(3) }, reasons: {}, comments: {} };
+		expect(
+			correctedLines(s, grades, { repeat: true, metBefore: ['t1'] }, { t1: 'earlier' })
+		).toEqual([hidden(1, 'earlier'), line(2, point(3))]);
+	});
+
 	it('keeps each line’s task and takes the new mark, a reason only below the minimum, and the comment', () => {
 		const s = sheet([line(1, point(3)), line(2, point(3), false)]);
 		const grades = {

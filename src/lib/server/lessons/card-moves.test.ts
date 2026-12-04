@@ -9,7 +9,7 @@ import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
 import { fakeLarry } from '$lib/testing/larry';
 import { seedGradesheet, seedStudent } from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
-import { cardMovesRefused, moveOwedCards } from './card-moves';
+import { cardMovesRefused, moveOwedCards, movesWaitingOn, stopCardMoves } from './card-moves';
 import { getGradesheet } from './gradesheets';
 import { runGradesheetFiling } from './vatusa-filing';
 
@@ -144,6 +144,22 @@ describe('moveOwedCards', () => {
 
 		expect(await moveOwedCards(db, ENV, LATER)).toBeNull();
 		expect(trk.calls).toEqual([]);
+	});
+});
+
+describe('a stopped move', () => {
+	it('is never retried and is off the refused list', async () => {
+		await owed();
+		refusing = true;
+		const hourOn = new Date(SAVED.getTime() + 60 * 60_000);
+		expect(await cardMovesRefused(db, hourOn)).toHaveLength(1);
+
+		await stopCardMoves(db, await movesWaitingOn(db, 'req-1', ['plan-x-gc-1']), LATER);
+
+		expect((await sheet()).cardStoppedAt).toEqual(LATER);
+		expect(await moveOwedCards(db, ENV, LATEST)).toBeNull();
+		expect(trk.calls).toEqual([]);
+		expect(await cardMovesRefused(db, hourOn)).toEqual([]);
 	});
 });
 

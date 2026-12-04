@@ -8,7 +8,8 @@
 import { SITE_URL } from '$lib/config';
 import type { Gradesheet } from '$lib/db/schema/gradesheets';
 import { formatCardDate } from '$lib/format';
-import { RESULT_LABELS, gradesheetLink } from '$lib/gradesheet-ctrs';
+import { gradesheetLink } from '$lib/gradesheet-ctrs';
+import { RESULT_LABELS } from '$lib/lesson-result';
 import { CRON_INTERVAL_MINUTES } from '$lib/job-health';
 import { teacherStudentField } from '$lib/server/enrollments/notices';
 import { toFacilityDate } from '$lib/server/jira/progress';

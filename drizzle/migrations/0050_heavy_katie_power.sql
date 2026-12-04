@@ -1,0 +1,1 @@
+ALTER TABLE `gradesheets` ADD `card_stopped_at` integer;

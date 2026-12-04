@@ -17,7 +17,7 @@
 	import { studentLink } from '$lib/card-page';
 	import { vatusaEvaluationUrl } from '$lib/config';
 	import { notificationLabel, STATUS_COLORS, STATUS_LABELS } from '$lib/enrollment-status';
-	import { RESULT_WORDS } from '$lib/lesson-finish';
+	import { RESULT_WORDS } from '$lib/lesson-result';
 	import { CMS_UNREADABLE } from '$lib/gradesheets-switch';
 	import { QUALIFICATION_LEVEL_LABELS, TEACHER_STATUS_LABELS } from '$lib/teachers';
 

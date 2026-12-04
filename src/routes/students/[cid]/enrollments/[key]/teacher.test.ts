@@ -6,6 +6,8 @@ import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollme
 import { teacherQualificationsTable, teachersTable } from '$lib/db/schema/teachers';
 import { saveShares } from '$lib/server/enrollments/training-share';
 import { NOT_YOURS } from '$lib/server/enrollments/completion';
+import { STANDING_BADGE } from '$lib/lesson-result';
+import type { PlanStanding } from '$lib/passing';
 import { startDraft } from '$lib/server/lessons/drafts';
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
@@ -331,6 +333,26 @@ describe('what a teacher sees of a gradesheet student', () => {
 			{ code: 'X-GC-1', title: 'Made-up lesson X-GC-1', lessons: 1, standing: 'passed' },
 			{ code: 'X-GC-2', title: 'Made-up lesson X-GC-2', lessons: 1, standing: 'not-passed' }
 		]);
+	});
+
+	it('shows an incomplete lesson as Incomplete, on its lesson plan and on its training record', async () => {
+		await seedGradesheet(db, {
+			vatusaRecordId: 81,
+			lines: [{ ...lineAt(3, 'plan-x-gc-1-t1'), mark: 'not-observed' }],
+			result: 'incomplete'
+		});
+		const data = await run();
+
+		const plan = data.plans.rows[0];
+		expect(plan).toMatchObject({ code: 'X-GC-1', lessons: 1, standing: 'incomplete' });
+		expect(STANDING_BADGE[plan.standing as PlanStanding]).toEqual({
+			label: 'Incomplete',
+			variant: 'orange'
+		});
+		expect(data.records.find((record: any) => record.id === 81).lesson.result).toEqual({
+			label: 'Incomplete',
+			variant: 'orange'
+		});
 	});
 
 	it('lists what is outstanding on a next lesson that is a repeat, and nothing on a first', async () => {

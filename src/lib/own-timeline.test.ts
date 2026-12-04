@@ -245,6 +245,14 @@ describe('ownTimeline, a line per lesson', () => {
 		expect(steps[5]).toMatchObject({ said: 'already passed', detail: null });
 	});
 
+	it('says incomplete for a lesson with a required task not observed', () => {
+		const unobserved = lesson('e', 'p2', '2026-10-12', true, {
+			lines: [{ taskId: 'p2-t1', required: true, mark: 'not-observed' }]
+		});
+		const steps = ownTimeline({ ...base, plans: PLANS, lessons: [LESSONS[0], unobserved] });
+		expect(steps[3]).toMatchObject({ key: 'lesson:e', state: 'unmet', said: 'incomplete' });
+	});
+
 	it('orders lessons by their start, not the order they were filed in', () => {
 		const late = lesson('late', 'p2', '2026-10-01', false);
 		expect(shape({ plans: PLANS, lessons: [LESSONS[0], late] }).slice(2, 4)).toEqual([

@@ -3,6 +3,7 @@ import { CLOSED_ENROLLMENT_STATUSES, type Enrollment } from '$lib/db/schema/enro
 import { findCourse } from '$lib/courses';
 import { notificationLabel } from '$lib/enrollment-status';
 import { isGradesheetStudent } from '$lib/gradesheet-student';
+import { RESULT_BADGE as LESSON_RESULT_BADGE } from '$lib/lesson-result';
 import { outstandingOn, passedOf, planStandings, standing, type LessonResult } from '$lib/passing';
 import { findTeacher } from '$lib/teachers';
 import type { RecordLesson } from '$lib/training-records';
@@ -35,11 +36,7 @@ import { narrowToRequest, readRecordsPanel } from '$lib/server/training-records'
 export type PageViewer = 'admin' | 'staff' | 'teacher';
 
 /** A lesson's result as a gradesheet row in Training records shows it; none for a neutral repeat. */
-const RESULT_BADGE: Record<LessonResult, RecordLesson['result']> = {
-	passed: { label: 'Passed', variant: 'green' },
-	'not-passed': { label: 'Not passed', variant: 'orange' },
-	neutral: null
-};
+export const RESULT_BADGE: Record<LessonResult, RecordLesson['result']> = LESSON_RESULT_BADGE;
 
 /**
  * Everything `/students/[cid]/enrollments/[key]` shows of one request: the

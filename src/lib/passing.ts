@@ -5,12 +5,15 @@
  * lessons, for every page and job that needs an answer; nothing else compares
  * a grade with a minimum to decide any of it.
  *
- * - A lesson passes its plan when every required task reached the minimum in
- *   that lesson or, with no grade there, by its latest grade in an earlier
- *   one. Not observed is no grade.
+ * - A lesson's result follows from every task on it (decisions/0054). Any
+ *   task graded below the minimum, optional or required, makes it not passed.
+ *   Otherwise a required task with no grade there, and whose latest grade in
+ *   an earlier lesson doesn't reach the minimum either, makes it incomplete.
+ *   Otherwise it passes. Not observed is no grade; an optional task with none
+ *   changes nothing.
  * - Earlier and latest go by the lesson's start, never by when it was filed.
  * - A pass is earned once and stands after a worse repeat, which is then
- *   neither passed nor not passed. Each lesson is judged on the lines and the
+ *   neutral: neither passed, not passed nor incomplete. Each lesson is judged on the lines and the
  *   minimum it was filed with, so an edit to the edition changes no result.
  * - Only the edition's own lesson plans count, and never an exam.
  *
@@ -21,6 +24,7 @@ import type { LessonPlan, LessonPlanTask } from '$lib/server/cms/courseware-sche
 import {
 	NO_GRADES,
 	gradedTasks,
+	isBelowMinimum,
 	isGrade,
 	outstandingItems,
 	reachesMinimum,
@@ -32,7 +36,9 @@ import {
 /**
  * One task of a lesson as its gradesheet holds it: whether the plan required
  * it then, and its mark. Null is a task left blank, which like not observed
- * is no grade: on a repeat, a required one stands on an earlier lesson.
+ * is no grade: on a repeat, a required one stands on an earlier lesson. A
+ * gradesheet keeps such a task as a hidden line (`MetEarlierLine`), so it is
+ * judged again when that earlier lesson is corrected or voided.
  */
 export type FiledLine = { taskId: string; required: boolean; mark: GradeMark | null };
 
@@ -49,10 +55,12 @@ export type FiledLesson = {
 };
 
 /**
- * A lesson's result. Neutral is a repeat that falls short of a plan already
- * passed: neither passed nor not passed.
+ * A lesson's result. Incomplete is a lesson with nothing below the minimum
+ * but a required task neither graded nor met earlier; like not passed, it
+ * leaves the plan outstanding. Neutral is a repeat that falls short of a plan
+ * already passed: neither passed, not passed nor incomplete.
  */
-export type LessonResult = 'passed' | 'not-passed' | 'neutral';
+export type LessonResult = 'passed' | 'not-passed' | 'incomplete' | 'neutral';
 
 type Task = Pick<LessonPlanTask, 'id' | 'required' | 'statements'>;
 type Plan = Pick<LessonPlan, 'id' | 'isExam'>;
@@ -90,10 +98,33 @@ export type Standing = {
 };
 
 /**
+ * What a lesson's own lines make it, before a pass already earned is counted
+ * (`standing()`): not passed with any grade below its minimum, which wins;
+ * incomplete with a required task that has no grade and isn't met by
+ * `latest`, the latest earlier grade on each task of its plan; else passed.
+ */
+function judged(
+	lesson: FiledLesson,
+	latest: ReadonlyMap<string, Grade>
+): Exclude<LessonResult, 'neutral'> {
+	if (lesson.lines.some((line) => isBelowMinimum(line.mark ?? undefined, lesson.minimumPosition))) {
+		return 'not-passed';
+	}
+	const unmet = lesson.lines.some(
+		(line) =>
+			line.required &&
+			!isGrade(line.mark) &&
+			!reachesMinimum(latest.get(line.taskId), lesson.minimumPosition)
+	);
+	return unmet ? 'incomplete' : 'passed';
+}
+
+/**
  * Every lesson's result and the plans passed, worked out afresh from the
  * lessons of one request (voided ones left out; in filing order, which
- * settles two with the same start). What a correction, a void or a start
- * typed in earlier changes shows here: record what this says.
+ * settles two with the same start). The one place the rule is run: what a
+ * filing, a correction, a void or a start typed in earlier changes shows
+ * here, so record what this says.
  */
 export function standing(lessons: readonly FiledLesson[]): Standing {
 	const results: Record<string, LessonResult> = {};
@@ -105,19 +136,12 @@ export function standing(lessons: readonly FiledLesson[]): Standing {
 		const latest = latestOn.get(lesson.planId) ?? new Map<string, Grade>();
 		latestOn.set(lesson.planId, latest);
 
-		const met = lesson.lines
-			.filter((line) => line.required)
-			.every((line) =>
-				reachesMinimum(
-					isGrade(line.mark) ? line.mark : latest.get(line.taskId),
-					lesson.minimumPosition
-				)
-			);
-		if (met) {
+		const own = judged(lesson, latest);
+		if (own === 'passed') {
 			results[lesson.id] = 'passed';
 			passedBy[lesson.planId] ??= lesson.id;
 		} else {
-			results[lesson.id] = lesson.planId in passedBy ? 'neutral' : 'not-passed';
+			results[lesson.id] = lesson.planId in passedBy ? 'neutral' : own;
 		}
 
 		for (const line of lesson.lines) {
@@ -136,6 +160,54 @@ export function lessonResult(lesson: FiledLesson, filed: readonly FiledLesson[])
 	return standing([...filed.filter((other) => other.id !== lesson.id), lesson]).results[lesson.id];
 }
 
+/** What is done to a filed gradesheet: a correction, standing in for the lesson with its id, or a void. */
+export type Rejudging = { corrected: FiledLesson } | { voided: string };
+
+/** What a correction or a void leaves a request with. */
+export type Rejudged = {
+	/** Each remaining lesson's result, by its id; a voided lesson has none. */
+	results: Record<string, LessonResult>;
+	/** The request's passes afterwards, by plan id. */
+	passes: Record<string, string>;
+	/** The plans that were passed and no longer are, by id. */
+	lost: string[];
+	/** The plans that are passed now and were not, by id. */
+	gained: string[];
+};
+
+/**
+ * A request judged again after a correction or a void: the one place either
+ * re-runs the rule (`standing()`), so anything that follows a lesson moving
+ * between passed, not passed and incomplete, or a pass being lost, reads it
+ * here. `filed` holds the request's lessons not yet voided, the one changed
+ * among them as it was; `passes` is what the request has passed now.
+ *
+ * A pass only the changed lesson earned is lost, unless another lesson earns
+ * it; a repeat that stood on a task the changed lesson met is judged without
+ * it; a repeat of a plan still passed stays neutral. An entry of the passes
+ * that no gradesheet of the request earned stays.
+ */
+export function rejudged(
+	filed: readonly FiledLesson[],
+	change: Rejudging,
+	passes: Readonly<Record<string, string>>
+): Rejudged {
+	const lessons =
+		'voided' in change
+			? filed.filter((lesson) => lesson.id !== change.voided)
+			: filed.map((lesson) => (lesson.id === change.corrected.id ? change.corrected : lesson));
+	const { results, passedBy } = standing(lessons);
+	const ids = new Set(filed.map((lesson) => lesson.id));
+	const kept = Object.fromEntries(Object.entries(passes).filter(([, by]) => !ids.has(by)));
+	const now = { ...kept, ...passedBy };
+	return {
+		results,
+		passes: now,
+		lost: Object.keys(passes).filter((planId) => !(planId in now)),
+		gained: Object.keys(now).filter((planId) => !(planId in passes))
+	};
+}
+
 /**
  * What a correction does to whether the student has the corrected lesson's
  * plan passed: lost or gained across all the request's lessons, or null when
@@ -145,12 +217,9 @@ export function passChange(
 	filed: readonly FiledLesson[],
 	corrected: FiledLesson
 ): 'lost' | 'gained' | null {
-	const was = corrected.planId in standing(filed).passedBy;
-	const is =
-		corrected.planId in
-		standing(filed.map((l) => (l.id === corrected.id ? corrected : l))).passedBy;
-	if (was && !is) return 'lost';
-	if (!was && is) return 'gained';
+	const { lost, gained } = rejudged(filed, { corrected }, standing(filed).passedBy);
+	if (lost.includes(corrected.planId)) return 'lost';
+	if (gained.includes(corrected.planId)) return 'gained';
 	return null;
 }
 
@@ -198,6 +267,31 @@ export function earlierOn(
 			.filter((t) => reachesMinimum(latest[t.id], minimumPosition))
 			.map((t) => t.id)
 	};
+}
+
+/**
+ * The lesson that met each task of a plan before this one, by task id: the
+ * lesson holding the task's latest grade, where that grade reaches the
+ * minimum. What a repeat's hidden lines name (`gradesheetLines`); its keys
+ * are the tasks `earlierOn()` calls met before. `before` is the lesson's start.
+ */
+export function metEarlierBy(
+	planId: string,
+	minimumPosition: number | null,
+	lessons: readonly FiledLesson[],
+	before?: Date
+): Record<string, string> {
+	const by: Record<string, string> = {};
+	for (const lesson of byStart(lessons)) {
+		if (lesson.planId !== planId) continue;
+		if (before && lesson.startedAt.getTime() >= before.getTime()) continue;
+		for (const line of lesson.lines) {
+			if (!isGrade(line.mark)) continue;
+			if (reachesMinimum(line.mark, minimumPosition)) by[line.taskId] = lesson.id;
+			else delete by[line.taskId];
+		}
+	}
+	return by;
 }
 
 /**

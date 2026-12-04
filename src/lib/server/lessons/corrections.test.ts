@@ -10,7 +10,6 @@ import {
 	CORRECTION_CLOSED,
 	CORRECTION_LATER_FILED,
 	correctionAccess,
-	recalculated,
 	saveCorrection
 } from './corrections';
 import { getGradesheet } from './gradesheets';
@@ -107,41 +106,6 @@ describe('correctionAccess', () => {
 			'This request is closed, so only a training admin can correct its gradesheets.'
 		);
 		expect(await correctionAccess(db, asAdmin(), await load())).toEqual({ ok: true });
-	});
-});
-
-/** A filed lesson for `recalculated`, one required task. */
-const lesson = (id: string, plan: string, day: number, mark: number | null) => ({
-	id,
-	planId: plan,
-	startedAt: new Date(`2026-11-${10 + day}T15:00:00Z`),
-	minimumPosition: 3,
-	lines: [{ taskId: 't1', required: true, mark: mark === null ? null : point(mark) }]
-});
-
-describe('recalculated', () => {
-	it('loses a pass only the corrected lesson earned, and keeps one it didn’t', () => {
-		const filed = [lesson('a', 'p1', 0, 3), lesson('b', 'p2', 1, 3)];
-		const corrected = lesson('a', 'p1', 0, 1);
-		expect(recalculated(filed, corrected, { p1: 'a', p2: 'b' })).toEqual({
-			passes: { p2: 'b' },
-			results: { a: 'not-passed', b: 'passed' }
-		});
-	});
-
-	it('gains a pass, and moves a later lesson’s result with it', () => {
-		const filed = [lesson('a', 'p1', 0, 1), lesson('b', 'p1', 1, 2)];
-		expect(recalculated(filed, lesson('a', 'p1', 0, 4), {})).toEqual({
-			passes: { p1: 'a' },
-			results: { a: 'passed', b: 'neutral' }
-		});
-	});
-
-	it('keeps an entry that no gradesheet of the request earned', () => {
-		const filed = [lesson('a', 'p1', 0, 3)];
-		expect(recalculated(filed, lesson('a', 'p1', 0, 1), { p1: 'a', p9: 'credit' }).passes).toEqual({
-			p9: 'credit'
-		});
 	});
 });
 

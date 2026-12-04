@@ -3,6 +3,8 @@ import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import { RESULT_WORDS } from '$lib/lesson-result';
+import type { LessonResult } from '$lib/passing';
 import { startDraft } from '$lib/server/lessons/drafts';
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
@@ -122,6 +124,13 @@ describe('/teach: after a lesson is filed', () => {
 			nextPlanTitle: null
 		});
 		expect(await filedFor('sheet-1')).toMatchObject({ result: 'not-passed', next: null });
+	});
+
+	it('words an incomplete lesson just filed as incomplete', async () => {
+		await seedGradesheet(db, { result: 'incomplete' });
+		const filed = await filedFor('sheet-1');
+		expect(filed).toMatchObject({ result: 'incomplete' });
+		expect(RESULT_WORDS[filed!.result as LessonResult]).toBe('incomplete');
 	});
 
 	it('says nothing without one, for one that does not exist, or for another teacher’s', async () => {

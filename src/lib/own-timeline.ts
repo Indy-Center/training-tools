@@ -7,6 +7,7 @@
 import { FACILITY_ID } from '$lib/config';
 import { afterTraining } from '$lib/course-completion';
 import { examResultOf, type OtsStatus } from '$lib/ctrs';
+import { RESULT_WORDS } from '$lib/lesson-result';
 import { countingPasses, plansOutstanding, standing, type FiledLesson } from '$lib/passing';
 import { academyExamFor } from '$lib/vatusa-academy';
 
@@ -214,7 +215,13 @@ function lessonSteps(input: TimelineInput, plans: readonly TimelinePlan[]): Time
 			return {
 				at: lesson.startedAt,
 				step: step(`lesson:${lesson.id}`, `${lesson.code} ${lesson.title}`, state, {
-					said: state === 'unmet' ? 'not passed' : state === 'note' ? 'already passed' : null,
+					// Not passed or incomplete, as the result is; a note stands on a pass or a credit.
+					said:
+						state === 'unmet'
+							? RESULT_WORDS[result]
+							: state === 'note'
+								? RESULT_WORDS.neutral
+								: null,
 					date: lesson.day,
 					link
 				})

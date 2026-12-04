@@ -21,11 +21,15 @@ import { REASONS, isBelowMinimum, isGrade, type Reason } from '$lib/grading';
 import { standing, type FiledLesson } from '$lib/passing';
 import type { GradesheetLine } from '$lib/db/schema/gradesheets';
 
-/** One graded task of a lesson, as its gradesheet copied it. */
-export type ReportLine = Pick<
-	GradesheetLine,
-	'taskId' | 'number' | 'name' | 'required' | 'mark' | 'reason'
->;
+/**
+ * One task of a lesson, as its gradesheet copied it. A null mark is a repeat's
+ * hidden line (a required task left to an earlier lesson): passing reads it,
+ * and no average, count or reason does.
+ */
+export type ReportLine = Pick<GradesheetLine, 'taskId' | 'number' | 'name' | 'required'> & {
+	mark: GradesheetLine['mark'] | null;
+	reason: GradesheetLine['reason'];
+};
 
 /** A filed lesson, as the report reads it; passing reads it too (`FiledLesson`). */
 export type ReportLesson = Omit<FiledLesson, 'lines'> & {
@@ -172,7 +176,9 @@ function summarise(entries: readonly Entry[]): Summary {
 function reasonsOf(lessons: readonly ReportLesson[]): Reason[] {
 	return lessons.flatMap((lesson) =>
 		lesson.lines.flatMap((line) =>
-			line.reason && isBelowMinimum(line.mark, lesson.minimumPosition) ? [line.reason] : []
+			line.reason && line.mark !== null && isBelowMinimum(line.mark, lesson.minimumPosition)
+				? [line.reason]
+				: []
 		)
 	);
 }
@@ -210,6 +216,7 @@ export function courseReport(
 	for (const lesson of ordered) {
 		plans.set(lesson.planId, `${lesson.planCode} ${lesson.planTitle}`);
 		for (const line of lesson.lines) {
+			if (line.mark === null) continue;
 			wording.set(`${lesson.planId}|${line.taskId}`, { number: line.number, name: line.name });
 			if (!isGrade(line.mark)) continue;
 			const key = `${lesson.student}|${lesson.planId}|${line.taskId}`;

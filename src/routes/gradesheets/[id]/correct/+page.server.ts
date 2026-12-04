@@ -13,12 +13,13 @@ import { CmsError } from '$lib/server/cms';
 import { getCatalogue } from '$lib/server/cms/courseware';
 import { getEnrollment } from '$lib/server/enrollments';
 import { requireSession } from '$lib/server/guards';
+import { rejudged } from '$lib/passing';
 import {
 	CORRECTION_STALE,
 	correctionAccess,
-	recalculated,
 	saveCorrection
 } from '$lib/server/lessons/corrections';
+import { movesWaitingOn, stopCardMoves } from '$lib/server/lessons/card-moves';
 import { filedLessons, getGradesheet, storedResults } from '$lib/server/lessons/gradesheets';
 import { tellGradesheetCorrected } from '$lib/server/lessons/told';
 import { sendCorrection } from '$lib/server/lessons/vatusa-update';
@@ -155,19 +156,20 @@ export const actions: Actions = {
 			return fail(400, { toFix: check.toFix, problems: check.problems });
 		}
 
+		// The whole request judged again: this lesson's result and every other's.
+		const next = rejudged(filed, { corrected: check.lesson }, request.lessonPasses ?? {});
 		const values = {
-			lines: correctedLines(sheet, grades, check.earlier),
+			lines: correctedLines(sheet, grades, check.earlier, check.metBy),
 			startedAt: check.startedAt,
 			durationMinutes: check.durationMinutes,
 			position: text('position'),
 			generalComments: text('generalComments').trim(),
-			result: check.result
+			result: next.results[sheet.id] ?? check.result
 		};
 		// VATUSA cuts notes that are too long without saying so: counted, never trimmed.
 		const over = gradesheetRecord({ ...sheet, ...values }).tooLongBy;
 		if (over > 0) return fail(400, { error: tooLongMessage(over) });
 
-		const next = recalculated(filed, check.lesson, request.lessonPasses ?? {});
 		const stored = await storedResults(db, sheet.enrollmentId);
 		const results = Object.fromEntries(
 			Object.entries(next.results).filter(
@@ -180,6 +182,8 @@ export const actions: Actions = {
 			sheet.vatusaMissingAt === null &&
 			recordsSettings(event.platform?.env).mode === 'live';
 
+		// A card move waiting on a pass this correction takes away is dropped.
+		const stopping = await movesWaitingOn(db, sheet.enrollmentId, next.lost);
 		const saved = await saveCorrection(
 			db,
 			{
@@ -195,11 +199,12 @@ export const actions: Actions = {
 		);
 		if (!saved.saved) return fail(409, { error: CORRECTION_STALE });
 
+		await stopCardMoves(db, stopping, now);
 		const corrected = (await getGradesheet(db, sheet.id)) ?? sheet;
 		await tellGradesheetCorrected(db, event.platform?.env, corrected, request, session.user.cid);
 		await sendCorrection(db, event.platform?.env, sheet.id, now).catch((err) =>
 			console.error('[training-tools] sending a correction to VATUSA failed', err)
 		);
-		redirect(303, `/gradesheets/${sheet.id}?corrected`);
+		redirect(303, `/gradesheets/${sheet.id}?corrected${stopping.length > 0 ? '&cardStopped' : ''}`);
 	}
 };

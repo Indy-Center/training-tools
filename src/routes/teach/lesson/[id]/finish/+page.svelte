@@ -23,6 +23,7 @@
 		type FinishFields,
 		type ToFix
 	} from '$lib/lesson-finish';
+	import { RESULT_LABELS } from '$lib/lesson-result';
 
 	let { data, form } = $props();
 
@@ -180,13 +181,15 @@
 		<Panel title="Result" level={2}>
 			<div class="flex flex-col gap-4">
 				{#if check.result === 'passed'}
-					<Alert level="success" title="Passed">Every required task has reached the minimum.</Alert>
-				{:else if check.result === 'not-passed'}
-					<Alert level="caution" title="Not passed">
+					<Alert level="success" title={RESULT_LABELS.passed}>
+						Every required task has reached the minimum.
+					</Alert>
+				{:else if check.result === 'not-passed' || check.result === 'incomplete'}
+					<Alert level="caution" title={RESULT_LABELS[check.result]}>
 						{items(check.outstanding)}: below the minimum, or not observed.
 					</Alert>
 				{:else}
-					<Alert level="info" title="Already passed">
+					<Alert level="info" title={RESULT_LABELS.neutral}>
 						{data.plan.code} was passed in an earlier lesson, and that stands. This lesson leaves {items(
 							check.outstanding
 						)}: below the minimum, or not observed.

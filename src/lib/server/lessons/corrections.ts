@@ -5,14 +5,15 @@
  * sending the update is `./vatusa-update`'s. The fields are checked by
  * `$lib/gradesheet-correction`, and what passes is `$lib/passing`'s.
  *
- * A correction changes any field but the student and the lesson plan. It
- * recalculates what the request has passed and each lesson's result; the
- * request's next lesson plan and the card are not touched.
+ * A correction changes any field but the student and the lesson plan. The
+ * request is judged again (`rejudged()` in `$lib/passing`): what it has passed
+ * and each lesson's result follow; its next lesson plan and the card are not
+ * touched.
  */
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { CLOSED_ENROLLMENT_STATUSES, enrollmentsTable } from '$lib/db/schema/enrollments';
 import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
-import { standing, type FiledLesson, type LessonResult } from '$lib/passing';
+import type { LessonResult } from '$lib/passing';
 import type { Database } from '$lib/server/db';
 import { getEnrollment } from '$lib/server/enrollments';
 import { getActiveTeacher } from '$lib/server/teachers';
@@ -61,6 +62,7 @@ export async function correctionAccess(
 		columns: { id: true },
 		where: and(
 			eq(gradesheetsTable.enrollmentId, sheet.enrollmentId),
+			isNull(gradesheetsTable.voidedAt),
 			sql`${gradesheetsTable.filedAt} > ${sheet.filedAt.getTime()}`
 		)
 	});
@@ -94,25 +96,6 @@ export async function gradesheetActions(
 		void: mayVoid,
 		note: access.status === 403 && access.message === CORRECTION_LATER_FILED ? access.message : null
 	};
-}
-
-/**
- * What a correction changes for the request: the plans it has passed, and
- * each lesson's result, worked out afresh (`standing`) with `corrected`
- * standing in for the lesson with its id. A pass only the corrected lesson
- * earned is lost; an entry of the passes that no gradesheet of the request
- * earned stays.
- */
-export function recalculated(
-	filed: readonly FiledLesson[],
-	corrected: FiledLesson,
-	passes: Record<string, string>
-): { passes: Record<string, string>; results: Record<string, LessonResult> } {
-	const lessons = filed.map((lesson) => (lesson.id === corrected.id ? corrected : lesson));
-	const ids = new Set(lessons.map((lesson) => lesson.id));
-	const { results, passedBy } = standing(lessons);
-	const kept = Object.fromEntries(Object.entries(passes).filter(([, by]) => !ids.has(by)));
-	return { passes: { ...kept, ...passedBy }, results };
 }
 
 /** What a correction saves on the gradesheet. */

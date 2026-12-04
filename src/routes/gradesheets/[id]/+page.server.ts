@@ -1,6 +1,8 @@
 import { error, fail } from '@sveltejs/kit';
+import { shownLines } from '$lib/db/schema/gradesheets';
 import { getEnrollment } from '$lib/server/enrollments';
 import { requireSession } from '$lib/server/guards';
+import { movesWaitingOn, stopCardMoves } from '$lib/server/lessons/card-moves';
 import { CORRECTION_STALE, gradesheetActions } from '$lib/server/lessons/corrections';
 import {
 	filedLessons,
@@ -12,8 +14,9 @@ import { tellGradesheetVoided } from '$lib/server/lessons/told';
 import { deleteVoidedRecord, vatusaDeleteState } from '$lib/server/lessons/vatusa-delete';
 import { vatusaStanding } from '$lib/server/lessons/vatusa-filing';
 import { vatusaCorrectionState } from '$lib/server/lessons/vatusa-update';
-import { checkVoid, recalculatedWithout, saveVoid, voidAccess } from '$lib/server/lessons/voiding';
+import { checkVoid, saveVoid, voidAccess } from '$lib/server/lessons/voiding';
 import { gradesheetTrail } from '$lib/server/lessons/gradesheet-trail';
+import { rejudged } from '$lib/passing';
 import { getPeople } from '$lib/server/roster';
 import { mayOpenStudentPage } from '$lib/server/student-page';
 import { mayOpenRequestPage } from '$lib/server/enrollments/student-actions';
@@ -21,15 +24,15 @@ import { enrollmentPagePath } from '$lib/card-page';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * One gradesheet, as it was filed: for its student, a teacher who may teach
- * its course, and a training admin (`gradesheetReader`). Anyone else gets the
+ * One gradesheet, as it was filed: for its student, a teacher on its course
+ * (Training, Teacher, or Teacher and Evaluator), and a training admin
+ * (`gradesheetReader`). Anyone else gets the
  * 404 an unknown id gets. Everything shown is the gradesheet's own copy;
  * nothing is read from the CMS.
  *
- * Staff (`reader.staff`: whoever manages students) also get the VATUSA row:
+ * Staff (`reader.staff`: training admins, 0056) also get the VATUSA row:
  * where the gradesheet stands there (`vatusaStanding`, or for a voided one
- * `vatusaDeleteState`), which neither its student nor a teacher who isn't
- * staff is sent.
+ * `vatusaDeleteState`), which neither its student nor a teacher is sent.
  *
  * A voided gradesheet stays readable: staff are told who voided it, when, what
  * was wrong and why; everyone else only that it doesn't count. One filed for
@@ -77,13 +80,13 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 						/** Filed for the wrong student, unless its reason already says so. */
 						wrongStudent:
 							sheet.voidWrongStudent === true &&
-							!sheet.voidReason?.toLowerCase().includes('filed for the wrong student'),
-						/** Whether it ended the course, so an admin moves the card. */
-						endedCourse: sheet.endsCourse !== null
+							!sheet.voidReason?.toLowerCase().includes('filed for the wrong student')
 					}
 				: { staff: false as const },
 		/** Just saved from Correct. */
 		justCorrected: url.searchParams.has('corrected'),
+		/** The correction also dropped the card move waiting on a pass it took away. */
+		cardStopped: url.searchParams.has('corrected') && url.searchParams.has('cardStopped'),
 		/** Who last corrected it and when: staff alone. */
 		corrected:
 			reader.staff && sheet.correctedByCid && sheet.correctedAt
@@ -134,7 +137,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 			difficulty: sheet.difficulty,
 			generalComments: sheet.generalComments,
 			outline: sheet.outline,
-			lines: sheet.lines.map(({ number, name, required, mark, reason, comment }) => ({
+			lines: shownLines(sheet.lines).map(({ number, name, required, mark, reason, comment }) => ({
 				number,
 				name,
 				required,
@@ -185,12 +188,14 @@ export const actions: Actions = {
 		const now = new Date();
 		const passes = enrollment.lessonPasses ?? {};
 		const filed = await filedLessons(db, sheet.enrollmentId);
-		const next = recalculatedWithout(filed, sheet.id, passes);
+		const next = rejudged(filed, { voided: sheet.id }, passes);
 		const stored = await storedResults(db, sheet.enrollmentId);
 		const results = Object.fromEntries(
 			Object.entries(next.results).filter(([id, result]) => stored.get(id) !== result)
 		);
 
+		// A card move waiting on a pass this void takes away is dropped.
+		const stopping = await movesWaitingOn(db, sheet.enrollmentId, next.lost);
 		const saved = await saveVoid(
 			db,
 			{
@@ -207,6 +212,7 @@ export const actions: Actions = {
 		);
 		if (!saved.saved) return fail(409, { error: CORRECTION_STALE });
 
+		await stopCardMoves(db, stopping, now);
 		const voided = (await getGradesheet(db, sheet.id)) ?? sheet;
 		await deleteVoidedRecord(db, platform?.env, sheet.id, now).catch((err) =>
 			console.error('[training-tools] deleting a voided gradesheet’s record failed', err)
@@ -216,8 +222,8 @@ export const actions: Actions = {
 		return {
 			voided: {
 				planCode: sheet.planCode,
-				noLongerPassed: sheet.lessonPlanId in passes && !(sheet.lessonPlanId in next.passes),
-				endedCourse: sheet.endsCourse !== null
+				noLongerPassed: next.lost.includes(sheet.lessonPlanId),
+				cardStopped: stopping.length > 0
 			}
 		};
 	}

@@ -15,6 +15,8 @@ import { rosterMember, seedGradesheet, seedStudent, STUDENT, TEACHER } from '$li
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { actions, load } from './+page.server';
+import page from './+page.svelte?raw';
+import correctPage from './correct/+page.svelte?raw';
 
 /**
  * Voiding from `/gradesheets/[id]`: who is offered it and who is refused, what
@@ -134,6 +136,22 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+describe('the notices', () => {
+	it('mention the card only to say its move is stopped', () => {
+		for (const source of [page, correctPage]) {
+			const words = source.replace(/<script[\s\S]*?<\/script>/g, '');
+			const cards = words.match(/[^.\n]*\bcard\b[^.\n]*/gi) ?? [];
+			expect(cards.map((c) => c.trim())).toEqual(
+				cards.map(() =>
+					expect.stringMatching(/^(\{#if.*\})?\s*(The )?card move waiting on this pass is stopped$/)
+				)
+			);
+		}
+		expect(page).toContain('next lesson doesn’t change here.');
+		expect(correctPage).toContain('next lesson doesn’t change here.');
+	});
+});
+
 describe('who is offered Void', () => {
 	it('offers it to a training admin on a gradesheet not yet voided, and to nobody else', async () => {
 		await sheetOne();
@@ -219,7 +237,7 @@ describe('the void action', () => {
 		const result = await voidAs(ADMIN);
 
 		expect(result).toEqual({
-			voided: { planCode: 'X-GC-1', noLongerPassed: false, endedCourse: false }
+			voided: { planCode: 'X-GC-1', noLongerPassed: false, cardStopped: false }
 		});
 		expect(await stored()).toMatchObject({
 			voidedAt: NOW,
@@ -234,14 +252,64 @@ describe('the void action', () => {
 		expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-2' });
 	});
 
-	it('says when the plan is no longer passed, and leaves next and the card as they were', async () => {
+	it('turns a repeat incomplete when the earlier lesson that met its required task is voided', async () => {
+		await sheetOne({
+			lines: [line(3), { ...line(3), taskId: 't2', number: '1.2' }]
+		});
+		// The repeat graded task 1 again and left task 2 to the first lesson: its hidden line.
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			scale,
+			lines: [
+				line(3),
+				{
+					taskId: 't2',
+					number: '1.2',
+					name: 'Made-up task',
+					required: true,
+					mark: null,
+					metBy: 'sheet-1'
+				}
+			],
+			result: 'passed',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z')
+		});
+
+		expect(await voidAs(ADMIN)).toEqual({
+			voided: { planCode: 'X-GC-1', noLongerPassed: true, cardStopped: false }
+		});
+
+		expect((await stored('sheet-2')).result).toBe('incomplete');
+		expect((await request()).lessonPasses).toEqual({});
+	});
+
+	it('turns a repeat that was neutral into a not-passed one, the pass gone', async () => {
+		await sheetOne();
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			scale,
+			lines: [{ ...line(1), reason: 'skill', comment: 'A made-up slip.' }],
+			result: 'neutral',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z')
+		});
+
+		await voidAs(ADMIN);
+
+		expect((await stored('sheet-2')).result).toBe('not-passed');
+		expect((await request()).lessonPasses).toEqual({});
+	});
+
+	it('says when the plan is no longer passed and its card move is stopped, and leaves next and the card as they were', async () => {
 		live();
 		await sheetOne({ endsCourse: 'rating-exam' });
 		await db.update(enrollmentsTable).set({ nextLessonPlanId: 'plan-x-gc-2' });
 
 		expect(await voidAs(ADMIN)).toEqual({
-			voided: { planCode: 'X-GC-1', noLongerPassed: true, endedCourse: true }
+			voided: { planCode: 'X-GC-1', noLongerPassed: true, cardStopped: true }
 		});
+		expect((await stored()).cardStoppedAt).toEqual(NOW);
 
 		const after = await request();
 		expect(after.lessonPasses).toEqual({});
@@ -356,8 +424,7 @@ describe('who still reads a voided gradesheet', () => {
 			by: 'Ada Admin',
 			at: NOW,
 			reason: REASON,
-			wrongStudent: true,
-			endedCourse: true
+			wrongStudent: true
 		});
 		expect(page.vatusa).toEqual({ state: 'deleted' });
 	});
@@ -390,6 +457,14 @@ describe('who still reads a voided gradesheet', () => {
 		await voided(false);
 		const page = await loadAs(TEACHER.cid);
 		expect(page.voided).toEqual({ staff: false });
+		expect(JSON.stringify(page)).not.toContain(REASON);
+	});
+
+	it('shows a teacher who manages students, but is no training admin, no reason either', async () => {
+		await voided(false);
+		const page = await loadAs(TEACHER.cid, ['training:students:manage']);
+		expect(page.voided).toEqual({ staff: false });
+		expect(page.vatusa).toBeNull();
 		expect(JSON.stringify(page)).not.toContain(REASON);
 	});
 

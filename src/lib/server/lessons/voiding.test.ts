@@ -4,7 +4,6 @@ import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { gradesheetsTable } from '$lib/db/schema/gradesheets';
-import type { FiledLesson } from '$lib/passing';
 import { testSession } from '$lib/testing/identity';
 import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { owesCardMove } from './card-moves';
@@ -18,7 +17,7 @@ import {
 } from './gradesheets';
 import { gradesheetsNotOnVatusa } from './vatusa-filing';
 import { sendCorrection, sendOwedUpdates } from './vatusa-update';
-import { VOID_NOT_ADMIN, checkVoid, recalculatedWithout, saveVoid, voidAccess } from './voiding';
+import { VOID_NOT_ADMIN, checkVoid, saveVoid, voidAccess } from './voiding';
 
 /**
  * Voiding a gradesheet: who may, what is asked, what saving it changes, and
@@ -43,20 +42,6 @@ let db: Database;
 beforeEach(async () => {
 	db = testDb();
 	await seedStudent(db, { request: { status: 'in-training' } });
-});
-
-const lesson = (id: string, day: number, met: boolean): FiledLesson => ({
-	id,
-	planId: 'plan-1',
-	startedAt: new Date(`2026-11-${10 + day}T15:00:00Z`),
-	minimumPosition: 3,
-	lines: [
-		{
-			taskId: 't1',
-			required: true,
-			mark: met ? { position: 3, number: 3, label: 'S' } : { position: 1, number: 1, label: 'N' }
-		}
-	]
 });
 
 describe('voidAccess', () => {
@@ -97,35 +82,6 @@ describe('checkVoid', () => {
 			ok: true,
 			wrongStudent: false,
 			reason: 'Did not happen'
-		});
-	});
-});
-
-describe('recalculatedWithout', () => {
-	it('gives a pass to the next lesson that earned it, and drops one nothing else earned', () => {
-		const filed = [lesson('a', 0, true), lesson('b', 1, true)];
-		expect(recalculatedWithout(filed, 'a', { 'plan-1': 'a' })).toEqual({
-			passes: { 'plan-1': 'b' },
-			results: { b: 'passed' }
-		});
-		expect(recalculatedWithout([lesson('a', 0, true)], 'a', { 'plan-1': 'a' })).toEqual({
-			passes: {},
-			results: {}
-		});
-	});
-
-	it('keeps a pass that no gradesheet of the request earned', () => {
-		expect(recalculatedWithout([lesson('a', 0, true)], 'a', { 'plan-9': 'credited' })).toEqual({
-			passes: { 'plan-9': 'credited' },
-			results: {}
-		});
-	});
-
-	it('turns a repeat that was neutral into a not-passed one', () => {
-		const filed = [lesson('a', 0, true), lesson('b', 1, false)];
-		expect(recalculatedWithout(filed, 'a', { 'plan-1': 'a' })).toEqual({
-			passes: {},
-			results: { b: 'not-passed' }
 		});
 	});
 });

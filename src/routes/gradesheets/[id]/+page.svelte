@@ -19,12 +19,15 @@
 	} from '@indy-center/centerline-svelte';
 	import type { GradesheetOutlineItem } from '$lib/db/schema/gradesheets';
 	import { REASON_LABELS, isBelowMinimum } from '$lib/grading';
+	import { savedNotice } from '$lib/gradesheet-saved-notice';
 	import { hm } from '$lib/lesson-draft';
+	import { LESSON_RESULT } from '$lib/lesson-result';
 	import { LOCATION_LABELS } from '$lib/lesson-setup';
 
 	let { data, form } = $props();
 
 	const sheet = $derived(data.sheet);
+	const result = $derived(LESSON_RESULT[sheet.result]);
 	type Line = (typeof data.sheet.lines)[number];
 
 	const low = $derived(
@@ -67,8 +70,8 @@
 			? [
 					'The gradesheet is voided.',
 					form.voided.noLongerPassed ? `${form.voided.planCode} is no longer passed.` : null,
-					`${data.student.name}’s next lesson and the card don’t change here.`,
-					form.voided.endedCourse ? 'It ended the course, so an admin moves the card.' : null
+					`${data.student.name}’s next lesson doesn’t change here.`,
+					form.voided.cardStopped ? 'The card move waiting on this pass is stopped.' : null
 				]
 					.filter(Boolean)
 					.join(' ')
@@ -146,7 +149,6 @@
 					{#if data.voided.staff}
 						{data.voided.by}, <Time value={data.voided.at} show="date" />. {data.voided.reason}
 						{#if data.voided.wrongStudent}Filed for the wrong student.{/if}
-						{#if data.voided.endedCourse}It ended the course, so an admin moves the card.{/if}
 					{:else}
 						This lesson doesn’t count.
 					{/if}
@@ -160,8 +162,7 @@
 		<div class="mb-6 flex flex-col gap-3">
 			{#if data.justCorrected}
 				<Alert level="success">
-					Saved, and {data.student.name} has been told if they asked for Discord messages. The next lesson
-					and the card don’t change here.
+					{savedNotice(data.student.name, data.cardStopped)}
 				</Alert>
 			{/if}
 			{#if data.actions.note}<Alert level="info">{data.actions.note}</Alert>{/if}
@@ -193,12 +194,10 @@
 						<div>
 							<dt>Result</dt>
 							<dd>
-								{#if sheet.result === 'passed'}
-									<Badge size="sm" pill variant="green">Passed</Badge>
-								{:else if sheet.result === 'not-passed'}
-									<Badge size="sm" pill variant="orange">Not passed</Badge>
+								{#if result.variant}
+									<Badge size="sm" pill variant={result.variant}>{result.label}</Badge>
 								{:else}
-									Already passed
+									{result.label}
 								{/if}
 								{#if sheet.repeat}<Badge size="sm" variant="gray">Repeat</Badge>{/if}
 							</dd>

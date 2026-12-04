@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import { shownLines } from '$lib/db/schema/gradesheets';
 import { lessonDraftsTable } from '$lib/db/schema/lessons';
 import { teachersTable, teacherQualificationsTable } from '$lib/db/schema/teachers';
 import { CMS_ENV, fakeCms, fakeEdition, fakeLessonPlan } from '$lib/testing/cms';
@@ -138,7 +139,7 @@ describe('/teach/lesson/new load: earlier lessons', () => {
 
 	it('says a plan already taught is a repeat, with the outstanding items it left', async () => {
 		const low = { position: 2, number: 2, label: 'Nearly' };
-		const [line] = (await seedGradesheet(db)).lines;
+		const [line] = shownLines((await seedGradesheet(db)).lines);
 		await seedGradesheet(db, {
 			id: 'sheet-2',
 			lessonPlanId: 'plan-x-gc-2',
@@ -152,7 +153,7 @@ describe('/teach/lesson/new load: earlier lessons', () => {
 	});
 
 	it('goes by the latest lesson on a plan, by its start', async () => {
-		const [line] = (await seedGradesheet(db)).lines;
+		const [line] = shownLines((await seedGradesheet(db)).lines);
 		await seedGradesheet(db, {
 			id: 'sheet-0',
 			startedAt: new Date('2026-11-01T15:00:00Z'),

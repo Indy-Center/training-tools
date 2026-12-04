@@ -18,8 +18,10 @@
 	} from '@indy-center/centerline-svelte';
 	import { REASONS, REASON_LABELS, isBelowMinimum, type Grades } from '$lib/grading';
 	import { checkCorrection, gradesFromForm } from '$lib/gradesheet-correction';
+	import { shownLines } from '$lib/db/schema/gradesheets';
 	import { passChange } from '$lib/passing';
 	import type { ToFix } from '$lib/lesson-finish';
+	import { RESULT_LABELS, RESULT_WORDS } from '$lib/lesson-result';
 
 	let { data, form } = $props();
 
@@ -30,7 +32,7 @@
 	const text = (mark: unknown) =>
 		mark === 'not-observed' ? 'no' : String((mark as { position: number }).position);
 	let marks = $state<Record<string, string>>(
-		untrack(() => Object.fromEntries(sheet.lines.map((l) => [l.taskId, text(l.mark)])))
+		untrack(() => Object.fromEntries(shownLines(sheet.lines).map((l) => [l.taskId, text(l.mark)])))
 	);
 	let reasons = $state<Record<string, string>>(untrack(() => ({ ...data.grades.reasons })));
 	let comments = $state<Record<string, string>>(untrack(() => ({ ...data.grades.comments })));
@@ -78,7 +80,6 @@
 					? '#duration'
 					: '#general-comments';
 	const items = (n: number) => `${n} outstanding ${n === 1 ? 'item' : 'items'}`;
-	const wasWord = { passed: 'passed', 'not-passed': 'not passed', neutral: 'already passed' };
 
 	let pressed = $state(false);
 	let saving = $state(false);
@@ -174,7 +175,7 @@
 
 		<Panel title="Tasks" level={2} flush>
 			<ol class="divide-y divide-border">
-				{#each sheet.lines as line (line.taskId)}
+				{#each shownLines(sheet.lines) as line (line.taskId)}
 					{@const mark = grades.marks[line.taskId]}
 					{@const below = isBelowMinimum(mark, sheet.minimum?.position ?? null)}
 					<li id="task-{line.taskId}" class="flex flex-col gap-3 px-4 py-3">
@@ -238,20 +239,22 @@
 
 		<div class="flex flex-col gap-3">
 			{#if check.result === 'passed'}
-				<Alert level="success" title="Passed">Every required task has reached the minimum.</Alert>
-			{:else if check.result === 'not-passed'}
-				<Alert level="caution" title="Not passed">
+				<Alert level="success" title={RESULT_LABELS.passed}>
+					Every required task has reached the minimum.
+				</Alert>
+			{:else if check.result === 'not-passed' || check.result === 'incomplete'}
+				<Alert level="caution" title={RESULT_LABELS[check.result]}>
 					{items(check.outstanding)}: below the minimum, or not observed.
 				</Alert>
 			{:else}
-				<Alert level="info" title="Already passed">
+				<Alert level="info" title={RESULT_LABELS.neutral}>
 					{sheet.planCode} was passed in an earlier lesson, and that stands. This lesson leaves {items(
 						check.outstanding
 					)}.
 				</Alert>
 			{/if}
 			{#if check.result !== sheet.result}
-				<Alert level="info">This changes the result: it was {wasWord[sheet.result]}.</Alert>
+				<Alert level="info">This changes the result: it was {RESULT_WORDS[sheet.result]}.</Alert>
 			{/if}
 			{#if passChanged === 'lost'}
 				<Alert level="caution">
@@ -261,7 +264,7 @@
 				<Alert level="info">{data.student.name} will have {sheet.planCode} passed.</Alert>
 			{/if}
 			<p class="text-sm text-muted-foreground">
-				{data.student.name}’s next lesson and their card don’t change here.
+				{data.student.name}’s next lesson doesn’t change here.
 			</p>
 		</div>
 

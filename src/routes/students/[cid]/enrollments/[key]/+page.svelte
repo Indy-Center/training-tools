@@ -12,8 +12,7 @@
 		Table,
 		Th,
 		Time,
-		toast,
-		type BadgeVariant
+		toast
 	} from '@indy-center/centerline-svelte';
 	import AvailabilityDialog from '$lib/components/AvailabilityDialog.svelte';
 	import { CARD_DATE_FIELDS } from '$lib/card-page';
@@ -22,7 +21,7 @@
 	import TrainingRecords from '$lib/components/TrainingRecords.svelte';
 	import Report from '$lib/components/reports/Report.svelte';
 	import { CMS_UNREADABLE } from '$lib/gradesheets-switch';
-	import type { PlanStanding } from '$lib/passing';
+	import { STANDING_BADGE } from '$lib/lesson-result';
 	import { REQUEST_STATUS } from '../../../status';
 	import EnrollmentDetails from './EnrollmentDetails.svelte';
 	import RequestActions from './RequestActions.svelte';
@@ -56,15 +55,6 @@
 		const minutes = Math.round(seconds / 60);
 		return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
 	}
-
-	/** A lesson plan's standing as its badge. A neutral repeat stands on a pass. */
-	const STANDING: Record<PlanStanding, [string, BadgeVariant]> = {
-		credited: ['Credit', 'gray'],
-		passed: ['Passed', 'green'],
-		neutral: ['Passed', 'green'],
-		'not-passed': ['Not passed', 'orange'],
-		'not-started': ['Not started', 'gray']
-	};
 </script>
 
 <svelte:head>
@@ -366,8 +356,8 @@
 										>
 									{/if}
 								</span>
-								<Badge size="sm" variant={STANDING[plan.standing][1]}>
-									{STANDING[plan.standing][0]}
+								<Badge size="sm" variant={STANDING_BADGE[plan.standing].variant}>
+									{STANDING_BADGE[plan.standing].label}
 								</Badge>
 							</li>
 						{/each}

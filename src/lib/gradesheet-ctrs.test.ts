@@ -203,6 +203,35 @@ describe('gradesheetNotes', () => {
 		);
 	});
 
+	it('names an incomplete lesson', () => {
+		expect(gradesheetNotes(sheet({ result: 'incomplete' }))).toBe(
+			`<p><b>X-GC-1 Made-up lesson</b><br>Incomplete</p>${LINK_PART}`
+		);
+	});
+
+	it('leaves out a repeat’s hidden line, from the notes and from the progress', () => {
+		const repeat = sheet({
+			lines: [
+				{
+					taskId: 'made-up-t0',
+					number: '1.0',
+					name: 'Start a made-up aircraft',
+					required: true,
+					mark: null,
+					metBy: 'made-up-earlier-sheet'
+				},
+				line({ mark: { position: 4, number: 4, label: 'Sharp' } })
+			]
+		});
+
+		expect(gradesheetNotes(repeat)).toBe(
+			'<p><b>X-GC-1 Made-up lesson</b><br>Passed</p>' +
+				'<ul><li>1.1 Taxi a made-up aircraft: 4 Sharp</li></ul>' +
+				LINK_PART
+		);
+		expect(gradesheetRecord(repeat).record.score).toBe(5);
+	});
+
 	it('has only Not observed when every task was not observed', () => {
 		const notes = gradesheetNotes(
 			sheet({

@@ -5,13 +5,15 @@
  * (`$lib/server/vatusa-records.ts` does).
  */
 import { OTS_RECOMMENDED, type TrainingRecord } from '$lib/ctrs';
-import type {
-	Gradesheet,
-	GradesheetLine,
-	GradesheetOutlineItem,
-	GradesheetPoint
+import {
+	shownLines,
+	type Gradesheet,
+	type GradesheetLine,
+	type GradesheetOutlineItem,
+	type GradesheetPoint
 } from '$lib/db/schema/gradesheets';
 import { REASON_LABELS, isGrade } from '$lib/grading';
+import { RESULT_LABELS } from '$lib/lesson-result';
 
 /** What VATUSA's notes column holds, in bytes; it cuts anything longer without saying so. */
 export const NOTES_LIMIT_BYTES = 65_535;
@@ -70,13 +72,6 @@ function outlineList(items: readonly GradesheetOutlineItem[]): string {
 	return `<ul>${rows.join('')}</ul>`;
 }
 
-/** A lesson's result, in the gradesheet page's words. */
-export const RESULT_LABELS: Record<Gradesheet['result'], string> = {
-	passed: 'Passed',
-	'not-passed': 'Not passed',
-	neutral: 'Already passed'
-};
-
 /** What `gradesheetNotes` reads of a gradesheet. */
 export type NotesSheet = Pick<
 	Gradesheet,
@@ -120,7 +115,9 @@ export function gradesheetNotes(sheet: NotesSheet): string {
 	parts.push(outlineList(sheet.outline));
 
 	const task = (line: GradesheetLine) => escaped(`${line.number} ${line.name}`);
-	const graded = sheet.lines.flatMap((line) => {
+	// A repeat's hidden lines (tasks met in an earlier lesson) are not sent.
+	const lines = shownLines(sheet.lines);
+	const graded = lines.flatMap((line) => {
 		if (!isGrade(line.mark)) return [];
 		const grade = [line.mark.number, line.mark.label].filter((part) => part !== null).join(' ');
 		const rest = [
@@ -131,7 +128,7 @@ export function gradesheetNotes(sheet: NotesSheet): string {
 	});
 	if (graded.length > 0) parts.push(`<ul>${graded.join('')}</ul>`);
 
-	const unobserved = sheet.lines.flatMap((line) => {
+	const unobserved = lines.flatMap((line) => {
 		if (isGrade(line.mark)) return [];
 		const comment = escaped(line.comment);
 		return [`<li>${task(line)}${comment ? `: ${comment}` : ''}</li>`];
@@ -219,7 +216,7 @@ export function gradesheetRecord(sheet: RecordSheet): GradesheetRecord {
 			duration: `${two(Math.floor(sheet.durationMinutes / 60))}:${two(sheet.durationMinutes % 60)}`,
 			location: LOCATIONS[sheet.location],
 			otsStatus: sheet.endsCourse === 'rating-exam' ? OTS_RECOMMENDED : 0,
-			score: vatusaProgress(sheet.lines, sheet.scale),
+			score: vatusaProgress(shownLines(sheet.lines), sheet.scale),
 			notes
 		},
 		bytes: notesBytes(notes),

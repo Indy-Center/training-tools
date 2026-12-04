@@ -3,6 +3,8 @@ import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import { RESULT_WORDS } from '$lib/lesson-result';
+import type { LessonResult } from '$lib/passing';
 import { NOT_YOURS } from '$lib/server/enrollments/completion';
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
@@ -116,6 +118,13 @@ describe('/teach: a gradesheet student’s row', () => {
 			on: new Date('2026-11-12T15:00:00Z'),
 			result: 'not-passed'
 		});
+	});
+
+	it('words an incomplete last lesson as incomplete', async () => {
+		await seedGradesheet(db, { result: 'incomplete' });
+		const last = (await rowFor())?.last;
+		expect(last).toMatchObject({ id: 'sheet-1', result: 'incomplete' });
+		expect(RESULT_WORDS[last!.result as LessonResult]).toBe('incomplete');
 	});
 
 	it('shows the next the last filing chose', async () => {
