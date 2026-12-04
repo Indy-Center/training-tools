@@ -302,8 +302,9 @@
 					{#each data.outstanding.items as item (item.number)}
 						<li>
 							<span class="font-mono text-muted-foreground">{item.number}</span>
-							{item.name}{#if item.reason}
-								<span class="text-muted-foreground">· {REASON_LABELS[item.reason]}</span>{/if}
+							{item.name}{#if item.reason}{' '}<span class="text-muted-foreground"
+									>· {REASON_LABELS[item.reason]}</span
+								>{/if}
 						</li>
 					{/each}
 				</ul>

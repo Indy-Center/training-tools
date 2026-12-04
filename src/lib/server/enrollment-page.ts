@@ -1,6 +1,6 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
-import { gradesheetsTable, type GradesheetLine } from '$lib/db/schema/gradesheets';
+import { gradesheetsTable, shownLines, type GradesheetLine } from '$lib/db/schema/gradesheets';
 import { isGrade, type Reason } from '$lib/grading';
 import { CLOSED_ENROLLMENT_STATUSES, type Enrollment } from '$lib/db/schema/enrollments';
 import { findCourse } from '$lib/courses';
@@ -375,7 +375,11 @@ async function lessonPlans(
 	const items = outstanding.map((t) => ({
 		number: t.task.number,
 		name: t.task.name,
-		reason: reasonFor(t.id, sheets)
+		// A hidden met-earlier line (`metBy`, no grade) is no grade: `shownLines()` leaves it out.
+		reason: reasonFor(
+			t.id,
+			sheets.map((sheet) => ({ startedAt: sheet.startedAt, lines: shownLines(sheet.lines) }))
+		)
 	}));
 
 	return {

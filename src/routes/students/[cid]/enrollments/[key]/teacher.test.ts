@@ -489,6 +489,23 @@ describe('what a teacher sees of a gradesheet student', () => {
 			await sheet('new', 12, { lines: [{ ...lineAt(1, task), mark: 'not-observed' }] });
 			expect(await reasons()).toEqual(['knowledge']);
 		});
+
+		it('never takes a reason from a hidden met-earlier line, and none exists without one', async () => {
+			const hidden = {
+				taskId: task,
+				number: '1.1',
+				name: 'Issue a made-up clearance',
+				required: true,
+				mark: null,
+				metBy: 'sheet-elsewhere',
+				reason: 'skill'
+			};
+			await sheet('hidden', 12, { lines: [hidden] });
+			expect(await reasons()).toEqual([null]);
+
+			await sheet('old', 10, { lines: [below('knowledge')] });
+			expect(await reasons()).toEqual(['knowledge']);
+		});
 	});
 
 	it('flags identity down, and says nothing while identity answers', async () => {
