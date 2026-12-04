@@ -81,6 +81,15 @@ export type WaitlistRow = {
 	lesson: { code: string; repeat: boolean } | null;
 	/** Change next lesson's choices: the kept edition's lesson plans that are not exams. */
 	choices: { id: string; code: string; title: string }[];
+	/**
+	 * Place at a lesson plan's choices and the request's revision, where it is
+	 * offered (`staffPlacing()`); null where it isn't, and where it isn't read.
+	 */
+	place: {
+		choices: { id: string; code: string; title: string }[];
+		revision: number;
+		placedCode: string | null;
+	} | null;
 };
 
 /**

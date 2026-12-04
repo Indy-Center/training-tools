@@ -13,6 +13,7 @@ export type RowFacts = Pick<
 	| 'mayKeepInLine'
 	| 'keptInLineBy'
 	| 'choices'
+	| 'place'
 >;
 
 /** The teacher step in a row: give one, change one, or why none can be given yet. */
@@ -26,6 +27,7 @@ export type MenuAction = Extract<
 	| 'keepInLine'
 	| 'changeCourse'
 	| 'changeNextLesson'
+	| 'place'
 	| 'editAvailability'
 	| 'withdrawStudent'
 	| 'removeStudent'
@@ -67,6 +69,8 @@ export function rowActions(row: RowFacts): {
 	} else if (row.mayKeepInLine && offers.keepInLine) menu.push('keepInLine');
 	if (offers.changeCourse) menu.push('changeCourse');
 	if (offers.changeNextLesson && row.choices.length > 0) menu.push('changeNextLesson');
+	// Place: where the stage offers it and the edition's plans were read (`staffPlacing()`).
+	if (offers.place && row.place) menu.push('place');
 	for (const action of ['editAvailability', 'withdrawStudent', 'removeStudent'] as const) {
 		if (offers[action]) menu.push(action);
 	}

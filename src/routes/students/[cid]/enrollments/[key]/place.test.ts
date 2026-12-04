@@ -321,7 +321,7 @@ describe('the request page: Place and what placing shows', () => {
 	it('offers Place with the kept edition’s lesson plans but the exam, and the request’s revision', async () => {
 		await setRequest({ revision: 3 });
 		const data = await loadAs();
-		expect(data.place).toEqual({ choices: X_GC, revision: 3 });
+		expect(data.place).toEqual({ choices: X_GC, revision: 3, placedCode: null });
 		expect(data.placed).toBeNull();
 	});
 

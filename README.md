@@ -1157,10 +1157,12 @@ every grade point, so no one can be placed yet.`). Any plan that is not an
 it.`) and nothing of it is written. Then the card is noted, without the
   reason (`Placed at <code> by <name>. The lesson plans before it are
 credited.`); Jira down loses only the note. `$lib/placing.ts` and
-  `$lib/server/enrollments/placing.ts`. Offered on a request's page alone
-  (the menu's "Place at a lesson plan": Start at, and Why), where the stage
-  allows it and that edition reads and is fully numbered (`staffPlacing()` in
-  the student-actions module); the page's Training panel shows "Placed: At
+  `$lib/server/enrollments/placing.ts`. Offered on a request's page and in
+  each row's menu on `/waitlist` (the menu's "Place at a lesson plan": Start
+  at, and Why, one dialog, `PlaceDialog.svelte`), for the same people: where
+  the stage allows it and that edition reads and is fully numbered
+  (`staffPlacing()` in the student-actions module, which `/waitlist` reads for
+  each row as `row.place`); the page's Training panel shows "Placed: At
   <code>, <date>.", with the reason to staff only.
   **Credit counts wherever a pass does:** `settledPlans()` in
   `$lib/passing.ts` is the passes that count plus the plans credited, read by

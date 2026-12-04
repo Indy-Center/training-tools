@@ -661,7 +661,12 @@ export async function staffLessons(
 }
 
 /** What Place at a lesson plan offers: the plans to place at, and the revision the form carries. */
-export type StaffPlacing = { choices: PlanChoice[]; revision: number };
+export type StaffPlacing = {
+	choices: PlanChoice[];
+	revision: number;
+	/** The plan the latest placing was at, by code, which Start at begins on; null if never placed. */
+	placedCode: string | null;
+};
 
 /**
  * Place at a lesson plan, where it is offered: the request's stage allows it
@@ -679,9 +684,11 @@ export async function staffPlacing(
 	if (!staffOffers(enrollment).place) return null;
 	const read = await editionToPlaceOn(env, db, enrollment, now);
 	if (!read?.edition || !isPlaceable(read.edition)) return null;
+	const plans = read.edition.modules.flatMap((module) => module.lessonPlans);
 	return {
-		choices: planChoices(read.edition.modules.flatMap((module) => module.lessonPlans)),
-		revision: enrollment.revision
+		choices: planChoices(plans),
+		revision: enrollment.revision,
+		placedCode: plans.find((plan) => plan.id === enrollment.placedPlanId)?.code ?? null
 	};
 }
 

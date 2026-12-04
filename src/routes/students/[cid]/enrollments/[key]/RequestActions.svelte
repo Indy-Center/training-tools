@@ -18,7 +18,7 @@
 	import type { RemovalReasonChoice } from '$lib/card-page';
 	import { COURSES } from '$lib/courses';
 	import { courseChangeWarnings } from '$lib/course-change';
-	import { SAY_WHY } from '$lib/placing';
+	import PlaceDialog from '$lib/components/PlaceDialog.svelte';
 	import { slotsLabel, type WaitlistRow } from '$lib/waitlist';
 	import { rowActions, type MenuAction } from '../../../../waitlist/row-actions';
 
@@ -57,9 +57,6 @@
 	let placing = $state(false);
 	let teacher = $state('');
 	let reason = $state('');
-	let startAt = $state('');
-	let why = $state('');
-	let triedPlace = $state(false);
 	let allowing = $state(false);
 	let allowTeacher = $state('');
 	let approved = $state(false);
@@ -106,16 +103,6 @@
 		};
 	};
 
-	/** Place: a reason is asked for before anything is posted. */
-	const placeSubmitted: SubmitFunction = (input) => {
-		triedPlace = true;
-		if (!why.trim()) {
-			input.cancel();
-			return;
-		}
-		return submitted(input);
-	};
-
 	/** Allow an examiner: a teacher and the confirmation are asked for before anything is posted. */
 	const allowSubmitted: SubmitFunction = (input) => {
 		triedAllow = true;
@@ -131,18 +118,6 @@
 		approved = false;
 		triedAllow = false;
 		allowing = true;
-	}
-
-	/** Start at begins on the plan of the latest placing, else the second plan, as drawn. */
-	function choosePlace() {
-		const choices = place?.choices ?? [];
-		startAt =
-			choices.find((choice) => choice.code === placedCode)?.id ??
-			(choices[1] ?? choices[0])?.id ??
-			'';
-		why = '';
-		triedPlace = false;
-		placing = true;
 	}
 
 	/** Post one of the simple actions, asking first where `/waitlist` asks. */
@@ -262,7 +237,7 @@
 			<DropdownMenuItem onclick={changeNext}>Change next lesson</DropdownMenuItem>
 		{/if}
 		{#if place}
-			<DropdownMenuItem onclick={choosePlace}>Place at a lesson plan</DropdownMenuItem>
+			<DropdownMenuItem onclick={() => (placing = true)}>Place at a lesson plan</DropdownMenuItem>
 		{/if}
 		{#if allow}
 			<DropdownMenuItem onclick={chooseAllow}>Allow an examiner</DropdownMenuItem>
@@ -334,43 +309,15 @@
 </Modal>
 
 {#if place}
-	<Modal bind:open={placing} title="Place at a lesson plan: {row.name}">
-		<!-- novalidate: an empty Why shows "Say why." rather than the browser's own bubble. -->
-		<form
-			id="place-form"
-			method="POST"
-			action="?/place"
-			novalidate
-			use:enhance={placeSubmitted}
-			class="flex flex-col gap-4"
-		>
-			<input type="hidden" name="id" value={row.id} />
-			<input type="hidden" name="revision" value={place.revision} />
-			<Field label="Start at">
-				{#snippet children(control)}
-					<Select {...control} name="plan" bind:value={startAt}>
-						{#each place.choices as choice (choice.id)}
-							<option value={choice.id}>{choice.code} {choice.title}</option>
-						{/each}
-					</Select>
-				{/snippet}
-			</Field>
-			<Field
-				label="Why"
-				required
-				hint="Staff see this; the student sees only that they were placed."
-				error={triedPlace && !why.trim() ? SAY_WHY : undefined}
-			>
-				{#snippet children(control)}
-					<Textarea {...control} name="why" rows={3} bind:value={why} />
-				{/snippet}
-			</Field>
-		</form>
-		{#snippet actions()}
-			<Button variant="secondary" onclick={() => (placing = false)}>Cancel</Button>
-			<Button type="submit" form="place-form" {busy} busyLabel="Placing">Place</Button>
-		{/snippet}
-	</Modal>
+	<PlaceDialog
+		bind:open={placing}
+		name={row.name}
+		id={row.id}
+		{place}
+		{placedCode}
+		{busy}
+		{submitted}
+	/>
 {/if}
 
 {#if allow}

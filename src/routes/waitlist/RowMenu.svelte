@@ -11,6 +11,7 @@
 		confirmAction
 	} from '@indy-center/centerline-svelte';
 	import AvailabilityDialog from '$lib/components/AvailabilityDialog.svelte';
+	import PlaceDialog from '$lib/components/PlaceDialog.svelte';
 	import type { RemovalReasonChoice } from '$lib/card-page';
 	import { COURSES } from '$lib/courses';
 	import { courseChangeWarnings } from '$lib/course-change';
@@ -20,7 +21,8 @@
 
 	/**
 	 * The rest of what can be done with a student, behind an arrow: keeping
-	 * them in line, Change next lesson, Edit availability, Withdraw and Remove,
+	 * them in line, Change next lesson, Place at a lesson plan, Edit availability,
+	 * Withdraw and Remove,
 	 * each only where the row's offers allow it (`rowActions()`). Nothing is
 	 * drawn when none is.
 	 */
@@ -48,6 +50,7 @@
 	const forms: Record<string, HTMLFormElement> = $state({});
 
 	let editingAvailability = $state(false);
+	let placing = $state(false);
 	let removing = $state(false);
 	let reason = $state('');
 	let changing = $state(false);
@@ -59,6 +62,7 @@
 	const setBusy = (on: boolean) => (busy = on);
 	const closing = posting(setBusy, {
 		after: () => {
+			placing = false;
 			removing = false;
 			changing = false;
 			changingCourse = false;
@@ -123,6 +127,8 @@
 				>
 			{:else if action === 'changeNextLesson'}
 				<DropdownMenuItem onclick={changeNext}>Change next lesson</DropdownMenuItem>
+			{:else if action === 'place'}
+				<DropdownMenuItem onclick={() => (placing = true)}>Place at a lesson plan</DropdownMenuItem>
 			{:else if action === 'editAvailability'}
 				<DropdownMenuItem onclick={() => (editingAvailability = true)}
 					>Edit availability</DropdownMenuItem
@@ -145,6 +151,18 @@
 			{/if}
 		{/each}
 	</DropdownMenu>
+{/if}
+
+{#if menu.includes('place') && row.place}
+	<PlaceDialog
+		bind:open={placing}
+		name={row.name}
+		id={row.id}
+		place={row.place}
+		placedCode={row.place.placedCode}
+		{busy}
+		submitted={closing}
+	/>
 {/if}
 
 {#if menu.includes('editAvailability')}
