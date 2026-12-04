@@ -1929,6 +1929,10 @@ teacher.", "Confirm the approval first."; answers 403 "Only a training admin can
 allow an examiner." to anyone else). The teachers offered
 (`examinerChoices()`) are active on the roster, evaluate the course, aren't the
 student, and are refused now, by the shares read live, and not already allowed.
+When two admins allow at once, the second (a teacher allowed already, or a write
+that finds the allowances changed while the request is still at Rating Exam) is
+refused with a 409 "<student>'s examiner was just allowed by someone else." and
+the page reloads.
 The allowance is kept on the request (`enrollments.allowed_examiners`: who and
 when, several allowed), noted on the card, and shown as "Allowed examiner" in
 the Training panel. The exam's post isn't sent again and the teacher isn't
