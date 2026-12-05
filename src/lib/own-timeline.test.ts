@@ -237,7 +237,7 @@ describe('ownTimeline, the request’s own steps', () => {
 		]);
 		expect(steps[3]).toMatchObject({
 			label: 'Rating exam not passed',
-			said: null,
+			said: 'not passed',
 			date: '2026-11-18'
 		});
 	});
@@ -261,6 +261,7 @@ describe('ownTimeline, the request’s own steps', () => {
 		expect(steps.map((s) => s.key).slice(-3)).toEqual(['exam-failed', 'exam', 'complete']);
 		expect(steps.find((s) => s.key === 'exam-failed')).toMatchObject({
 			label: 'Rating exam not passed',
+			said: 'not passed',
 			date: '2026-11-18'
 		});
 	});

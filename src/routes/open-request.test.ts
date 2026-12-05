@@ -685,7 +685,7 @@ describe('/: your training request', () => {
 		]);
 		expect(r.timeline.find((step: TimelineStep) => step.key === 'exam-failed')).toMatchObject({
 			label: 'Rating exam not passed',
-			said: null,
+			said: 'not passed',
 			date: '2026-11-18'
 		});
 	});

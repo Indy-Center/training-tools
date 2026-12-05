@@ -6,7 +6,7 @@ type Setting = { label: string; set: (env: Partial<Env>) => boolean; missing: st
 
 const SETTINGS: Setting[] = [
 	{
-		label: 'Jira credentials',
+		label: 'Jira sign-in',
 		set: (env) => resolveJiraConfig(env) !== null,
 		missing: 'Requests are saved but cannot be filed on the TRK board, or read back from it.'
 	},

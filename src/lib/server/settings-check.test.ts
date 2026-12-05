@@ -36,7 +36,7 @@ describe('checkSettings', () => {
 			message = (err as Error).message;
 		}
 		expect(message.split('\n')).toEqual([
-			'Jira credentials is not set: Requests are saved but cannot be filed on the TRK board, or read back from it.',
+			'Jira sign-in is not set: Requests are saved but cannot be filed on the TRK board, or read back from it.',
 			'Jira webhook secret is not set: Board changes are only picked up by the 10-minute sweep.'
 		]);
 	});
