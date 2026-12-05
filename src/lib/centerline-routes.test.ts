@@ -5,6 +5,7 @@ describe('keepsDarkBackdrop', () => {
 	it('drops the backdrop for a moved page', () => {
 		expect(keepsDarkBackdrop('/students')).toBe(false);
 		expect(keepsDarkBackdrop('/students/[cid]')).toBe(false);
+		expect(keepsDarkBackdrop('/students/[cid]/enrollments/[key]/report')).toBe(false);
 		expect(keepsDarkBackdrop('/admin')).toBe(false);
 		expect(keepsDarkBackdrop('/admin/audit')).toBe(false);
 		expect(keepsDarkBackdrop('/teach/report/[id]')).toBe(false);

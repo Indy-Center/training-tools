@@ -16,14 +16,10 @@
 	} from '@indy-center/centerline-svelte';
 	import AvailabilityDialog from '$lib/components/AvailabilityDialog.svelte';
 	import { CARD_DATE_FIELDS } from '$lib/card-page';
-	import { mdiFormatListChecks, mdiOpenInNew, mdiPencilOutline } from '@mdi/js';
+	import { mdiOpenInNew, mdiPencilOutline } from '@mdi/js';
 	import StudentControls from '$lib/components/teachers/StudentControls.svelte';
 	import TrainingRecords from '$lib/components/TrainingRecords.svelte';
-	import Report from '$lib/components/reports/Report.svelte';
-	import { REPORT_UNREADABLE } from '$lib/course-report';
-	import { CMS_UNREADABLE } from '$lib/gradesheets-switch';
 	import { REASON_LABELS } from '$lib/grading';
-	import { STANDING_BADGE } from '$lib/lesson-result';
 	import { REQUEST_STATUS } from '../../../status';
 	import EnrollmentDetails from './EnrollmentDetails.svelte';
 	import RequestActions from './RequestActions.svelte';
@@ -192,7 +188,7 @@
 		/>
 	</div>
 
-	<!-- The side panels: Training, then what is outstanding and the lesson plans. -->
+	<!-- The side panels: Training, then what is outstanding and who taught them. -->
 	<div class="flex min-w-0 flex-col gap-6">
 		<Panel title="Training" level={2}>
 			<DescriptionList>
@@ -215,7 +211,10 @@
 				{#if data.progress}
 					<div>
 						<dt>Passed</dt>
-						<dd>{data.progress.passed} of {data.progress.of}</dd>
+						<!-- The lesson plans, and an admin's report, are on the report page. -->
+						<dd>
+							<Link href={data.progress.href}>{data.progress.passed} of {data.progress.of}</Link>
+						</dd>
 					</div>
 				{/if}
 				{#if data.next}
@@ -345,53 +344,5 @@
 				</div>
 			</Panel>
 		{/if}
-
-		{#if data.plans}
-			<!-- Every lesson is filed to VATUSA, so the lessons are rows in Training records; this rolls them up by plan. -->
-			<Panel title="Lesson plans" level={2} flush>
-				{#snippet icon()}<Icon path={mdiFormatListChecks} />{/snippet}
-				{#if data.plans.unreadable}
-					<div class="px-4 py-4">
-						<Alert level="caution">{CMS_UNREADABLE}</Alert>
-					</div>
-				{:else}
-					<ul class="divide-y divide-border">
-						{#each data.plans.rows as plan (plan.code)}
-							<li class="flex items-start justify-between gap-3 px-4 py-3">
-								<span class="flex min-w-0 flex-col">
-									{#if plan.gradesheet}
-										<!-- The plan's latest gradesheet; every one is in Training records. -->
-										<Link href="/gradesheets/{plan.gradesheet}"
-											><span class="font-mono text-sm font-semibold">{plan.code}</span>
-											{plan.title}</Link
-										>
-									{:else}
-										<span
-											><span class="font-mono text-sm font-semibold">{plan.code}</span>
-											{plan.title}</span
-										>
-									{/if}
-									{#if plan.lessons}
-										<span class="text-sm text-muted-foreground"
-											>{plan.lessons} {plan.lessons === 1 ? 'lesson' : 'lessons'}</span
-										>
-									{/if}
-								</span>
-								<Badge size="sm" variant={STANDING_BADGE[plan.standing].variant}>
-									{STANDING_BADGE[plan.standing].label}
-								</Badge>
-							</li>
-						{/each}
-					</ul>
-				{/if}
-			</Panel>
-		{/if}
 	</div>
 </div>
-
-{#if data.report}
-	<!-- A training admin's: averages, reasons and times for this student. -->
-	<div class="mt-6 flex flex-col gap-6"><Report report={data.report} student /></div>
-{:else if data.reportUnreadable}
-	<Alert level="caution" class="mt-6">{REPORT_UNREADABLE}</Alert>
-{/if}

@@ -1,18 +1,16 @@
 import { error, fail } from '@sveltejs/kit';
-import { canManageStudents, isTrainingAdmin } from '$lib/utils/permissions';
+import { isTrainingAdmin } from '$lib/utils/permissions';
 import { requireRole, requireSession } from '$lib/server/guards';
 import { readEnrollmentPage } from '$lib/server/enrollment-page';
-import { readRequestReport } from '$lib/server/courses/report';
 import { getEnrollmentByIssueKey } from '$lib/server/enrollments/card-page';
 import { cardEditInput, editCard } from '$lib/server/enrollments/edit-card';
 import {
 	availabilityActions,
-	mayOpenRequestPage,
+	openRequestPage,
 	sessionMayEditAvailability,
 	staffActions,
 	staffMayRelease,
-	teacherActions,
-	teacherOnRequest
+	teacherActions
 } from '$lib/server/enrollments/student-actions';
 import { ADMIN_REMOVAL_REASON_CHOICES } from '$lib/server/jira/fields';
 import { INITIALS_UNAVAILABLE, readTeachers, requestReads } from '$lib/server/teachers';
@@ -21,15 +19,16 @@ import type { Actions, PageServerLoad } from './$types';
 
 /**
  * One request for training, by its TRK key, under the controller who made it:
- * the request, its lesson plans and its training records.
+ * the request, where its training stands and its training records. Its lesson
+ * plans and report are on its report page (`./report`).
  *
  * Staff who manage students (`training:students:manage`, or a training admin)
  * get its card read live from Jira and staff's actions; a training admin also
- * Enrollment details, other facilities' records and the request's report
- * (`$lib/server/courses/report`). A teacher who may open it
+ * Enrollment details and other facilities' records. A teacher who may open it
  * (`teacherOnRequest()` in the student-actions module) gets `/teach`'s actions
- * for the student instead. Who may open it is `mayOpenRequestPage()`'s; anyone
- * else, and a key that isn't this controller's request, is a 404. Checked here
+ * for the student instead. Who may open it is `openRequestPage()`'s, as for
+ * the report page; anyone else, and a key that isn't this controller's
+ * request, is a 404. Checked here
  * and in every action:
  * `handle` only checks for a session, and a form action runs before any load.
  */
@@ -42,37 +41,30 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
 	const enrollment = await getEnrollmentByIssueKey(locals.db, params.key);
 	if (!enrollment || enrollment.cid !== params.cid) missing();
 
-	if (!(await mayOpenRequestPage(locals.db, session, enrollment!))) missing();
-
+	// The report's gate is this one too: `openRequestPage()`.
+	const opener = await openRequestPage(platform?.env, locals.db, reads, session, enrollment!, now);
+	if (!opener) missing();
 	// Staff who manage students get staff's page, even if they also teach the student.
-	const staff = canManageStudents(session.roles);
-	const teacher = staff
-		? null
-		: await teacherOnRequest(platform?.env, locals.db, reads, session.user.cid, enrollment!, now);
-	if (!staff && !teacher) missing();
+	const { staff, teacher } = opener!;
 
 	const admin = staff && isTrainingAdmin(session.roles);
-	const [data, { report, unreadable: reportUnreadable }] = await Promise.all([
-		readEnrollmentPage(
-			locals.db,
-			platform?.env,
-			reads,
-			enrollment!,
-			!staff ? 'teacher' : admin ? 'admin' : 'staff',
-			session,
-			now
-		),
-		admin
-			? readRequestReport(platform?.env, locals.db, enrollment!, now)
-			: Promise.resolve({ report: null, unreadable: false })
-	]);
+	const data = await readEnrollmentPage(
+		locals.db,
+		platform?.env,
+		reads,
+		enrollment!,
+		!staff ? 'teacher' : admin ? 'admin' : 'staff',
+		session,
+		now
+	);
 
 	return {
 		...data,
-		/** A training admin's: averages, reasons and times for this request; null before a lesson counts. */
-		report,
-		/** A training admin's: the report's edition can't be read, so none is shown. */
-		reportUnreadable,
+		/** Training's Passed, linking to the request's report page; null without lesson plans read. */
+		progress: data.progress && {
+			...data.progress,
+			href: `/students/${params.cid}/enrollments/${params.key}/report`
+		},
 		/** `/teach`'s actions for this student, as their row offers them; null for an admin. */
 		offer: teacher?.offer ?? null,
 		/** Release this exam in staff's menu: a training admin's, or the examiner's (a teacher's is in `offer`). */

@@ -17,6 +17,7 @@ import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
 import { STUDENT, TEACHER, seedGradesheet, seedStudent } from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { actions, load } from './+page.server';
+import { load as loadReport } from './report/+page.server';
 
 /**
  * `/students/[cid]/enrollments/[key]` as a teacher sees it: who may open it,
@@ -98,6 +99,15 @@ async function run(viewer = TEACHER.cid, roles: string[] = []) {
 		params: { cid: STUDENT.cid, key: 'TRK-1' },
 		platform: { env: ENV }
 	} as unknown as Parameters<typeof load>[0])) as any;
+}
+
+/** The request's report page, where its lesson plans are. */
+async function report(viewer = TEACHER.cid, roles: string[] = []) {
+	return (await loadReport({
+		locals: { db, session: testSession({ cid: viewer }, roles) },
+		params: { cid: STUDENT.cid, key: 'TRK-1' },
+		platform: { env: ENV }
+	} as unknown as Parameters<typeof loadReport>[0])) as any;
 }
 
 async function refusal(promise: Promise<unknown>) {
@@ -306,8 +316,28 @@ describe('who may open a request’s page, as a teacher', () => {
 });
 
 describe('what a teacher sees of a gradesheet student', () => {
+	it.each<[string, string, string[]]>([
+		['the request’s teacher', TEACHER.cid, []],
+		['a training admin', '3000009', ['training:admin']]
+	])(
+		'reads no lesson plans or report on the request page for %s, and links Passed to the report page',
+		async (_, viewer, roles) => {
+			await seedGradesheet(db, { vatusaRecordId: 81 });
+			const data = await run(viewer, roles);
+
+			expect(data).not.toHaveProperty('plans');
+			expect(data).not.toHaveProperty('report');
+			expect(data).not.toHaveProperty('reportUnreadable');
+			expect(data.progress).toEqual({
+				passed: 0,
+				of: 2,
+				href: `/students/${STUDENT.cid}/enrollments/TRK-1/report`
+			});
+		}
+	);
+
 	it('rolls the lessons up by lesson plan: passed, not passed, not started, and how many', async () => {
-		let data = await run();
+		let data = await report();
 		expect(data.plans).toEqual({
 			unreadable: false,
 			rows: [
@@ -350,7 +380,7 @@ describe('what a teacher sees of a gradesheet student', () => {
 		});
 		await setRequest({ lessonPasses: { 'plan-x-gc-1': 'sheet-1' } });
 
-		data = await run();
+		data = await report();
 		expect(data.plans.rows).toEqual([
 			{
 				code: 'X-GC-1',
@@ -377,7 +407,7 @@ describe('what a teacher sees of a gradesheet student', () => {
 		});
 		const data = await run();
 
-		const plan = data.plans.rows[0];
+		const plan = (await report()).plans.rows[0];
 		expect(plan).toMatchObject({ code: 'X-GC-1', lessons: 1, standing: 'incomplete' });
 		expect(STANDING_BADGE[plan.standing as PlanStanding]).toEqual({
 			label: 'Incomplete',
@@ -408,7 +438,7 @@ describe('what a teacher sees of a gradesheet student', () => {
 				voidedAt: new Date('2026-11-14T12:00:00Z')
 			});
 
-			const data = await run(viewer, roles);
+			const data = await report(viewer, roles);
 			expect(
 				data.plans.rows.map((row: { code: string; gradesheet: string | null }) => [
 					row.code,
@@ -570,7 +600,7 @@ describe('what a teacher sees of a gradesheet student', () => {
 		cms.fail('down');
 		const data = await run();
 
-		expect(data.plans).toEqual({ unreadable: true, rows: [] });
+		expect((await report()).plans).toEqual({ unreadable: true, rows: [] });
 		expect(data.request.edition).toBeNull();
 		expect(data.request.key).toBe('TRK-1');
 	});
@@ -579,7 +609,8 @@ describe('what a teacher sees of a gradesheet student', () => {
 		await setRequest({ editionId: null, editionNumber: null });
 		const data = await run();
 
-		expect(data.plans).toBeNull();
+		expect((await report()).plans).toBeNull();
+		expect(data.progress).toBeNull();
 		expect(data.outstanding).toBeNull();
 		expect(data.request.edition).toBeNull();
 	});
