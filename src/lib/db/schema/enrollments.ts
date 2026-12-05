@@ -173,6 +173,17 @@ export const enrollmentsTable = sqliteTable(
 		 */
 		reInstructor: text('re_instructor'),
 		/**
+		 * The CID behind `teacher` and `reInstructor`, held when this app wrote the
+		 * name on the card: an assignment or a change of teacher, and an exam's
+		 * claim. Initials aren't unique, so the CID says whose the card is where
+		 * one is held. Cleared when the app takes the name off (a release) and by
+		 * a change of course. Null for a name typed on the board, and for requests
+		 * from before the columns. See
+		 * `$lib/server/enrollments/held-cids.ts`.
+		 */
+		teacherCid: text('teacher_cid'),
+		reInstructorCid: text('re_instructor_cid'),
+		/**
 		 * The VATUSA written course for this rating: the day it was assigned and
 		 * the day it was passed, as the TRK card holds them (`YYYY-MM-DD`; Jira's
 		 * date fields carry no time). Read back from the card like `teacher`.
