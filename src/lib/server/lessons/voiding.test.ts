@@ -96,7 +96,49 @@ describe('saveVoid', () => {
 		lessonPasses: {},
 		enrollmentRevision: 0,
 		results: {},
+		vatusaLive: false,
 		...over
+	});
+
+	it('refuses, and writes no other lesson’s result, when a filing landed since with the same passes', async () => {
+		await seedGradesheet(db);
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z'),
+			result: 'neutral'
+		});
+		// The filing moved the request on a revision and left its passes as the void has them.
+		await db.update(enrollmentsTable).set({ lessonPasses: {}, revision: 1 });
+
+		const stale = await saveVoid(db, input({ results: { 'sheet-2': 'not-passed' } }), NOW);
+
+		expect(stale).toEqual({ saved: false });
+		expect(await load()).toMatchObject({ voidedAt: null, revision: 0 });
+		expect((await load('sheet-2')).result).toBe('neutral');
+		const request = await db.query.enrollmentsTable.findFirst({
+			where: eq(enrollmentsTable.id, 'req-1')
+		});
+		expect(request?.revision).toBe(1);
+	});
+
+	it('marks VATUSA as behind on another lesson whose result changes', async () => {
+		await seedGradesheet(db);
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z'),
+			result: 'neutral',
+			vatusaRecordId: 70_002
+		});
+
+		await saveVoid(db, input({ results: { 'sheet-2': 'not-passed' }, vatusaLive: true }), NOW);
+
+		expect(await load('sheet-2')).toMatchObject({
+			result: 'not-passed',
+			vatusaUpdateSince: NOW,
+			revision: 0
+		});
 	});
 
 	it('refuses a void whose passes were read before another write to the request, so a pass it would bring back is not brought back', async () => {

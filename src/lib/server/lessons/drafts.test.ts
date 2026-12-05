@@ -9,7 +9,7 @@ import { TEACHER_FIELD, type JiraStatusIssue } from '$lib/server/jira/status';
 import { applyIssueMove } from '$lib/server/enrollments/status-sync';
 import { withdrawEnrollment } from '$lib/server/enrollments';
 import { closeRequestForGood } from '$lib/server/enrollments/roster-admin';
-import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { gradesheetsTable } from '$lib/db/schema/gradesheets';
 import { deleteClosedDrafts, fileDraft, startDraft, teacherDrafts } from './drafts';
 
@@ -216,7 +216,12 @@ describe('fileDraft', () => {
 		nextPlanTitle: 'Made-up lesson X-GC-2',
 		filedAt: NOW
 	});
-	const file = async (revision: number, teacherCid = TEACHER.cid, requestRevision = 0) => {
+	const file = async (
+		revision: number,
+		teacherCid = TEACHER.cid,
+		requestRevision = 0,
+		others: { results?: Record<string, 'passed' | 'neutral'>; vatusaLive?: boolean } = {}
+	) => {
 		const { draft } = await start('req-1');
 		const result = await fileDraft(
 			db,
@@ -230,12 +235,73 @@ describe('fileDraft', () => {
 					revision: requestRevision,
 					lessonPasses: { 'plan-x-gc-1': draft.id },
 					nextLessonPlanId: 'plan-x-gc-2'
-				}
+				},
+				results: others.results ?? {},
+				vatusaLive: others.vatusaLive ?? false
 			},
 			NOW
 		);
 		return { id: draft.id, result };
 	};
+	const stored = async (id: string) => {
+		const [row] = await db.select().from(gradesheetsTable).where(eq(gradesheetsTable.id, id));
+		return { result: row.result, vatusaUpdateSince: row.vatusaUpdateSince };
+	};
+
+	it('writes the other lessons’ changed results with the gradesheet, and puts their VATUSA records behind', async () => {
+		await seedGradesheet(db, {
+			id: 'sheet-on-vatusa',
+			result: 'not-passed',
+			vatusaRecordId: 70_001
+		});
+		await seedGradesheet(db, { id: 'sheet-unfiled', result: 'not-passed' });
+		await seedGradesheet(db, { id: 'sheet-same', result: 'not-passed', vatusaRecordId: 70_003 });
+
+		const { result } = await file(0, TEACHER.cid, 0, {
+			results: { 'sheet-on-vatusa': 'neutral', 'sheet-unfiled': 'neutral' },
+			vatusaLive: true
+		});
+
+		expect(result).toEqual({ filed: true, saved: true });
+		expect(await stored('sheet-on-vatusa')).toEqual({ result: 'neutral', vatusaUpdateSince: NOW });
+		expect(await stored('sheet-unfiled')).toEqual({ result: 'neutral', vatusaUpdateSince: null });
+		expect(await stored('sheet-same')).toEqual({ result: 'not-passed', vatusaUpdateSince: null });
+	});
+
+	it('marks no VATUSA record in test mode', async () => {
+		await seedGradesheet(db, {
+			id: 'sheet-on-vatusa',
+			result: 'not-passed',
+			vatusaRecordId: 70_001
+		});
+		await file(0, TEACHER.cid, 0, { results: { 'sheet-on-vatusa': 'neutral' } });
+		expect(await stored('sheet-on-vatusa')).toEqual({ result: 'neutral', vatusaUpdateSince: null });
+	});
+
+	it('writes no other lesson’s result when the filing is refused', async () => {
+		await seedGradesheet(db, {
+			id: 'sheet-on-vatusa',
+			result: 'not-passed',
+			vatusaRecordId: 70_001
+		});
+		const results = { 'sheet-on-vatusa': 'neutral' } as const;
+		await db.update(enrollmentsTable).set({ revision: 1 }).where(eq(enrollmentsTable.id, 'req-1'));
+
+		// The request moved on since it was read; then a draft saved since.
+		expect((await file(0, TEACHER.cid, 0, { results, vatusaLive: true })).result).toEqual({
+			filed: false,
+			stale: true
+		});
+		expect((await file(3, TEACHER.cid, 1, { results, vatusaLive: true })).result).toEqual({
+			filed: false,
+			stale: true
+		});
+
+		expect(await stored('sheet-on-vatusa')).toEqual({
+			result: 'not-passed',
+			vatusaUpdateSince: null
+		});
+	});
 	const kept = async () => {
 		const [row] = await db.select().from(enrollmentsTable).where(eq(enrollmentsTable.id, 'req-1'));
 		return { lessonPasses: row.lessonPasses, nextLessonPlanId: row.nextLessonPlanId };
@@ -320,7 +386,9 @@ describe('fileDraft', () => {
 				teacherCid: TEACHER.cid,
 				revision: 0,
 				gradesheet: { ...sheet('req-1'), position: 'ZID_TWR' },
-				enrollment: { id: 'req-1', revision: 0, lessonPasses: {}, nextLessonPlanId: null }
+				enrollment: { id: 'req-1', revision: 0, lessonPasses: {}, nextLessonPlanId: null },
+				results: {},
+				vatusaLive: false
 			},
 			NOW
 		);

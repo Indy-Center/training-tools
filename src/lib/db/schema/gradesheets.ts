@@ -126,7 +126,11 @@ export const gradesheetsTable = sqliteTable(
 		durationMinutes: integer('duration_minutes').notNull(),
 		generalComments: text('general_comments').notNull(),
 
-		/** The lesson's result when filed (`$lib/passing`). */
+		/**
+		 * The lesson's result (`$lib/passing`): the one source of it, written
+		 * when filed and kept right by every filing, correction and void on its
+		 * request that changes it (`$lib/server/lessons/rejudging.ts`).
+		 */
 		result: text('result', { enum: LESSON_RESULTS }).notNull(),
 		/** The next lesson plan chosen at Finish, with its code and title then; null when none was. */
 		nextLessonPlanId: text('next_lesson_plan_id'),
@@ -185,9 +189,10 @@ export const gradesheetsTable = sqliteTable(
 		correctedByCid: text('corrected_by_cid'),
 		correctedAt: integer('corrected_at', { mode: 'timestamp_ms' }),
 		/**
-		 * Where a correction stands with VATUSA, written by `corrections.ts` and
-		 * `./vatusa-update.ts`. The record on VATUSA is behind while
-		 * `vatusaUpdateSince` is set (when a correction made it so): the 10-minute
+		 * Where a correction stands with VATUSA, written by `corrections.ts`,
+		 * `rejudging.ts` and `./vatusa-update.ts`. The record on VATUSA is behind
+		 * while `vatusaUpdateSince` is set (when a correction made it so, or
+		 * another lesson's filing, correction or void changed its result): the 10-minute
 		 * job sends it again, and the training admins are alerted once
 		 * (`vatusaUpdateAlertedAt`) when it has been behind an hour. Why the latest
 		 * try failed is `vatusaMessage`.

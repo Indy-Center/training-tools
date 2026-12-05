@@ -284,6 +284,49 @@ describe('the void action', () => {
 		expect((await request()).lessonPasses).toEqual({});
 	});
 
+	it('keeps a pass another lesson earned: the repeat turns incomplete, its VATUSA record is behind, the plan stays passed', async () => {
+		live();
+		// The first lesson met task 2 and not task 1; the repeat left task 2 to it and passed.
+		await sheetOne({
+			lines: [
+				{ ...line(1), reason: 'skill', comment: 'A made-up slip.' },
+				{ ...line(3), taskId: 't2', number: '1.2' }
+			],
+			result: 'not-passed'
+		});
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			scale,
+			lines: [
+				line(3),
+				{
+					taskId: 't2',
+					number: '1.2',
+					name: 'Made-up task',
+					required: true,
+					mark: null,
+					metBy: 'sheet-1'
+				}
+			],
+			result: 'passed',
+			vatusaRecordId: 70_002,
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z')
+		});
+		await db.update(enrollmentsTable).set({ lessonPasses: { 'plan-x-gc-1': 'sheet-2' } });
+
+		expect(await voidAs(ADMIN)).toEqual({
+			voided: { planCode: 'X-GC-1', noLongerPassed: false, cardStopped: false }
+		});
+
+		expect(await stored('sheet-2')).toMatchObject({
+			result: 'incomplete',
+			vatusaUpdateSince: NOW,
+			revision: 0
+		});
+		expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-2' });
+	});
+
 	it('turns a repeat that was neutral into a not-passed one, the pass gone', async () => {
 		await sheetOne();
 		await seedGradesheet(db, {

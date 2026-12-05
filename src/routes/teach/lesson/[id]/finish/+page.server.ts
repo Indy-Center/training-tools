@@ -15,11 +15,13 @@ import {
 	type FinishTask
 } from '$lib/lesson-finish';
 import { setupPlans } from '$lib/lesson-setup';
-import { settledPlans, standing } from '$lib/passing';
+import { settledPlans } from '$lib/passing';
 import { requireSession } from '$lib/server/guards';
 import { fileDraft } from '$lib/server/lessons/drafts';
 import { filedLessons, getGradesheet } from '$lib/server/lessons/gradesheets';
 import { openDraft, readLesson } from '$lib/server/lessons/open';
+import { rejudgeRequest } from '$lib/server/lessons/rejudging';
+import { recordsSettings } from '$lib/server/vatusa-records';
 import { tellGradesheetSaved } from '$lib/server/lessons/told';
 import { sendGradesheet } from '$lib/server/lessons/vatusa-filing';
 import { moveCardForGradesheet } from '$lib/server/lessons/card-moves';
@@ -182,7 +184,8 @@ export const actions: Actions = {
 	 * what is left to fix and each field's refusal, or with how far its notes are
 	 * over what VATUSA holds, a 409 with the stale message when the draft was
 	 * saved since, and otherwise the gradesheet saved, the
-	 * request's passes and next kept and the draft deleted, in one step. Filed a
+	 * request's other lessons given the result they now have, the request's
+	 * passes and next kept and the draft deleted, in one step. Filed a
 	 * second time, it goes to `/teach` as the first did.
 	 */
 	file: async (event) => {
@@ -238,11 +241,10 @@ export const actions: Actions = {
 			label: p.label,
 			description: p.description
 		});
-		// A pass already kept is never taken away by a filing.
-		const passes = {
-			...standing([...finish.filed, check.lesson]).passedBy,
-			...request.lessonPasses
-		};
+		// The whole request judged again with this lesson among the others: a
+		// start typed in earlier can change a lesson already filed, and a pass
+		// already kept is never taken away by a filing.
+		const judged = await rejudgeRequest(db, request, { filed: check.lesson }, finish.filed);
 
 		const gradesheet = {
 			enrollmentId: request.id,
@@ -273,7 +275,7 @@ export const actions: Actions = {
 			startedAt: check.startedAt,
 			durationMinutes: check.durationMinutes,
 			generalComments: fields.generalComments,
-			result: check.result,
+			result: judged.results[draft.id] ?? check.result,
 			nextLessonPlanId: next?.id ?? null,
 			nextPlanCode: next?.code ?? null,
 			nextPlanTitle: next?.title ?? null,
@@ -294,9 +296,11 @@ export const actions: Actions = {
 				enrollment: {
 					id: request.id,
 					revision: request.revision,
-					lessonPasses: passes,
+					lessonPasses: judged.passes,
 					nextLessonPlanId: next?.id ?? null
-				}
+				},
+				results: judged.changed,
+				vatusaLive: recordsSettings(event.platform?.env).mode === 'live'
 			},
 			now
 		);

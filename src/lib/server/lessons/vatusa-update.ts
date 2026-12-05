@@ -3,10 +3,11 @@
  * holds, at once when it is saved and again from the 10-minute job while it
  * fails. Writes a gradesheet's `vatusaUpdate…`, `vatusaMissingAt`,
  * `vatusaStill` and (for why a try failed) `vatusaMessage` columns; the step
- * that marks a record behind is `./corrections`'s.
+ * that marks a record behind is `./corrections`'s, and `./rejudging`'s for a
+ * lesson whose result another lesson's filing, correction or void changed.
  *
- * The record is **behind** from a correction until VATUSA takes it
- * (`vatusaUpdateSince`). Each try lists the student's records to find it:
+ * The record is **behind** from a correction, or from such a change of its
+ * result, until VATUSA takes it (`vatusaUpdateSince`). Each try lists the student's records to find it:
  * missing there, the training admins are told once and nothing is filed
  * again; found, the whole record is sent (`updateTrainingRecord`). What VATUSA
  * can't take (back to the classroom, a cleared score) is saved here, and

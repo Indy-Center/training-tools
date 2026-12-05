@@ -13,14 +13,14 @@ import { CmsError } from '$lib/server/cms';
 import { getCatalogue } from '$lib/server/cms/courseware';
 import { getEnrollment } from '$lib/server/enrollments';
 import { requireSession } from '$lib/server/guards';
-import { rejudged } from '$lib/passing';
 import {
 	CORRECTION_STALE,
 	correctionAccess,
 	saveCorrection
 } from '$lib/server/lessons/corrections';
 import { movesWaitingOn, stopCardMoves } from '$lib/server/lessons/card-moves';
-import { filedLessons, getGradesheet, storedResults } from '$lib/server/lessons/gradesheets';
+import { filedLessons, getGradesheet } from '$lib/server/lessons/gradesheets';
+import { rejudgeRequest } from '$lib/server/lessons/rejudging';
 import { tellGradesheetCorrected } from '$lib/server/lessons/told';
 import { sendCorrection } from '$lib/server/lessons/vatusa-update';
 import { gradesheetTrail } from '$lib/server/lessons/gradesheet-trail';
@@ -157,7 +157,7 @@ export const actions: Actions = {
 		}
 
 		// The whole request judged again: this lesson's result and every other's.
-		const next = rejudged(filed, { corrected: check.lesson }, request.lessonPasses ?? {});
+		const next = await rejudgeRequest(db, request, { corrected: check.lesson }, filed);
 		const values = {
 			lines: correctedLines(sheet, grades, check.earlier, check.metBy),
 			startedAt: check.startedAt,
@@ -170,17 +170,10 @@ export const actions: Actions = {
 		const over = gradesheetRecord({ ...sheet, ...values }).tooLongBy;
 		if (over > 0) return fail(400, { error: tooLongMessage(over) });
 
-		const stored = await storedResults(db, sheet.enrollmentId);
-		const results = Object.fromEntries(
-			Object.entries(next.results).filter(
-				([id, result]) => id !== sheet.id && stored.get(id) !== result
-			)
-		);
 		// Behind only where VATUSA holds the record and is being sent to.
+		const vatusaLive = recordsSettings(event.platform?.env).mode === 'live';
 		const vatusaOwed =
-			sheet.vatusaRecordId !== null &&
-			sheet.vatusaMissingAt === null &&
-			recordsSettings(event.platform?.env).mode === 'live';
+			sheet.vatusaRecordId !== null && sheet.vatusaMissingAt === null && vatusaLive;
 
 		// A card move waiting on a pass this correction takes away is dropped.
 		const stopping = await movesWaitingOn(db, sheet.enrollmentId, next.lost);
@@ -192,8 +185,9 @@ export const actions: Actions = {
 				byCid: session.user.cid,
 				values,
 				enrollment: { lessonPasses: next.passes, revision: request.revision },
-				results,
-				vatusaOwed
+				results: next.changed,
+				vatusaOwed,
+				vatusaLive
 			},
 			now
 		);

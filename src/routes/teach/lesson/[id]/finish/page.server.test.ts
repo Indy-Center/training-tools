@@ -991,6 +991,102 @@ describe('/teach/lesson/[id]/finish file', () => {
 		});
 	});
 
+	describe('a start typed in before a lesson already filed', () => {
+		const sheet = async (id: string) => (await sheets()).find((row) => row.id === id)!;
+		const EARLIER = '2026-11-11T15:00:00.000Z';
+
+		beforeEach(() => {
+			env = { ...ENV, VATUSA_API_KEY: 'made-up-key', CTRS_SUBMIT: 'live' } as Partial<Env>;
+		});
+
+		it('makes a not-passed lesson a neutral repeat once the plan is passed before it, and puts its VATUSA record behind', async () => {
+			const later = await teach(
+				'X-GC-1',
+				grades(
+					{ 'p1-t1': point(3), 'p1-t2': point(1) },
+					{ reasons: { 'p1-t2': 'skill' }, comments: { 'p1-t2': 'Crossed the hold line.' } }
+				)
+			);
+			await filing(TEACHER.cid, later, { next: 'plan-x-gc-1' });
+			expect(await sheet(later)).toMatchObject({ result: 'not-passed', vatusaRecordId: 70_001 });
+
+			// An older lesson, typed in afterwards with its own start.
+			const earlier = await teach('X-GC-1', PASSING);
+			expect(await filing(TEACHER.cid, earlier, { start: EARLIER })).toMatchObject({ status: 303 });
+
+			expect(await sheet(earlier)).toMatchObject({ result: 'passed', vatusaUpdateSince: null });
+			expect(await sheet(later)).toMatchObject({
+				result: 'neutral',
+				revision: 0,
+				vatusaUpdateSince: NOW
+			});
+			expect(await request()).toMatchObject({
+				lessonPasses: { 'plan-x-gc-1': earlier },
+				revision: 2
+			});
+		});
+
+		it('passes an incomplete lesson once the task it lacked is met before it, and keeps that pass', async () => {
+			const later = await teach('X-GC-1', grades({ 'p1-t1': point(3), 'p1-t2': 'not-observed' }));
+			await filing(TEACHER.cid, later, { next: 'plan-x-gc-1' });
+			expect(await sheet(later)).toMatchObject({ result: 'incomplete' });
+			expect((await request()).lessonPasses).toEqual({});
+
+			const earlier = await teach(
+				'X-GC-1',
+				grades(
+					{ 'p1-t1': point(1), 'p1-t2': point(3) },
+					{ reasons: { 'p1-t1': 'knowledge' }, comments: { 'p1-t1': 'Forgot the route.' } }
+				)
+			);
+			expect(
+				await filing(TEACHER.cid, earlier, { start: EARLIER, next: 'plan-x-gc-1' })
+			).toMatchObject({ status: 303 });
+
+			expect(await sheet(earlier)).toMatchObject({ result: 'not-passed' });
+			expect(await sheet(later)).toMatchObject({ result: 'passed', vatusaUpdateSince: NOW });
+			expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': later });
+		});
+
+		it('leaves the other lessons’ records alone in test mode, and when no result changes', async () => {
+			const first = await teach('X-GC-1', PASSING);
+			await filing(TEACHER.cid, first);
+			const typedIn = await teach('X-GC-1', PASSING);
+			await filing(TEACHER.cid, typedIn, { start: EARLIER });
+			expect(await sheet(first)).toMatchObject({ result: 'passed', vatusaUpdateSince: null });
+		});
+
+		it('never takes a pass away: the lesson that earned it turns incomplete, the plan stays passed', async () => {
+			// The first meets task 1 and not task 2; the repeat leaves task 1 to it and passes.
+			const first = await teach(
+				'X-GC-1',
+				grades(
+					{ 'p1-t1': point(3), 'p1-t2': point(1) },
+					{ reasons: { 'p1-t2': 'skill' }, comments: { 'p1-t2': 'Crossed the hold line.' } }
+				)
+			);
+			await filing(TEACHER.cid, first, { start: '2026-11-10T15:00:00.000Z', next: 'plan-x-gc-1' });
+			const repeat = await teach('X-GC-1', grades({ 'p1-t2': point(3) }));
+			await filing(TEACHER.cid, repeat);
+			expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': repeat });
+
+			// Started between the two, it grades task 1 below the minimum.
+			const between = await teach(
+				'X-GC-1',
+				grades(
+					{ 'p1-t1': point(1), 'p1-t2': point(3) },
+					{ reasons: { 'p1-t1': 'knowledge' }, comments: { 'p1-t1': 'Forgot the route.' } }
+				)
+			);
+			expect(
+				await filing(TEACHER.cid, between, { start: EARLIER, next: 'plan-x-gc-1' })
+			).toMatchObject({ status: 303 });
+
+			expect(await sheet(repeat)).toMatchObject({ result: 'incomplete' });
+			expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': repeat });
+		});
+	});
+
 	it('takes no next when a pass leaves nothing to teach, and keeps none', async () => {
 		for (const [code, next] of [
 			['X-GC-1', 'plan-x-gc-2'],

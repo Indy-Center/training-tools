@@ -4,19 +4,15 @@ import { getEnrollment } from '$lib/server/enrollments';
 import { requireSession } from '$lib/server/guards';
 import { movesWaitingOn, stopCardMoves } from '$lib/server/lessons/card-moves';
 import { CORRECTION_STALE, gradesheetActions } from '$lib/server/lessons/corrections';
-import {
-	filedLessons,
-	getGradesheet,
-	gradesheetReader,
-	storedResults
-} from '$lib/server/lessons/gradesheets';
+import { filedLessons, getGradesheet, gradesheetReader } from '$lib/server/lessons/gradesheets';
 import { tellGradesheetVoided } from '$lib/server/lessons/told';
 import { deleteVoidedRecord, vatusaDeleteState } from '$lib/server/lessons/vatusa-delete';
 import { vatusaStanding } from '$lib/server/lessons/vatusa-filing';
 import { vatusaCorrectionState } from '$lib/server/lessons/vatusa-update';
 import { checkVoid, saveVoid, voidAccess } from '$lib/server/lessons/voiding';
 import { gradesheetTrail } from '$lib/server/lessons/gradesheet-trail';
-import { rejudged } from '$lib/passing';
+import { rejudgeRequest } from '$lib/server/lessons/rejudging';
+import { recordsSettings } from '$lib/server/vatusa-records';
 import { getPeople } from '$lib/server/roster';
 import { mayOpenStudentPage } from '$lib/server/student-page';
 import { mayOpenRequestPage } from '$lib/server/enrollments/student-actions';
@@ -186,13 +182,7 @@ export const actions: Actions = {
 		if (!checked.ok) return fail(400, { errors: checked.errors, values: answers });
 
 		const now = new Date();
-		const passes = enrollment.lessonPasses ?? {};
-		const filed = await filedLessons(db, sheet.enrollmentId);
-		const next = rejudged(filed, { voided: sheet.id }, passes);
-		const stored = await storedResults(db, sheet.enrollmentId);
-		const results = Object.fromEntries(
-			Object.entries(next.results).filter(([id, result]) => stored.get(id) !== result)
-		);
+		const next = await rejudgeRequest(db, enrollment, { voided: sheet.id });
 
 		// A card move waiting on a pass this void takes away is dropped.
 		const stopping = await movesWaitingOn(db, sheet.enrollmentId, next.lost);
@@ -206,7 +196,8 @@ export const actions: Actions = {
 				reason: checked.reason,
 				lessonPasses: next.passes,
 				enrollmentRevision: enrollment.revision,
-				results
+				results: next.changed,
+				vatusaLive: recordsSettings(platform?.env).mode === 'live'
 			},
 			now
 		);
