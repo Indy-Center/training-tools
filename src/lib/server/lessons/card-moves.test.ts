@@ -181,7 +181,7 @@ describe('runGradesheetFiling', () => {
 describe('the hour’s alert', () => {
 	/** An hour after Jira first refused the seeded move (`SAVED`). */
 	const AN_HOUR_ON = new Date(SAVED.getTime() + 60 * 60_000);
-	const CARD_LINK = 'https://training.flyindycenter.com/admin/cards/TRK-1';
+	const CARD_LINK = 'https://training.flyindycenter.com/students/1000100/enrollments/TRK-1';
 
 	let larry: ReturnType<typeof fakeLarry>;
 	const withLarry = () => ({ ...ENV, LARRY: larry.binding }) as unknown as Partial<Env>;
