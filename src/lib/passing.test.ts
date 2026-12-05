@@ -391,6 +391,96 @@ describe('a request judged again after a correction or a void', () => {
 	});
 });
 
+describe('a pass stays', () => {
+	// The first lesson falls short on "b" and meets "a"; the repeat leaves "a" to it and passes.
+	const first = lesson('l1', 1, [line('a', 4), line('b', 2)]);
+	const repeat = lesson('l3', 3, [line('a', null), line('b', 3)]);
+	const passes = { [PLAN]: 'l3' };
+
+	it('gains a pass from a filing, and judges the lessons already filed with it', () => {
+		// Filed first, started later: not passed alone, a neutral repeat once the plan is passed before it.
+		const later = lesson('l-later', 3, [line('a', 1)]);
+		const backdated = lesson('l-earlier', 1, [line('a', 3)]);
+		expect(rejudged([later], { filed: backdated }, {})).toEqual({
+			results: { 'l-earlier': 'passed', 'l-later': 'neutral' },
+			passes: { [PLAN]: 'l-earlier' },
+			lost: [],
+			gained: [PLAN]
+		});
+	});
+
+	it('gains a pass for a lesson already filed, when the filing meets the task it lacked', () => {
+		const later = lesson('l-later', 3, [line('a', 4), line('b', NO)]);
+		expect(standing([later]).results).toEqual({ 'l-later': 'incomplete' });
+		const backdated = lesson('l-earlier', 1, [line('a', 1), line('b', 3)]);
+		expect(rejudged([later], { filed: backdated }, {})).toEqual({
+			results: { 'l-earlier': 'not-passed', 'l-later': 'passed' },
+			passes: { [PLAN]: 'l-later' },
+			lost: [],
+			gained: [PLAN]
+		});
+	});
+
+	it('is not taken away by a later filing the rules would no longer give it after', () => {
+		// Started between the two, it grades "a" below the minimum: the repeat no longer has it met.
+		const between = lesson('l2', 2, [line('a', 1), line('b', 3)]);
+		expect(rejudged([first, repeat], { filed: between }, passes)).toEqual({
+			results: { l1: 'not-passed', l2: 'not-passed', l3: 'incomplete' },
+			passes,
+			lost: [],
+			gained: []
+		});
+	});
+
+	it('is not taken away by a correction or a void of another lesson', () => {
+		const corrected = lesson('l1', 1, [line('a', 2), line('b', 2)]);
+		expect(rejudged([first, repeat], { corrected }, passes)).toMatchObject({ passes, lost: [] });
+		expect(rejudged([first, repeat], { voided: 'l1' }, passes)).toEqual({
+			results: { l3: 'incomplete' },
+			passes,
+			lost: [],
+			gained: []
+		});
+	});
+
+	it('stays through a correction of something else on the lesson that earned it', () => {
+		const sameGrades = { ...repeat, startedAt: day(4) };
+		// Kept by an earlier filing, though the rules alone would no longer give it.
+		const between = lesson('l2', 2, [line('a', 1), line('b', 3)]);
+		expect(rejudged([first, between, repeat], { corrected: { ...between } }, passes)).toMatchObject(
+			{ passes, lost: [] }
+		);
+		expect(rejudged([first, repeat], { corrected: sameGrades }, passes)).toMatchObject({
+			passes,
+			lost: []
+		});
+	});
+
+	it('goes when the lesson that earned it is corrected below the minimum, or voided', () => {
+		const below = lesson('l3', 3, [line('a', null), line('b', 1)]);
+		expect(rejudged([first, repeat], { corrected: below }, passes)).toMatchObject({
+			results: { l1: 'not-passed', l3: 'not-passed' },
+			passes: {},
+			lost: [PLAN]
+		});
+		expect(rejudged([first, repeat], { voided: 'l3' }, passes)).toMatchObject({
+			passes: {},
+			lost: [PLAN]
+		});
+	});
+
+	it('keeps the lesson that earned it when a filing passes the plan earlier', () => {
+		const earner = lesson('l2', 2, [line('a', 3)]);
+		const backdated = lesson('l1', 1, [line('a', 4)]);
+		expect(rejudged([earner], { filed: backdated }, { [PLAN]: 'l2' })).toEqual({
+			results: { l1: 'passed', l2: 'passed' },
+			passes: { [PLAN]: 'l2' },
+			lost: [],
+			gained: []
+		});
+	});
+});
+
 describe('a lesson’s lines, from its draft', () => {
 	const grades = (parts: Partial<Grades> = {}): Grades => ({ ...NO_GRADES, ...parts });
 

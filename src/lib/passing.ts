@@ -160,10 +160,13 @@ export function lessonResult(lesson: FiledLesson, filed: readonly FiledLesson[])
 	return standing([...filed.filter((other) => other.id !== lesson.id), lesson]).results[lesson.id];
 }
 
-/** What is done to a filed gradesheet: a correction, standing in for the lesson with its id, or a void. */
-export type Rejudging = { corrected: FiledLesson } | { voided: string };
+/**
+ * What is done to a request's gradesheets: a lesson filed, joining the
+ * others; a correction, standing in for the lesson with its id; or a void.
+ */
+export type Rejudging = { filed: FiledLesson } | { corrected: FiledLesson } | { voided: string };
 
-/** What a correction or a void leaves a request with. */
+/** What a filing, a correction or a void leaves a request with. */
 export type Rejudged = {
 	/** Each remaining lesson's result, by its id; a voided lesson has none. */
 	results: Record<string, LessonResult>;
@@ -176,30 +179,41 @@ export type Rejudged = {
 };
 
 /**
- * A request judged again after a correction or a void: the one place either
- * re-runs the rule (`standing()`), so anything that follows a lesson moving
- * between passed, not passed and incomplete, or a pass being lost, reads it
- * here. `filed` holds the request's lessons not yet voided, the one changed
- * among them as it was; `passes` is what the request has passed now.
+ * A request judged again after a filing, a correction or a void: the one
+ * place any of them re-runs the rule (`standing()`), so anything that follows
+ * a lesson moving between passed, not passed, incomplete and neutral, or a
+ * pass being lost, reads it here. `filed` holds the request's lessons not yet
+ * voided, as they were (a corrected or voided one among them; one being filed
+ * not yet); `passes` is what the request has passed now.
  *
- * A pass only the changed lesson earned is lost, unless another lesson earns
- * it; a repeat that stood on a task the changed lesson met is judged without
- * it; a repeat of a plan still passed stays neutral. An entry of the passes
- * that no gradesheet of the request earned stays.
+ * Each lesson's result is the rule's, worked out afresh. **A pass stays**:
+ * a plan once passed is taken away only by a correction or a void of the
+ * lesson that earned it, and then only when no lesson earns it any more. A
+ * filing never takes one, and neither does a correction or a void of another
+ * lesson, even one the earning lesson stood on; the pass keeps naming the
+ * lesson that earned it. An entry of the passes that no gradesheet of the
+ * request earned stays too.
  */
 export function rejudged(
 	filed: readonly FiledLesson[],
 	change: Rejudging,
 	passes: Readonly<Record<string, string>>
 ): Rejudged {
-	const lessons =
-		'voided' in change
-			? filed.filter((lesson) => lesson.id !== change.voided)
-			: filed.map((lesson) => (lesson.id === change.corrected.id ? change.corrected : lesson));
+	let lessons: FiledLesson[];
+	let changed: string | null = null;
+	if ('filed' in change) {
+		lessons = [...filed.filter((lesson) => lesson.id !== change.filed.id), change.filed];
+	} else if ('voided' in change) {
+		changed = change.voided;
+		lessons = filed.filter((lesson) => lesson.id !== changed);
+	} else {
+		changed = change.corrected.id;
+		lessons = filed.map((lesson) => (lesson.id === changed ? change.corrected : lesson));
+	}
 	const { results, passedBy } = standing(lessons);
-	const ids = new Set(filed.map((lesson) => lesson.id));
-	const kept = Object.fromEntries(Object.entries(passes).filter(([, by]) => !ids.has(by)));
-	const now = { ...kept, ...passedBy };
+	// Every pass stays but one the changed lesson earned, which the rule decides again.
+	const kept = Object.fromEntries(Object.entries(passes).filter(([, by]) => by !== changed));
+	const now = { ...passedBy, ...kept };
 	return {
 		results,
 		passes: now,
