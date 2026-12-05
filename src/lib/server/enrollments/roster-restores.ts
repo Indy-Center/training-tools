@@ -6,7 +6,7 @@ import {
 	type RosterRemovableStatus
 } from '$lib/db/schema/enrollments';
 import { boardMoveOutcome, isBackOnHomeRoster } from '$lib/roster-removal';
-import { findTeacher, isTheirs, type TeacherName } from '$lib/teachers';
+import { isTheirs, teacherNamed, type TeacherName } from '$lib/teachers';
 import { issueUrl, resolveJiraConfig, type JiraConfig } from '$lib/server/jira/client';
 import { commentOnIssue, transitionIssueByName } from '$lib/server/jira/enrollment';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
@@ -491,8 +491,9 @@ async function announceRestore(
 		if (outcome === 'failed') untold.push(`${who} (message refused)`);
 	};
 
-	// The teacher or examiner a card names, by initials: an active teacher first.
-	const cidOf = (initials: string) => findTeacher(initials, context.teachers)?.cid ?? null;
+	// The teacher or examiner the request names: the CID it holds, else the initials.
+	const teacherCid = teacherNamed(request, 'teacher', context.teachers)?.cid ?? null;
+	const examinerCid = teacherNamed(request, 'examiner', context.teachers)?.cid ?? null;
 
 	if (request.notificationPreference === 'email') {
 		untold.push('the student (chose email)');
@@ -511,7 +512,7 @@ async function announceRestore(
 	if (request.status === 'in-training' && request.teacher) {
 		await tell(
 			`teacher ${request.teacher}`,
-			cidOf(request.teacher),
+			teacherCid,
 			rosterRestoreTeacherMessage({
 				name: described.name,
 				cid: request.cid,
@@ -523,7 +524,7 @@ async function announceRestore(
 	if (request.reInstructor) {
 		await tell(
 			`examiner ${request.reInstructor}`,
-			cidOf(request.reInstructor),
+			examinerCid,
 			rosterRestoreExaminerMessage({
 				name: described.name,
 				cid: request.cid,
