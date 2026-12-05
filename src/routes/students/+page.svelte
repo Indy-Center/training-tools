@@ -9,7 +9,6 @@
 		FilterChip,
 		Member,
 		PageHeader,
-		Pagination,
 		Panel,
 		Rating,
 		SearchInput,
@@ -18,7 +17,7 @@
 		Th
 	} from '@indy-center/centerline-svelte';
 	import { findCredential } from '$lib/certifications';
-	import PageCount from '$lib/components/PageCount.svelte';
+	import PagerRow from '$lib/components/PagerRow.svelte';
 	import type { Student } from '$lib/server/students';
 	import { REQUEST_STATUS } from './status';
 
@@ -214,18 +213,6 @@
 				{/each}
 			</ul>
 		</div>
-		{#if data.pageCount > 1}
-			<div
-				class="flex flex-wrap items-center justify-center gap-x-4 border-t border-border px-4 py-3"
-			>
-				<Pagination
-					page={data.page}
-					pageCount={data.pageCount}
-					onchange={toPage}
-					label="Student pages"
-				/>
-				<PageCount page={data.page} pageCount={data.pageCount} />
-			</div>
-		{/if}
+		<PagerRow page={data.page} pageCount={data.pageCount} onchange={toPage} label="Student pages" />
 	{/if}
 </Panel>

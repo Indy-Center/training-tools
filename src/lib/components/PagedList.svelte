@@ -1,7 +1,6 @@
 <script lang="ts" generics="T">
 	import { tick, type Snippet } from 'svelte';
-	import { Pagination } from '@indy-center/centerline-svelte';
-	import PageCount from '$lib/components/PageCount.svelte';
+	import PagerRow from '$lib/components/PagerRow.svelte';
 	import { showListTop } from '$lib/show-list-top';
 
 	/**
@@ -57,17 +56,12 @@
 		</ul>
 	{/each}
 </div>
-{#if pages.length > 1}
-	<div class="flex flex-wrap items-center justify-center gap-x-4 border-t border-border px-4 py-3">
-		<Pagination
-			bind:page
-			onchange={async () => {
-				await tick();
-				showListTop(list);
-			}}
-			pageCount={pages.length}
-			{label}
-		/>
-		<PageCount {page} pageCount={pages.length} />
-	</div>
-{/if}
+<PagerRow
+	bind:page
+	onchange={async () => {
+		await tick();
+		showListTop(list);
+	}}
+	pageCount={pages.length}
+	{label}
+/>
