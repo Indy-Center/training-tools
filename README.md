@@ -1601,7 +1601,7 @@ Needs CATP, doesn't close it.
   may be chosen (`mayBeNext()`).
 - **A result's words** are `$lib/lesson-result.ts`'s, the one map every page,
   notice and VATUSA record reads: "Passed" (a green badge), "Not passed" and
-  "Incomplete" (both orange), and "Already passed" with no badge for a repeat
+  "Incomplete" (both orange), and "Already passed" (grey) for a repeat
   short of a plan already passed; a sentence uses the same words in lower case.
   A lesson plan's standing on the request page is badged from it too.
 - **Saving:** each change goes to the server within half a second through
@@ -2078,7 +2078,9 @@ are read for one course and edition or one request, never by a list of CIDs.
   with a reason; a course's need five students, a request's one.
 - **Times.** Per plan: planned (now, in the CMS), the average first lesson, the
   average total with repeats, and its students. A module's or the course's row
-  counts the students who passed the whole of it (`standing()`); a module with
+  counts the students who passed the whole of it (a plan is passed when it is
+  among the request's kept passes, `lessonPasses`, as on the request's page; a
+  request changed to another course keeps none); a module with
   only the rating exam has no row. With the catalogue unreadable and no copy,
   the report goes without task groups' names.
 - With the edition unreadable and no copy (the CMS down), there is no report:

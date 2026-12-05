@@ -65,6 +65,12 @@ describe('readOwnRecords', () => {
 			result: 'not-passed',
 			durationMinutes: 75
 		});
+		await seedGradesheet(db, {
+			id: 'repeat',
+			startedAt: new Date('2026-10-20T15:00:00Z'),
+			planCode: 'X-GC-3',
+			result: 'neutral'
+		});
 
 		const { rows, vatusa } = await list(db);
 
@@ -74,7 +80,8 @@ describe('readOwnRecords', () => {
 			['record:502', '/records/502', '2026-11-12'],
 			['gradesheet:new', '/gradesheets/new', '2026-11-10'],
 			['record:501', '/records/501', '2026-11-05'],
-			['gradesheet:old', '/gradesheets/old', '2026-11-01']
+			['gradesheet:old', '/gradesheets/old', '2026-11-01'],
+			['gradesheet:repeat', '/gradesheets/repeat', '2026-10-20']
 		]);
 		const byKey = Object.fromEntries(rows.map((row) => [row.key, row]));
 		expect(byKey['gradesheet:new']).toMatchObject({
@@ -85,6 +92,10 @@ describe('readOwnRecords', () => {
 			result: { label: 'Not passed', variant: 'orange' }
 		});
 		expect(byKey['gradesheet:old'].result).toEqual({ label: 'Passed', variant: 'green' });
+		expect(byKey['gradesheet:repeat'].result).toEqual({
+			label: 'Already passed',
+			variant: 'gray'
+		});
 		expect(byKey['record:501']).toMatchObject({
 			name: 'Network monitoring',
 			teacher: 'Sam Teacher',

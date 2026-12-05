@@ -22,7 +22,7 @@ import {
 	getEdition,
 	type CourseEdition
 } from '$lib/server/cms/courseware';
-import { reportEditions, reportLessons } from '$lib/server/lessons/gradesheets';
+import { reportEditions, reportLessons, reportPasses } from '$lib/server/lessons/gradesheets';
 
 /** A task needs this many students to be listed among a course's most often below. */
 const MOST_OFTEN_STUDENTS = 5;
@@ -111,7 +111,11 @@ export async function readCourseReport(
 	return {
 		...none,
 		report: lessons.length
-			? courseReport(lessons, shape, { label: course.code, minStudents: MOST_OFTEN_STUDENTS })
+			? courseReport(lessons, shape, {
+					label: course.code,
+					minStudents: MOST_OFTEN_STUDENTS,
+					passes: await reportPasses(db, { course: course.code, editionId: chosen })
+				})
 			: null
 	};
 }
@@ -143,7 +147,11 @@ export async function readRequestReport(
 	return {
 		...none,
 		report: lessons.length
-			? courseReport(lessons, shape, { label: request.course, minStudents: 1 })
+			? courseReport(lessons, shape, {
+					label: request.course,
+					minStudents: 1,
+					passes: await reportPasses(db, { enrollmentId: request.id })
+				})
 			: null
 	};
 }

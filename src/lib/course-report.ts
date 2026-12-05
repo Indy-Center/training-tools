@@ -12,13 +12,14 @@
  * - Tasks are grouped by the gradesheet's plan task id, named by the copy in
  *   the latest lesson by start; task groups are the first part of the number.
  * - Times: a plan's students are those with a lesson on it; a module's or the
- *   course's, those who passed the whole of it (`standing()` in `$lib/passing`).
+ *   course's, those who passed the whole of it: a plan is passed when it is
+ *   among the request's kept passes (`passes`), as the request's page reads it.
  *
  * A "student" is the key each lesson is given: a request for a course's report.
  */
 import type { Catalogue, CourseEdition } from '$lib/server/cms/courseware-schema';
 import { REASONS, isBelowMinimum, isGrade, type Reason } from '$lib/grading';
-import { standing, type FiledLesson } from '$lib/passing';
+import type { FiledLesson } from '$lib/passing';
 import type { GradesheetLine } from '$lib/db/schema/gradesheets';
 
 /**
@@ -211,7 +212,16 @@ function usualReason(reasons: readonly Reason[]): Reason | null {
 export function courseReport(
 	lessons: readonly ReportLesson[],
 	outline: ReportOutline | null,
-	{ label, minStudents }: { label: string; minStudents: number }
+	{
+		label,
+		minStudents,
+		passes
+	}: {
+		label: string;
+		minStudents: number;
+		/** The plans each student has passed, by student: their request's kept passes. */
+		passes: Readonly<Record<string, readonly string[]>>;
+	}
 ): Report {
 	const ordered = byStart(lessons);
 
@@ -350,7 +360,7 @@ export function courseReport(
 		students.set(lesson.student, [...(students.get(lesson.student) ?? []), lesson]);
 	}
 	const passed = new Map(
-		[...students].map(([student, own]) => [student, new Set(Object.keys(standing(own).passedBy))])
+		[...students.keys()].map((student) => [student, new Set(passes[student] ?? [])])
 	);
 	const timesOver = (
 		rowLabel: string,

@@ -24,7 +24,7 @@ export type RecordLesson = {
 	/** The lesson plan's code, e.g. `S-GC-3`. */
 	plan: string;
 	title: string;
-	/** The gradesheet's result, as its badge; null for a repeat neither passed nor not passed, and a voided one. */
+	/** The gradesheet's result, as its badge; null for a voided one. */
 	result: { label: string; variant: BadgeVariant } | null;
 	voided: boolean;
 	/** Whether VATUSA holds its record; null when VATUSA can't be read, so it can't be told. */

@@ -589,6 +589,16 @@ describe('what a teacher sees of a gradesheet student', () => {
 		expect(data.records.find((record: any) => record.id === 82).lesson).toBeNull();
 	});
 
+	it('badges a lesson stored Already passed in grey', async () => {
+		await seedGradesheet(db, { vatusaRecordId: 81, result: 'neutral' });
+		const data = await run();
+
+		expect(data.records.find((record: any) => record.id === 81).lesson.result).toEqual({
+			label: 'Already passed',
+			variant: 'gray'
+		});
+	});
+
 	it('lists every gradesheet of the request: one VATUSA doesn’t hold yet, and a voided one', async () => {
 		await seedGradesheet(db, { vatusaRecordId: 81 });
 		await seedGradesheet(db, {

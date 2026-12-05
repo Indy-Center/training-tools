@@ -4,6 +4,7 @@ import { testDb } from '$lib/server/test-db';
 import type { GradesheetLine } from '$lib/db/schema/gradesheets';
 import { CMS_ENV, fakeCms, fakeEdition } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
+import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { testSession } from '$lib/testing/identity';
 import { seedGradesheet } from '$lib/testing/seed';
 import { Role } from '$lib/utils/permissions';
@@ -121,6 +122,45 @@ describe('/stats/courses/[code] report', () => {
 			total: 45,
 			students: 2
 		});
+	});
+
+	it('counts a student whose pass was kept as having passed, as their request does', async () => {
+		cmsWith();
+		await db.insert(enrollmentsTable).values({
+			id: 'req-kept',
+			cid: '1000999',
+			course: 'A-GC',
+			status: 'in-training',
+			submittedName: 'Jo Rivera',
+			jiraIssueKey: 'TRK-900',
+			lessonPasses: { 'plan-a-gc-1': 'kept-1', 'plan-a-gc-2': 'kept-3' }
+		});
+		const own = { enrollmentId: 'req-kept', cid: '1000999' };
+		// The lesson that earned the pass reads Incomplete now; a later repeat is Neutral.
+		await lesson(2, {
+			...own,
+			id: 'kept-1',
+			result: 'incomplete',
+			startedAt: new Date('2026-11-10T15:00:00Z')
+		});
+		await lesson(1, {
+			...own,
+			id: 'kept-2',
+			result: 'neutral',
+			startedAt: new Date('2026-11-11T15:00:00Z')
+		});
+		await lesson(3, {
+			...own,
+			id: 'kept-3',
+			lessonPlanId: 'plan-a-gc-2',
+			planCode: 'A-GC-2',
+			planTitle: 'Made-up lesson A-GC-2',
+			startedAt: new Date('2026-11-12T15:00:00Z')
+		});
+
+		const data = await open();
+
+		expect(data.report.times[0]).toMatchObject({ label: 'A-GC', students: 1 });
 	});
 
 	it('offers an older edition with gradesheets beside the current one, and reports it when asked', async () => {

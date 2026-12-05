@@ -11,15 +11,15 @@ export type ResultBadge = { label: string; variant: BadgeVariant };
 
 /**
  * Each result's label, and its badge's colour. Incomplete is yellow, as the
- * caution alert Finish shows for it. A repeat that falls short of a plan already passed has a label and no badge.
+ * caution alert Finish shows for it. A repeat that falls short of a plan
+ * already passed is grey.
  */
-export const LESSON_RESULT: Record<LessonResult, { label: string; variant: BadgeVariant | null }> =
-	{
-		passed: { label: 'Passed', variant: 'green' },
-		'not-passed': { label: 'Not passed', variant: 'orange' },
-		incomplete: { label: 'Incomplete', variant: 'yellow' },
-		neutral: { label: 'Already passed', variant: null }
-	};
+export const LESSON_RESULT: Record<LessonResult, ResultBadge> = {
+	passed: { label: 'Passed', variant: 'green' },
+	'not-passed': { label: 'Not passed', variant: 'orange' },
+	incomplete: { label: 'Incomplete', variant: 'yellow' },
+	neutral: { label: 'Already passed', variant: 'gray' }
+};
 
 const each = <K extends string, V>(keys: readonly K[], of: (key: K) => V) =>
 	Object.fromEntries(keys.map((key) => [key, of(key)])) as Record<K, V>;
@@ -37,10 +37,10 @@ export const RESULT_WORDS: Record<LessonResult, string> = each(RESULTS, (result)
 	LESSON_RESULT[result].label.toLowerCase()
 );
 
-/** Each result as a badge in a list of lessons; none for a repeat short of a plan already passed. */
-export const RESULT_BADGE: Record<LessonResult, ResultBadge | null> = each(RESULTS, (result) => {
+/** Each result as a badge in a list of lessons. */
+export const RESULT_BADGE: Record<LessonResult, ResultBadge> = each(RESULTS, (result) => {
 	const { label, variant } = LESSON_RESULT[result];
-	return variant === null ? null : { label, variant };
+	return { label, variant };
 });
 
 /**
@@ -50,9 +50,9 @@ export const RESULT_BADGE: Record<LessonResult, ResultBadge | null> = each(RESUL
  */
 export const STANDING_BADGE: Record<PlanStanding, ResultBadge> = {
 	credited: { label: 'Credit', variant: 'gray' },
-	passed: RESULT_BADGE.passed!,
-	neutral: RESULT_BADGE.passed!,
-	'not-passed': RESULT_BADGE['not-passed']!,
-	incomplete: RESULT_BADGE.incomplete!,
+	passed: RESULT_BADGE.passed,
+	neutral: RESULT_BADGE.passed,
+	'not-passed': RESULT_BADGE['not-passed'],
+	incomplete: RESULT_BADGE.incomplete,
 	'not-started': { label: 'Not started', variant: 'gray' }
 };
