@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { fakeCatalogue, fakeEdition, fakeLessonPlan } from '$lib/testing/cms';
-import { isBelowMinimum, isGrade, type GradeMark, type Reason } from '$lib/grading';
+import type { GradeMark, Reason } from '$lib/grading';
 import {
-	courseReport,
+	courseReport as reportOf,
 	countedLessons,
 	outlineOf,
 	type AverageRow,
@@ -11,6 +11,16 @@ import {
 } from './course-report';
 
 const EDITION = 'x-gc-v1';
+
+/** The report, with no kept passes unless told. */
+function courseReport(
+	lessons: Parameters<typeof reportOf>[0],
+	outline: Parameters<typeof reportOf>[1],
+	options: Omit<Parameters<typeof reportOf>[2], 'passes'> &
+		Partial<Pick<Parameters<typeof reportOf>[2], 'passes'>>
+) {
+	return reportOf(lessons, outline, { passes: {}, ...options });
+}
 
 /** A grade at this place on a four-point scale numbered as its place. */
 const grade = (position: number): GradeMark => ({
@@ -53,11 +63,7 @@ function lesson(
 	overrides: Partial<ReportLesson> = {}
 ): ReportLesson {
 	made += 1;
-	// The stored result: passed when every graded line reaches the minimum.
-	const graded = lines.flatMap((l) => (l.mark !== null && isGrade(l.mark) ? [l.mark] : []));
-	const reached = graded.every((m) => !isBelowMinimum(m, overrides.minimumPosition ?? 3));
 	return {
-		result: graded.length && reached ? 'passed' : 'not-passed',
 		id: `lesson-${made}`,
 		student,
 		planId: 'plan-x-gc-1',
@@ -373,7 +379,11 @@ describe('times', () => {
 				lessonTwo('b', 4, 45, grade(1))
 			],
 			outline,
-			{ label: 'X-GC', minStudents: 5 }
+			{
+				label: 'X-GC',
+				minStudents: 5,
+				passes: { a: ['plan-x-gc-1', 'plan-x-gc-2'], b: ['plan-x-gc-1'] }
+			}
 		);
 
 		expect(
@@ -386,24 +396,25 @@ describe('times', () => {
 		]);
 	});
 
-	it('counts a plan as passed from the stored results, a kept pass included', () => {
+	it('counts a plan as passed from the request’s kept passes, as its page does', () => {
 		const report = courseReport(
 			[
-				// A earned X-GC-1 on day 5; a lesson typed in with an earlier start fell short
-				// of it, and the later repeat is stored neutral: the rule run afresh would
-				// not give the pass, the stored result does.
-				lesson('a', 5, [line('t1', grade(3))], { durationMinutes: 40 }),
-				lesson('a', 6, [line('t1', grade(1), { reason: 'skill' })], {
-					durationMinutes: 20,
-					result: 'neutral'
-				}),
+				// A's pass on X-GC-1 is kept though the lesson that earned it reads below the
+				// minimum now (incomplete), and a later repeat falls short: the rule run
+				// afresh would not give the plan, the request's passes do.
+				lesson('a', 5, [line('t1', grade(2), { reason: 'skill' })], { durationMinutes: 40 }),
+				lesson('a', 6, [line('t1', grade(1), { reason: 'skill' })], { durationMinutes: 20 }),
 				lessonTwo('a', 7, 30),
-				// B's only lesson on X-GC-1 is stored not passed.
-				lesson('b', 1, [line('t1', grade(3))], { result: 'not-passed' }),
+				// B's lesson meets the rule, but the request holds no pass on X-GC-1.
+				lesson('b', 1, [line('t1', grade(3))]),
 				lessonTwo('b', 2, 30)
 			],
 			outline,
-			{ label: 'X-GC', minStudents: 5 }
+			{
+				label: 'X-GC',
+				minStudents: 5,
+				passes: { a: ['plan-x-gc-1', 'plan-x-gc-2'], b: ['plan-x-gc-2'] }
+			}
 		);
 
 		expect(report.times.map((r) => [r.label, r.students])).toEqual([
@@ -447,6 +458,7 @@ describe('times', () => {
 	it('has no planned time while the CMS can’t be read', () => {
 		const report = courseReport([lesson('a', 1, [line('t1', grade(3))])], null, {
 			label: 'X-GC',
+			passes: { a: ['plan-x-gc-1'] },
 			minStudents: 5
 		});
 

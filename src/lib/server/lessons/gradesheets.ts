@@ -214,7 +214,6 @@ export async function reportLessons(
 			durationMinutes: gradesheetsTable.durationMinutes,
 			minimum: gradesheetsTable.minimum,
 			lines: gradesheetsTable.lines,
-			result: gradesheetsTable.result,
 			voidedAt: gradesheetsTable.voidedAt,
 			vatusaTestAt: gradesheetsTable.vatusaTestAt
 		})
@@ -243,10 +242,29 @@ export async function reportLessons(
 			mark: line.mark,
 			reason: line.mark === null ? null : line.reason
 		})),
-		result: row.result,
 		voided: row.voidedAt !== null,
 		test: row.vatusaTestAt !== null
 	}));
+}
+
+/**
+ * The plans each request has passed, by request id: its kept passes
+ * (`lessonPasses`), which the request's page reads as a plan's standing. For
+ * the requests `reportLessons()` reads for the same `of`.
+ */
+export async function reportPasses(
+	db: Database,
+	of: { course: string; editionId: string } | { enrollmentId: string }
+): Promise<Record<string, string[]>> {
+	const rows = await db
+		.select({ id: enrollmentsTable.id, passes: enrollmentsTable.lessonPasses })
+		.from(enrollmentsTable)
+		.where(
+			'enrollmentId' in of
+				? eq(enrollmentsTable.id, of.enrollmentId)
+				: sql`${enrollmentsTable.id} in (select ${gradesheetsTable.enrollmentId} from ${gradesheetsTable} where ${gradesheetsTable.course} = ${of.course} and ${gradesheetsTable.editionId} = ${of.editionId})`
+		);
+	return Object.fromEntries(rows.map((row) => [row.id, Object.keys(row.passes ?? {})]));
 }
 
 /**
