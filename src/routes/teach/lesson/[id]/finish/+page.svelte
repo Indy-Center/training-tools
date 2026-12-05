@@ -1,11 +1,13 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
 	import {
 		Alert,
 		Breadcrumbs,
 		Button,
 		Combobox,
+		ConfirmDialog,
 		DateTimeInput,
 		Field,
 		Input,
@@ -13,10 +15,16 @@
 		PageHeader,
 		Panel,
 		Select,
-		Textarea
+		Textarea,
+		Time
 	} from '@indy-center/centerline-svelte';
 	import { taskRowId } from '$lib/lesson-draft';
 	import {
+		EARLIER_START_CHANGES,
+		EARLIER_START_CONFIRM,
+		EARLIER_START_QUESTION,
+		becomes,
+		changesKey,
 		checkFinish,
 		nextOptions,
 		onlyTheirTeacher,
@@ -79,6 +87,8 @@
 			minimumPosition: data.minimumPosition,
 			grades: data.grades,
 			filed: data.filed,
+			stored: data.stored,
+			passes: data.passes,
 			plans: data.plans,
 			settled: data.settled,
 			positions: data.positions,
@@ -112,6 +122,18 @@
 	let filing = $state(false);
 	const problems = $derived(pressed ? check.problems : (form?.problems ?? {}));
 
+	// A start typed in before a lesson already filed, changing its result: File asks first.
+	let fileForm = $state<HTMLFormElement>();
+	let asking = $state(false);
+	let answer: ((sure: boolean) => void) | undefined;
+	const ask = () =>
+		new Promise<boolean>((resolve) => {
+			answer = resolve;
+			asking = true;
+		});
+	/** Whether File has already been sent again for a refusal that asked for the confirmation. */
+	let askedAgain = false;
+
 	const nextChoices = $derived(nextOptions(data.plans, check.endings));
 	const items = (n: number) => `${n} outstanding ${n === 1 ? 'item' : 'items'}`;
 </script>
@@ -119,6 +141,17 @@
 <svelte:head>
 	<title>Finish {data.plan.code}, {data.student.name} | Training | Indy Center</title>
 </svelte:head>
+
+{#snippet startChanges()}
+	<p>{EARLIER_START_CHANGES}</p>
+	<ul class="mt-2 flex flex-col gap-1">
+		{#each check.changes as change (change.id)}
+			<li>
+				{change.planCode}, <Time value={change.startedAt} show="date" />: {becomes(change)}
+			</li>
+		{/each}
+	</ul>
+{/snippet}
 
 <div class="mx-auto max-w-3xl px-4 py-8">
 	<Breadcrumbs
@@ -137,15 +170,33 @@
 		action="?/file"
 		novalidate
 		class="flex flex-col gap-6"
-		use:enhance={({ cancel }) => {
+		bind:this={fileForm}
+		use:enhance={async ({ cancel, formData }) => {
 			pressed = true;
 			if (!check.ok) {
 				cancel();
 				scrollTo(0, 0);
 				return;
 			}
+			// What the teacher is shown is what they confirm: File refuses any other change.
+			const confirmed = changesKey(check.changes);
+			if (confirmed !== '' && !(await ask())) {
+				cancel();
+				return;
+			}
+			formData.set('confirmed', confirmed);
 			filing = true;
 			return async ({ result, update }) => {
+				// Another lesson was filed since Finish opened: read them again and ask.
+				if (result.type === 'failure' && result.data?.confirm && !askedAgain) {
+					askedAgain = true;
+					await invalidateAll();
+					await tick();
+					filing = false;
+					fileForm?.requestSubmit();
+					return;
+				}
+				askedAgain = false;
 				if (result.type === 'redirect') {
 					try {
 						localStorage.removeItem(copyKey);
@@ -197,7 +248,7 @@
 				{/if}
 				<Field
 					label="Next"
-					hint="{data.student.name} sees this and can prepare.{check.result !== 'passed' &&
+					hint="{data.student.name} sees this and can prepare.{!check.planPassed &&
 					next !== data.plan.id
 						? ` ${data.plan.code} stays outstanding: the course can’t end until it is passed.`
 						: ''}"
@@ -237,6 +288,9 @@
 						<DateTimeInput {...control} name="start" bind:value={start} />
 					{/snippet}
 				</Field>
+				{#if check.changes.length > 0}
+					<Alert level="caution">{@render startChanges()}</Alert>
+				{/if}
 				<Field
 					label="Duration"
 					id="duration"
@@ -276,4 +330,14 @@
 			<Button variant="secondary" href={lessonHref}>Back to the lesson</Button>
 		</div>
 	</form>
+
+	<ConfirmDialog
+		bind:open={asking}
+		title={EARLIER_START_QUESTION}
+		confirmLabel={EARLIER_START_CONFIRM}
+		onconfirm={() => answer?.(true)}
+		oncancel={() => answer?.(false)}
+	>
+		{@render startChanges()}
+	</ConfirmDialog>
 </div>

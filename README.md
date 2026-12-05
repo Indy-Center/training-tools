@@ -1576,9 +1576,14 @@ answers 503 while the edition or the catalogue can't be read.
   ("VATUSA can't keep emoji: take it out."), and no position ("Pick the
   position the lesson was worked on.").
 - **Result:** passed, not passed, incomplete, or on a repeat that falls short
-  of a plan already passed, none of them (`lessonResult()`). Not passed and
+  of a plan already passed, none of them: the request's lessons judged again
+  with this one among them (`rejudged()`), as File stores them. Not passed and
   incomplete are each a caution headed by the result's label.
 - **Next:** preset by `nextPreset()`; any lesson plan but an exam may be chosen.
+  It, whether everything is passed and the endings below follow the plans
+  passed once this lesson is filed, not this lesson's result alone: a start
+  typed in before a lesson already filed can pass that lesson, and so the plan,
+  though this one falls short, and the plan after it is then offered.
   A plan no longer in the edition presets the first outstanding plan. With
   nothing to preset (nothing outstanding: a pass that leaves nothing to teach,
   or a completed course) none may be chosen.
@@ -1586,8 +1591,8 @@ answers 503 while the edition or the catalogue can't be read.
   plan that isn't an exam passed or credited, Next also offers the assigned
   teacher, while the request is In Training, "Recommend for the rating exam",
   or "Training complete" where the course has no exam (Custom Training offers
-  both). Where this lesson passed the last plan and the course ends one way,
-  it is preset. A cover is offered neither and told "Every lesson plan is
+  both). Where filing this lesson passed the last plan and the course ends one
+  way, it is preset. A cover is offered neither and told "Every lesson plan is
   passed. Only {teacher} can recommend them for the rating exam." ("…can mark
   their training complete." with no exam); File refuses an ending not offered
   ("Choose a lesson."). Teachers are matched by identity's initials, so while
@@ -1595,7 +1600,15 @@ answers 503 while the edition or the catalogue can't be read.
   (`ends_course`) and no next; its record is sent with `ots_status` 3 for a
   recommendation (see "Moving the card" below).
 - **Start** is when Start was pressed, and may be changed, but not to the
-  future. Earlier lessons are those that started before it. **Duration** is
+  future. Earlier lessons are those that started before it. A start before a
+  lesson already filed is never refused. Where filing it would change that
+  lesson's stored result (`checkFinish()`'s `changes`: lessons that started
+  after it whose result is no longer the one stored), a caution under Start
+  says "Filing this with a start before a lesson already filed changes:" and
+  lists each as "{plan code}, {date}: {old result} becomes {new result}", and
+  File asks "File with an earlier start?" (Centerline's `ConfirmDialog`,
+  confirm "File") before sending. One that changes no result shows neither.
+  **Duration** is
   hours and minutes (`1:30`), preset from Start to now: more than 0 and under
   24 hours; under half the plan's time it warns and still files.
 - **Position** is a facility and type such as `IND_GND`, picked from
@@ -1629,7 +1642,11 @@ answers 503 while the edition or the catalogue can't be read.
   opened at; otherwise "This lesson was changed in another tab. Reload to carry
   on." (409); when the request has moved to another status since, "{name}'s
   request moved to {status} while you were teaching, so this lesson can't be
-  filed. Your draft is kept; ask a training admin." (409). An empty Duration is
+  filed. Your draft is kept; ask a training admin." (409). A start that changes
+  the result of a lesson already filed files only with `confirmed` naming
+  exactly those changes (`changesKey()`, which the page sends once the teacher
+  confirms); otherwise a 409 with them as `confirm` and nothing filed, on which
+  the page reads the lessons again and asks. An empty Duration is
   in the to-fix list, linking to the field, as well as on its own line. The gradesheet takes the draft's id, so filing twice makes one,
   and the second goes where the first did: `/teach?filed={id}`, which says what
   was filed, its result and next, with a link to `/gradesheets/{id}`. Once
@@ -1907,8 +1924,8 @@ one place they work that out and write it:
   stored result by `namedLessons()`) and the student's timeline
   (`ownTimeline()`) all show the stored result, and take the plans passed from
   the request's `lesson_passes`. None calls `standing()`: it is run only to
-  decide a write (`rejudged()`), to preview one on Finish and Correct
-  (`lessonResult()`, `passChange()`), and by the course report for its own
+  decide a write (`rejudged()`, which Finish also previews with), to preview a
+  correction (`lessonResult()`, `passChange()`), and by the course report for its own
   count of students who passed every plan.
 
 On `/teach`, a student's row offers **Teach** (to setup) when the teacher may

@@ -189,17 +189,25 @@ const FIELDS = {
 	generalComments: 'A steady lesson.'
 };
 
-const fileAs = (cid: string, id: string, fields: Partial<typeof FIELDS> = {}) =>
+/** Finish's fields, and what the teacher confirmed of a start typed in earlier. */
+type Sent = Partial<typeof FIELDS> & { confirmed?: string };
+
+const fileAs = (cid: string, id: string, fields: Sent = {}) =>
 	actions.file(
 		event(cid, id, { ...FIELDS, ...fields }) as unknown as Parameters<typeof actions.file>[0]
 	);
 
 /** What File answered: a redirect's place, or a failure's status and data. */
-async function filing(cid: string, id: string, fields: Partial<typeof FIELDS> = {}) {
+async function filing(cid: string, id: string, fields: Sent = {}) {
 	try {
 		const result = (await fileAs(cid, id, fields)) as {
 			status: number;
-			data: { error?: string; toFix?: ToFix[]; problems?: Record<string, string> };
+			data: {
+				error?: string;
+				toFix?: ToFix[];
+				problems?: Record<string, string>;
+				confirm?: string;
+			};
 		};
 		return { status: result.status, ...result.data };
 	} catch (thrown) {
@@ -1012,7 +1020,28 @@ describe('/teach/lesson/[id]/finish file', () => {
 
 			// An older lesson, typed in afterwards with its own start.
 			const earlier = await teach('X-GC-1', PASSING);
-			expect(await filing(TEACHER.cid, earlier, { start: EARLIER })).toMatchObject({ status: 303 });
+			// Finish is given what the later lesson reads now, to say what would change.
+			expect(await loadAs(TEACHER.cid, earlier)).toMatchObject({
+				stored: [{ id: later, planCode: 'X-GC-1', result: 'not-passed' }],
+				passes: {}
+			});
+
+			// Not confirmed, or confirmed for another change: nothing is filed and the draft stays.
+			expect(await filing(TEACHER.cid, earlier, { start: EARLIER })).toEqual({
+				status: 409,
+				confirm: `${later}:neutral`
+			});
+			expect(
+				await filing(TEACHER.cid, earlier, { start: EARLIER, confirmed: `${later}:passed` })
+			).toEqual({ status: 409, confirm: `${later}:neutral` });
+			expect(await sheets()).toHaveLength(1);
+			expect(await drafts()).toHaveLength(1);
+			expect(await sheet(later)).toMatchObject({ result: 'not-passed', vatusaUpdateSince: null });
+			expect((await request()).lessonPasses).toEqual({});
+
+			expect(
+				await filing(TEACHER.cid, earlier, { start: EARLIER, confirmed: `${later}:neutral` })
+			).toMatchObject({ status: 303 });
 
 			expect(await sheet(earlier)).toMatchObject({ result: 'passed', vatusaUpdateSince: null });
 			expect(await sheet(later)).toMatchObject({
@@ -1039,8 +1068,13 @@ describe('/teach/lesson/[id]/finish file', () => {
 					{ reasons: { 'p1-t1': 'knowledge' }, comments: { 'p1-t1': 'Forgot the route.' } }
 				)
 			);
+			// The plan is passed by the later lesson once this is filed, so the next plan is on offer.
 			expect(
-				await filing(TEACHER.cid, earlier, { start: EARLIER, next: 'plan-x-gc-1' })
+				await filing(TEACHER.cid, earlier, {
+					start: EARLIER,
+					next: 'plan-x-gc-2',
+					confirmed: `${later}:passed`
+				})
 			).toMatchObject({ status: 303 });
 
 			expect(await sheet(earlier)).toMatchObject({ result: 'not-passed' });
@@ -1052,7 +1086,8 @@ describe('/teach/lesson/[id]/finish file', () => {
 			const first = await teach('X-GC-1', PASSING);
 			await filing(TEACHER.cid, first);
 			const typedIn = await teach('X-GC-1', PASSING);
-			await filing(TEACHER.cid, typedIn, { start: EARLIER });
+			// Nothing changes, so nothing is asked.
+			expect(await filing(TEACHER.cid, typedIn, { start: EARLIER })).toMatchObject({ status: 303 });
 			expect(await sheet(first)).toMatchObject({ result: 'passed', vatusaUpdateSince: null });
 		});
 
@@ -1079,7 +1114,11 @@ describe('/teach/lesson/[id]/finish file', () => {
 				)
 			);
 			expect(
-				await filing(TEACHER.cid, between, { start: EARLIER, next: 'plan-x-gc-1' })
+				await filing(TEACHER.cid, between, {
+					start: EARLIER,
+					next: 'plan-x-gc-1',
+					confirmed: `${repeat}:incomplete`
+				})
 			).toMatchObject({ status: 303 });
 
 			expect(await sheet(repeat)).toMatchObject({ result: 'incomplete' });
@@ -1216,6 +1255,42 @@ describe('/teach/lesson/[id]/finish ending the course', () => {
 
 		expect(await filing(TEACHER.cid, id, END)).toMatchObject({ status: 303 });
 		expect((await sheets())[0]).toMatchObject({ endsCourse: 'rating-exam' });
+		expect(trk.moves()).toEqual([expect.objectContaining({ issue: 'TRK-1', to: 'Rating Exam' })]);
+	});
+
+	it('ends the course on a lesson that falls short, when its earlier start passes the last plan by a lesson already filed', async () => {
+		vi.setSystemTime(new Date('2026-11-21T03:00:00Z'));
+		// Filed first: incomplete, its second task not observed.
+		const later = await teach('X-GC-3', grades({ 'p3-t1': point(3), 'p3-t2': 'not-observed' }), {
+			startedAt: new Date(LATE)
+		});
+		await filing(TEACHER.cid, later, { start: LATE, next: 'plan-x-gc-3' });
+		expect((await sheets())[0]).toMatchObject({ result: 'incomplete', endsCourse: null });
+
+		// Typed in with a start before it: it meets that task and falls short on the first.
+		const earlier = await teach(
+			'X-GC-3',
+			grades(
+				{ 'p3-t1': point(1), 'p3-t2': point(3) },
+				{ reasons: { 'p3-t1': 'knowledge' }, comments: { 'p3-t1': 'Forgot the route.' } }
+			),
+			{ startedAt: new Date(LATE) }
+		);
+		expect(
+			await filing(TEACHER.cid, earlier, {
+				next: 'end:rating-exam',
+				start: '2026-11-19T15:00:00.000Z',
+				confirmed: `${later}:passed`
+			})
+		).toMatchObject({ status: 303 });
+
+		const filed = await sheets();
+		expect(filed.find((row) => row.id === earlier)).toMatchObject({
+			result: 'not-passed',
+			endsCourse: 'rating-exam'
+		});
+		expect(filed.find((row) => row.id === later)).toMatchObject({ result: 'passed' });
+		expect((await request()).lessonPasses).toMatchObject({ 'plan-x-gc-3': later });
 		expect(trk.moves()).toEqual([expect.objectContaining({ issue: 'TRK-1', to: 'Rating Exam' })]);
 	});
 

@@ -118,6 +118,8 @@ export function checkCorrection(input: {
 		minimumPosition: sheet.minimum?.position ?? null,
 		grades: input.grades ?? correctionGrades(sheet.lines),
 		filed,
+		// The preview goes by the rule alone, as before: no pass the request keeps is read here.
+		passes: {},
 		// Next is not corrected, so nothing here needs the edition's plans.
 		plans: [],
 		settled: [],
