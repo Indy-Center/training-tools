@@ -35,13 +35,7 @@ import {
 	fetchAcademyTranscript,
 	VatusaError
 } from '$lib/server/vatusa';
-import {
-	findTeacher,
-	isAssignedTo,
-	slotSummary,
-	teachRefusal,
-	type TeachRefusal
-} from '$lib/teachers';
+import { findTeacher, isTheirs, slotSummary, teachRefusal, type TeachRefusal } from '$lib/teachers';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { academyExamFor, firstPass, pickAcademyAssigner, teacherGate } from '$lib/vatusa-academy';
 import { staffOffers } from '$lib/staff-actions';
@@ -561,7 +555,7 @@ export async function changeTeacher(
 	if (!teacher) return { ok: false, message: NOT_TAKING_STUDENTS };
 	const refused = teachRefusal(enrollment, teacher, levels.get(teacher.cid));
 	if (refused) return { ok: false, message: TEACH_REFUSED[refused] };
-	if (isAssignedTo(enrollment.teacher, teacher)) {
+	if (isTheirs(enrollment, 'teacher', teacher)) {
 		return { ok: false, message: 'That is already their teacher.' };
 	}
 

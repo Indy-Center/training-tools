@@ -34,7 +34,9 @@ const request: StudentRequest = {
 	course: 'T-RC',
 	status: 'in-training',
 	teacher: 'OW',
+	teacherCid: null,
 	reInstructor: null,
+	reInstructorCid: null,
 	editionId: 'edition-sa-1',
 	gradesheetsEndedOn: null,
 	withdrawnAt: null
@@ -287,6 +289,71 @@ describe('teacherOffers', () => {
 	});
 });
 
+describe('teacherOffers, where the request holds a CID', () => {
+	// A second teacher who took the assigned teacher's pair, and the examiner's.
+	const sameAsOwner: ActingTeacher = { ...cover, initials: 'OW' };
+	const sameAsExaminer: ActingTeacher = { ...cover, initials: 'EX' };
+	const held: StudentRequest = { ...request, teacherCid: owner.cid };
+
+	it('offers the end of training and the next lesson to the held teacher alone', async () => {
+		expect(await teacherOffers(held, sameAsOwner, teaches, NONE, null, midway)).toEqual({
+			...nothing,
+			teach: true,
+			report: true
+		});
+		expect(await teacherOffers(held, sameAsOwner, teaches, NONE, null, done)).toMatchObject({
+			completeTraining: null
+		});
+		// The held teacher keeps them, whatever pair identity gives them now.
+		const renamed = { ...owner, initials: 'ZZ' };
+		expect(await teacherOffers(held, renamed, teaches, NONE, null, midway)).toMatchObject({
+			changeNext: true
+		});
+		expect(
+			await teacherOffers(held, { ...owner, initials: null }, teaches, NONE, null, done)
+		).toEqual({ ...nothing, teach: true, report: true, completeTraining: ['rating-exam'] });
+	});
+
+	it('offers the result and the release to the held examiner alone', async () => {
+		const claimed = { ...atExam, reInstructor: 'EX', reInstructorCid: examiner.cid };
+		expect(await teacherOffers(claimed, sameAsExaminer, evaluates, NONE)).toEqual({
+			...nothing,
+			teach: true,
+			report: true
+		});
+		expect(
+			await teacherOffers(claimed, { ...examiner, initials: null }, evaluates, NONE)
+		).toMatchObject({ result: true, release: true, evaluation: true });
+	});
+
+	it('offers the examiner no result once they no longer evaluate the course, but the release', async () => {
+		const claimed = { ...atExam, reInstructor: 'EX', reInstructorCid: examiner.cid };
+		expect(await teacherOffers(claimed, examiner, teaches, NONE)).toMatchObject({
+			result: false,
+			evaluation: false,
+			release: true
+		});
+		const allowed = { ...claimed, allowedExaminers: [{ cid: examiner.cid, by: '3000900', at: 1 }] };
+		expect(await teacherOffers(allowed, examiner, teaches, NONE)).toMatchObject({
+			result: true,
+			evaluation: true
+		});
+	});
+
+	it('files a report as the held teacher or examiner, and as a cover otherwise', () => {
+		expect(reportRole(held, sameAsOwner, teaches)).toBe('cover');
+		expect(reportRole(held, { ...owner, initials: null }, levels(null))).toBe('teacher');
+		const claimed = { ...atExam, reInstructor: 'EX', reInstructorCid: examiner.cid };
+		expect(reportRole(claimed, sameAsExaminer, levels(null))).toBeNull();
+		expect(reportRole(claimed, { ...examiner, initials: null }, levels(null))).toBe('examiner');
+	});
+
+	it('takes a lesson as a cover by the held CID', () => {
+		expect(isCover(held, sameAsOwner)).toBe(true);
+		expect(isCover(held, { ...owner, initials: null })).toBe(false);
+	});
+});
+
 describe('reportRole', () => {
 	it('is the assigned teacher’s, the examiner’s, or a qualified teacher’s cover', () => {
 		expect(reportRole(request, owner, teaches)).toBe('teacher');
@@ -334,9 +401,18 @@ describe('reportRole', () => {
 describe('examListed', () => {
 	it('lists an exam for an evaluator who may claim it, and for its examiner', async () => {
 		expect(await examListed(atExam, examiner, evaluates, NONE)).toBe(true);
-		expect(await examListed({ ...atExam, reInstructor: 'EX' }, examiner, levels(null), NONE)).toBe(
+		expect(await examListed({ ...atExam, reInstructor: 'EX' }, examiner, evaluates, NONE)).toBe(
 			true
 		);
+	});
+
+	it('does not list a claimed exam for its examiner once they no longer evaluate the course', async () => {
+		const claimed = { ...atExam, reInstructor: 'EX' };
+		expect(await examListed(claimed, examiner, teaches, NONE)).toBe(false);
+		expect(await examListed(claimed, examiner, levels(null), NONE)).toBe(false);
+		// Unless a training admin allowed them for this exam.
+		const allowed = { ...claimed, allowedExaminers: [{ cid: examiner.cid, by: '3000900', at: 1 }] };
+		expect(await examListed(allowed, examiner, teaches, NONE)).toBe(true);
 	});
 
 	it('never lists the exam for someone who may not examine', async () => {

@@ -20,7 +20,7 @@
  */
 import { canHold, findCredential, highestCertification } from './certifications';
 import { findCourse } from './courses';
-import { hasEvaluation, isAssignedTo } from './teachers';
+import { hasEvaluation, isTheirs } from './teachers';
 
 export type AfterTraining = 'rating-exam' | 'certification-update';
 
@@ -171,6 +171,8 @@ type Request = {
 	status: string;
 	/** TRK's `Teacher` value. */
 	teacher: string | null;
+	/** The CID held behind `teacher`, when the app knows whose name it is. */
+	teacherCid: string | null;
 	/** TRK's `RE Instructor` value. */
 	reInstructor: string | null;
 };
@@ -190,7 +192,7 @@ export function canCompleteTraining(request: Request, teacher: Teacher): boolean
 	return (
 		request.status === 'in-training' &&
 		!isOwn(request, teacher) &&
-		isAssignedTo(request.teacher, teacher)
+		isTheirs(request, 'teacher', teacher)
 	);
 }
 

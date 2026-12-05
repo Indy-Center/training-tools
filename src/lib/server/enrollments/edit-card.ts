@@ -3,6 +3,7 @@ import type { Enrollment } from '$lib/db/schema/enrollments';
 import { CARD_DATE_FIELDS, type Card, type CardDateKey, type StageChoice } from '$lib/card-page';
 import { isRealDate } from '$lib/format';
 import { AT_AUDIT } from '$lib/staff-actions';
+import { heldBehind } from '$lib/teachers';
 import { JiraError } from '$lib/server/jira/client';
 import { fetchCard, fetchTransitions, type CardTransition } from '$lib/server/jira/card';
 import { transitionIssueToStatus } from '$lib/server/jira/enrollment';
@@ -271,6 +272,7 @@ export async function editCard(
 						cid: enrollment.cid,
 						course: enrollment.course,
 						teacher: card.teacher,
+						teacherCid: heldBehind(card.teacher, enrollment.teacher, enrollment.teacherCid),
 						allowedExaminers: enrollment.allowedExaminers
 					})
 				: { ok: true },

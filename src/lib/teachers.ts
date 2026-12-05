@@ -383,11 +383,85 @@ export function jiraOptionValue(teacher: { cid: string; initials: string | null 
 	return teacher.initials ?? teacher.cid;
 }
 
+/** A request's `Teacher` as the card names them, and the CID the app holds behind the name. */
+export type TeacherName = { teacher: string | null; teacherCid: string | null };
+
+/** A request's `RE Instructor` as the card names them, and the CID the app holds behind the name. */
+export type ExaminerName = { reInstructor: string | null; reInstructorCid: string | null };
+
 /**
- * Whether an enrollment's `teacher` (the TRK `Teacher` value) means this
- * teacher. Matches initials or CID, so students assigned while a teacher had
- * no initials still show up after they get some. Case-insensitive, because
+ * Whether a request is this person's, as its teacher or as its examiner: the
+ * one place that says whose a card is. Every check of it asks here.
+ *
+ * Where the request holds a CID behind the name (the app wrote the name, or
+ * the read-back resolved it), that CID alone decides: initials can be changed
+ * in identity, and two teachers can hold one pair, so the name on the card
+ * says nothing then, not even when it no longer matches the holder's pair.
+ * Where none is held (a value typed on the board by hand, a request from
+ * before the CIDs were kept), the card's value decides, by initials or CID
+ * (`isAssignedTo()`). A card that names nobody is nobody's.
+ */
+export function isTheirs(
+	request: TeacherName,
+	as: 'teacher',
+	person: { cid: string; initials: string | null }
+): boolean;
+export function isTheirs(
+	request: ExaminerName,
+	as: 'examiner',
+	person: { cid: string; initials: string | null }
+): boolean;
+export function isTheirs(
+	request: Partial<TeacherName & ExaminerName>,
+	as: 'teacher' | 'examiner',
+	person: { cid: string; initials: string | null }
+): boolean {
+	const value = (as === 'teacher' ? request.teacher : request.reInstructor) ?? null;
+	const held = (as === 'teacher' ? request.teacherCid : request.reInstructorCid) ?? null;
+	if (!value?.trim()) return false;
+	if (held) return held === person.cid;
+	return isAssignedTo(value, person);
+}
+
+/**
+ * The CID to judge a card read live by. What a request holds is behind the
+ * name our row has: it stands while the card still shows that value, and a
+ * card that shows another now is judged by its value alone (null).
+ */
+export function heldBehind(
+	live: string | null | undefined,
+	row: string | null,
+	held: string | null
+): string | null {
+	const shown = live?.trim().toUpperCase();
+	return shown && shown === row?.trim().toUpperCase() ? held : null;
+}
+
+/**
+ * The teacher a request names, as its teacher or its examiner: the one
+ * `isTheirs()` says it is. By the held CID where there is one (nobody when
+ * that teacher isn't among `teachers`), else as `findTeacher()` reads the
+ * card's value.
+ */
+export function teacherNamed<
+	T extends { cid: string; initials: string | null; removedAt: Date | null }
+>(request: TeacherName, as: 'teacher', teachers: readonly T[]): T | null {
+	if (!request.teacher?.trim()) return null;
+	if (request.teacherCid) {
+		return teachers.find((teacher) => teacher.cid === request.teacherCid) ?? null;
+	}
+	return findTeacher(request.teacher, teachers);
+}
+
+/**
+ * Whether a TRK `Teacher` or `RE Instructor` value means this teacher, by the
+ * value alone. Matches initials or CID, so students assigned while a teacher
+ * had no initials still show up after they get some. Case-insensitive, because
  * the board is edited by hand.
+ *
+ * Whose a request is is `isTheirs()`, which asks this only where the request
+ * holds no CID. Called directly only for a value that belongs to no request's
+ * held CID: the board's dropdown options, a card read live.
  */
 export function isAssignedTo(
 	enrollmentTeacher: string | null,

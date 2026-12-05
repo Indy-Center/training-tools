@@ -2,7 +2,7 @@ import { and, asc, eq, isNotNull, isNull, ne, or } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
-import { isAssignedTo } from '$lib/teachers';
+import { isTheirs } from '$lib/teachers';
 import { GROUP_SOURCE, larryGroups, type GroupPostResult } from '$lib/server/discord/larry';
 import { identityReads, requireTeachers, type IdentityReads } from '$lib/server/teachers';
 import { buildPairingMessage } from './pairing-message';
@@ -101,7 +101,7 @@ export async function announcePairings(
 
 	for (const enrollment of pending) {
 		const teacher = teachers.find(
-			(candidate) => candidate.removedAt === null && isAssignedTo(enrollment.teacher, candidate)
+			(candidate) => candidate.removedAt === null && isTheirs(enrollment, 'teacher', candidate)
 		);
 		// No such teacher here: no group to post in. Left unclaimed, so a later
 		// pass finds it once there is.

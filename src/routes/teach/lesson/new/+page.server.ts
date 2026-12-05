@@ -25,7 +25,7 @@ import {
 	readTeachers,
 	requestReads
 } from '$lib/server/teachers';
-import { findTeacher, isAssignedTo } from '$lib/teachers';
+import { isTheirs, teacherNamed } from '$lib/teachers';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
 /**
@@ -121,15 +121,15 @@ async function readEdition(
 
 export const load: PageServerLoad = async (event) => {
 	const { teacher, teachers, request, initialsUnavailable } = await settingUp(event);
-	// Whether this is a cover goes by the card's initials.
+	// Whether this is a cover can go by the card's initials.
 	if (initialsUnavailable) error(503, INITIALS_UNAVAILABLE);
 
 	const people = await getPeople(event.locals.db);
-	// A cover: the card names a teacher, and not this one. Named as the roster
-	// has them, or as the card does when they are nobody we know.
-	const assigned = findTeacher(request.teacher, teachers);
+	// A cover: the request has a teacher, and not this one (`isTheirs()`). Named
+	// as the roster has them, or as the card does when they are nobody we know.
+	const assigned = teacherNamed(request, 'teacher', teachers);
 	const covering =
-		request.teacher && !isAssignedTo(request.teacher, teacher)
+		request.teacher && !isTheirs(request, 'teacher', teacher)
 			? {
 					name:
 						(assigned && (people.get(assigned.cid)?.name ?? assigned.preferredName)) ||

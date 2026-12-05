@@ -9,7 +9,12 @@ import {
 import { CANT_TELL, type TrainingShares } from './training-share';
 
 // Made-up people: the student, and teachers on the roster.
-const exam = { cid: '1000100', course: 'T-RC', teacher: 'SW' };
+const exam = {
+	cid: '1000100',
+	course: 'T-RC',
+	teacher: 'SW',
+	teacherCid: null as string | null
+};
 const examiner: RosterTeacher = {
 	cid: '1000200',
 	initials: 'JR',
@@ -129,10 +134,36 @@ describe('mayExamine, for someone already on the card', () => {
 	const on = (
 		teacher: { cid: string; initials: string | null },
 		facts = exam,
-		shares: TrainingShares = CANT_TELL
-	) => mayExamine(facts, { part: 'on-card', teacher }, shares);
+		shares: TrainingShares = CANT_TELL,
+		levels = evaluates('T-RC')
+	) => mayExamine(facts, { part: 'on-card', teacher, levels }, shares);
 
-	it('judges only the student and the share, not roster, leave or levels', async () => {
+	it('needs the evaluator level on the course, as a claimant does', async () => {
+		expect(await on(examiner, exam, CANT_TELL, new Map([['T-RC', 'teacher']]))).toEqual({
+			ok: false,
+			reason: 'not-qualified'
+		});
+		expect(await on(examiner, exam, CANT_TELL, evaluates('S-GC'))).toEqual({
+			ok: false,
+			reason: 'not-qualified'
+		});
+		expect(await on(examiner, exam, CANT_TELL, new Map())).toEqual({
+			ok: false,
+			reason: 'not-qualified'
+		});
+	});
+
+	it('takes a training admin’s allowance in place of the level, for that examiner only', async () => {
+		const allowed = { ...exam, allowedExaminers: [{ cid: examiner.cid }] };
+		expect(await on(examiner, allowed, CANT_TELL, new Map())).toEqual({ ok: true });
+		const other = { cid: '1000300', initials: 'KL' };
+		expect(await on(other, allowed, CANT_TELL, new Map())).toEqual({
+			ok: false,
+			reason: 'not-qualified'
+		});
+	});
+
+	it('judges the student and the share, not roster or leave', async () => {
 		expect(await on({ cid: '1000900', initials: null })).toEqual({ ok: true });
 		expect(await on({ cid: exam.cid, initials: 'JR' })).toEqual({
 			ok: false,
@@ -164,7 +195,12 @@ describe('mayExamine, for the assigned teacher alone', () => {
 });
 
 describe('mayClaimExam', () => {
-	const waiting = { ...exam, status: 'rating-exam', reInstructor: null as string | null };
+	const waiting = {
+		...exam,
+		status: 'rating-exam',
+		reInstructor: null as string | null,
+		reInstructorCid: null as string | null
+	};
 	const claim = (
 		request = waiting,
 		teacher: RosterTeacher = examiner,
@@ -221,17 +257,57 @@ describe('mayClaimExam', () => {
 });
 
 describe('mayRecordExam', () => {
-	const scheduled = { ...exam, status: 'rating-exam', reInstructor: 'JR' as string | null };
+	const scheduled = {
+		...exam,
+		status: 'rating-exam',
+		reInstructor: 'JR' as string | null,
+		reInstructorCid: null as string | null
+	};
 	const record = (
 		request = scheduled,
 		teacher: { cid: string; initials: string | null } = examiner,
-		shares: TrainingShares = CANT_TELL
-	) => mayRecordExam(request, teacher, shares);
+		shares: TrainingShares = CANT_TELL,
+		levels = evaluates('T-RC')
+	) => mayRecordExam(request, teacher, levels, shares);
 
 	it('is for the examiner on the card', async () => {
 		expect(await record()).toEqual({ ok: true });
 		expect(await record({ ...scheduled, reInstructor: 'jr' })).toEqual({ ok: true });
 		expect(await record({ ...scheduled, reInstructor: '1000200' })).toEqual({ ok: true });
+	});
+
+	it('goes by the CID the request holds, whatever pair the card shows', async () => {
+		// Claimed by another teacher, on a card that shows this teacher's pair.
+		expect(await record({ ...scheduled, reInstructorCid: '1000300' })).toEqual({
+			ok: false,
+			reason: 'not-theirs'
+		});
+		// Their own claim, after they changed their initials.
+		expect(await record({ ...scheduled, reInstructor: 'HI', reInstructorCid: '1000200' })).toEqual({
+			ok: true
+		});
+		// The student's teacher, by the held CID, when the shares can't be told.
+		expect(await record({ ...scheduled, teacherCid: '1000200' })).toEqual({
+			ok: false,
+			reason: 'assigned-teacher'
+		});
+		expect(await record({ ...scheduled, teacher: 'JR', teacherCid: '1000300' })).toEqual({
+			ok: true
+		});
+	});
+
+	it('needs the evaluator level on the course, unless a training admin allowed them', async () => {
+		const teaches = new Map([['T-RC', 'teacher']]);
+		expect(await record(scheduled, examiner, CANT_TELL, teaches)).toEqual({
+			ok: false,
+			reason: 'not-qualified'
+		});
+		const allowed = { ...scheduled, allowedExaminers: [{ cid: examiner.cid }] };
+		expect(await record(allowed, examiner, CANT_TELL, teaches)).toEqual({ ok: true });
+		// Not theirs comes first: the level is asked only of the examiner.
+		expect(
+			await record({ ...scheduled, reInstructor: 'HI' }, examiner, CANT_TELL, teaches)
+		).toEqual({ ok: false, reason: 'not-theirs' });
 	});
 
 	it('is not for anyone else, or before an examiner is set', async () => {
@@ -285,7 +361,7 @@ describe('mayExamine, for a teacher a training admin allowed', () => {
 		for (const as of [
 			{ part: 'candidate', teacher: examiner, levels },
 			{ part: 'claimant', teacher: examiner, levels },
-			{ part: 'on-card', teacher: examiner },
+			{ part: 'on-card', teacher: examiner, levels },
 			{ part: 'teacher-only', teacher: examiner }
 		] as const) {
 			expect(await mayExamine(facts, as, overForty)).toEqual({ ok: true });
@@ -331,12 +407,19 @@ describe('mayExamine, for a teacher a training admin allowed', () => {
 	});
 
 	it('reaches claiming and recording the result', async () => {
-		const waiting = { ...allowed(), status: 'rating-exam', reInstructor: null as string | null };
+		const waiting = {
+			...allowed(),
+			status: 'rating-exam',
+			reInstructor: null as string | null,
+			reInstructorCid: null
+		};
 		expect(await mayClaimExam(waiting, examiner, evaluates('T-RC'), overForty)).toEqual({
 			ok: true
 		});
 		const scheduled = { ...waiting, reInstructor: 'JR' as string | null };
-		expect(await mayRecordExam(scheduled, examiner, overForty)).toEqual({ ok: true });
+		expect(await mayRecordExam(scheduled, examiner, evaluates('T-RC'), overForty)).toEqual({
+			ok: true
+		});
 	});
 });
 

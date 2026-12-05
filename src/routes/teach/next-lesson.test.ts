@@ -239,3 +239,65 @@ describe('/teach ?/changeNext', () => {
 		expect(await nextOnFile()).toBeNull();
 	});
 });
+
+describe('/teach, a pair two active teachers hold', () => {
+	/** On the teacher roster long before the seeded teacher, and holding their pair too. */
+	const OLDER = '1000009';
+
+	beforeEach(async () => {
+		const older = await seedStudent(db, {
+			member: null,
+			request: null,
+			teacher: {
+				cid: OLDER,
+				initials: TEACHER.initials,
+				joinedAt: new Date('2020-01-01T00:00:00Z')
+			},
+			teacherMember: { firstName: 'Lee', lastName: 'Older' }
+		});
+		Object.assign(users, older.users);
+	});
+
+	/** The CIDs of the students `/teach` lists as this teacher's own. */
+	async function ownStudents(viewer: string): Promise<string[]> {
+		const data = (await load({
+			locals: { db, session: testSession({ cid: viewer }) },
+			platform: { env: ENV }
+		} as unknown as Parameters<typeof load>[0])) as unknown as { students: Row[] };
+		return data.students.map((row) => row.cid);
+	}
+
+	it('lists the student for the teacher whose CID the request holds, not the older one', async () => {
+		await setRequest({ teacherCid: TEACHER.cid });
+
+		expect(await ownStudents(OLDER)).toEqual([]);
+		expect(await ownStudents(TEACHER.cid)).toEqual([STUDENT.cid]);
+	});
+
+	it('?/changeNext: refuses the older teacher, and lets the held one through', async () => {
+		await setRequest({ teacherCid: TEACHER.cid });
+
+		const refused = await actions.changeNext(post(OLDER, { id: 'req-1', plan: 'plan-x-gc-2' }));
+		expect(refused).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
+		expect(await nextOnFile()).toBeNull();
+
+		const result = await actions.changeNext(
+			post(TEACHER.cid, { id: 'req-1', plan: 'plan-x-gc-2' })
+		);
+		expect(result).toHaveProperty('flowDone');
+		expect(await nextOnFile()).toBe('plan-x-gc-2');
+	});
+
+	it('goes by initials where the request holds no CID: the older teacher’s, as before', async () => {
+		expect(await ownStudents(OLDER)).toEqual([STUDENT.cid]);
+		expect(await ownStudents(TEACHER.cid)).toEqual([]);
+
+		const refused = await actions.changeNext(
+			post(TEACHER.cid, { id: 'req-1', plan: 'plan-x-gc-2' })
+		);
+		expect(refused).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
+		expect(
+			await actions.changeNext(post(OLDER, { id: 'req-1', plan: 'plan-x-gc-2' }))
+		).toHaveProperty('flowDone');
+	});
+});

@@ -1,5 +1,5 @@
 import { findCourse } from '$lib/courses';
-import { findTeacher, isAssignedTo, type QualificationLevel } from '$lib/teachers';
+import { findTeacher, isTheirs, type QualificationLevel } from '$lib/teachers';
 import { readTeachers, type IdentityReads } from '$lib/server/teachers';
 import { getPeople } from '$lib/server/roster';
 import { eq } from 'drizzle-orm';
@@ -50,6 +50,8 @@ export type ExamFacts = {
 	course: string;
 	/** The card's `Teacher` value: initials, a CID, or something that is nobody's. */
 	teacher: string | null;
+	/** The CID the request holds behind `teacher`; with one, it alone says whose student this is (`isTheirs()`). */
+	teacherCid: string | null;
 	/** The teachers a training admin allowed to examine this request (`enrollments.allowedExaminers`). */
 	allowedExaminers?: readonly { cid: string }[] | null;
 };
@@ -95,8 +97,9 @@ export type ExamStepAnswer = ExamineAnswer | { ok: false; reason: 'not-theirs' }
  *   to see or claim the exam. As a candidate, but leave is not asked: `/teach`
  *   and the claim have always let a teacher on leave through. Only the exam
  *   post, who is pinged, asks it.
- * - `on-card`: someone already on the card, acting. Not the student, and the
- *   share allows them.
+ * - `on-card`: the examiner on the card, recording the result. Not the
+ *   student, evaluates the course as a claimant must (unless a training admin
+ *   allowed them for this exam), and the share allows them.
  * - `teacher-only`: only the share.
  */
 export type ExamineAs =
@@ -110,7 +113,11 @@ export type ExamineAs =
 			teacher: Person;
 			levels: ReadonlyMap<string, QualificationLevel | string>;
 	  }
-	| { part: 'on-card'; teacher: Person }
+	| {
+			part: 'on-card';
+			teacher: Person;
+			levels: ReadonlyMap<string, QualificationLevel | string>;
+	  }
 	| { part: 'teacher-only'; teacher: Person };
 
 const yes: ExamineAnswer = { ok: true };
@@ -137,16 +144,25 @@ export async function mayExamine(
 		if (as.teacher.status !== 'active') return no('on-leave');
 	}
 	if (as.part !== 'teacher-only' && as.teacher.cid === exam.cid) return no('is-student');
-	if ('levels' in as && !evaluates(exam.course, as.levels)) return no('not-qualified');
+	const allowed = exam.allowedExaminers?.some((entry) => entry.cid === as.teacher.cid) ?? false;
+	if ('levels' in as && !evaluates(exam.course, as.levels)) {
+		// The allowance stands in for the level only for the examiner already on the card.
+		if (!(as.part === 'on-card' && allowed)) return no('not-qualified');
+	}
 	// A training admin's allowance for this teacher stands in for the share, whatever it is.
-	if (exam.allowedExaminers?.some((allowed) => allowed.cid === as.teacher.cid)) return yes;
-	const share = examinerShare(shares, as.teacher, exam.teacher);
+	if (allowed) return yes;
+	const share = examinerShare(shares, as.teacher, exam);
 	if (share.may) return yes;
 	if (share.reason === 'over') return { ok: false, reason: 'over', percent: share.percent };
 	return no('assigned-teacher');
 }
 
-type Request = ExamFacts & { status: string; reInstructor: string | null };
+type Request = ExamFacts & {
+	status: string;
+	reInstructor: string | null;
+	/** The CID the request holds behind `reInstructor`; with one, it alone says whose exam this is. */
+	reInstructorCid: string | null;
+};
 
 /** Someone claims a rating exam nobody has claimed yet. */
 export async function mayClaimExam(
@@ -159,15 +175,21 @@ export async function mayClaimExam(
 	return mayExamine(request, { part: 'claimant', teacher, levels }, shares);
 }
 
-/** The examiner on the card records the result, passed or not. */
+/**
+ * The request's examiner (`isTheirs()`) records the result, passed or not.
+ * They must evaluate the course by `levels`, their current qualifications, as
+ * a claimant must (`not-qualified` otherwise), unless a training admin allowed
+ * them for this exam.
+ */
 export async function mayRecordExam(
 	request: Request,
 	teacher: Person,
+	levels: ReadonlyMap<string, QualificationLevel | string>,
 	shares: TrainingShares
 ): Promise<ExamStepAnswer> {
 	if (request.status !== 'rating-exam') return notTheirs;
-	if (!isAssignedTo(request.reInstructor, teacher)) return notTheirs;
-	return mayExamine(request, { part: 'on-card', teacher }, shares);
+	if (!isTheirs(request, 'examiner', teacher)) return notTheirs;
+	return mayExamine(request, { part: 'on-card', teacher, levels }, shares);
 }
 
 /**
@@ -183,20 +205,20 @@ export type ReleaseAnswer =
 	| { ok: false; reason: 'someone-else'; examiner: string };
 
 /**
- * Who may release a claim on a rating exam: the examiner the card's `RE
- * Instructor` names (matched as the claim writes it, their initials or CID),
- * or a training admin, while the request is at Rating Exam. The one rule
+ * Who may release a claim on a rating exam: the request's examiner
+ * (`isTheirs()`: the CID held behind the card's `RE Instructor`, or its value
+ * where none is held), or a training admin, while the request is at Rating Exam. The one rule
  * `/teach`, a request's page and the step itself ask. `teacher` is null for
  * someone who isn't one, or whose initials weren't read.
  */
 export function mayReleaseExam(
-	request: Pick<Request, 'status' | 'reInstructor'>,
+	request: Pick<Request, 'status' | 'reInstructor' | 'reInstructorCid'>,
 	who: { admin: boolean; teacher: Person | null }
 ): ReleaseAnswer {
 	if (request.status !== 'rating-exam') return { ok: false, reason: 'not-theirs' };
 	const examiner = request.reInstructor?.trim();
 	if (!examiner) return { ok: false, reason: 'no-examiner' };
-	if (who.admin || (who.teacher && isAssignedTo(examiner, who.teacher))) return { ok: true };
+	if (who.admin || (who.teacher && isTheirs(request, 'examiner', who.teacher))) return { ok: true };
 	return { ok: false, reason: 'someone-else', examiner };
 }
 
@@ -228,7 +250,7 @@ export async function editCardExaminer(
 	env: RecordsEnv,
 	reads: IdentityReads,
 	value: string,
-	request: ShareRequest & Pick<ExamFacts, 'teacher' | 'allowedExaminers'>
+	request: ShareRequest & Pick<ExamFacts, 'teacher' | 'teacherCid' | 'allowedExaminers'>
 ): Promise<EditCardExaminer> {
 	const { teachers, failed } = await readTeachers(db, reads);
 	if (failed.length > 0) return null;

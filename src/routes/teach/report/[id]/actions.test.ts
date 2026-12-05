@@ -311,6 +311,7 @@ describe('/teach/report/[id] ?/submit dates the card with the session’s facili
 		]
 	) {
 		const { users } = await seedStudent(db, {
+			qualification: { level: 'evaluator' },
 			request: { status: 'rating-exam', teacher: 'OT', reInstructor: TEACHER.initials }
 		});
 		const trk = fakeBoard(

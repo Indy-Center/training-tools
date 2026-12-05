@@ -10,7 +10,7 @@ import {
 	QUALIFICATION_CREDENTIALS,
 	SLOT_STATUSES,
 	findTeacher,
-	isAssignedTo,
+	isTheirs,
 	levelProblem,
 	type QualificationLevel,
 	type TeacherFacts,
@@ -152,11 +152,12 @@ export type Assignments = {
 	selfAssigned: Enrollment | null;
 };
 
+/** A teacher's students among `enrollments`: the requests that are theirs as teacher (`isTheirs()`). */
 export function assignmentsFor(
 	teacher: { cid: string; initials: string | null },
 	enrollments: readonly Enrollment[]
 ): Assignments {
-	const mine = enrollments.filter((enrollment) => isAssignedTo(enrollment.teacher, teacher));
+	const mine = enrollments.filter((enrollment) => isTheirs(enrollment, 'teacher', teacher));
 	const students = mine.filter((enrollment) => enrollment.cid !== teacher.cid);
 
 	return {

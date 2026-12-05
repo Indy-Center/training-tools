@@ -67,10 +67,14 @@ describe('/teach/report/[id] load: who may file', () => {
 });
 
 describe('/teach/report/[id] load: the exam result, by the saved shares', () => {
-	/** The examiner on the card, `share` seconds in 10,000 of the student's training theirs. */
-	async function examinerWith(share: number) {
+	/**
+	 * The examiner on the card, `share` seconds in 10,000 of the student's
+	 * training theirs, at `level` on the course.
+	 */
+	async function examinerWith(share: number, level: 'teacher' | 'evaluator' = 'evaluator') {
 		db = testDb();
 		const { users } = await seedStudent(db, {
+			qualification: { level },
 			request: { status: 'rating-exam', teacher: 'ZZ', reInstructor: TEACHER.initials }
 		});
 		vi.stubGlobal(
@@ -100,6 +104,10 @@ describe('/teach/report/[id] load: the exam result, by the saved shares', () => 
 
 	it('offers the result to the examiner on the card who gave 40%', async () => {
 		expect(await examinerWith(4_000)).toEqual({ choices: [0, 1, 2], refused: null });
+	});
+
+	it('offers only a lesson to the examiner on the card who no longer evaluates the course', async () => {
+		expect(await examinerWith(4_000, 'teacher')).toEqual({ choices: [0], refused: null });
 	});
 
 	it('offers only a lesson to the examiner on the card who gave more, and says why', async () => {

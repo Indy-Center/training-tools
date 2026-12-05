@@ -15,7 +15,9 @@ const card = (overrides: Partial<ExamCard> = {}): ExamCard => ({
 	cid: '1000700',
 	course: 'A-LC',
 	teacher: 'AB',
+	teacherCid: null,
 	reInstructor: null,
+	reInstructorCid: null,
 	statusSince: SINCE,
 	ctrsNotice: null,
 	...overrides
@@ -182,6 +184,25 @@ describe('decideRatingExam', () => {
 		});
 	});
 
+	it('goes by the CIDs the card holds, whatever pairs it shows', async () => {
+		// The card shows the instructor's pair as teacher, but holds another teacher's CID.
+		expect(await decide({ card: { teacher: 'CD', teacherCid: '1000800' } })).toMatchObject({
+			action: 'act'
+		});
+		// It shows another pair, but holds the instructor's CID.
+		expect(await decide({ card: { teacher: 'AB', teacherCid: '1000900' } })).toMatchObject({
+			action: 'tell',
+			reason: 'teacher'
+		});
+		// The examiner on the card shows the instructor's pair, held for someone else.
+		expect(
+			await decide({ card: { reInstructor: 'CD', reInstructorCid: '1000800' } })
+		).toMatchObject({ action: 'act', examiner: { kind: 'named', examiner: 'CD' } });
+		expect(
+			await decide({ card: { reInstructor: 'EF', reInstructorCid: '1000900' } })
+		).toMatchObject({ action: 'act', examiner: { kind: 'same' } });
+	});
+
 	it("tells, and doesn't move, when the record names no instructor; once per record", async () => {
 		expect(await decide({ records: [record({ instructorId: null })] })).toEqual({
 			action: 'tell',
@@ -263,6 +284,7 @@ describe('decideRecommend', () => {
 			card: {
 				course: 'A-LC',
 				teacher: 'AB',
+				teacherCid: null,
 				statusSince: SINCE,
 				ctrsNotice: null,
 				editionId: null,
@@ -301,6 +323,14 @@ describe('decideRecommend', () => {
 
 	it('matches the teacher by CID when the card holds it', () => {
 		expect(decideR({ card: { teacher: '1000800' } }).action).toBe('act');
+	});
+
+	it('goes by the CID the card holds, whatever pair it shows', () => {
+		expect(decideR({ card: { teacherCid: '1000900' } })).toMatchObject({
+			action: 'tell',
+			reason: 'not-teacher'
+		});
+		expect(decideR({ card: { teacher: 'CD', teacherCid: '1000800' } }).action).toBe('act');
 	});
 
 	it("tells, and doesn't move, when another instructor filed it", () => {

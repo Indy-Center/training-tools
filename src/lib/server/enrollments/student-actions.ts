@@ -17,7 +17,7 @@ import { mayTeachLesson } from '$lib/lesson-setup';
 import { trainingCompleteNote } from '$lib/mark-training-complete';
 import {
 	ASSIGNED_STATUSES,
-	isAssignedTo,
+	isTheirs,
 	mayOpenRequest,
 	type QualificationLevel
 } from '$lib/teachers';
@@ -96,7 +96,9 @@ export type StudentRequest = Pick<
 	| 'course'
 	| 'status'
 	| 'teacher'
+	| 'teacherCid'
 	| 'reInstructor'
+	| 'reInstructorCid'
 	| 'editionId'
 	| 'gradesheetsEndedOn'
 	| 'withdrawnAt'
@@ -232,8 +234,8 @@ export function reportRole(
 ): ReportRole | null {
 	if (request.cid === teacher.cid) return null;
 	if (!(ASSIGNED_STATUSES as readonly string[]).includes(request.status)) return null;
-	if (isAssignedTo(request.teacher, teacher)) return 'teacher';
-	if (isAssignedTo(request.reInstructor, teacher)) return 'examiner';
+	if (isTheirs(request, 'teacher', teacher)) return 'teacher';
+	if (isTheirs(request, 'examiner', teacher)) return 'examiner';
 	return mayOpenRequest(request, teacher, levels) ? 'cover' : null;
 }
 
@@ -244,6 +246,11 @@ export function reportRole(
  * (`mayTeachLesson`: the assigned teacher, or anyone covering). Mark training
  * complete and Change next lesson wait on the student's `standing`, from
  * `courseStanding()`; neither is offered without it.
+ *
+ * Who may record the exam is decided here and nowhere else: `result` (Passed
+ * and Not passed) and `evaluation` are `mayRecordExam()`'s answer, the
+ * request's examiner who evaluates the course or was allowed for this exam.
+ * A page shows what this returns and decides nothing about it.
  */
 export async function teacherOffers(
 	request: StudentRequest,
@@ -253,7 +260,7 @@ export async function teacherOffers(
 	draft: OpenDraft | null = null,
 	standing: Standing = UNREAD
 ): Promise<TeacherOffers> {
-	const result = (await mayRecordExam(request, teacher, shares)).ok;
+	const result = (await mayRecordExam(request, teacher, levels, shares)).ok;
 	const claim = await mayClaimExam(request, teacher, levels, shares);
 	return {
 		teach: !draft && mayTeachLesson(request, teacher, levels),
@@ -282,10 +289,10 @@ export async function staffMayRelease(
 	db: Database,
 	reads: IdentityReads,
 	session: { user: { cid: string }; roles: string[] },
-	enrollment: Pick<StudentRequest, 'status' | 'reInstructor'>
+	enrollment: Pick<StudentRequest, 'status' | 'reInstructor' | 'reInstructorCid'>
 ): Promise<boolean> {
 	const admin = isTrainingAdmin(session.roles);
-	// Only whose claim it is waits on their initials.
+	// Only whose claim it is waits on the teacher they are.
 	const unread = mayReleaseExam(enrollment, { admin, teacher: null });
 	if (unread.ok || unread.reason !== 'someone-else') return unread.ok;
 	const { teacher } = await readActiveTeacher(db, reads, session.user.cid);
@@ -301,10 +308,11 @@ export async function staffMayRelease(
 export async function reportResult(
 	db: Database,
 	request: StudentRequest,
-	teacher: Pick<ActingTeacher, 'cid' | 'initials'>
+	teacher: Pick<ActingTeacher, 'cid' | 'initials'>,
+	levels: Levels
 ): Promise<{ gives: boolean; refused: string | null }> {
 	const { shares } = await readSavedShares(db, request);
-	const answer = await mayRecordExam(request, teacher, shares);
+	const answer = await mayRecordExam(request, teacher, levels, shares);
 	return { gives: answer.ok, refused: examRefusal(answer) };
 }
 
@@ -362,7 +370,7 @@ export function mayEditAvailabilityAndContact(
 	who: { admin: boolean; teacher: ActingTeacher | null }
 ): boolean {
 	if (!staffOffers(request).editAvailability) return false;
-	return who.admin || (who.teacher !== null && isAssignedTo(request.teacher, who.teacher));
+	return who.admin || (who.teacher !== null && isTheirs(request, 'teacher', who.teacher));
 }
 
 /**
@@ -401,7 +409,7 @@ export async function teacherOnRequest(
 ): Promise<TeacherOnRequest | null> {
 	const levels = await openingLevels(db, viewerCid, enrollment);
 	if (!levels) return null;
-	// Their initials, which say whether the card is theirs.
+	// Their initials, which say whether the card is theirs where it holds no CID.
 	const { teacher } = await readActiveTeacher(db, reads, viewerCid);
 	if (!teacher) return null;
 
@@ -433,7 +441,7 @@ export async function examListed(
 	shares: TrainingShares
 ): Promise<boolean> {
 	if (request.status !== 'rating-exam') return false;
-	if ((await mayRecordExam(request, teacher, shares)).ok) return true;
+	if ((await mayRecordExam(request, teacher, levels, shares)).ok) return true;
 	if (request.reInstructor) return false;
 	// One they may claim, or may not by the 40% alone: their row says why.
 	const claim = await mayClaimExam(request, teacher, levels, shares);
@@ -455,10 +463,13 @@ export async function listedShares(
 
 /**
  * Whether a lesson this teacher has open is a cover: the student is not
- * assigned to them (by initials or CID), so `/teach` lists it apart.
+ * theirs (`isTheirs()`), so `/teach` lists it apart.
  */
-export function isCover(request: Pick<StudentRequest, 'teacher'>, teacher: ActingTeacher): boolean {
-	return !isAssignedTo(request.teacher, teacher);
+export function isCover(
+	request: Pick<StudentRequest, 'teacher' | 'teacherCid'>,
+	teacher: ActingTeacher
+): boolean {
+	return !isTheirs(request, 'teacher', teacher);
 }
 
 /**
