@@ -501,12 +501,12 @@ describe('ownTimeline, a line per lesson', () => {
 				said: null,
 				date: '2026-10-01',
 				detail: null,
-				link: { href: '/records/502', text: 'Training record' }
+				link: { href: '/records/502', text: 'View' }
 			});
 			expect(steps.slice(4, 7).map((s) => s.label)).toEqual([
-				'Extra training',
-				'Extra training',
-				'Extra training'
+				'Training record',
+				'Training record',
+				'Training record'
 			]);
 		});
 

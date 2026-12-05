@@ -381,11 +381,11 @@ describe('what a teacher sees of a gradesheet student', () => {
 		expect(plan).toMatchObject({ code: 'X-GC-1', lessons: 1, standing: 'incomplete' });
 		expect(STANDING_BADGE[plan.standing as PlanStanding]).toEqual({
 			label: 'Incomplete',
-			variant: 'orange'
+			variant: 'yellow'
 		});
 		expect(data.records.find((record: any) => record.id === 81).lesson.result).toEqual({
 			label: 'Incomplete',
-			variant: 'orange'
+			variant: 'yellow'
 		});
 	});
 

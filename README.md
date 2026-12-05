@@ -268,7 +268,7 @@ or incomplete (a screen reader hears which), `note` short of a plan already pass
 voided, none filed for the wrong student; a credited plan is `skipped`. Passing
 is `standing()`'s, voided lessons left out. Past the waitlist, VATUSA's records
 of ours since the request's day that no gradesheet filed, exams left out, are
-`note` lines among them: "Network monitoring" when live, else "Extra training";
+`note` lines among them: "Network monitoring" when live, else "Training record", linked "View";
 VATUSA unreadable leaves those out. The load passes the lessons that were
 voided and the plans a placing credited (`own-request.ts`).
 

@@ -290,7 +290,7 @@ describe('/gradesheets/[id]', () => {
 		expect(sheet.result).toBe('incomplete');
 		expect(LESSON_RESULT[sheet.result as LessonResult]).toEqual({
 			label: 'Incomplete',
-			variant: 'orange'
+			variant: 'yellow'
 		});
 	});
 

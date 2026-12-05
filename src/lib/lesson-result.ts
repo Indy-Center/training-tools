@@ -10,15 +10,14 @@ import type { LessonResult, PlanStanding } from '$lib/passing';
 export type ResultBadge = { label: string; variant: BadgeVariant };
 
 /**
- * Each result's label, and its badge's colour. Incomplete takes not passed's
- * colour: `Badge` has colours, not levels, so there is no warning one to take.
- * A repeat that falls short of a plan already passed has a label and no badge.
+ * Each result's label, and its badge's colour. Incomplete is yellow, as the
+ * caution alert Finish shows for it. A repeat that falls short of a plan already passed has a label and no badge.
  */
 export const LESSON_RESULT: Record<LessonResult, { label: string; variant: BadgeVariant | null }> =
 	{
 		passed: { label: 'Passed', variant: 'green' },
 		'not-passed': { label: 'Not passed', variant: 'orange' },
-		incomplete: { label: 'Incomplete', variant: 'orange' },
+		incomplete: { label: 'Incomplete', variant: 'yellow' },
 		neutral: { label: 'Already passed', variant: null }
 	};
 

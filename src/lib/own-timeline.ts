@@ -275,9 +275,9 @@ function lessonSteps(input: TimelineInput, plans: readonly TimelinePlan[]): Time
 			at: record.at,
 			step: step(
 				`record:${record.id}`,
-				record.location === 1 ? 'Network monitoring' : 'Extra training',
+				record.location === 1 ? 'Network monitoring' : 'Training record',
 				'note',
-				{ date: record.day, link: { href: `/records/${record.id}`, text: 'Training record' } }
+				{ date: record.day, link: { href: `/records/${record.id}`, text: 'View' } }
 			)
 		}));
 
