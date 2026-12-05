@@ -9,7 +9,6 @@
 		Toaster
 	} from '@indy-center/centerline-svelte';
 	import { page } from '$app/state';
-	import { keepsDarkBackdrop } from '$lib/centerline-routes';
 	import { LOGOUT_URL, loginUrl } from '$lib/identity-links';
 	import { currentNavPath, navigation } from '$lib/navigation';
 	import { displayName } from '$lib/user';
@@ -47,16 +46,7 @@
 		signInHref={loginUrl(page.url.href)}
 		signOutHref={LOGOUT_URL}
 	/>
-	<!-- Page bodies keep today's dark backdrop until each is restyled, in Centerline's
-	     dark scheme so its parts there (Link) take their dark colours. -->
-	<main
-		id="main"
-		data-theme={keepsDarkBackdrop(page.route.id, page.error !== null) ? 'dark' : undefined}
-		class={[
-			'flex w-full flex-1 flex-col',
-			keepsDarkBackdrop(page.route.id, page.error !== null) && 'bg-gray-900'
-		]}
-	>
+	<main id="main" class="flex w-full flex-1 flex-col">
 		{#if isHomePage}
 			{@render children?.()}
 		{:else}

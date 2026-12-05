@@ -5,6 +5,7 @@
  * `./vatusa-filing` and `./card-moves` (the alerts) and `./told` (the
  * messages).
  */
+import { enrollmentPagePath } from '$lib/card-page';
 import { SITE_URL } from '$lib/config';
 import type { Gradesheet } from '$lib/db/schema/gradesheets';
 import { formatCardDate } from '$lib/format';
@@ -180,7 +181,7 @@ export function cardMoveRefusedNotice(move: RefusedCardMove): Notice {
 		title: `Card move Jira refused: ${student.name}, ${issueKey ?? sheet.planCode}`,
 		summary: `To ${move.to}, after ${sheet.planCode}; refused for an hour, retried every ${CRON_INTERVAL_MINUTES} minutes.`,
 		...(issueKey
-			? { link: `${SITE_URL}/admin/cards/${encodeURIComponent(issueKey)}` }
+			? { link: `${SITE_URL}${enrollmentPagePath(student.cid, issueKey)}` }
 			: open(sheet)),
 		fields: [
 			{ label: 'Student', value: `${student.name} (${student.cid})` },

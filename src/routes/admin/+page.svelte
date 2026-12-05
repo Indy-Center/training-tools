@@ -24,6 +24,7 @@
 		mdiFileAlertOutline,
 		mdiSwapHorizontal
 	} from '@mdi/js';
+	import { enrollmentPagePath } from '$lib/card-page';
 	import { findCourse } from '$lib/courses';
 	import { healthSummary, summaryTitle } from '$lib/health';
 	import { CRON_INTERVAL_MINUTES } from '$lib/job-health';
@@ -271,7 +272,11 @@
 							{/if}
 						</div>
 						{#if move.issueKey}
-							<Button variant="secondary" size="sm" href="/admin/cards/{move.issueKey}">
+							<Button
+								variant="secondary"
+								size="sm"
+								href={enrollmentPagePath(move.student.cid, move.issueKey)}
+							>
 								Open card
 							</Button>
 						{/if}

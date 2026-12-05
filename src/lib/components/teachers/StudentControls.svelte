@@ -22,9 +22,9 @@
 	/**
 	 * What a teacher may do to one student, as the student-actions module
 	 * offers it (`teacherOffers()`): Teach or Resume as the main button, with
-	 * Change next lesson, File training report, VATUSA's evaluation form,
-	 * Mark training complete and Release this exam behind its arrow; Claim, and Passed and Not passed,
-	 * beside it. The page it sits on spreads `teacherActions` into its actions:
+	 * Change next lesson, File training report,
+	 * Mark training complete and Release this exam behind its arrow; Claim, VATUSA's
+	 * evaluation form, and Passed and Not passed, beside it. The page it sits on spreads `teacherActions` into its actions:
 	 * each posts there, with the request's `id`.
 	 */
 	let {
@@ -85,9 +85,6 @@
 		...(offer.changeNext ? [{ label: 'Change next lesson', act: openChange }] : []),
 		...(offer.report
 			? [{ label: 'File training report', href: `/teach/report/${student.enrollmentId}` }]
-			: []),
-		...(offer.evaluation
-			? [{ label: 'VATUSA evaluation form', href: vatusaEvaluationUrl(student.cid), newTab: true }]
 			: []),
 		...(offer.completeTraining ? [{ label: 'Mark training complete', act: openComplete }] : []),
 		...(offer.release ? [{ label: 'Release this exam', act: () => (releasing = true) }] : [])
@@ -171,7 +168,12 @@
 
 <div class="flex flex-wrap items-center gap-2">
 	{#if offer.claim}
-		<Button variant="secondary" {busy} onclick={claim}>Claim this exam</Button>
+		<Button {busy} onclick={claim}>Claim this exam</Button>
+	{/if}
+	{#if offer.evaluation}
+		<Button href={vatusaEvaluationUrl(student.cid)} target="_blank" rel="noopener noreferrer"
+			>VATUSA evaluation form</Button
+		>
 	{/if}
 	{#if offer.result}
 		<Button variant="secondary" {busy} onclick={() => result('passed')}>Passed</Button>

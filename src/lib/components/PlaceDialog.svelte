@@ -50,11 +50,14 @@
 	});
 
 	const placeSubmitted: SubmitFunction = (input) => {
-		tried = true;
 		if (!why.trim()) {
+			tried = true;
 			input.cancel();
 			return;
 		}
+		// A reason that passed: the form resets after a good post, which empties `why`,
+		// and "Say why." must not show for that until the dialog closes.
+		tried = false;
 		return submitted(input);
 	};
 </script>
