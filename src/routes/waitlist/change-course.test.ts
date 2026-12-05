@@ -6,6 +6,8 @@ import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollme
 import { lessonDraftsTable } from '$lib/db/schema/lessons';
 import { testSession } from '$lib/testing/identity';
 import { seedStudent } from '$lib/testing/seed';
+import { fakeBoard } from '$lib/testing/jira';
+import { syncEnrollmentIssue } from '$lib/server/enrollments/status-sync';
 import { actions } from './+page.server';
 
 /**
@@ -212,6 +214,23 @@ describe('/waitlist ?/changeCourse', () => {
 				[TEACHER_ASSIGNED_FIELD]: null
 			}
 		});
+	});
+
+	it('empties the card’s Teacher Assigned on the board, and a read-back leaves the day null', async () => {
+		const trk = fakeBoard({
+			'TRK-1': {
+				status: 'Waitlist',
+				fields: { [TEACHER_ASSIGNED_FIELD]: '2026-09-10', [ASSIGNED_FIELD]: null }
+			}
+		});
+		vi.stubGlobal('fetch', trk.fetch);
+		await setRequest({ teacherAssignedOn: '2026-09-10', gradesheetsEndedOn: '2026-11-01' });
+
+		await post({ id: 'req-1', course: 'T-RC' });
+		expect(trk.card('TRK-1')?.fields[TEACHER_ASSIGNED_FIELD]).toBeNull();
+
+		await syncEnrollmentIssue(db, { ...ENV }, 'TRK-1', new Date('2026-12-01T09:00:00Z'));
+		expect(await onFile()).toMatchObject({ course: 'T-RC', teacherAssignedOn: null });
 	});
 
 	it('leaves the card’s Teacher Assigned alone from any other stage', async () => {
