@@ -83,8 +83,12 @@ export async function sendCorrection(
 		eq(gradesheetsTable.id, sheet.id),
 		eq(gradesheetsTable.revision, sheet.revision)
 	)!;
-	const keep = (values: Partial<Gradesheet>) =>
-		db.update(gradesheetsTable).set(values).where(thisRevision);
+	const keep = (values: Partial<Gradesheet>, while_ = thisRevision) =>
+		db.update(gradesheetsTable).set(values).where(while_);
+	// What was sent is what the gradesheet still says: another lesson's filing,
+	// correction or void changes its result without moving its revision, and
+	// that result is then owed as well.
+	const asSent = and(thisRevision, eq(gradesheetsTable.result, sheet.result))!;
 	const waiting = async (message: string): Promise<UpdateOutcome> => {
 		await db
 			.update(gradesheetsTable)
@@ -123,11 +127,14 @@ export async function sendCorrection(
 			if (answer.unsupported.includes('score') && held.score !== null) {
 				still.push({ field: 'score', shows: held.score });
 			}
-			await keep({
-				vatusaUpdateSince: null,
-				vatusaMessage: null,
-				vatusaStill: still.length > 0 ? still : null
-			});
+			await keep(
+				{
+					vatusaUpdateSince: null,
+					vatusaMessage: null,
+					vatusaStill: still.length > 0 ? still : null
+				},
+				asSent
+			);
 			return { outcome: 'updated', still };
 		}
 		case 'refused':

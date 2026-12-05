@@ -99,6 +99,28 @@ describe('sendGradesheet', () => {
 		expect(sheet.vatusaUpdateSince).toEqual(SAVED);
 	});
 
+	it('marks the record behind when another lesson changed its result while the first send was in flight', async () => {
+		await seedGradesheet(db, { result: 'not-passed' });
+		const inner = routeFetch(vatusa);
+		vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+			// Another lesson's filing lands before VATUSA answers: the result moves, the revision stays.
+			await db
+				.update(gradesheetsTable)
+				.set({ result: 'neutral' })
+				.where(eq(gradesheetsTable.id, 'sheet-1'));
+			return inner(...args);
+		});
+
+		await sendGradesheet(db, LIVE, 'sheet-1', SAVED);
+
+		expect(await getGradesheet(db, 'sheet-1')).toMatchObject({
+			vatusaRecordId: 70_001,
+			revision: 0,
+			result: 'neutral',
+			vatusaUpdateSince: SAVED
+		});
+	});
+
 	it('does not mark a record behind when nothing changed during the send', async () => {
 		await seedGradesheet(db);
 

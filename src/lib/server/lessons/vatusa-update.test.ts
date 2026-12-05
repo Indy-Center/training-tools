@@ -197,6 +197,33 @@ describe('sendCorrection', () => {
 		expect((await stored()).vatusaUpdateSince).toEqual(CORRECTED);
 	});
 
+	it('leaves it owed when another lesson changed its result while it was on its way', async () => {
+		await corrected({ result: 'not-passed' });
+		// Its revision stays: only the result moves, as another lesson's filing writes it.
+		const records = routeFetch(vatusa);
+		vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+			const response = await records(...args);
+			if (String(args[0]).includes('/training/record/')) {
+				await db
+					.update(gradesheetsTable)
+					.set({ result: 'neutral' })
+					.where(eq(gradesheetsTable.id, 'sheet-1'));
+			}
+			return response;
+		});
+
+		await sendCorrection(db, withLarry(), 'sheet-1', CORRECTED);
+
+		expect(vatusa.sent('update')).toHaveLength(1);
+		expect(await stored()).toMatchObject({ revision: 1, vatusaUpdateSince: CORRECTED });
+
+		// The next try sends it as it now is, and VATUSA is current.
+		vi.stubGlobal('fetch', records);
+		await sendCorrection(db, withLarry(), 'sheet-1', CORRECTED);
+		expect(vatusa.sent('update')).toHaveLength(2);
+		expect((await stored()).vatusaUpdateSince).toBeNull();
+	});
+
 	it('sends nothing for a gradesheet VATUSA has no record of yet, or that was a test', async () => {
 		await corrected({ vatusaRecordId: null });
 		expect(await sendCorrection(db, withLarry(), 'sheet-1', CORRECTED)).toEqual({
