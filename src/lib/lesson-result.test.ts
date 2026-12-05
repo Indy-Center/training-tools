@@ -34,9 +34,9 @@ describe('a lesson’s result, as it is worded', () => {
 		expect(RESULT_BADGE.passed).toEqual({ label: 'Passed', variant: 'green' });
 	});
 
-	it('gives a repeat short of a plan already passed a label and no badge', () => {
-		expect(LESSON_RESULT.neutral).toEqual({ label: 'Already passed', variant: null });
-		expect(RESULT_BADGE.neutral).toBeNull();
+	it('gives a repeat short of a plan already passed a grey badge', () => {
+		expect(LESSON_RESULT.neutral).toEqual({ label: 'Already passed', variant: 'gray' });
+		expect(RESULT_BADGE.neutral).toEqual({ label: 'Already passed', variant: 'gray' });
 	});
 
 	it('badges a lesson plan’s standing: a result’s own, a pass for a short repeat, or none filed', () => {

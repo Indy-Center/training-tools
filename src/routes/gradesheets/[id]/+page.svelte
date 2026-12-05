@@ -194,11 +194,7 @@
 						<div>
 							<dt>Result</dt>
 							<dd>
-								{#if result.variant}
-									<Badge size="sm" pill variant={result.variant}>{result.label}</Badge>
-								{:else}
-									{result.label}
-								{/if}
+								<Badge size="sm" pill variant={result.variant}>{result.label}</Badge>
 								{#if sheet.repeat}<Badge size="sm" variant="gray">Repeat</Badge>{/if}
 							</dd>
 						</div>

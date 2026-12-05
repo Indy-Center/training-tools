@@ -1601,7 +1601,7 @@ Needs CATP, doesn't close it.
   may be chosen (`mayBeNext()`).
 - **A result's words** are `$lib/lesson-result.ts`'s, the one map every page,
   notice and VATUSA record reads: "Passed" (a green badge), "Not passed" and
-  "Incomplete" (both orange), and "Already passed" with no badge for a repeat
+  "Incomplete" (both orange), and "Already passed" (grey) for a repeat
   short of a plan already passed; a sentence uses the same words in lower case.
   A lesson plan's standing on the request page is badged from it too.
 - **Saving:** each change goes to the server within half a second through
