@@ -214,6 +214,7 @@ export async function reportLessons(
 			durationMinutes: gradesheetsTable.durationMinutes,
 			minimum: gradesheetsTable.minimum,
 			lines: gradesheetsTable.lines,
+			result: gradesheetsTable.result,
 			voidedAt: gradesheetsTable.voidedAt,
 			vatusaTestAt: gradesheetsTable.vatusaTestAt
 		})
@@ -242,6 +243,7 @@ export async function reportLessons(
 			mark: line.mark,
 			reason: line.mark === null ? null : line.reason
 		})),
+		result: row.result,
 		voided: row.voidedAt !== null,
 		test: row.vatusaTestAt !== null
 	}));

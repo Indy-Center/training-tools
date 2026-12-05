@@ -2076,7 +2076,8 @@ are read for one course and edition or one request, never by a list of CIDs.
   with a reason; a course's need five students, a request's one.
 - **Times.** Per plan: planned (now, in the CMS), the average first lesson, the
   average total with repeats, and its students. A module's or the course's row
-  counts the students who passed the whole of it (`standing()`); a module with
+  counts the students who passed the whole of it (a plan is passed when a
+  lesson on it is stored Passed, as everywhere else); a module with
   only the rating exam has no row. With the catalogue unreadable and no copy,
   the report goes without task groups' names.
 - With the edition unreadable and no copy (the CMS down), there is no report:

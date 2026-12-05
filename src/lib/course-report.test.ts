@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fakeCatalogue, fakeEdition, fakeLessonPlan } from '$lib/testing/cms';
-import type { GradeMark, Reason } from '$lib/grading';
+import { isBelowMinimum, isGrade, type GradeMark, type Reason } from '$lib/grading';
 import {
 	courseReport,
 	countedLessons,
@@ -53,7 +53,11 @@ function lesson(
 	overrides: Partial<ReportLesson> = {}
 ): ReportLesson {
 	made += 1;
+	// The stored result: passed when every graded line reaches the minimum.
+	const graded = lines.flatMap((l) => (l.mark !== null && isGrade(l.mark) ? [l.mark] : []));
+	const reached = graded.every((m) => !isBelowMinimum(m, overrides.minimumPosition ?? 3));
 	return {
+		result: graded.length && reached ? 'passed' : 'not-passed',
 		id: `lesson-${made}`,
 		student,
 		planId: 'plan-x-gc-1',
@@ -380,6 +384,35 @@ describe('times', () => {
 			['X-GC-1 Made-up lesson X-GC-1', 2, 60, 60, 80, 2],
 			['X-GC-2 Made-up lesson X-GC-2', 2, 60, 37.5, 37.5, 2]
 		]);
+	});
+
+	it('counts a plan as passed from the stored results, a kept pass included', () => {
+		const report = courseReport(
+			[
+				// A earned X-GC-1 on day 5; a lesson typed in with an earlier start fell short
+				// of it, and the later repeat is stored neutral: the rule run afresh would
+				// not give the pass, the stored result does.
+				lesson('a', 5, [line('t1', grade(3))], { durationMinutes: 40 }),
+				lesson('a', 6, [line('t1', grade(1), { reason: 'skill' })], {
+					durationMinutes: 20,
+					result: 'neutral'
+				}),
+				lessonTwo('a', 7, 30),
+				// B's only lesson on X-GC-1 is stored not passed.
+				lesson('b', 1, [line('t1', grade(3))], { result: 'not-passed' }),
+				lessonTwo('b', 2, 30)
+			],
+			outline,
+			{ label: 'X-GC', minStudents: 5 }
+		);
+
+		expect(report.times.map((r) => [r.label, r.students])).toEqual([
+			['X-GC', 1],
+			['Made-up basics', 1],
+			['X-GC-1 Made-up lesson X-GC-1', 2],
+			['X-GC-2 Made-up lesson X-GC-2', 2]
+		]);
+		expect(report.times[0]).toMatchObject({ first: 70, total: 90 });
 	});
 
 	it('gives no row to a module with only the rating exam', () => {

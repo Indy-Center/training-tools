@@ -123,6 +123,30 @@ describe('/stats/courses/[code] report', () => {
 		});
 	});
 
+	it('counts a student whose pass was kept as having passed, as their request does', async () => {
+		cmsWith();
+		const own = { enrollmentId: 'req-kept', cid: '1000999' };
+		await lesson(3, { ...own, id: 'kept-1', startedAt: new Date('2026-11-10T15:00:00Z') });
+		await lesson(1, {
+			...own,
+			id: 'kept-2',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			result: 'neutral'
+		});
+		await lesson(3, {
+			...own,
+			id: 'kept-3',
+			lessonPlanId: 'plan-a-gc-2',
+			planCode: 'A-GC-2',
+			planTitle: 'Made-up lesson A-GC-2',
+			startedAt: new Date('2026-11-12T15:00:00Z')
+		});
+
+		const data = await open();
+
+		expect(data.report.times[0]).toMatchObject({ label: 'A-GC', students: 1 });
+	});
+
 	it('offers an older edition with gradesheets beside the current one, and reports it when asked', async () => {
 		cmsWith([editionOf(1), editionOf(2)]);
 		await lesson(2);

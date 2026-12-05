@@ -12,13 +12,14 @@
  * - Tasks are grouped by the gradesheet's plan task id, named by the copy in
  *   the latest lesson by start; task groups are the first part of the number.
  * - Times: a plan's students are those with a lesson on it; a module's or the
- *   course's, those who passed the whole of it (`standing()` in `$lib/passing`).
+ *   course's, those who passed the whole of it: a plan is passed when a lesson
+ *   on it has the stored result passed, as the rest of the app reads it.
  *
  * A "student" is the key each lesson is given: a request for a course's report.
  */
 import type { Catalogue, CourseEdition } from '$lib/server/cms/courseware-schema';
 import { REASONS, isBelowMinimum, isGrade, type Reason } from '$lib/grading';
-import { standing, type FiledLesson } from '$lib/passing';
+import type { FiledLesson, LessonResult } from '$lib/passing';
 import type { GradesheetLine } from '$lib/db/schema/gradesheets';
 
 /**
@@ -46,6 +47,8 @@ export type ReportLesson = Omit<FiledLesson, 'lines'> & {
 	editionId: string;
 	durationMinutes: number;
 	voided: boolean;
+	/** The result its gradesheet stores: what says a plan was passed. */
+	result: LessonResult;
 	/** Filed in VATUSA's test mode. */
 	test: boolean;
 	lines: readonly ReportLine[];
@@ -350,7 +353,10 @@ export function courseReport(
 		students.set(lesson.student, [...(students.get(lesson.student) ?? []), lesson]);
 	}
 	const passed = new Map(
-		[...students].map(([student, own]) => [student, new Set(Object.keys(standing(own).passedBy))])
+		[...students].map(([student, own]) => [
+			student,
+			new Set(own.filter((l) => l.result === 'passed').map((l) => l.planId))
+		])
 	);
 	const timesOver = (
 		rowLabel: string,
