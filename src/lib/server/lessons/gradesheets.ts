@@ -3,8 +3,9 @@
  * read. One is written only by `fileDraft()` in `./drafts`, in the step that
  * deletes its draft; where it stands with VATUSA is `./vatusa-filing`'s.
  */
-import { and, asc, desc, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
+import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
 import type { FiledLesson } from '$lib/passing';
 import type { ReportLesson } from '$lib/course-report';
@@ -82,6 +83,22 @@ export type LessonSummary = Pick<
 	'id' | 'planCode' | 'planTitle' | 'startedAt' | 'teacherCid' | 'generalComments' | 'result'
 >;
 
+/**
+ * THE filter: a request's lessons are its gradesheets on the course the
+ * request is on now. After Change course the old course's gradesheets stay
+ * on the request as records (the records panels read them by request or
+ * teacher, never through this) and count towards nothing here.
+ */
+function onRequestsCourse(enrollmentId: string) {
+	return and(
+		eq(gradesheetsTable.enrollmentId, enrollmentId),
+		eq(
+			gradesheetsTable.course,
+			sql`(select ${enrollmentsTable.course} from ${enrollmentsTable} where ${enrollmentsTable.id} = ${enrollmentId})`
+		)
+	);
+}
+
 /** The latest lesson filed for a request by its start (a voided one is none), or null before any. */
 export async function lastLesson(
 	db: Database,
@@ -98,7 +115,7 @@ export async function lastLesson(
 			result: gradesheetsTable.result
 		})
 		.from(gradesheetsTable)
-		.where(and(eq(gradesheetsTable.enrollmentId, enrollmentId), isNull(gradesheetsTable.voidedAt)))
+		.where(and(onRequestsCourse(enrollmentId), isNull(gradesheetsTable.voidedAt)))
 		.orderBy(desc(gradesheetsTable.startedAt), desc(gradesheetsTable.filedAt))
 		.limit(1);
 	return row ?? null;
@@ -283,7 +300,7 @@ export async function namedLessons(db: Database, enrollmentId: string): Promise<
 			voidWrongStudent: gradesheetsTable.voidWrongStudent
 		})
 		.from(gradesheetsTable)
-		.where(eq(gradesheetsTable.enrollmentId, enrollmentId))
+		.where(onRequestsCourse(enrollmentId))
 		.orderBy(asc(gradesheetsTable.filedAt));
 	return rows.map((row) => ({
 		id: row.id,

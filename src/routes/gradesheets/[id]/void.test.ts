@@ -192,6 +192,37 @@ describe('the void action', () => {
 		expect(vatusa.sent('delete')).toEqual([]);
 	});
 
+	it('voids a gradesheet of a course the request has left alone: passes, revision and other lessons stay', async () => {
+		await sheetOne();
+		await sheetOne({
+			id: 'sheet-2',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z'),
+			result: 'neutral',
+			vatusaRecordId: null
+		});
+		await db
+			.update(enrollmentsTable)
+			.set({ course: 'S-LC', lessonPasses: { 'plan-new': 'sheet-new' }, revision: 4 });
+
+		const result = await voidAs(ADMIN);
+
+		expect(result).toMatchObject({
+			voided: { planCode: 'X-GC-1', noLongerPassed: false, cardStopped: false }
+		});
+		expect(await stored()).toMatchObject({ revision: 1, voidReason: REASON });
+		expect((await stored()).voidedAt).not.toBeNull();
+		expect(await stored('sheet-2')).toMatchObject({
+			result: 'neutral',
+			revision: 0,
+			voidedAt: null
+		});
+		expect(await request()).toMatchObject({
+			lessonPasses: { 'plan-new': 'sheet-new' },
+			revision: 4
+		});
+	});
+
 	it('is a 404 for a gradesheet that doesn’t exist', async () => {
 		expect(await voidAs(ADMIN, ['training:admin'], FORM, 'nope')).toMatchObject({ status: 404 });
 	});

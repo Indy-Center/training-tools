@@ -21,7 +21,7 @@ import {
 import { movesWaitingOn, stopCardMoves } from '$lib/server/lessons/card-moves';
 import { lessonNames } from '$lib/no-longer-met';
 import { filedLessons, getGradesheet, storedGradesheets } from '$lib/server/lessons/gradesheets';
-import { rejudgeRequest } from '$lib/server/lessons/rejudging';
+import { leftCourse, rejudgedNothing, rejudgeRequest } from '$lib/server/lessons/rejudging';
 import { tellGradesheetCorrected } from '$lib/server/lessons/told';
 import { sendCorrection } from '$lib/server/lessons/vatusa-update';
 import { gradesheetTrail } from '$lib/server/lessons/gradesheet-trail';
@@ -78,13 +78,15 @@ export const load: PageServerLoad = async (event) => {
 		redirect(303, `/gradesheets/${sheet.id}`);
 	}
 	const { db } = event.locals;
+	const request = await getEnrollment(db, sheet.enrollmentId);
+	// A course the request has left: corrected alone, so no other lesson to preview against.
+	const left = request ? leftCourse(sheet, request) : false;
 	const [people, filed, stored, positions] = await Promise.all([
 		getPeople(db),
-		filedLessons(db, sheet.enrollmentId),
+		left ? [] : filedLessons(db, sheet.enrollmentId),
 		storedGradesheets(db, sheet.enrollmentId),
 		positionsFor(event, sheet, new Date())
 	]);
-	const request = await getEnrollment(db, sheet.enrollmentId);
 	const grades = correctionGrades(sheet.lines);
 
 	return {
@@ -107,7 +109,7 @@ export const load: PageServerLoad = async (event) => {
 		grades,
 		filed,
 		/** The request's passes, so the preview judges the lessons as saving does. */
-		passes: request?.lessonPasses ?? {},
+		passes: left ? {} : (request?.lessonPasses ?? {}),
 		/** What the warning names the other lessons and their tasks by (`noLongerMet()`). */
 		names: lessonNames(stored),
 		positions,
@@ -143,12 +145,15 @@ export const actions: Actions = {
 		const request = await getEnrollment(db, sheet.enrollmentId);
 		if (!request) error(404, 'Not found');
 		const now = new Date();
-		const filed = await filedLessons(db, sheet.enrollmentId);
+		// A gradesheet of a course the request has left is corrected alone: its result
+		// is worked from its own lines, and no other lesson or pass is judged again.
+		const left = leftCourse(sheet, request);
+		const filed = left ? [] : await filedLessons(db, sheet.enrollmentId);
 		const grades = gradesFromForm(sheet, form);
 		const check = checkCorrection({
 			sheet,
 			others: filed,
-			passes: request.lessonPasses ?? {},
+			passes: left ? {} : (request.lessonPasses ?? {}),
 			grades,
 			fields: {
 				start: text('start'),
@@ -164,7 +169,9 @@ export const actions: Actions = {
 		}
 
 		// The whole request judged again: this lesson's result and every other's.
-		const next = await rejudgeRequest(db, request, { corrected: check.lesson }, filed);
+		const next = left
+			? rejudgedNothing(request)
+			: await rejudgeRequest(db, request, { corrected: check.lesson }, filed);
 		const values = {
 			lines: correctedLines(sheet, grades, check.earlier, check.metBy),
 			startedAt: check.startedAt,
@@ -191,7 +198,7 @@ export const actions: Actions = {
 				revision: sheet.revision,
 				byCid: session.user.cid,
 				values,
-				enrollment: { lessonPasses: next.passes, revision: request.revision },
+				enrollment: left ? null : { lessonPasses: next.passes, revision: request.revision },
 				results: next.changed,
 				shown: next.shown,
 				vatusaOwed,

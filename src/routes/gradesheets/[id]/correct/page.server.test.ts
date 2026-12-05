@@ -243,6 +243,34 @@ describe('/gradesheets/[id]/correct save', () => {
 		expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
 	});
 
+	it('corrects a gradesheet of a course the request has left alone: no pass, revision or other lesson changes', async () => {
+		await sheetOne();
+		await sheetOne({
+			id: 'sheet-2',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z'),
+			result: 'neutral'
+		});
+		// Changed to another course: the passes were cleared, and the gradesheets stay as records.
+		await db
+			.update(enrollmentsTable)
+			.set({ course: 'S-LC', lessonPasses: { 'plan-new': 'sheet-new' }, revision: 4 });
+
+		const result = await save(
+			ADMIN,
+			{ ...FIELDS, 'mark-t1': '1', 'reason-t1': 'skill', 'comment-t1': 'Missed.' },
+			['training:admin']
+		);
+
+		expect(result).toMatchObject({ status: 303, location: '/gradesheets/sheet-1?corrected' });
+		expect(await stored()).toMatchObject({ revision: 1, result: 'not-passed' });
+		expect((await stored('sheet-2')).result).toBe('neutral');
+		expect(await request()).toMatchObject({
+			lessonPasses: { 'plan-new': 'sheet-new' },
+			revision: 4
+		});
+	});
+
 	it('loses a pass that only this gradesheet earned, and leaves next and the card alone', async () => {
 		await sheetOne({ endsCourse: 'rating-exam' });
 		await db.update(enrollmentsTable).set({ nextLessonPlanId: 'plan-x-gc-2' });

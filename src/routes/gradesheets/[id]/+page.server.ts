@@ -11,7 +11,12 @@ import { vatusaStanding } from '$lib/server/lessons/vatusa-filing';
 import { vatusaCorrectionState } from '$lib/server/lessons/vatusa-update';
 import { checkVoid, saveVoid, voidAccess } from '$lib/server/lessons/voiding';
 import { gradesheetTrail } from '$lib/server/lessons/gradesheet-trail';
-import { noLongerMetBy, rejudgeRequest } from '$lib/server/lessons/rejudging';
+import {
+	leftCourse,
+	noLongerMetBy,
+	rejudgedNothing,
+	rejudgeRequest
+} from '$lib/server/lessons/rejudging';
 import { recordsSettings } from '$lib/server/vatusa-records';
 import { getPeople } from '$lib/server/roster';
 import { mayOpenStudentPage } from '$lib/server/student-page';
@@ -67,7 +72,9 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		 * may void is sent it.
 		 */
 		noLongerMet:
-			actions.void && request ? await noLongerMetBy(db, request, { voided: sheet.id }, filed) : [],
+			actions.void && request && !leftCourse(sheet, request)
+				? await noLongerMetBy(db, request, { voided: sheet.id }, filed)
+				: [],
 		/**
 		 * Voided: staff are told who, when, what was wrong and why; anyone else
 		 * only that it doesn't count. Null when it isn't voided.
@@ -189,7 +196,11 @@ export const actions: Actions = {
 		if (!checked.ok) return fail(400, { errors: checked.errors, values: answers });
 
 		const now = new Date();
-		const next = await rejudgeRequest(db, enrollment, { voided: sheet.id });
+		// A gradesheet of a course the request has left is voided alone: nothing is judged again.
+		const left = leftCourse(sheet, enrollment);
+		const next = left
+			? rejudgedNothing(enrollment)
+			: await rejudgeRequest(db, enrollment, { voided: sheet.id });
 
 		// A card move waiting on a pass this void takes away is dropped.
 		const stopping = await movesWaitingOn(db, sheet.enrollmentId, next.lost);
@@ -202,7 +213,7 @@ export const actions: Actions = {
 				wrongStudent: checked.wrongStudent,
 				reason: checked.reason,
 				lessonPasses: next.passes,
-				enrollmentRevision: enrollment.revision,
+				enrollmentRevision: left ? null : enrollment.revision,
 				results: next.changed,
 				shown: next.shown,
 				vatusaLive: recordsSettings(platform?.env).mode === 'live'

@@ -1959,6 +1959,17 @@ one place they work that out and write it:
   `passChange()` and the warnings of what is left met nowhere included), and by
   the course report for its own
   count of students who passed every plan.
+- **A request's lessons are its gradesheets on its course now:** one filter,
+  `onRequestsCourse()` in `src/lib/server/lessons/gradesheets.ts`, read by
+  `namedLessons()` (so `filedLessons()`, passing, outstanding, next, the
+  timeline, Finish and re-judging follow) and `lastLesson()`. After Change
+  course the old course's gradesheets stay on the request as records: the
+  Training records panels, `/records`, a teacher's page and `/gradesheets/[id]`
+  read them by request, student or teacher, never through that filter. They
+  count towards nothing on the new course, and correcting or voiding one
+  (`leftCourse()` in `rejudging.ts`) changes that gradesheet and its VATUSA
+  record alone: no lesson, pass or request revision is written, and no card
+  move is stopped. A correction of one works its result from its own lines.
 
 On `/teach`, a student's row offers **Teach** (to setup) when the teacher may
 teach them a lesson, and **Resume** with the plan's code when the teacher has a

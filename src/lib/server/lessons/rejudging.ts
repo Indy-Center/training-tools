@@ -53,6 +53,33 @@ function ownId(change: Rejudging): string {
 }
 
 /**
+ * Whether a gradesheet is of a course its request has left (Change course):
+ * a record only, counting towards nothing on the request now.
+ */
+export function leftCourse(
+	sheet: { course: string },
+	request: Pick<Enrollment, 'course'>
+): boolean {
+	return sheet.course !== request.course;
+}
+
+/**
+ * What a correction or void of a gradesheet of a course the request has left
+ * judges again: nothing. No lesson's result, no pass and no hidden line
+ * changes, so the request is not written and no card move is stopped.
+ */
+export function rejudgedNothing(request: Pick<Enrollment, 'lessonPasses'>): RequestRejudged {
+	return {
+		results: {},
+		passes: request.lessonPasses ?? {},
+		lost: [],
+		gained: [],
+		changed: {},
+		shown: {}
+	};
+}
+
+/**
  * Judge a request again for a filing, a correction or a void (`rejudged()`),
  * and compare each other lesson's result and lines with what its gradesheet
  * stores. `filed` is the request's lessons not voided, as the caller already
@@ -171,8 +198,12 @@ export async function saveRejudged(
 		revision: number;
 		/** What the correction or the void sets on the gradesheet itself. */
 		set: SQLiteUpdateSetSource<typeof gradesheetsTable>;
-		/** The passes to keep, and the request's revision when they were worked out from it. */
-		enrollment: { revision: number; lessonPasses: Record<string, string> };
+		/**
+		 * The passes to keep, and the request's revision when they were worked out
+		 * from it. Null for a gradesheet of a course the request has left: the
+		 * request is then neither guarded nor written.
+		 */
+		enrollment: { revision: number; lessonPasses: Record<string, string> } | null;
 		/** The other lessons' results where they changed (`rejudgeRequest()`'s `changed`). */
 		results: Readonly<Record<string, LessonResult>>;
 		/** The other lessons' lines where a hidden one is shown (`rejudgeRequest()`'s `shown`). */
@@ -195,11 +226,15 @@ export async function saveRejudged(
 		eq(gradesheetsTable.revision, input.revision),
 		isNull(gradesheetsTable.voidedAt)
 	)!;
-	const requestAtRevision = and(
-		eq(enrollmentsTable.id, owner.enrollmentId),
-		eq(enrollmentsTable.revision, input.enrollment.revision)
-	)!;
-	const requestAsRead = sql`exists (select 1 from ${enrollmentsTable} where ${requestAtRevision})`;
+	const requestAtRevision = input.enrollment
+		? and(
+				eq(enrollmentsTable.id, owner.enrollmentId),
+				eq(enrollmentsTable.revision, input.enrollment.revision)
+			)!
+		: sql`1 = 1`;
+	const requestAsRead = input.enrollment
+		? sql`exists (select 1 from ${enrollmentsTable} where ${requestAtRevision})`
+		: sql`1 = 1`;
 	const stillOpen = sql`exists (select 1 from ${gradesheetsTable} where ${open})`;
 	const gradesheetWritten = sql`exists (select 1 from ${gradesheetsTable} where ${and(
 		eq(gradesheetsTable.id, input.id),
@@ -224,14 +259,18 @@ export async function saveRejudged(
 			.set({ ...input.set, revision: sql`${gradesheetsTable.revision} + 1` })
 			.where(and(open, requestAsRead))
 			.returning({ id: gradesheetsTable.id }),
-		db
-			.update(enrollmentsTable)
-			.set({
-				lessonPasses: input.enrollment.lessonPasses,
-				revision: sql`${enrollmentsTable.revision} + 1`,
-				updatedAt: now
-			})
-			.where(and(requestAtRevision, gradesheetWritten))
+		...(input.enrollment
+			? [
+					db
+						.update(enrollmentsTable)
+						.set({
+							lessonPasses: input.enrollment.lessonPasses,
+							revision: sql`${enrollmentsTable.revision} + 1`,
+							updatedAt: now
+						})
+						.where(and(requestAtRevision, gradesheetWritten))
+				]
+			: [])
 	] as unknown as Parameters<Database['batch']>[0])) as readonly unknown[];
 	const saved = answers[others.length] as { id: string }[];
 	return { saved: saved.length > 0 };

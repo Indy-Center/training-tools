@@ -125,7 +125,7 @@ export async function saveCorrection(
 		byCid: string;
 		values: CorrectedValues;
 		/** The passes to keep, and the request's revision when they were worked out from it. */
-		enrollment: { lessonPasses: Record<string, string>; revision: number };
+		enrollment: { lessonPasses: Record<string, string>; revision: number } | null;
 		/** The other lessons' results where they changed, by gradesheet id. */
 		results: Record<string, LessonResult>;
 		/** The other lessons' lines where a hidden one is shown (`rejudgeRequest()`'s `shown`). */

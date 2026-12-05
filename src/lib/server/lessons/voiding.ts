@@ -63,8 +63,12 @@ export async function saveVoid(
 		wrongStudent: boolean;
 		reason: string;
 		lessonPasses: Record<string, string>;
-		/** The request's revision when its passes were read; the write is refused if it has moved. */
-		enrollmentRevision: number;
+		/**
+		 * The request's revision when its passes were read; the write is refused if
+		 * it has moved. Null for a gradesheet of a course the request has left: the
+		 * request is neither guarded nor written.
+		 */
+		enrollmentRevision: number | null;
 		/** The other lessons' results where they changed, by gradesheet id. */
 		results: Record<string, LessonResult>;
 		/** The other lessons' lines where a hidden one is shown (`rejudgeRequest()`'s `shown`). */
@@ -87,7 +91,10 @@ export async function saveVoid(
 				// A correction VATUSA was behind on is owed no longer: its record goes.
 				vatusaUpdateSince: null
 			},
-			enrollment: { revision: input.enrollmentRevision, lessonPasses: input.lessonPasses },
+			enrollment:
+				input.enrollmentRevision === null
+					? null
+					: { revision: input.enrollmentRevision, lessonPasses: input.lessonPasses },
 			results: input.results,
 			shown: input.shown,
 			vatusaLive: input.vatusaLive
