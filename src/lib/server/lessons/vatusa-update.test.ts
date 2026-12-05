@@ -2,7 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
-import { gradesheetsTable, type InsertGradesheet } from '$lib/db/schema/gradesheets';
+import {
+	gradesheetsTable,
+	notObservedLine,
+	type GradesheetLine,
+	type InsertGradesheet,
+	type MetEarlierLine,
+	type StoredLine
+} from '$lib/db/schema/gradesheets';
 import { routeFetch } from '$lib/testing/fetch';
 import { fakeLarry } from '$lib/testing/larry';
 import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
@@ -222,6 +229,74 @@ describe('sendCorrection', () => {
 		await sendCorrection(db, withLarry(), 'sheet-1', CORRECTED);
 		expect(vatusa.sent('update')).toHaveLength(2);
 		expect((await stored()).vatusaUpdateSince).toBeNull();
+	});
+
+	describe('while another lesson’s change lands on its way', () => {
+		const graded: GradesheetLine = {
+			taskId: 't1',
+			number: '1.1',
+			name: 'Made-up task',
+			required: true,
+			mark: { position: 4, number: 4, label: 'P4' },
+			reason: null,
+			comment: ''
+		};
+		const hidden: MetEarlierLine = {
+			taskId: 't2',
+			number: '1.2',
+			name: 'Made-up earlier task',
+			required: true,
+			mark: null,
+			metBy: 'sheet-0'
+		};
+
+		/** Send it while `lines` are written over its own, as another lesson's write does. */
+		async function sendWhile(lines: StoredLine[] | null) {
+			await corrected({ result: 'neutral', lines: [graded, hidden] });
+			const records = routeFetch(vatusa);
+			vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+				const response = await records(...args);
+				if (lines && String(args[0]).includes('/training/record/')) {
+					await db
+						.update(gradesheetsTable)
+						.set({ lines })
+						.where(eq(gradesheetsTable.id, 'sheet-1'));
+				}
+				return response;
+			});
+			return sendCorrection(db, withLarry(), 'sheet-1', CORRECTED);
+		}
+
+		it('leaves it owed when a hidden line is shown and the result stays', async () => {
+			await sendWhile([graded, notObservedLine(hidden)]);
+
+			expect(vatusa.sent('update')).toHaveLength(1);
+			expect(vatusa.sent('update')[0].form.notes).not.toContain('Made-up earlier task');
+			expect(await stored()).toMatchObject({
+				revision: 1,
+				result: 'neutral',
+				vatusaUpdateSince: CORRECTED
+			});
+
+			// The next try sends the shown line, and VATUSA is current.
+			vi.stubGlobal('fetch', routeFetch(vatusa));
+			await sendOwedUpdates(db, withLarry(), CORRECTED);
+			expect(vatusa.sent('update')).toHaveLength(2);
+			expect(vatusa.sent('update')[1].form.notes).toContain('Made-up earlier task');
+			expect((await stored()).vatusaUpdateSince).toBeNull();
+		});
+
+		it('is current when its result and lines are as sent', async () => {
+			await sendWhile(null);
+
+			expect((await stored()).vatusaUpdateSince).toBeNull();
+		});
+
+		it('is current when only a hidden line changed, showing nothing new', async () => {
+			await sendWhile([graded, { ...hidden, metBy: 'sheet-9' }]);
+
+			expect((await stored()).vatusaUpdateSince).toBeNull();
+		});
 	});
 
 	it('sends nothing for a gradesheet VATUSA has no record of yet, or that was a test', async () => {

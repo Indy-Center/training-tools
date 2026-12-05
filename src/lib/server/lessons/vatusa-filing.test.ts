@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { eq } from 'drizzle-orm';
-import { gradesheetsTable } from '$lib/db/schema/gradesheets';
+import {
+	gradesheetsTable,
+	notObservedLine,
+	type GradesheetLine,
+	type MetEarlierLine,
+	type StoredLine
+} from '$lib/db/schema/gradesheets';
 import { NOTES_LIMIT_BYTES, gradesheetRecord } from '$lib/gradesheet-ctrs';
 import { routeFetch } from '$lib/testing/fetch';
 import { fakeLarry } from '$lib/testing/larry';
@@ -127,6 +133,64 @@ describe('sendGradesheet', () => {
 		await sendGradesheet(db, LIVE, 'sheet-1', SAVED);
 
 		expect((await getGradesheet(db, 'sheet-1'))!.vatusaUpdateSince).toBeNull();
+	});
+
+	describe('while another lesson’s change lands in flight', () => {
+		const graded: GradesheetLine = {
+			taskId: 'plan-x-gc-1-t1',
+			number: '1.1',
+			name: 'Issue a made-up clearance',
+			required: true,
+			mark: { position: 3, number: 3, label: 'Steady' },
+			reason: null,
+			comment: ''
+		};
+		const hidden: MetEarlierLine = {
+			taskId: 'plan-x-gc-1-t2',
+			number: '1.2',
+			name: 'Read back a made-up route',
+			required: true,
+			mark: null,
+			metBy: 'sheet-0'
+		};
+
+		/** File it while `lines` are written over its own, as another lesson's write does. */
+		async function fileWhile(lines: StoredLine[] | null) {
+			await seedGradesheet(db, { result: 'neutral', lines: [graded, hidden] });
+			const inner = routeFetch(vatusa);
+			vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+				if (lines) {
+					await db
+						.update(gradesheetsTable)
+						.set({ lines })
+						.where(eq(gradesheetsTable.id, 'sheet-1'));
+				}
+				return inner(...args);
+			});
+			await sendGradesheet(db, LIVE, 'sheet-1', SAVED);
+			return (await getGradesheet(db, 'sheet-1'))!;
+		}
+
+		it('marks the record behind when a hidden line is shown and the result stays', async () => {
+			expect(await fileWhile([graded, notObservedLine(hidden)])).toMatchObject({
+				vatusaRecordId: 70_001,
+				revision: 0,
+				result: 'neutral',
+				vatusaUpdateSince: SAVED
+			});
+		});
+
+		it('does not mark it behind when its result and lines are as sent', async () => {
+			const sheet = await fileWhile(null);
+			expect(sheet.vatusaRecordId).toBe(70_001);
+			expect(sheet.vatusaUpdateSince).toBeNull();
+		});
+
+		it('does not mark it behind when only a hidden line changed, showing nothing new', async () => {
+			const sheet = await fileWhile([graded, { ...hidden, metBy: 'sheet-9' }]);
+			expect(sheet.vatusaRecordId).toBe(70_001);
+			expect(sheet.vatusaUpdateSince).toBeNull();
+		});
 	});
 
 	it('keeps what VATUSA said when it refuses, and the gradesheet stays unfiled', async () => {

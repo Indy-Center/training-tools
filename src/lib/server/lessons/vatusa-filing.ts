@@ -32,7 +32,12 @@ import {
 	TRY_UNDER_WAY_MS,
 	type DeletesRun
 } from './vatusa-delete';
-import { alertUpdatesNotOnVatusa, sendOwedUpdates, type UpdatesRun } from './vatusa-update';
+import {
+	alertUpdatesNotOnVatusa,
+	sendOwedUpdates,
+	stillAsSent,
+	type UpdatesRun
+} from './vatusa-update';
 
 /** How many gradesheets one run of the job tries. */
 const TRIES_A_RUN = 10;
@@ -323,19 +328,21 @@ async function attempt(
 		filing.record
 	);
 	switch (answer.outcome) {
-		case 'filed':
-			// Corrected while it was in flight, or its result changed by another
-			// lesson's filing, correction or void (which leaves its revision): what
-			// VATUSA took is the earlier text.
+		case 'filed': {
+			// Corrected while it was in flight, or its result or shown lines changed
+			// by another lesson's filing, correction or void: what VATUSA took is
+			// the earlier text.
+			const unchanged = await stillAsSent(db, sheet);
 			await db
 				.update(gradesheetsTable)
 				.set({
 					vatusaRecordId: answer.id,
 					vatusaMessage: null,
-					vatusaUpdateSince: sql`case when ${gradesheetsTable.revision} <> ${sheet.revision} or ${gradesheetsTable.result} <> ${sheet.result} then coalesce(${gradesheetsTable.vatusaUpdateSince}, ${now.getTime()}) else ${gradesheetsTable.vatusaUpdateSince} end`
+					vatusaUpdateSince: sql`case when ${unchanged} then ${gradesheetsTable.vatusaUpdateSince} else coalesce(${gradesheetsTable.vatusaUpdateSince}, ${now.getTime()}) end`
 				})
 				.where(eq(gradesheetsTable.id, sheet.id));
 			return { tried: true, result: answer };
+		}
 		case 'test':
 			await keep({ vatusaTestAt: now, vatusaMessage: null });
 			return { tried: true, result: answer };
