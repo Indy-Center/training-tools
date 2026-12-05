@@ -18,8 +18,13 @@
  * The training admins are alerted once per gradesheet when VATUSA hasn't
  * taken a correction an hour after it was saved.
  */
-import { and, asc, eq, isNotNull, isNull, lte } from 'drizzle-orm';
-import { gradesheetsTable, type Gradesheet, type VatusaStill } from '$lib/db/schema/gradesheets';
+import { and, asc, eq, isNotNull, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import {
+	gradesheetsTable,
+	shownLines,
+	type Gradesheet,
+	type VatusaStill
+} from '$lib/db/schema/gradesheets';
 import { gradesheetRecord } from '$lib/gradesheet-ctrs';
 import { LOCATION_LABELS } from '$lib/lesson-setup';
 import type { Database } from '$lib/server/db';
@@ -83,12 +88,8 @@ export async function sendCorrection(
 		eq(gradesheetsTable.id, sheet.id),
 		eq(gradesheetsTable.revision, sheet.revision)
 	)!;
-	const keep = (values: Partial<Gradesheet>, while_ = thisRevision) =>
+	const keep = (values: Partial<Gradesheet>, while_: SQL = thisRevision) =>
 		db.update(gradesheetsTable).set(values).where(while_);
-	// What was sent is what the gradesheet still says: another lesson's filing,
-	// correction or void changes its result without moving its revision, and
-	// that result is then owed as well.
-	const asSent = and(thisRevision, eq(gradesheetsTable.result, sheet.result))!;
 	const waiting = async (message: string): Promise<UpdateOutcome> => {
 		await db
 			.update(gradesheetsTable)
@@ -133,7 +134,7 @@ export async function sendCorrection(
 					vatusaMessage: null,
 					vatusaStill: still.length > 0 ? still : null
 				},
-				asSent
+				await stillAsSent(db, sheet)
 			);
 			return { outcome: 'updated', still };
 		}
@@ -146,6 +147,34 @@ export async function sendCorrection(
 		case 'test':
 			return { outcome: 'none' };
 	}
+}
+
+/**
+ * A condition that holds while a gradesheet still says what was sent from
+ * `sent`, its copy read before the send: the same revision, result and shown
+ * lines (`shownLines()`). Another lesson's filing, correction or void can move
+ * its result, or show one of its hidden lines, without moving its revision;
+ * what VATUSA took is then the earlier text, and the record is owed again. A
+ * change to hidden lines alone shows nothing new and still holds. Never true
+ * once the shown lines have changed; otherwise it pins the lines as they are
+ * now, so a change landing after this read is owed as well.
+ */
+export async function stillAsSent(db: Database, sent: Gradesheet): Promise<SQL> {
+	const [row] = await db
+		.select({
+			lines: gradesheetsTable.lines,
+			stored: sql<string>`cast(${gradesheetsTable.lines} as text)`
+		})
+		.from(gradesheetsTable)
+		.where(eq(gradesheetsTable.id, sent.id));
+	const shows = (lines: Gradesheet['lines']) => JSON.stringify(shownLines(lines));
+	if (!row || shows(row.lines) !== shows(sent.lines)) return sql`0`;
+	return and(
+		eq(gradesheetsTable.id, sent.id),
+		eq(gradesheetsTable.revision, sent.revision),
+		eq(gradesheetsTable.result, sent.result),
+		sql`${gradesheetsTable.lines} = ${row.stored}`
+	)!;
 }
 
 /** What a run of the job did with the corrections owed. */

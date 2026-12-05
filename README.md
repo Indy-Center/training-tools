@@ -2010,9 +2010,11 @@ one place they work that out and write it:
   record marked behind (`vatusa_update_since`) where VATUSA holds it (not in
   test mode, not a test, not missing), and the `gradesheet filing` job sends
   it as a correction is sent. One not filed yet is sent as it now is. A result
-  that changes while that gradesheet's own send is on its way is still owed:
-  the first filing marks the record behind, and an update stays behind, when
-  the result is no longer the one sent (its `revision` alone wouldn't show it).
+  or a shown line that changes while that gradesheet's own send is on its way
+  is still owed: the first filing marks the record behind, and an update stays
+  behind, when the result or the lines it shows (`shownLines()`) are no longer
+  the ones sent (`stillAsSent()`; its `revision` alone wouldn't show it). A
+  change to hidden lines alone shows nothing new, and owes nothing.
 - **Every page reads it:** the gradesheet, "last lesson" on `/` and `/teach`,
   `/records`, Training records on the request's and the student's page
   (`panelGradesheets()`), Lesson plans (`planStandings()`, given each lesson's
