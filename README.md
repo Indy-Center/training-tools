@@ -110,7 +110,7 @@ part works, written for whoever maintains it.
 | `GET /records`                                 | member        | (Linked from the header and `/` for anyone with any Indy Center training record, `hasRecordsToShow()`: a gradesheet, an open request, or an Indy Center CTRS record on VATUSA, read through the shared cache only when the first two don't settle it; with VATUSA unreadable, the first two alone.) Your own training records, newest first: every gradesheet of yours (a voided one marked, one filed for the wrong student left out) and Indy Center's CTRS records with none, exams included; "VATUSA's records can't be read right now." with the gradesheets alone when VATUSA is down |
 | `GET /records/{id}`                            | member        | One of those CTRS records by VATUSA's id, its notes cleaned to VATUSA's own tags; 404 for any other id (another student's, another facility's, a gradesheet's)                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `POST /gradesheets/{id}`                       | admin         | `?/void` voids it (403 for anyone else, 400 without what was wrong and why, 409 from an older revision or one already voided)                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `POST /gradesheets/{id}/correct`               | teacher/admin | `?/save` corrects it: its teacher until a later one is filed, an admin always; 404 for anyone else (400 with what to fix, 409 from an older revision)                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `POST /gradesheets/{id}/correct`               | teacher/admin | `?/save` corrects it: its teacher while they can still read it and until a later one is filed, an admin always; 404 for anyone else (400 with what to fix, 409 from an older revision)                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `GET /teachers`                                | admin         | The teacher roster, open slots                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `GET /teachers/{cid}`                          | admin/self    | One teacher's profile, students and timeline                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `POST /teachers/{cid}`                         | admin/self    | `?/updateProfile` (self too), `?/updateAdmin`, `?/setQualifications`, `?/comment` (admin, never on their own page)                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -243,8 +243,9 @@ load's `extraCourses`, none yet, so it shows "No extra courses right now."
 With an open request, `/` is the student's page (`src/routes/OwnRequest.svelte`,
 decision 0051), in Centerline. In the main column,
 what to do now: the last lesson filed (to review), then at In Training the next
-(its time, teacher, outline as titles alone, resources not for teachers only, and
-"View in the library"), or the status's own panel (the waitlist with their place,
+(its time, teacher, outline as titles alone, resources not for teachers only, a
+resource linking only when its address is an absolute `https` one and showing as
+plain text otherwise, and "View in the library"), or the status's own panel (the waitlist with their place,
 the rating exam, Needs CATP). **No task information**, teacher notes or
 teacher-only resources reach the page or its data. Beside it: "Your training
 request", "Your teacher" (name, operating initials and pronouns from identity;
@@ -260,7 +261,10 @@ copy, the next lesson gives way to "You’re in training". Library links are
 
 "Your training request" is `ownTimeline()` in `src/lib/own-timeline.ts`, a
 plain function the load (`ownTimelineSteps()`) feeds: joined; VATUSA's written
-course where the course has one; the teacher (the card's date); the
+course where the course has one; the teacher (the card's date), and the
+teacher and VATUSA Academy steps are worded by state (`stepWords()`: for
+example "Teacher assignment", "Waiting for a teacher assignment", "Teacher
+assigned"); the
 edition's lesson plans, or one Training step; "Rating exam not passed"
 (`unmet`, on the card's `RE Failed` day) whenever the card has one, kept once
 the exam is later passed; at Needs CATP the plan being put together; the rating exam; "Course complete". Plans are listed when the request
@@ -1197,7 +1201,9 @@ change course.` at any other stage): any other course. The date joined and
   plans it credited, the next lesson, and the CIDs held behind the teacher and
   the examiner; for a request back from Needs CATP
   (`gradesheets_ended_on` set), the day gradesheets ended and the day a teacher
-  was assigned clear too, so the new course gets gradesheets; an open lesson draft is deleted, and
+  was assigned clear too, so the new course gets gradesheets, and the same card
+  write empties the card's `Teacher Assigned` field, or the next card read would
+  give the day back; an open lesson draft is deleted, and
   the request's `revision` moves on, so a Place dialog opened before is refused
   as stale. The dialog warns of each thing lost (`courseChangeWarnings()`:
   written-course dates, a placing and its credit, a kept edition). Enrollment
@@ -1869,7 +1875,8 @@ page's header offers Correct through `gradesheetActions()`, the one place that
 says what its reader may do there.
 
 - **Who** (`correctionAccess()`): a training admin, always; its teacher while
-  they are on the teacher roster, the request is open and no later gradesheet
+  they are on the teacher roster and still a reader of the gradesheet (qualified
+  on its course, else a 404), the request is open and no later gradesheet
   that is not voided is filed for it, after which its page says "A later gradesheet is filed, so
   only a training admin can correct this one." Anyone else gets a 404. A
   teacher who may not is refused with "This request is closed, so only a
@@ -2383,7 +2390,7 @@ something in it.
   owe that Jira has refused for an hour, as the training admins are alerted
   (`cardMovesRefused()`): the student, the card's key, "To {column}, after
   {lesson plan} · refused since {time}; retried every 10 minutes", Jira's
-  message, and **Open card** (`/admin/cards/[issueKey]`). A row goes when the
+  message, and **Open card** (the request's page, `/students/{cid}/enrollments/{key}`). A row goes when the
   card moves or is read as no longer In Training. The summary has one line for
   the panel, "{n} card move(s) Jira refused."
 
@@ -2561,8 +2568,8 @@ within about five minutes. Each row is an icon, its title as a link, and an
 optional description beneath, drawn as plain text (never HTML).
 
 The icon is one of a closed list of mdi names (`$lib/teacher-resources.ts`),
-each mapped to a static import in `TeacherResourceIcon.svelte`: `unplugin-icons`
-compiles icons at build time, so a name cannot be drawn unless it is listed. A
+each mapped to an `@mdi/js` path in `TeacherResourceIcon.svelte`, drawn with
+Centerline's `Icon`, so a name cannot be drawn unless it is listed there. A
 row with no icon, or one this app does not know, gets the link icon. Adding an
 icon means adding it there and to payload's options.
 
