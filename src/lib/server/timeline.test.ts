@@ -141,6 +141,31 @@ describe('buildTimeline', () => {
 		});
 	});
 
+	it('words the request events, and shows a placing’s reason only when asked', () => {
+		const rows = [
+			activity({
+				id: 'p',
+				event: 'request.placed',
+				actor: '9',
+				detail: { note: 'X-GC-2', reason: 'Made-up reason.' }
+			}),
+			activity({ id: 'c', event: 'exam.claimed', actor: '8', detail: { note: 'S-GC, card TRK-1' } })
+		];
+		const staff = buildTimeline({
+			activity: rows,
+			qualifications: [],
+			certifications: [],
+			reasons: true
+		});
+		const others = buildTimeline({ activity: rows, qualifications: [], certifications: [] });
+
+		expect(staff.map((e) => [e.kind, e.title, e.detail])).toEqual([
+			['request', 'Placed at a lesson plan', 'X-GC-2 · Made-up reason.'],
+			['request', 'Exam claimed', 'S-GC, card TRK-1']
+		]);
+		expect(others.map((e) => e.detail)).toEqual(['X-GC-2', 'S-GC, card TRK-1']);
+	});
+
 	it('flags a certification that still needs review', () => {
 		const [entry] = buildTimeline({
 			activity: [],

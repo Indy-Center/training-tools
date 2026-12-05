@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { testDb } from '$lib/server/test-db';
+import { loggedRequestEvents } from '$lib/testing/activity';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { teacherQualificationsTable, teachersTable } from '$lib/db/schema/teachers';
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
@@ -497,6 +498,34 @@ describe('/teach ?/claimExam', () => {
 		]);
 	});
 
+	const logged = () => loggedRequestEvents(db);
+
+	it('logs one row on the student, under the examiner, naming the course and card', async () => {
+		await addRequest({ status: 'rating-exam' });
+		examBoard();
+
+		await run('1000002');
+
+		expect(await logged()).toMatchObject([
+			{
+				cid: '1000100',
+				event: 'exam.claimed',
+				actor: '1000002',
+				detail: { note: 'S-GC, card TRK-1' }
+			}
+		]);
+	});
+
+	it('logs nothing for a claim that is refused or that Jira will not take', async () => {
+		await addRequest({ status: 'rating-exam' });
+		const trk = examBoard();
+
+		expect(await run('1000001')).toMatchObject({ status: 403 });
+		trk.fail((call) => call.method === 'PUT', 400);
+		expect(await run('1000002')).toMatchObject({ status: 502 });
+		expect(await logged()).toEqual([]);
+	});
+
 	const held = async () =>
 		(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, 'req-1') }))!
 			.reInstructorCid;
@@ -655,6 +684,42 @@ describe('/teach ?/releaseExam', () => {
 
 		expect(await release('1000002')).toMatchObject({ status: 502 });
 		expect(await row()).toMatchObject({ reInstructor: 'OT', reInstructorCid: '1000002' });
+	});
+
+	const logged = () => loggedRequestEvents(db);
+
+	it('logs one row on the student with the reason, the examiner as actor', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+		examBoard('OT');
+
+		await release('1000002');
+
+		expect(await logged()).toMatchObject([
+			{
+				cid: '1000100',
+				event: 'exam.released',
+				actor: '1000002',
+				detail: { note: `S-GC, card TRK-1. Reason: ${REASON}` }
+			}
+		]);
+	});
+
+	it('logs the admin as actor when an admin releases another’s claim', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+		examBoard('OT');
+
+		await release('3000009', REASON, ['training:admin']);
+
+		expect(await logged()).toMatchObject([{ event: 'exam.released', actor: '3000009' }]);
+	});
+
+	it('logs nothing for a release that is refused', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+		examBoard('OT');
+
+		expect(await release('1000003')).toMatchObject({ status: 403 });
+		expect(await release('1000002', '')).toMatchObject({ status: 400 });
+		expect(await logged()).toEqual([]);
 	});
 
 	it('messages nobody directly: the student isn’t told', async () => {

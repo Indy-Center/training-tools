@@ -877,6 +877,14 @@ meant to move to a **central log on identity** — that is the file to repoint.
 (`course.gradesheets`), under the CID of the admin who made it; no timeline
 shows those.
 
+A request's actions are logged on the **student's** CID through `logRequestEvent()`
+(`$lib/server/activity.ts`), under the actor who took them: an exam claimed or
+released (`exam.claimed`, `exam.released`), an examiner allowed over the 40% rule,
+a placing, a discarded lesson. They show on `/students/{cid}`; the exam two also
+show on the examiner's `/teachers/{cid}` (`getTimeline(…, { examiner: true })`).
+A placing's reason (`detail.reason`) is read by training admins only. The
+student's own `/` never reads `activity_log`. A refused action logs nothing.
+
 **Comments** are notes staff and teachers leave about a controller (`comments`
 table, `$lib/server/comments.ts`), shown in the timeline. They are never shown to
 the controller they are about, on any page, and go to neither Jira nor Discord;

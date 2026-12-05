@@ -15,6 +15,7 @@
 	import {
 		mdiAccountGroup,
 		mdiCertificate,
+		mdiClipboardTextOutline,
 		mdiCommentTextOutline,
 		mdiSchool,
 		mdiSeal,
@@ -54,6 +55,7 @@
 	const KINDS = {
 		roster: mdiAccountGroup,
 		teacher: mdiSchool,
+		request: mdiClipboardTextOutline,
 		qualification: mdiSeal,
 		certification: mdiCertificate,
 		comment: mdiCommentTextOutline

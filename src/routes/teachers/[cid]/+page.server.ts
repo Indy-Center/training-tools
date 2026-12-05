@@ -106,7 +106,7 @@ export const load: PageServerLoad = async (event) => {
 		getPeople(locals.db),
 		getCurrentQualifications(locals.db, teacher.cid),
 		getAssignedEnrollments(locals.db),
-		getTimeline(locals.db, teacher.cid, { comments }),
+		getTimeline(locals.db, teacher.cid, { comments, examiner: true }),
 		// Null below: VATUSA can't be read, and the rest of the page loads.
 		readTeacherRecordsPanel(locals.db, event.platform?.env, teacher.cid, { now: new Date() })
 	]);

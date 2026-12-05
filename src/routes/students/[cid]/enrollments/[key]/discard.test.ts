@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
+import { loggedRequestEvents } from '$lib/testing/activity';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { lessonDraftsTable } from '$lib/db/schema/lessons';
 import { planAsStarted } from '$lib/lesson-draft';
@@ -162,6 +163,22 @@ describe('?/discardLesson: a training admin discards an open lesson', () => {
 			['Discarded by', 'Pat Admin']
 		]);
 		expect(JSON.stringify(larry.direct)).not.toContain(COMMENT);
+	});
+
+	it('logs it on the student under the admin, with the plan and the teacher; a refusal logs nothing', async () => {
+		const draft = await open();
+
+		await discard(draft.id);
+		await discard(draft.id);
+
+		expect(await loggedRequestEvents(db)).toMatchObject([
+			{
+				cid: STUDENT.cid,
+				event: 'lesson.discarded',
+				actor: ADMIN.cid,
+				detail: { note: "X-GC-2, Sam Teacher's lesson" }
+			}
+		]);
 	});
 
 	it('discards a lesson the teacher has saved since the page was read: it goes by the lesson, not its revision', async () => {

@@ -6,6 +6,7 @@ import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { testSession } from '$lib/testing/identity';
 import { seedGradesheet } from '$lib/testing/seed';
+import { activityLogTable } from '$lib/db/schema/activity-log';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { rosterMembersTable, type InsertRosterMember } from '$lib/db/schema/roster';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
@@ -96,6 +97,49 @@ describe('/ as a student whose request is paused by a roster removal', () => {
 			});
 		});
 	}
+});
+
+describe('/ as a student with request events in the activity log', () => {
+	// `/` never reads `activity_log` (`$lib/own-timeline.ts` builds from the request,
+	// its lessons and VATUSA's records); the staff's `getTimeline()` is the only reader.
+	it('shows none of them: not the claims, releases, allowances, placings or discards', async () => {
+		await member({ leftHomeAt: LEFT, removedAt: LEFT });
+		const events = [
+			'exam.claimed',
+			'exam.released',
+			'exam.examiner-allowed',
+			'request.placed',
+			'lesson.discarded'
+		] as const;
+		await db.insert(activityLogTable).values(
+			events.map((event) => ({
+				id: event,
+				cid: CID,
+				event,
+				actor: '3000001',
+				detail: { note: `note-${event}`, reason: `why-${event}` },
+				at: new Date('2026-11-01T10:00:00Z')
+			}))
+		);
+
+		const data = await visit();
+		const shown = JSON.stringify(data);
+
+		for (const event of events) {
+			expect(shown).not.toContain(event);
+			expect(shown).not.toContain(`note-${event}`);
+			expect(shown).not.toContain(`why-${event}`);
+		}
+		for (const label of [
+			'Exam claimed',
+			'Exam released',
+			'Examiner allowed',
+			'Placed at',
+			'discarded'
+		]) {
+			expect(shown).not.toContain(label);
+		}
+	});
 });
 
 describe('/ once the restore window has expired', () => {

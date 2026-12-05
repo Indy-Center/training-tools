@@ -37,6 +37,7 @@ import {
 import { discardOpenDraft, openDraftsOf, teacherDrafts } from '$lib/server/lessons/drafts';
 import { tellLessonDiscarded } from '$lib/server/lessons/told';
 import { getPeople } from '$lib/server/roster';
+import { logRequestEvent } from '$lib/server/activity';
 import {
 	claimExam,
 	completeExam,
@@ -934,6 +935,15 @@ export const staffActions = {
 				: null;
 		if (!draft) return fail(404, { sheetError: LESSON_GONE });
 
+		const teacher =
+			(await getPeople(event.locals.db)).get(draft.teacherCid)?.name ?? draft.teacherCid;
+		await logRequestEvent(event.locals.db, {
+			cid: enrollment.cid,
+			event: 'lesson.discarded',
+			actor: byCid,
+			note: `${draft.planAsStarted?.plan?.code ?? 'No plan'}, ${teacher}'s lesson`
+		});
+
 		const told = await tellLessonDiscarded(
 			event.locals.db,
 			event.platform?.env,
@@ -946,8 +956,6 @@ export const staffActions = {
 		);
 		const done = `The open lesson for ${enrollment.submittedName} is discarded`;
 		if (told === null) return { sheetDone: `${done}.` };
-		const teacher =
-			(await getPeople(event.locals.db)).get(draft.teacherCid)?.name ?? draft.teacherCid;
 		return {
 			sheetDone:
 				told === 'sent'

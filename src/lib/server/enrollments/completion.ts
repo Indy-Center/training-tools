@@ -15,6 +15,7 @@ import {
 import { findCourse } from '$lib/courses';
 import { heldBehind } from '$lib/teachers';
 import { getHeldCredentials, grantCredential, setCertification } from '$lib/server/certifications';
+import { logRequestEvent } from '$lib/server/activity';
 import { syncMembers } from '$lib/server/discord/larry';
 import { issueUrl, JiraError, resolveJiraConfig, type JiraConfig } from '$lib/server/jira/client';
 import { commentOnIssue, transitionIssueToStatus } from '$lib/server/jira/enrollment';
@@ -403,6 +404,12 @@ export async function claimExam(
 		await updateIssueFields(config, issueKey, { [RE_INSTRUCTOR_FIELD]: { id: option.id } });
 		await holdExaminerCid(db, enrollment.id, examiner.cid);
 		await note(config, issueKey, `Rating exam claimed by ${examiner.name}.`);
+		await logRequestEvent(db, {
+			cid: enrollment.cid,
+			event: 'exam.claimed',
+			actor: examiner.cid,
+			note: `${enrollment.course}, card ${issueKey}`
+		});
 	});
 }
 
@@ -476,6 +483,12 @@ export async function releaseExam(
 		await updateIssueFields(config, issueKey, { [RE_INSTRUCTOR_FIELD]: null });
 		await holdExaminerCid(db, enrollment.id, null);
 		await note(config, issueKey, releaseNote(actor.name, text));
+		await logRequestEvent(db, {
+			cid: enrollment.cid,
+			event: 'exam.released',
+			actor: actor.cid,
+			note: `${enrollment.course}, card ${issueKey}. Reason: ${text}`
+		});
 	});
 }
 

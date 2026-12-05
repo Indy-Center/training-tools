@@ -187,6 +187,39 @@ describe('/teachers/{cid}: who opens it', () => {
 		});
 	});
 
+	it('shows the exams a teacher claimed or released on their students, and no other request event', async () => {
+		identity(usersWithInitials({ [OLDER]: 'JR' }));
+		const row = (id: string, event: 'exam.claimed' | 'exam.released' | 'request.placed') => ({
+			id,
+			cid: '1000900',
+			event,
+			actor: OLDER,
+			detail: { note: id },
+			at: new Date('2026-12-01T10:00:00Z')
+		});
+		await db
+			.insert(activityLogTable)
+			.values([
+				row('claim', 'exam.claimed'),
+				row('release', 'exam.released'),
+				row('placing', 'request.placed'),
+				{ ...row('theirs', 'exam.claimed'), actor: NEWER }
+			]);
+
+		const data = (await load({
+			locals: { db, session: admin },
+			params: { cid: OLDER },
+			platform: { env: IDENTITY_ENV }
+		} as unknown as LoadEvent)) as Exclude<Awaited<ReturnType<typeof load>>, void>;
+
+		expect(
+			(data.timeline as { kind: string; detail: string | null }[])
+				.filter((e) => e.kind === 'request')
+				.map((e) => e.detail)
+				.sort()
+		).toEqual(['claim', 'release']);
+	});
+
 	it('gives the teacher their own page, without comments', async () => {
 		identity(usersWithInitials({ [OLDER]: 'JR' }));
 
