@@ -592,7 +592,8 @@ export async function changeTeacher(
  * The kept edition and what it earned go with the old course (its passes, a
  * placing and the plans it credited), and so do the CIDs held behind the
  * teacher and the examiner, and a lesson draft left from training. Back on the waitlist from Needs CATP (`gradesheetsEndedOn` set),
- * the day a teacher was assigned and the day gradesheets ended go too, so the
+ * the day a teacher was assigned and the day gradesheets ended go too, and the
+ * card's Teacher Assigned field with them (in the same card write), so the
  * new course gets gradesheets. The student isn't messaged, and
  * requirements aren't checked.
  *
@@ -628,13 +629,16 @@ export async function changeCourse(
 	}
 
 	const clears = !keepsWrittenCourse(enrollment.course, to);
+	const fromNeedsCatp = enrollment.gradesheetsEndedOn !== null;
 	if (enrollment.jiraIssueKey) {
 		const written = await onCard(db, env, enrollment, 'change course', async (config, issueKey) => {
 			await updateIssueFields(config, issueKey, {
 				[JIRA_FIELDS.course]: { id: target.jiraOptionId },
 				...(clears
 					? { [JIRA_FIELDS.vatusaAssigned]: null, [JIRA_FIELDS.vatusaCompleted]: null }
-					: {})
+					: {}),
+				// Or the next card read gives the day back.
+				...(fromNeedsCatp ? { [JIRA_FIELDS.teacherAssigned]: null } : {})
 			});
 			await note(config, issueKey, `Course changed from ${enrollment.course} to ${to} by ${by}.`);
 		});
@@ -646,9 +650,7 @@ export async function changeCourse(
 		.set({
 			course: target.code as Enrollment['course'],
 			...(clears ? { vatusaAssignedOn: null, vatusaCompletedOn: null, vatusaReminder: null } : {}),
-			...(enrollment.gradesheetsEndedOn !== null
-				? { teacherAssignedOn: null, gradesheetsEndedOn: null }
-				: {}),
+			...(fromNeedsCatp ? { teacherAssignedOn: null, gradesheetsEndedOn: null } : {}),
 			editionId: null,
 			editionNumber: null,
 			editionOwedAt: null,

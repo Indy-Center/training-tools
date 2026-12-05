@@ -17,6 +17,7 @@ import { actions } from './+page.server';
 const COURSE_FIELD = 'customfield_10241';
 const ASSIGNED_FIELD = 'customfield_10289';
 const COMPLETED_FIELD = 'customfield_10288';
+const TEACHER_ASSIGNED_FIELD = 'customfield_10247';
 const WRONG_STAGE = 'Only a student on the waitlist can change course.';
 const ENV = {
 	JIRA_BASE_URL: 'https://jira.test',
@@ -198,6 +199,25 @@ describe('/waitlist ?/changeCourse', () => {
 		await setRequest({ teacherAssignedOn: '2026-09-10' });
 		await post({ id: 'req-1', course: 'T-RC' });
 		expect(await onFile()).toMatchObject({ teacherAssignedOn: '2026-09-10' });
+	});
+
+	it('clears the card’s Teacher Assigned in the same write as the course, from Needs CATP', async () => {
+		await setRequest({ teacherAssignedOn: '2026-09-10', gradesheetsEndedOn: '2026-11-01' });
+		await post({ id: 'req-1', course: 'T-RC' });
+		expect(writes()[0]).toEqual({
+			fields: {
+				[COURSE_FIELD]: { id: '10094' },
+				[ASSIGNED_FIELD]: null,
+				[COMPLETED_FIELD]: null,
+				[TEACHER_ASSIGNED_FIELD]: null
+			}
+		});
+	});
+
+	it('leaves the card’s Teacher Assigned alone from any other stage', async () => {
+		await setRequest({ teacherAssignedOn: '2026-09-10' });
+		await post({ id: 'req-1', course: 'T-RC' });
+		expect(JSON.stringify(writes())).not.toContain(TEACHER_ASSIGNED_FIELD);
 	});
 
 	it('clears the CIDs held behind the teacher and the examiner', async () => {
