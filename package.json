@@ -25,7 +25,6 @@
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
-		"@iconify/json": "^2.2.379",
 		"@indy-center/adapter-cloudflare": "^7.2.8-indy.3",
 		"@indy-center/centerline-svelte": "^0.4.0",
 		"@indy-center/centerline-tokens": "^0.4.0",
@@ -45,7 +44,6 @@
 		"svelte-check": "^4.0.0",
 		"tailwindcss": "^4.0.0",
 		"typescript": "^5.0.0",
-		"unplugin-icons": "^22.2.0",
 		"vite": "^7.0.4",
 		"vitest": "^3.2.4",
 		"wrangler": "^4.33.1"

@@ -1,7 +1,6 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, type Plugin } from 'vite';
-import Icons from 'unplugin-icons/vite';
 import { marked } from 'marked';
 
 /**
@@ -43,7 +42,7 @@ function markdown(): Plugin {
 }
 
 export default defineConfig({
-	plugins: [tailwindcss(), sveltekit(), Icons({ compiler: 'svelte' }), markdown()],
+	plugins: [tailwindcss(), sveltekit(), markdown()],
 	test: {
 		include: ['src/**/*.{test,spec}.{js,ts}']
 	}
