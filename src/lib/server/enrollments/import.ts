@@ -15,6 +15,7 @@ import { importLeftUnlinkedNotice } from './notices';
 import { applyIssueMove } from './status-sync';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import { isGradesheetsOn } from '$lib/server/courses/gradesheets';
+import { identityReads } from '$lib/server/teachers/initials';
 import {
 	gradesheetsEndedOnAfter,
 	isFirstAssignment,
@@ -120,6 +121,8 @@ export async function importBoardIssues(
 	const problems: BoardProblem[] = [];
 	// Students whose groups may have changed, for larry.
 	const regrouped: string[] = [];
+	// For the CID behind a name on an adopted card; asked only if one needs it.
+	const reads = identityReads(env);
 
 	for (const issue of issues) {
 		if (known.has(issue.key)) {
@@ -163,7 +166,7 @@ export async function importBoardIssues(
 			// The row predates the issue, so its status is still our `waitlist`.
 			// Bring it up to what the board says, through the one writer. Catching
 			// up is not a move anyone has just made, so it is not dated.
-			const applied = await applyIssueMove(db, issue, parsed.enrollment.updatedAt, now);
+			const applied = await applyIssueMove(db, issue, parsed.enrollment.updatedAt, now, reads);
 			if (applied.regrouped) regrouped.push(applied.regrouped);
 			await keepOwedEdition(env, db, applied.owesEdition, now);
 			result.adopted += 1;

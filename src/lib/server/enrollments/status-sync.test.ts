@@ -2,9 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
-import { enrollmentsTable } from '$lib/db/schema/enrollments';
-import { TEACHER_FIELD, type JiraStatusIssue } from '$lib/server/jira/status';
+import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import { teachersTable } from '$lib/db/schema/teachers';
+import { RE_INSTRUCTOR_FIELD, TEACHER_FIELD, type JiraStatusIssue } from '$lib/server/jira/status';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
+import { identityReads } from '$lib/server/teachers/initials';
+import { fakeIdentity, IDENTITY_ENV, usersWithInitials } from '$lib/testing/identity';
+import { holdTeacherCid } from './held-cids';
 import { applyIssueMove, dateCardMove, sweepWindowMinutes } from './status-sync';
 
 const NOW = new Date('2026-09-23T12:00:00Z');
@@ -228,6 +232,264 @@ describe('applyIssueMove with a request at Audit and a newer one', () => {
 		});
 		expect(await statusOf('e1')).toBe('completed');
 		expect(await statusOf('e2')).toBe('waitlist');
+	});
+});
+
+describe('applyIssueMove and the CID held behind a name on the card', () => {
+	const SEEN = new Date('2026-09-22T10:00:00Z');
+	// Three on the teacher roster, the first the longest, and one who has left.
+	const KIT = '1000011';
+	const LEE = '1000012';
+	const MAX = '1000013';
+	const GONE = '1000014';
+	let db: Database;
+	let identity: ReturnType<typeof fakeIdentity>;
+
+	/** Identity answering with these pairs; a CID given a number fails with it. */
+	function pairs(initials: Record<string, string | null | number>) {
+		const failing = Object.entries(initials).filter(([, pair]) => typeof pair === 'number');
+		const known = Object.entries(initials).filter(([, pair]) => typeof pair !== 'number');
+		identity = fakeIdentity({
+			users: {
+				...usersWithInitials(Object.fromEntries(known) as Record<string, string | null>),
+				...(Object.fromEntries(failing) as Record<string, number>)
+			}
+		});
+		vi.stubGlobal('fetch', identity.fetch);
+	}
+
+	beforeEach(async () => {
+		db = testDb();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		await db.insert(teachersTable).values([
+			{ cid: KIT, roles: ['INS'], joinedAt: new Date('2020-01-01T00:00:00Z') },
+			{ cid: LEE, roles: ['MTR'], joinedAt: new Date('2021-01-01T00:00:00Z') },
+			{ cid: MAX, roles: ['MTR'], joinedAt: new Date('2022-01-01T00:00:00Z') },
+			{
+				cid: GONE,
+				roles: ['MTR'],
+				joinedAt: new Date('2019-01-01T00:00:00Z'),
+				removedAt: new Date('2026-01-01T00:00:00Z')
+			}
+		]);
+		pairs({ [KIT]: 'KT', [LEE]: 'LE', [MAX]: 'MX', [GONE]: 'GN' });
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	async function request(values: Partial<InsertEnrollment> = {}) {
+		await db.insert(enrollmentsTable).values({
+			id: 'e1',
+			cid: '1000001',
+			course: 'S-GC',
+			status: 'rating-exam',
+			submittedName: 'Jo Rivera',
+			jiraIssueKey: 'TRK-1',
+			...values
+		});
+	}
+
+	const card = (teacher: string | null, examiner: string | null = null): JiraStatusIssue => ({
+		key: 'TRK-1',
+		fields: {
+			status: { name: 'Rating Exam' },
+			[TEACHER_FIELD]: teacher ? { value: teacher } : null,
+			[RE_INSTRUCTOR_FIELD]: examiner ? { value: examiner } : null
+		}
+	});
+	const read = (issue: JiraStatusIssue) =>
+		applyIssueMove(db, issue, SEEN, NOW, identityReads(IDENTITY_ENV));
+	const held = async () => {
+		const row = (await db.query.enrollmentsTable.findFirst({
+			where: eq(enrollmentsTable.id, 'e1')
+		}))!;
+		return {
+			teacher: row.teacher,
+			teacherCid: row.teacherCid,
+			reInstructor: row.reInstructor,
+			reInstructorCid: row.reInstructorCid
+		};
+	};
+
+	it('stores the CID of the one active teacher who holds a hand-typed pair', async () => {
+		await request();
+
+		const { outcome } = await read(card('KT', 'le'));
+
+		expect(outcome).toBe('updated');
+		expect(await held()).toEqual({
+			teacher: 'KT',
+			teacherCid: KIT,
+			reInstructor: 'le',
+			reInstructorCid: LEE
+		});
+	});
+
+	it('resolves a name our row already had, on a request from before the CIDs were kept', async () => {
+		await request({ teacher: 'KT', reInstructor: 'LE' });
+
+		const { outcome } = await read(card('KT', 'LE'));
+
+		expect(outcome).toBe('updated');
+		expect(await held()).toMatchObject({ teacherCid: KIT, reInstructorCid: LEE });
+	});
+
+	it('leaves it empty for a pair two active teachers hold', async () => {
+		pairs({ [KIT]: 'KT', [LEE]: 'KT', [MAX]: 'MX' });
+		await request();
+
+		await read(card('KT', 'KT'));
+
+		expect(await held()).toEqual({
+			teacher: 'KT',
+			teacherCid: null,
+			reInstructor: 'KT',
+			reInstructorCid: null
+		});
+	});
+
+	it('leaves it empty for a pair nobody holds, and for a former teacher’s', async () => {
+		await request();
+
+		await read(card('ZZ', 'GN'));
+
+		expect(await held()).toMatchObject({ teacherCid: null, reInstructorCid: null });
+	});
+
+	it('resolves a value that is an active teacher’s CID to that teacher, and a former teacher’s to nobody', async () => {
+		await request();
+
+		await read(card(LEE, GONE));
+
+		expect(await held()).toMatchObject({ teacherCid: LEE, reInstructorCid: null });
+	});
+
+	it('resolves the newer holder of a shared pair when the card names them by CID', async () => {
+		pairs({ [KIT]: 'KT', [LEE]: 'KT', [MAX]: 'MX' });
+		await request();
+
+		await read(card(null, LEE));
+
+		expect(await held()).toMatchObject({ reInstructorCid: LEE });
+	});
+
+	it('clears the held CID when the card’s field is empty', async () => {
+		await request({ teacher: 'KT', teacherCid: KIT, reInstructor: 'LE', reInstructorCid: LEE });
+
+		const { outcome } = await read(card(null, null));
+
+		expect(outcome).toBe('updated');
+		expect(await held()).toEqual({
+			teacher: null,
+			teacherCid: null,
+			reInstructor: null,
+			reInstructorCid: null
+		});
+	});
+
+	it('lets the held CID go when the card names another value, and resolves that one', async () => {
+		await request({ teacher: 'KT', teacherCid: KIT, reInstructor: 'LE', reInstructorCid: LEE });
+
+		await read(card('MX', 'ZZ'));
+
+		expect(await held()).toEqual({
+			teacher: 'MX',
+			teacherCid: MAX,
+			reInstructor: 'ZZ',
+			reInstructorCid: null
+		});
+	});
+
+	it('keeps the held CID while the card’s value is unchanged, whatever its holder’s pair is now, asking identity nothing', async () => {
+		// Lee wrote "LE" on the card, then changed pair; Kit took "LE" since.
+		pairs({ [KIT]: 'LE', [LEE]: 'QQ', [MAX]: 'MX' });
+		await request({ teacher: 'LE', teacherCid: LEE, reInstructor: 'MX', reInstructorCid: MAX });
+
+		const { outcome } = await read(card('LE', 'MX'));
+
+		expect(outcome).toBe('unchanged');
+		expect(await held()).toMatchObject({ teacherCid: LEE, reInstructorCid: MAX });
+		expect(identity.requests).toEqual([]);
+	});
+
+	it('keeps the CID the app held before its own write is read back: the card names its holder', async () => {
+		// Assign and claim hold the CID as soon as Jira takes the field; our row
+		// still has the old name, or none, when the card is read back.
+		await request({ teacher: 'KT', teacherCid: LEE, reInstructor: null, reInstructorCid: MAX });
+
+		await read(card('LE', 'MX'));
+
+		expect(await held()).toEqual({
+			teacher: 'LE',
+			teacherCid: LEE,
+			reInstructor: 'MX',
+			reInstructorCid: MAX
+		});
+	});
+
+	it('keeps the CID the app held when the card names its holder by CID', async () => {
+		// Lee is the newer holder of Kit's pair, so the board names Lee by CID.
+		pairs({ [KIT]: 'KT', [LEE]: 'KT', [MAX]: 'MX' });
+		await request({ teacher: 'MX', teacherCid: LEE });
+
+		await read(card(LEE));
+
+		expect(await held()).toMatchObject({ teacher: LEE, teacherCid: LEE });
+	});
+
+	it('lets the newer holder’s CID go when the card comes to name the shared pair: the older teacher’s, by initials', async () => {
+		pairs({ [KIT]: 'KT', [LEE]: 'KT', [MAX]: 'MX' });
+		await request({ reInstructor: LEE, reInstructorCid: LEE });
+
+		await read(card(null, 'KT'));
+
+		expect(await held()).toMatchObject({ reInstructor: 'KT', reInstructorCid: null });
+	});
+
+	it('resolves no pair while identity can’t be asked about a teacher, but still a CID', async () => {
+		pairs({ [KIT]: 'KT', [LEE]: 'LE', [MAX]: 500 });
+		await request();
+
+		await read(card('KT', LEE));
+
+		expect(await held()).toMatchObject({ teacherCid: null, reInstructorCid: LEE });
+	});
+
+	it('lets a held CID go when the card’s new value can’t be checked against identity', async () => {
+		pairs({ [KIT]: 'KT', [LEE]: 'LE', [MAX]: 500 });
+		await request({ teacher: 'KT', teacherCid: KIT, reInstructor: 'LE', reInstructorCid: LEE });
+
+		await read(card('LE', 'LE'));
+
+		expect(await held()).toMatchObject({ teacherCid: null, reInstructorCid: LEE });
+	});
+
+	it('holds nothing by pair when read with no reads of identity', async () => {
+		await request({ teacher: 'KT', teacherCid: KIT });
+
+		await applyIssueMove(db, card('LE', LEE), SEEN, NOW);
+
+		expect(await held()).toMatchObject({ teacherCid: null, reInstructorCid: null });
+	});
+
+	it('does not write over a CID held since the row was read', async () => {
+		await request({ teacher: 'KT', teacherCid: KIT });
+		// A change of teacher holds Lee's CID between this read's look at the row
+		// and its write; the card it was given still names Kit.
+		const reads = identityReads(IDENTITY_ENV);
+		const racing: typeof reads = {
+			async lookUp(cids) {
+				await holdTeacherCid(db, 'e1', LEE);
+				return reads.lookUp(cids);
+			}
+		};
+
+		await applyIssueMove(db, card('KT', 'ZZ'), SEEN, NOW, racing);
+
+		expect(await held()).toMatchObject({ teacherCid: LEE, reInstructor: 'ZZ' });
 	});
 });
 

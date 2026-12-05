@@ -177,6 +177,24 @@ describe('the ctrs records job, Rating Exam half', () => {
 		expect((await row('1')).status).toBe('certification-update');
 	});
 
+	it('holds the CID of the instructor it fills RE Instructor with, once the card is read back', async () => {
+		await addCard({ id: '1', cid: '1000001' });
+		fakeServices({ '1000001': [pass()] });
+
+		await checkCtrsRecords(db, fakeEnv().env, NOW);
+
+		expect(await row('1')).toMatchObject({ reInstructor: 'CD', reInstructorCid: '1000900' });
+	});
+
+	it('holds nobody’s CID when it fills RE Instructor with the VATUSA option', async () => {
+		await addCard({ id: '1', cid: '1000001', reInstructorCid: '1000800' });
+		fakeServices({ '1000001': [pass()] }, { options: ['AB', 'VATUSA'] });
+
+		await checkCtrsRecords(db, fakeEnv().env, NOW);
+
+		expect(await row('1')).toMatchObject({ reInstructor: 'VATUSA', reInstructorCid: null });
+	});
+
 	it('moves a fail to Needs CATP and names a different examiner', async () => {
 		await addCard({ id: '1', cid: '1000001', reInstructor: 'EF' });
 		const jira = fakeServices({ '1000001': [pass({ ots_status: 2, instructor_id: 1000555 })] });

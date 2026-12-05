@@ -510,12 +510,13 @@ describe('/teach ?/claimExam', () => {
 		expect(await held()).toBe('1000002');
 	});
 
-	it('holds nobody’s CID for a claim the card refuses as already taken', async () => {
+	// The read-back resolves the name already on the card to the one teacher who holds it.
+	it('does not hold the claimant’s CID for a claim the card refuses as already taken', async () => {
 		await addRequest({ status: 'rating-exam' });
 		examBoard({ [RE_INSTRUCTOR_FIELD]: { value: 'XX' } });
 
 		expect(await run('1000002')).toMatchObject({ status: 502 });
-		expect(await held()).toBeNull();
+		expect(await held()).toBe('1000003');
 	});
 
 	it('holds nobody’s CID when Jira won’t take the claim', async () => {

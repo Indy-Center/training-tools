@@ -665,6 +665,59 @@ describe('/students/[cid]/enrollments/[key] ?/edit saves', () => {
 		expect(jira.writes()).toEqual([{ [RE_INSTRUCTOR_FIELD]: { id: '102' } }]);
 	});
 
+	describe('and the CID held behind the examiner', () => {
+		const examiner = async () => {
+			const row = (await db.query.enrollmentsTable.findFirst())!;
+			return { reInstructor: row.reInstructor, reInstructorCid: row.reInstructorCid };
+		};
+		/** The card with no teacher, claimed by HI through the app. */
+		async function claimedByHi() {
+			await addRow({ teacher: null, reInstructorCid: HI });
+			return stubBoard({ fields: { [TEACHER_FIELD]: null } });
+		}
+
+		it('replaces a claimed examiner with another teacher: theirs is the CID held after the read', async () => {
+			await claimedByHi();
+
+			expect(await actions.edit(post({ examiner: 'SW' }))).toEqual({ edited: 'TRK-9001' });
+
+			expect(await examiner()).toEqual({ reInstructor: 'SW', reInstructorCid: SW });
+		});
+
+		it('replaces a claimed examiner with a value that is no teacher’s: nobody’s CID is held', async () => {
+			await claimedByHi();
+
+			expect(await actions.edit(post({ examiner: 'VATUSA' }))).toEqual({ edited: 'TRK-9001' });
+
+			expect(await examiner()).toEqual({ reInstructor: 'VATUSA', reInstructorCid: null });
+		});
+
+		it('clears a claimed examiner: nobody’s CID is held', async () => {
+			await claimedByHi();
+
+			expect(await actions.edit(post({ examiner: '' }))).toEqual({ edited: 'TRK-9001' });
+
+			expect(await examiner()).toEqual({ reInstructor: null, reInstructorCid: null });
+		});
+
+		it('sets an examiner on a card that had none: their CID is held', async () => {
+			await addRow({ reInstructor: null });
+			stubBoard({ fields: { [RE_INSTRUCTOR_FIELD]: null } });
+
+			expect(await actions.edit(post({ examiner: 'HI' }))).toEqual({ edited: 'TRK-9001' });
+
+			expect(await examiner()).toEqual({ reInstructor: 'HI', reInstructorCid: HI });
+		});
+
+		it('keeps the claimant’s CID through an edit that leaves the examiner alone', async () => {
+			await claimedByHi();
+
+			expect(await actions.edit(post({ removed: '2026-10-03' }))).toEqual({ edited: 'TRK-9001' });
+
+			expect(await examiner()).toEqual({ reInstructor: 'HI', reInstructorCid: HI });
+		});
+	});
+
 	it('saves a move to Audit that will be held: the warning never refuses', async () => {
 		await addRow();
 		const jira = stubBoard({ fields: { [JIRA_FIELDS.trainingCompleted]: null } });

@@ -353,6 +353,43 @@ describe('processRosterRemovals: restore a student back on the home roster', () 
 		});
 	}
 
+	it('clears the CID held behind a Teacher the restore takes off the card', async () => {
+		await db.update(teachersTable).set({ status: 'loa' }).where(eq(teachersTable.cid, '2000001'));
+		await addMember({ cid: '1000001' });
+		await addRemoved({
+			id: 'a',
+			cid: '1000001',
+			from: 'in-training',
+			teacher: 'QX',
+			teacherCid: '2000001'
+		});
+		fakeJira({ 'TRK-a': { status: 'Removed', teacher: 'QX' } });
+
+		await processRosterRemovals(db, fakeLarry().env, NOW);
+
+		expect(await row('a')).toMatchObject({ status: 'waitlist', teacher: null, teacherCid: null });
+	});
+
+	it('keeps the CID held behind a Teacher the restore leaves on the card', async () => {
+		await addMember({ cid: '1000001' });
+		await addRemoved({
+			id: 'a',
+			cid: '1000001',
+			from: 'in-training',
+			teacher: 'QX',
+			teacherCid: '2000001'
+		});
+		fakeJira({ 'TRK-a': { status: 'Removed', teacher: 'QX' } });
+
+		await processRosterRemovals(db, fakeLarry().env, NOW);
+
+		expect(await row('a')).toMatchObject({
+			status: 'in-training',
+			teacher: 'QX',
+			teacherCid: '2000001'
+		});
+	});
+
 	it('leaves a student still away, and a closed window, alone', async () => {
 		await addMember({ cid: '1000001', leftHomeAt: LEFT, membership: 'visit' });
 		await addMember({ cid: '1000002' });

@@ -783,8 +783,24 @@ card or a notice can still name them), with one lookup each
   `src/lib/server/enrollments/held-cids.ts`), written straight after Jira
   accepts the field: assigning or changing a teacher holds the teacher's, a
   claim the examiner's, whichever value TRK's list names them by. A release
-  clears the examiner's, and Change course clears both. A name typed on the
-  board, and a request from before the columns, holds none.
+  clears the examiner's, and Change course clears both.
+- **The CID behind a name on a card that is read.** Every read of a card
+  (`applyIssueMove()`: the webhook, the sweep, the read-back after a step
+  here) settles the CID behind `Teacher` and behind `RE Instructor` in the
+  same write as the name (`heldCidAfter()` in `held-cids.ts`). An empty field
+  holds nobody. A held CID stays while the card shows the value our row has,
+  whatever its holder's pair is now, and when the card shows what the app
+  writes for its holder (their CID, or the value TRK's list names them by):
+  the read after the app's own write. Any other value is one the app didn't
+  write (typed on the board, set by Edit card, filled by the CTRS read-back,
+  or a name from before the columns), and whoever was held is let go: it
+  becomes the active teacher whose CID it is, or the one active teacher who
+  holds it as their pair in identity. A pair two active teachers hold, or
+  none, holds nobody, and initials decide as below. While identity can't be
+  asked about every teacher, no pair is resolved and a held CID the card's
+  new value can't be checked against is let go; only a CID on the card is
+  matched. A CID resolved this way stands like one the app wrote: it changes
+  only when the card's value does.
 - **Whose a request is.** One function says, `isTheirs()` in
   `$lib/teachers.ts`, as its teacher or as its examiner, and every check asks
   it: who may end the training, change the next lesson, edit availability and
