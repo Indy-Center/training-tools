@@ -137,6 +137,7 @@ describe('readRecordsPanel', () => {
 		/** A gradesheet as the caller gives it: X-GC-1, taught by Kit in the sweatbox. */
 		const sheet = (overrides: Partial<PanelGradesheet> = {}): PanelGradesheet => ({
 			id: 'gs-1',
+			cid: STUDENT,
 			planCode: 'X-GC-1',
 			planTitle: 'Made-up lesson one',
 			teacherCid: TAUGHT_BY,

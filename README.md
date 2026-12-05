@@ -1446,7 +1446,12 @@ records that teacher has filed at Indy Center, all time. They come from the
 facility's one list (`readFacilityRecords`, `GET /v2/facility/ZID/training/records`,
 unpaged), through the same cache, so every viewer of every teacher's page shares
 one request per 15 minutes; a record filed or changed shows up to 15 minutes
-late. A former teacher's page has it too.
+late. A former teacher's page has it too. It also lists every gradesheet the
+teacher filed, on any request and whatever course it is on now, voided ones
+included (`teacherPanelGradesheets()`, `readTeacherRecordsPanel()`): the same
+rows as the request page, each linked only where `gradesheetReader()` lets the
+viewer read it. A gradesheet whose record VATUSA holds stands for that record.
+While VATUSA can't be read the gradesheets still list, under the line saying so.
 
 ### Lessons
 

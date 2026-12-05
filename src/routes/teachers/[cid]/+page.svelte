@@ -289,6 +289,7 @@
 		<!-- The student page's panel, naming each record's student. -->
 		<TrainingRecords
 			records={data.records}
+			readable={data.vatusaReadable}
 			person="student"
 			empty="No training records filed on VATUSA."
 			class="order-5 lg:order-none"
