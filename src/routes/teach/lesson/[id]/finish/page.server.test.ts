@@ -23,7 +23,7 @@ import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { fakeLarry } from '$lib/testing/larry';
 import { describeNamedActions } from '$lib/testing/named-actions';
-import { rosterMember, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { NEWER_TEACHER, rosterMember, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { fakeVatsim } from '$lib/testing/vatsim';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { actions, load } from './+page.server';
@@ -1421,6 +1421,35 @@ describe('/teach/lesson/[id]/finish ending the course', () => {
 		});
 		expect(await sheets()).toEqual([]);
 		expect(trk.moves()).toEqual([]);
+	});
+
+	it.each([
+		['the held CID’s teacher, not the pair’s first holder', NEWER_TEACHER.cid, 'Nia Newer'],
+		['the pair’s first holder where no CID is held', null, 'Sam Teacher']
+	])('names to a cover %s', async (_, held, name) => {
+		vi.setSystemTime(new Date('2026-11-21T03:00:00Z'));
+		await seedStudent(db, {
+			member: null,
+			request: null,
+			teacher: { cid: NEWER_TEACHER.cid, initials: TEACHER.initials },
+			teacherMember: { firstName: NEWER_TEACHER.firstName, lastName: NEWER_TEACHER.lastName }
+		});
+		await db.update(enrollmentsTable).set({ teacherCid: held });
+		await db.insert(teachersTable).values({ cid: OTHER, roles: ['MTR'] });
+		await db
+			.insert(rosterMembersTable)
+			.values(rosterMember({ cid: OTHER, firstName: 'Alex', lastName: 'Cover' }));
+		const users = usersWithInitials({
+			[TEACHER.cid]: TEACHER.initials,
+			[NEWER_TEACHER.cid]: TEACHER.initials,
+			[OTHER]: 'AC'
+		});
+		vi.stubGlobal('fetch', identityBeside(routeFetch(cms, vatusa), { users }).fetch);
+		const id = await lastLesson(OTHER);
+
+		const data = (await loadAs(OTHER, id)) as Loaded & { assignedTeacher: string | null };
+
+		expect(data.assignedTeacher).toBe(name);
 	});
 
 	it('keeps the move on the gradesheet with Jira’s message when Jira refuses it, and sends the teacher on', async () => {

@@ -252,6 +252,58 @@ describe('announceArrivals: the rating exam post, by the 40% rule', () => {
 	});
 });
 
+describe('announceArrivals: the examiner a claim names', () => {
+	const NEWER = '2000006';
+
+	/** The exam posted, then QZ (held by two active teachers) set as its examiner. */
+	async function claimedBy(held: string | null) {
+		await db.insert(teachersTable).values({ cid: NEWER, roles: ['INS'] });
+		await db.insert(rosterMembersTable).values({
+			cid: NEWER,
+			firstName: 'Nia',
+			lastName: 'Newer',
+			rating: 4,
+			ratingShort: 'S3',
+			membership: 'home' as const,
+			facility: 'ZID',
+			data: {} as never
+		});
+		vi.stubGlobal(
+			'fetch',
+			fakeIdentity({
+				users: usersWithInitials({
+					[TEACHER]: 'QX',
+					[EVALUATOR]: 'QZ',
+					[ANOTHER]: null,
+					[ON_LOA]: 'QL',
+					[LEFT]: 'QG',
+					[NEWER]: 'QZ'
+				})
+			}).fetch
+		);
+		const { env, edits } = fakeLarry();
+		await announceArrivals(db, env);
+		await db
+			.update(enrollmentsTable)
+			.set({ reInstructor: 'QZ', reInstructorCid: held })
+			.where(eq(enrollmentsTable.id, 'exam'));
+		await announceArrivals(db, env);
+		return { edits, status: (await exam()).examMessageStatus };
+	}
+
+	it('is the teacher whose CID the request holds, not the pair’s other holder', async () => {
+		const { status } = await claimedBy(NEWER);
+
+		expect(status).toBe('Claimed by Nia Newer');
+	});
+
+	it('is the pair’s current holder by value where no CID is held', async () => {
+		const { status } = await claimedBy(null);
+
+		expect(status).toBe(`Claimed by Jo ${EVALUATOR}`);
+	});
+});
+
 describe('announceArrivals: the rating exam post after a claim', () => {
 	const examiner = (reInstructor: string | null) =>
 		db.update(enrollmentsTable).set({ reInstructor }).where(eq(enrollmentsTable.id, 'exam'));

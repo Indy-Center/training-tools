@@ -9,7 +9,7 @@ import {
 import { mayEditAvailability, validateAvailability } from '$lib/enrollment';
 import { NOTIFICATION_LABELS } from '$lib/enrollment-status';
 import { isInRestoreWindow } from '$lib/roster-removal';
-import { findTeacher } from '$lib/teachers';
+import { teacherNamed } from '$lib/teachers';
 import { SITE_URL } from '$lib/config';
 import { adf } from '$lib/server/jira/enrollment';
 import { JIRA_FIELDS, JIRA_NOTIFICATION_OPTIONS } from '$lib/server/jira/fields';
@@ -185,7 +185,7 @@ async function tellTeacher(
 	if (!enrollment.teacher?.trim()) return null;
 	try {
 		const [{ teachers }, people] = await Promise.all([readTeachers(db, reads), getPeople(db)]);
-		const teacher = findTeacher(enrollment.teacher, teachers);
+		const teacher = teacherNamed(enrollment, 'teacher', teachers);
 		if (!teacher) {
 			console.warn(
 				`[training-tools] availability: nobody to tell for the card's teacher "${enrollment.teacher}"`

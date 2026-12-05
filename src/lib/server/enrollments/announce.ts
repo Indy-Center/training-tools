@@ -2,7 +2,7 @@ import { and, asc, eq, isNotNull, isNull, ne, or } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { highestCertification } from '$lib/certifications';
-import { findTeacher } from '$lib/teachers';
+import { teacherNamed } from '$lib/teachers';
 import { mayExamine } from './examiners';
 import { readTrainingShares } from './training-share';
 import { getLiveCredentialsByCid } from '$lib/server/certifications';
@@ -60,7 +60,7 @@ type People = {
 	evaluators: (request: Enrollment) => Promise<string[]>;
 	holds: (cid: string) => string | null;
 	/** Who TRK's `RE Instructor` value names, by name when they are one of our teachers. */
-	examinerName: (value: string | null) => string | null;
+	examinerName: (request: Pick<Enrollment, 'reInstructor' | 'reInstructorCid'>) => string | null;
 };
 
 /** Throws while any teacher's initials can't be read: who a card names would be a guess. */
@@ -95,10 +95,10 @@ async function loadPeople(
 			return teachers.filter((_, index) => answers[index].ok).map((teacher) => teacher.cid);
 		},
 		holds: (cid) => highestCertification(credentials.get(cid) ?? [])?.code ?? null,
-		examinerName: (value) => {
-			if (!value?.trim()) return null;
-			const teacher = findTeacher(value, teachers);
-			return (teacher && people.get(teacher.cid)?.name) || value.trim();
+		examinerName: (request) => {
+			if (!request.reInstructor?.trim()) return null;
+			const teacher = teacherNamed(request, 'examiner', teachers);
+			return (teacher && people.get(teacher.cid)?.name) || request.reInstructor.trim();
 		}
 	};
 }
@@ -270,7 +270,7 @@ async function updateExamPosts(
 		const status = examStatus({
 			status: enrollment.status,
 			withdrawn: enrollment.withdrawnAt !== null,
-			examiner: people.examinerName(enrollment.reInstructor)
+			examiner: people.examinerName(enrollment)
 		});
 		if (status === shown) continue;
 

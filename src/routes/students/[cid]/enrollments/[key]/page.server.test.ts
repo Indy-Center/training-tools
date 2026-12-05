@@ -10,7 +10,14 @@ import {
 } from '$lib/testing/identity';
 import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
 import { routeFetch } from '$lib/testing/fetch';
-import { STUDENT, TEACHER, seedGradesheet, seedStudent } from '$lib/testing/seed';
+import {
+	NEWER_TEACHER,
+	STUDENT,
+	TEACHER,
+	seedGradesheet,
+	seedSharedPair,
+	seedStudent
+} from '$lib/testing/seed';
 import { saveShares } from '$lib/server/enrollments/training-share';
 import { fakeVatusaRecords, type SeededRecord } from '$lib/testing/vatusa';
 import { describeNamedActions } from '$lib/testing/named-actions';
@@ -121,6 +128,27 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 		expect(data.jiraUrl).toBe('https://jira.test/browse/TRK-1');
 		expect(data.row).toMatchObject({ id: 'req-1', status: 'in-training' });
 		expect(data).not.toHaveProperty('comments');
+	});
+
+	it.each([
+		['the held CID’s teacher and examiner', NEWER_TEACHER.cid, 'Nia Newer'],
+		['the pair’s first holder where no CID is held', null, 'Sam Teacher']
+	])('names %s when two teachers share a pair', async (_, held, name) => {
+		const db = testDb();
+		const { users } = await seedSharedPair(db, {
+			teacherCid: held,
+			reInstructor: TEACHER.initials,
+			reInstructorCid: held,
+			status: 'rating-exam'
+		});
+		vi.stubGlobal(
+			'fetch',
+			identityBeside(routeFetch(fakeBoard({ 'TRK-1': { status: 'Rating Exam' } })), { users }).fetch
+		);
+
+		const data = await run(db);
+
+		expect(data.request).toMatchObject({ teacher: name, examiner: name });
 	});
 
 	it("gives Enrollment details the card's fields and the reasons an admin may choose, reading no comments", async () => {

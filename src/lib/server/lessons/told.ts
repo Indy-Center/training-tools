@@ -16,7 +16,7 @@ import type { Database } from '$lib/server/db';
 import { notifyDirect, type DirectOutcome } from '$lib/server/notify';
 import { getPeople } from '$lib/server/roster';
 import { readTeachers, type IdentityReads } from '$lib/server/teachers';
-import { findTeacher } from '$lib/teachers';
+import { teacherNamed } from '$lib/teachers';
 import {
 	coverMessage,
 	gradesheetCorrectedMessage,
@@ -137,7 +137,10 @@ export async function tellGradesheetSaved(
 	env: Partial<Env> | undefined,
 	reads: IdentityReads,
 	sheet: Gradesheet,
-	request: Pick<Enrollment, 'teacher' | 'notificationPreference' | 'submittedName' | 'jiraIssueKey'>
+	request: Pick<
+		Enrollment,
+		'teacher' | 'teacherCid' | 'notificationPreference' | 'submittedName' | 'jiraIssueKey'
+	>
 ): Promise<Told> {
 	const told: Told = { student: null, assignedTeacher: null };
 	try {
@@ -152,7 +155,7 @@ export async function tellGradesheetSaved(
 		// A cover: the card names a teacher, and not the one who filed.
 		if (request.teacher?.trim()) {
 			const { teachers } = await readTeachers(db, reads);
-			const assigned = findTeacher(request.teacher, teachers);
+			const assigned = teacherNamed(request, 'teacher', teachers);
 			if (!assigned) {
 				console.warn(
 					`[training-tools] gradesheet ${sheet.id}: nobody to tell for the card's teacher "${request.teacher}"`

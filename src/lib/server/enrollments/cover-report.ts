@@ -11,7 +11,7 @@ import type { Database } from '$lib/server/db';
 import { notifyDirect, type DirectNotice, type DirectOutcome } from '$lib/server/notify';
 import { getPeople } from '$lib/server/roster';
 import { readTeachers, type IdentityReads } from '$lib/server/teachers';
-import { findTeacher } from '$lib/teachers';
+import { teacherNamed } from '$lib/teachers';
 import { vatusaControllerUrl } from '$lib/training-records';
 import { teacherStudentField } from './notices';
 
@@ -60,13 +60,16 @@ export async function tellCoverReport(
 	db: Database,
 	env: Partial<Env> | undefined,
 	reads: IdentityReads,
-	request: Pick<Enrollment, 'id' | 'cid' | 'teacher' | 'submittedName' | 'jiraIssueKey'>,
+	request: Pick<
+		Enrollment,
+		'id' | 'cid' | 'teacher' | 'teacherCid' | 'submittedName' | 'jiraIssueKey'
+	>,
 	filed: Pick<CoverReport, 'coverName' | 'start' | 'position'>
 ): Promise<DirectOutcome | null> {
 	if (!request.teacher?.trim()) return null;
 	try {
 		const { teachers } = await readTeachers(db, reads);
-		const assigned = findTeacher(request.teacher, teachers);
+		const assigned = teacherNamed(request, 'teacher', teachers);
 		if (!assigned) {
 			console.warn(
 				`[training-tools] request ${request.id}: nobody to tell for the card's teacher "${request.teacher}"`

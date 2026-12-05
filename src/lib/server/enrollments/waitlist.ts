@@ -35,7 +35,13 @@ import {
 	fetchAcademyTranscript,
 	VatusaError
 } from '$lib/server/vatusa';
-import { findTeacher, isTheirs, slotSummary, teachRefusal, type TeachRefusal } from '$lib/teachers';
+import {
+	isTheirs,
+	slotSummary,
+	teachRefusal,
+	teacherNamed,
+	type TeachRefusal
+} from '$lib/teachers';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { academyExamFor, firstPass, pickAcademyAssigner, teacherGate } from '$lib/vatusa-academy';
 import { staffOffers } from '$lib/staff-actions';
@@ -130,10 +136,12 @@ export async function getWaitlistSheet(
 					(b.slots.available ?? -1) - (a.slots.available ?? -1) || a.label.localeCompare(b.label)
 			);
 
-	/** A board value (initials, or a CID) as the person it stands for. */
-	const assigneeName = (value: string | null): string | null => {
+	/** A board value (initials, or a CID) as the person it stands for: the request's held CID's where it has one. */
+	const assigneeName = (
+		value: string | null,
+		match: (typeof teachers)[number] | null
+	): string | null => {
 		if (!value) return null;
-		const match = findTeacher(value, teachers);
 		return match ? teacherLabel(match, people.get(match.cid)) : value;
 	};
 
@@ -154,13 +162,17 @@ export async function getWaitlistSheet(
 			seen.set(enrollment.course, position);
 		}
 		const person = people.get(enrollment.cid);
+		const assigned = teacherNamed(enrollment, 'teacher', teachers);
 
 		return {
 			id: enrollment.id,
 			status: enrollment.status as SheetStatus,
-			teacher: assigneeName(enrollment.teacher),
-			teacherCid: findTeacher(enrollment.teacher, teachers)?.cid ?? null,
-			examiner: assigneeName(enrollment.reInstructor),
+			teacher: assigneeName(enrollment.teacher, assigned),
+			teacherCid: assigned?.cid ?? null,
+			examiner: assigneeName(
+				enrollment.reInstructor,
+				teacherNamed(enrollment, 'examiner', teachers)
+			),
 			cid: enrollment.cid,
 			name: person?.name ?? enrollment.submittedName,
 			ratingShort: person?.ratingShort ?? enrollment.submittedRating,
@@ -239,10 +251,10 @@ export async function getLeftTheRoster(
 	]);
 	if (requests.length === 0) return [];
 
-	const teacherName = (value: string | null): string | null => {
-		if (!value) return null;
-		const match = findTeacher(value, teachers);
-		return match ? teacherLabel(match, people.get(match.cid)) : value;
+	const teacherName = (request: Pick<Enrollment, 'teacher' | 'teacherCid'>): string | null => {
+		if (!request.teacher) return null;
+		const match = teacherNamed(request, 'teacher', teachers);
+		return match ? teacherLabel(match, people.get(match.cid)) : request.teacher;
 	};
 
 	return requests.map((request) => ({
@@ -252,7 +264,7 @@ export async function getLeftTheRoster(
 		course: request.course,
 		courseName: findCourse(request.course)?.name ?? request.course,
 		from: request.rosterRemovedFrom!,
-		teacher: teacherName(request.teacher),
+		teacher: teacherName(request),
 		leftHomeOn: toFacilityDate(request.leftHomeAt!),
 		restoreBy: toFacilityDate(request.restoreBy!),
 		issueKey: request.jiraIssueKey

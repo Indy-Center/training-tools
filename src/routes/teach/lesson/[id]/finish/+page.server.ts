@@ -32,7 +32,7 @@ import {
 	canCompleteTraining,
 	type AfterTraining
 } from '$lib/course-completion';
-import { findTeacher } from '$lib/teachers';
+import { teacherNamed } from '$lib/teachers';
 import { presetPosition } from '$lib/server/lessons/position';
 import { getPeople } from '$lib/server/roster';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
@@ -136,7 +136,7 @@ async function whoEnds(
 	const me = teachers.find((teacher) => teacher.cid === cid);
 	if (me && canCompleteTraining(request, me)) return { ...none, endings: courseEndings };
 
-	const assigned = findTeacher(request.teacher, teachers);
+	const assigned = teacherNamed(request, 'teacher', teachers);
 	if (!assigned || assigned.cid === cid) return none;
 	return { ...none, assignedTeacher: people.get(assigned.cid)?.name ?? assigned.cid };
 }

@@ -56,13 +56,16 @@ export async function ownRequestPeople(
 	env: Partial<Env> | undefined,
 	db: Database,
 	reads: IdentityReads,
-	request: Pick<Enrollment, 'status' | 'teacher' | 'reInstructor'>,
+	request: Pick<
+		Enrollment,
+		'status' | 'teacher' | 'teacherCid' | 'reInstructor' | 'reInstructorCid'
+	>,
 	{ paused = false }: { paused?: boolean } = {}
 ): Promise<OwnRequestPeople> {
 	const [found, examiner] = await Promise.all([
-		findTeacherWithCid(db, reads, request.teacher),
+		findTeacherWithCid(db, reads, request.teacher, request.teacherCid),
 		request.status === 'rating-exam'
-			? findTeacherForStudent(db, reads, request.reInstructor)
+			? findTeacherForStudent(db, reads, request.reInstructor, request.reInstructorCid)
 			: Promise.resolve(null)
 	]);
 	const bio = found?.cid && !paused ? await readBio(env, found.cid) : null;
