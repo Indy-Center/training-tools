@@ -3,7 +3,6 @@
 	import { invalidateAll } from '$app/navigation';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import {
-		Alert,
 		Button,
 		Checkbox,
 		DropdownMenu,
@@ -11,15 +10,16 @@
 		Field,
 		Modal,
 		Select,
-		Textarea,
 		confirmAction,
 		toast
 	} from '@indy-center/centerline-svelte';
 	import type { RemovalReasonChoice } from '$lib/card-page';
-	import ReleaseExamDialog from '$lib/components/teachers/ReleaseExamDialog.svelte';
-	import { COURSES } from '$lib/courses';
-	import { courseChangeWarnings } from '$lib/course-change';
+	import ChangeCourseDialog from '$lib/components/ChangeCourseDialog.svelte';
+	import ChangeNextLessonDialog from '$lib/components/ChangeNextLessonDialog.svelte';
 	import PlaceDialog from '$lib/components/PlaceDialog.svelte';
+	import RemoveDialog from '$lib/components/RemoveDialog.svelte';
+	import ReleaseExamDialog from '$lib/components/teachers/ReleaseExamDialog.svelte';
+	import { vatusaConfirm } from '$lib/vatusa-confirm';
 	import { slotsLabel, type WaitlistRow } from '$lib/waitlist';
 	import { rowActions, type MenuAction } from '../../../../waitlist/row-actions';
 
@@ -62,7 +62,6 @@
 	let removing = $state(false);
 	let placing = $state(false);
 	let teacher = $state('');
-	let reason = $state('');
 	let allowing = $state(false);
 	let allowTeacher = $state('');
 	let approved = $state(false);
@@ -79,16 +78,7 @@
 	const offers = (action: MenuAction) => offered.menu.includes(action);
 
 	let changingCourse = $state(false);
-	let newCourse = $state('');
 	let changingNext = $state(false);
-	let nextPlan = $state('');
-	const losses = $derived(newCourse === '' ? [] : courseChangeWarnings(row, newCourse));
-
-	function changeNext() {
-		nextPlan =
-			(row.choices.find((choice) => choice.code === row.lesson?.code) ?? row.choices[0])?.id ?? '';
-		changingNext = true;
-	}
 
 	const submitted: SubmitFunction = () => {
 		busy = true;
@@ -195,22 +185,12 @@
 	>
 		{#if offered.vatusa === 'completeVatusa'}
 			<DropdownMenuItem
-				onclick={() =>
-					post('completeVatusa', {
-						title: `Manually mark the VATUSA ${row.exam} course as passed for ${row.name}?`,
-						confirmLabel: 'Mark passed'
-					})}
+				onclick={() => post('completeVatusa', vatusaConfirm('completeVatusa', row))}
 			>
 				Mark {row.exam} passed
 			</DropdownMenuItem>
 		{:else if offered.vatusa === 'assignVatusa'}
-			<DropdownMenuItem
-				onclick={() =>
-					post('assignVatusa', {
-						title: `Assign the VATUSA ${row.exam} course to ${row.name}?`,
-						confirmLabel: `Assign ${row.exam}`
-					})}
-			>
+			<DropdownMenuItem onclick={() => post('assignVatusa', vatusaConfirm('assignVatusa', row))}>
 				Assign {row.exam}
 			</DropdownMenuItem>
 		{/if}
@@ -230,17 +210,10 @@
 			<DropdownMenuItem onclick={() => post('keepInLine')}>Keep in line</DropdownMenuItem>
 		{/if}
 		{#if offers('changeCourse')}
-			<DropdownMenuItem
-				onclick={() => {
-					newCourse = '';
-					changingCourse = true;
-				}}
-			>
-				Change course
-			</DropdownMenuItem>
+			<DropdownMenuItem onclick={() => (changingCourse = true)}>Change course</DropdownMenuItem>
 		{/if}
 		{#if offers('changeNextLesson')}
-			<DropdownMenuItem onclick={changeNext}>Change next lesson</DropdownMenuItem>
+			<DropdownMenuItem onclick={() => (changingNext = true)}>Change next lesson</DropdownMenuItem>
 		{/if}
 		{#if place}
 			<DropdownMenuItem onclick={() => (placing = true)}>Place at a lesson plan</DropdownMenuItem>
@@ -272,14 +245,7 @@
 			</DropdownMenuItem>
 		{/if}
 		{#if offers('removeStudent')}
-			<DropdownMenuItem
-				onclick={() => {
-					reason = '';
-					removing = true;
-				}}
-			>
-				Remove
-			</DropdownMenuItem>
+			<DropdownMenuItem onclick={() => (removing = true)}>Remove</DropdownMenuItem>
 		{/if}
 	</DropdownMenu>
 </div>
@@ -380,105 +346,11 @@
 {/if}
 
 {#if offers('changeCourse')}
-	<Modal bind:open={changingCourse} title="Change course: {row.name}" size="sm">
-		<form
-			id="course-form"
-			method="POST"
-			action="?/changeCourse"
-			use:enhance={submitted}
-			class="flex flex-col gap-6"
-		>
-			<input type="hidden" name="id" value={row.id} />
-			<Field
-				label="New course"
-				hint="{row.name} keeps their date joined and their place in line."
-				required
-			>
-				{#snippet children(control)}
-					<Select {...control} name="course" bind:value={newCourse}>
-						<option value="" disabled>Choose a course</option>
-						{#each COURSES.filter((course) => course.code !== row.course) as course (course.code)}
-							<option value={course.code}>{course.name} ({course.code})</option>
-						{/each}
-					</Select>
-				{/snippet}
-			</Field>
-			{#each losses as loss (loss)}
-				<Alert level="caution">{loss}</Alert>
-			{/each}
-		</form>
-		{#snippet actions()}
-			<Button variant="secondary" onclick={() => (changingCourse = false)}>Cancel</Button>
-			<Button type="submit" form="course-form" {busy} busyLabel="Saving" disabled={!newCourse}>
-				Change course
-			</Button>
-		{/snippet}
-	</Modal>
+	<ChangeCourseDialog bind:open={changingCourse} {row} {busy} {submitted} />
 {/if}
 
 {#if offers('changeNextLesson')}
-	<Modal bind:open={changingNext} title="Change next lesson: {row.name}">
-		<form id="next-form" method="POST" action="?/changeNextLesson" use:enhance={submitted}>
-			<input type="hidden" name="id" value={row.id} />
-			<Field
-				label="Next lesson"
-				hint="{row.teacher
-					? `${row.name} and ${row.teacher} see this.`
-					: `${row.name} sees this.`} A lesson plan that wasn’t passed stays outstanding."
-			>
-				{#snippet children(control)}
-					<Select {...control} name="plan" bind:value={nextPlan}>
-						{#each row.choices as choice (choice.id)}
-							<option value={choice.id}>{choice.code} {choice.title}</option>
-						{/each}
-					</Select>
-				{/snippet}
-			</Field>
-		</form>
-		{#snippet actions()}
-			<Button variant="secondary" onclick={() => (changingNext = false)}>Cancel</Button>
-			<Button type="submit" form="next-form" {busy} busyLabel="Saving" disabled={!nextPlan}>
-				Save
-			</Button>
-		{/snippet}
-	</Modal>
+	<ChangeNextLessonDialog bind:open={changingNext} {row} {busy} {submitted} />
 {/if}
 
-<Modal bind:open={removing} title="Remove {row.name} from {row.courseName}?" size="sm">
-	<form
-		id="remove-form"
-		method="POST"
-		action="?/removeStudent"
-		use:enhance={submitted}
-		class="flex flex-col gap-6"
-	>
-		<input type="hidden" name="id" value={row.id} />
-		<p>
-			Remove is for a request staff are ending: no response, not eligible, a duplicate or mistake,
-			or another reason. The reason goes on the card. If the student is giving it up, use Withdraw.
-		</p>
-		<Field label="Reason" required>
-			{#snippet children(control)}
-				<Select {...control} name="reason" bind:value={reason}>
-					<option value="" disabled>Choose a reason</option>
-					{#each removalReasons as choice (choice.name)}
-						<option value={choice.name}>{choice.label}</option>
-					{/each}
-				</Select>
-			{/snippet}
-		</Field>
-	</form>
-	{#snippet actions()}
-		<Button variant="secondary" onclick={() => (removing = false)}>Cancel</Button>
-		<Button
-			type="submit"
-			form="remove-form"
-			variant="danger"
-			{busy}
-			busyLabel="Removing"
-			disabled={!reason}
-		>
-			Remove
-		</Button>
-	{/snippet}
-</Modal>
+<RemoveDialog bind:open={removing} {row} {removalReasons} {busy} {submitted} />

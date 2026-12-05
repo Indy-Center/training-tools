@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { Button, Icon, Time, confirmAction } from '@indy-center/centerline-svelte';
 	import { mdiCheckCircle } from '@mdi/js';
+	import { vatusaConfirm } from '$lib/vatusa-confirm';
 	import type { WaitlistRow } from '$lib/waitlist';
 	import { posting } from './posting';
 	import { rowActions } from './row-actions';
@@ -23,19 +24,7 @@
 	const step = $derived(rowActions(row).vatusa);
 
 	function ask() {
-		return confirmAction(
-			step === 'assignVatusa'
-				? {
-						title: `Assign the VATUSA ${row.exam} course to ${row.name}?`,
-						message: '',
-						confirmLabel: `Assign ${row.exam}`
-					}
-				: {
-						title: `Manually mark the VATUSA ${row.exam} course as passed for ${row.name}?`,
-						message: '',
-						confirmLabel: 'Mark passed'
-					}
-		);
+		return confirmAction(vatusaConfirm(step ?? 'completeVatusa', row));
 	}
 </script>
 
