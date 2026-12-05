@@ -103,6 +103,33 @@ const step = (
 });
 
 /**
+ * The words of the steps that read differently by state, in one place. Every
+ * other step keeps one label in every state.
+ */
+const WORDS = {
+	teacher: {
+		upcoming: 'Teacher assignment',
+		current: 'Waiting for a teacher assignment',
+		done: 'Teacher assigned'
+	},
+	'vatusa-assigned': {
+		current: 'Waiting for the VATUSA Academy course to be assigned',
+		done: 'VATUSA Academy course assigned'
+	},
+	'vatusa-passed': {
+		upcoming: 'Pass the VATUSA Academy course',
+		current: 'Pass the VATUSA Academy course',
+		done: 'VATUSA Academy course passed'
+	}
+} as const;
+
+/** A step's words for its state; a state with none gets the course's plain name. */
+export function stepWords(key: keyof typeof WORDS, state: TimelineState): string {
+	const words: Partial<Record<TimelineState, string>> = WORDS[key];
+	return words[state] ?? 'VATUSA Academy course';
+}
+
+/**
  * The request's steps, first to last: joined; VATUSA's written course where
  * the course has one; Teacher assigned; the lessons (or one Training step);
  * at Needs CATP the exam not passed, on the card's RE Failed day when it has
@@ -133,30 +160,25 @@ export function ownTimeline(input: TimelineInput): TimelineStep[] {
 	const assigned = input.vatusaAssignedOn !== null || input.vatusaCompletedOn !== null;
 	const passed = input.vatusaCompletedOn !== null;
 	if (written) {
+		const assignedState: TimelineState = assigned ? 'done' : 'current';
+		const passedState: TimelineState = passed ? 'done' : assigned ? 'current' : 'upcoming';
 		steps.push(
-			step('vatusa-assigned', 'VATUSA Academy course assigned', assigned ? 'done' : 'current', {
+			step('vatusa-assigned', stepWords('vatusa-assigned', assignedState), assignedState, {
 				date: input.vatusaAssignedOn
 			}),
-			step(
-				'vatusa-passed',
-				'VATUSA Academy course passed',
-				passed ? 'done' : assigned ? 'current' : 'upcoming',
-				{ date: input.vatusaCompletedOn }
-			)
+			step('vatusa-passed', stepWords('vatusa-passed', passedState), passedState, {
+				date: input.vatusaCompletedOn
+			})
 		);
 	}
 
 	// Waiting, a teacher is what they wait for, once any written course is passed.
-	const teacher = input.status !== 'waitlist';
+	const teacherState: TimelineState =
+		input.status !== 'waitlist' ? 'done' : written && !passed ? 'upcoming' : 'current';
 	steps.push(
-		step(
-			'teacher',
-			'Teacher assigned',
-			teacher ? 'done' : written && !passed ? 'upcoming' : 'current',
-			{
-				date: input.teacherAssignedOn
-			}
-		)
+		step('teacher', stepWords('teacher', teacherState), teacherState, {
+			date: input.teacherAssignedOn
+		})
 	);
 
 	if (input.plans) steps.push(...lessonSteps(input, input.plans));

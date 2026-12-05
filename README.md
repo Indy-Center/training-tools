@@ -257,7 +257,7 @@ copy, the next lesson gives way to "You’re in training". Library links are
 
 "Your training request" is `ownTimeline()` in `src/lib/own-timeline.ts`, a
 plain function the load (`ownTimelineSteps()`) feeds: joined; VATUSA's written
-course where the course has one; Teacher assigned (the card's date); the
+course where the course has one; the teacher (the card's date); the
 edition's lesson plans, or one Training step; at Needs CATP "Rating exam not
 passed" (`unmet`, on the card's `RE Failed` day, when the card has one) and the
 plan being put together; the rating exam; "Course complete". Plans are listed when the request

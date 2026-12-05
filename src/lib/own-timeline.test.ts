@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	ownTimeline,
+	stepWords,
 	type TimelineInput,
 	type TimelineLesson,
 	type TimelineRecord
@@ -84,7 +85,10 @@ describe('ownTimeline, the request’s own steps', () => {
 			'complete:upcoming'
 		]);
 		expect(steps[0]).toMatchObject({ label: 'Joined the waitlist', date: '2026-09-01' });
-		expect(steps[1]).toMatchObject({ label: 'Teacher assigned', date: null });
+		expect(steps[1]).toMatchObject({
+			label: 'Waiting for a teacher assignment',
+			date: null
+		});
 		expect(steps[2]).toMatchObject({ label: 'Training' });
 		expect(steps[3]).toMatchObject({ label: 'Rating exam', detail: null });
 		expect(steps[4]).toMatchObject({ label: 'Course complete' });
@@ -111,8 +115,55 @@ describe('ownTimeline, the request’s own steps', () => {
 		expect(steps.slice(1, 4)).toMatchObject([
 			{ label: 'VATUSA Academy course assigned', state: 'done', date: '2026-09-05' },
 			{ label: 'VATUSA Academy course passed', state: 'done', date: '2026-09-20' },
-			{ label: 'Teacher assigned', state: 'current' }
+			{ label: 'Waiting for a teacher assignment', state: 'current' }
 		]);
+	});
+
+	describe('words by state', () => {
+		const labels = (input: Partial<TimelineInput>) =>
+			Object.fromEntries(
+				ownTimeline({ ...base, ...input }).map((s) => [s.key, `${s.state}: ${s.label}`])
+			);
+
+		it('request at Waitlist with no Academy course: the teacher step is current', () => {
+			expect(labels({ status: 'waitlist', teacherAssignedOn: null }).teacher).toBe(
+				'current: Waiting for a teacher assignment'
+			);
+		});
+
+		it('request waiting on the Academy course: teacher upcoming, assigned current, passed upcoming', () => {
+			const l = labels({ course: 'T-RC', status: 'waitlist', teacherAssignedOn: null });
+			expect(l.teacher).toBe('upcoming: Teacher assignment');
+			expect(l['vatusa-assigned']).toBe(
+				'current: Waiting for the VATUSA Academy course to be assigned'
+			);
+			expect(l['vatusa-passed']).toBe('upcoming: Pass the VATUSA Academy course');
+		});
+
+		it('assigned but not passed: passed is current', () => {
+			const l = labels({
+				course: 'T-RC',
+				status: 'waitlist',
+				teacherAssignedOn: null,
+				vatusaAssignedOn: '2026-09-05'
+			});
+			expect(l['vatusa-assigned']).toBe('done: VATUSA Academy course assigned');
+			expect(l['vatusa-passed']).toBe('current: Pass the VATUSA Academy course');
+		});
+
+		it('request with a teacher and a passed course: every step done', () => {
+			const l = labels({
+				course: 'T-RC',
+				vatusaAssignedOn: '2026-09-05',
+				vatusaCompletedOn: '2026-09-20'
+			});
+			expect(l.teacher).toBe('done: Teacher assigned');
+			expect(l['vatusa-passed']).toBe('done: VATUSA Academy course passed');
+		});
+
+		it('stepWords falls back to the course’s plain name for a state a step never takes', () => {
+			expect(stepWords('vatusa-assigned', 'upcoming')).toBe('VATUSA Academy course');
+		});
 	});
 
 	it('marks the written course passed as current once it is assigned', () => {
