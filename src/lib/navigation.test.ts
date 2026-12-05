@@ -114,6 +114,21 @@ describe('currentNavPath', () => {
 		expect(at('/')).toBe('/');
 	});
 
+	it("marks one of Admin's links from each page under Admin", () => {
+		const links = ['/teachers', '/students', '/admin/audit', '/stats/courses', '/admin'];
+		const all = [Role.ADMIN];
+		expect(at('/admin', all)).toBe('/admin');
+		expect(at('/admin/audit', all)).toBe('/admin/audit');
+		expect(at('/stats/courses', all)).toBe('/stats/courses');
+		expect(at('/stats/courses/ILS', all)).toBe('/stats/courses/ILS');
+		expect(at('/teachers/1000123', all)).toBe('/teachers/1000123');
+		for (const path of ['/admin', '/admin/audit', '/stats/courses/ILS', '/teachers/1000123']) {
+			const marked = at(path, all);
+			const own = links.filter((href) => marked === href || marked.startsWith(`${href}/`));
+			expect(own.length).toBeGreaterThan(0);
+		}
+	});
+
 	it('marks Training from an enrollment page', () => {
 		expect(at('/enroll/tier-2')).toBe('/');
 	});
