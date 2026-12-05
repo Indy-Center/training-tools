@@ -167,6 +167,8 @@ export const load: PageServerLoad = async (event) => {
 	});
 	return {
 		draft: { id: draft.id, revision: draft.revision, startedAt: draft.startedAt },
+		/** The request's status now: File refuses if it is another when it runs. */
+		status: request.status,
 		student: {
 			cid: request.cid,
 			name: people.get(request.cid)?.name ?? request.submittedName
@@ -195,7 +197,9 @@ export const load: PageServerLoad = async (event) => {
 
 export const actions: Actions = {
 	/**
-	 * File the lesson, made from the revision Finish was opened at: a 400 with
+	 * File the lesson, made from the revision Finish was opened at: a 409 with
+	 * the moved message when the request is no longer at the status Finish was
+	 * opened at (checked before anything else), a 400 with
 	 * what is left to fix and each field's refusal, or with how far its notes are
 	 * over what VATUSA holds, a 409 with the stale message when the draft was
 	 * saved since, a 409 naming the changes to confirm (`confirm`, as
@@ -219,6 +223,16 @@ export const actions: Actions = {
 			return typeof value === 'string' ? value : '';
 		};
 		if (Number(text('revision')) !== draft.revision) return fail(409, { error: STALE_DRAFT });
+		// A status change doesn't move the request's revision, so the request is
+		// compared with the status Finish was opened at (sent back as `status`).
+		// First, so a moved request wins over every refusal or confirm below. A
+		// change between this and `fileDraft`'s batch still files.
+		if (text('status') !== request.status) {
+			const people = await getPeople(db);
+			const name = people.get(request.cid)?.name ?? request.submittedName;
+			const status = STATUS_LABELS[request.status] ?? request.status;
+			return fail(409, { error: requestMoved(name, status) });
+		}
 
 		const now = new Date();
 		const finish = await finishing(event, draft, request, now);

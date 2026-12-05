@@ -1640,7 +1640,9 @@ answers 503 while the edition or the catalogue can't be read.
   and deletes the draft,
   in one batch that applies only while the draft is at the revision Finish was
   opened at; otherwise "This lesson was changed in another tab. Reload to carry
-  on." (409); when the request has moved to another status since, "{name}'s
+  on." (409); when the request is no longer at the status Finish was opened at
+  (the hidden `status` field; checked first, since a status change doesn't move
+  the request's revision), "{name}'s
   request moved to {status} while you were teaching, so this lesson can't be
   filed. Your draft is kept; ask a training admin." (409). A start that changes
   the result of a lesson already filed files only with `confirmed` naming

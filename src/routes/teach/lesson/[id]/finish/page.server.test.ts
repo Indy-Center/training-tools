@@ -182,6 +182,7 @@ const loadAs = async (cid: string, id: string) =>
 
 const FIELDS = {
 	revision: '1',
+	status: 'in-training',
 	next: 'plan-x-gc-2',
 	start: STARTED.toISOString(),
 	duration: '1:05',
@@ -746,6 +747,61 @@ describe('/teach/lesson/[id]/finish file', () => {
 		expect(moved).toBe(true);
 		expect(await sheets()).toEqual([]);
 		expect(await drafts()).toHaveLength(1);
+	});
+
+	describe('a request whose status moved since Finish was opened', () => {
+		const MOVED =
+			"Jo Rivera's request moved to Rating exam while you were teaching, so this lesson can't be filed. Your draft is kept; ask a training admin.";
+		const move = (status: 'rating-exam' | 'needs-catp') =>
+			db.update(enrollmentsTable).set({ status }).where(eq(enrollmentsTable.id, 'req-1'));
+
+		it('refuses it, files nothing and keeps the draft, leaving the revision alone', async () => {
+			const id = await teach('X-GC-1', PASSING);
+			await move('rating-exam');
+
+			expect(await filing(TEACHER.cid, id)).toEqual({ status: 409, error: MOVED });
+			expect(await sheets()).toEqual([]);
+			expect(await drafts()).toHaveLength(1);
+			expect(await request()).toMatchObject({ status: 'rating-exam', revision: 0 });
+		});
+
+		it('files when the status is the one Finish was opened at, even if it is not In Training', async () => {
+			await move('needs-catp');
+			const id = await teach('X-GC-1', PASSING);
+
+			expect(await filing(TEACHER.cid, id, { status: 'needs-catp' })).toMatchObject({
+				status: 303
+			});
+			expect(await sheets()).toHaveLength(1);
+		});
+
+		it('answers the moved message before asking to confirm a backdated start', async () => {
+			const later = await teach(
+				'X-GC-1',
+				grades(
+					{ 'p1-t1': point(3), 'p1-t2': point(1) },
+					{ reasons: { 'p1-t2': 'skill' }, comments: { 'p1-t2': 'Crossed the hold line.' } }
+				)
+			);
+			await filing(TEACHER.cid, later, { next: 'plan-x-gc-1' });
+			const earlier = await teach('X-GC-1', PASSING);
+			const start = '2026-11-11T15:00:00.000Z';
+			// Without the move, this start asks for a confirm.
+			expect(await filing(TEACHER.cid, earlier, { start })).toMatchObject({ status: 409 });
+			expect(await filing(TEACHER.cid, earlier, { start })).toHaveProperty('confirm');
+
+			await move('rating-exam');
+			expect(await filing(TEACHER.cid, earlier, { start, confirmed: `${later}:neutral` })).toEqual({
+				status: 409,
+				error: MOVED
+			});
+			expect(await filing(TEACHER.cid, earlier, { start })).toEqual({
+				status: 409,
+				error: MOVED
+			});
+			expect(await sheets()).toHaveLength(1);
+			expect(await drafts()).toHaveLength(1);
+		});
 	});
 
 	describe('with something to fix', () => {

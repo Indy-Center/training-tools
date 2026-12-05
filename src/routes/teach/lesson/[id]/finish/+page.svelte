@@ -213,6 +213,7 @@
 		}}
 	>
 		<input type="hidden" name="revision" value={data.draft.revision} />
+		<input type="hidden" name="status" value={data.status} />
 
 		{#if form?.error}
 			<Alert level="danger">{form.error}</Alert>
