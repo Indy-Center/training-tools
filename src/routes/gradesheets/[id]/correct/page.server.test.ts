@@ -4,6 +4,7 @@ import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { gradesheetsTable, type InsertGradesheet } from '$lib/db/schema/gradesheets';
+import { teacherQualificationsTable } from '$lib/db/schema/teachers';
 import { CORRECTION_CLOSED, CORRECTION_LATER_FILED } from '$lib/server/lessons/corrections';
 import { noLongerMet, type LessonNames } from '$lib/no-longer-met';
 import type { FiledLesson } from '$lib/passing';
@@ -175,6 +176,16 @@ describe('/gradesheets/[id]/correct load', () => {
 			expect(await open(cid, [...roles])).toMatchObject({ status: 404 });
 		}
 		expect(await open(ADMIN, ['training:admin'], 'no-such-sheet')).toMatchObject({ status: 404 });
+	});
+
+	it('is a 404 for its teacher once their qualification has ended, to an admin still open', async () => {
+		await sheetOne();
+		await db
+			.update(teacherQualificationsTable)
+			.set({ endedAt: new Date('2026-11-12T12:00:00Z') })
+			.where(eq(teacherQualificationsTable.cid, TEACHER.cid));
+		expect(await open(TEACHER.cid)).toMatchObject({ status: 404 });
+		expect(await open(ADMIN, ['training:admin'])).toMatchObject({ sheet: { id: 'sheet-1' } });
 	});
 
 	it('lets its teacher in when the later gradesheet is voided, and not while it stands', async () => {
@@ -755,6 +766,20 @@ describe('/gradesheets/[id]/correct save', () => {
 		const result = await save(TEACHER.cid, { ...FIELDS, revision: '0', generalComments: 'Mine.' });
 
 		expect(result).toMatchObject({ status: 409, error: STALE });
+		expect((await stored()).generalComments).toBe('');
+	});
+
+	it('is a 404 for its teacher once their qualification has ended, and saves nothing', async () => {
+		await sheetOne();
+		await db
+			.update(teacherQualificationsTable)
+			.set({ endedAt: new Date('2026-11-12T12:00:00Z') })
+			.where(eq(teacherQualificationsTable.cid, TEACHER.cid));
+		expect(
+			await save(TEACHER.cid, { ...FIELDS, revision: '0', generalComments: 'Mine.' })
+		).toMatchObject({
+			status: 404
+		});
 		expect((await stored()).generalComments).toBe('');
 	});
 

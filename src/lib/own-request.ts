@@ -7,6 +7,7 @@
  * the gradesheet the grades. Nor teacher notes, outline bodies or resources
  * for teachers only.
  */
+import { isLinkable } from '$lib/components/lessons/task-rows';
 import { LIBRARY_URL } from '$lib/config';
 import type { LessonResult } from '$lib/passing';
 import type { LessonPlan, OutlineItem } from '$lib/server/cms/courseware-schema';
@@ -15,7 +16,12 @@ import type { LessonPlan, OutlineItem } from '$lib/server/cms/courseware-schema'
 export type OutlineTitle = { title: string; items: OutlineTitle[] };
 
 /** A lesson plan resource a student may open. */
-export type StudentResource = { title: string; url: string };
+export type StudentResource = {
+	title: string;
+	url: string;
+	/** Whether the page draws it as a link: only an absolute `https:` address is. */
+	linked: boolean;
+};
 
 /** The student's next lesson, to prepare for. */
 export type NextLesson = {
@@ -68,7 +74,7 @@ export function outlineTitles(items: readonly OutlineItem[]): OutlineTitle[] {
 export function studentResources(plan: Pick<LessonPlan, 'resources'>): StudentResource[] {
 	return plan.resources
 		.filter((resource) => !resource.teacherOnly)
-		.map(({ title, url }) => ({ title, url }));
+		.map(({ title, url }) => ({ title, url, linked: isLinkable(url) }));
 }
 
 /** A course's page in the library. */

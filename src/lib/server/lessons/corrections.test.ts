@@ -4,6 +4,7 @@ import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { gradesheetsTable } from '$lib/db/schema/gradesheets';
+import { teacherQualificationsTable } from '$lib/db/schema/teachers';
 import { testSession } from '$lib/testing/identity';
 import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import {
@@ -66,6 +67,20 @@ describe('correctionAccess', () => {
 			.update(teachersTable)
 			.set({ removedAt: NOW })
 			.where(eq(teachersTable.cid, TEACHER.cid));
+		expect(await correctionAccess(db, asTeacher(), await load())).toEqual({
+			ok: false,
+			status: 404
+		});
+		expect(await correctionAccess(db, asAdmin(), await load())).toEqual({ ok: true });
+	});
+
+	it('is a 404 for its teacher once their qualification on the course has ended', async () => {
+		await seedGradesheet(db);
+		expect(await correctionAccess(db, asTeacher(), await load())).toEqual({ ok: true });
+		await db
+			.update(teacherQualificationsTable)
+			.set({ endedAt: NOW })
+			.where(eq(teacherQualificationsTable.cid, TEACHER.cid));
 		expect(await correctionAccess(db, asTeacher(), await load())).toEqual({
 			ok: false,
 			status: 404

@@ -18,6 +18,7 @@ import type { Database } from '$lib/server/db';
 import { getEnrollment } from '$lib/server/enrollments';
 import { getActiveTeacher } from '$lib/server/teachers';
 import { isTrainingAdmin } from '$lib/utils/permissions';
+import { gradesheetReader } from './gradesheets';
 import { saveRejudged } from './rejudging';
 import { voidAccess } from './voiding';
 
@@ -32,7 +33,17 @@ export const CORRECTION_VOIDED = "A voided gradesheet can't be corrected.";
 
 type Session = NonNullable<App.Locals['session']>;
 
-type Corrected = Pick<Gradesheet, 'id' | 'enrollmentId' | 'teacherCid' | 'filedAt' | 'voidedAt'>;
+type Corrected = Pick<
+	Gradesheet,
+	| 'id'
+	| 'enrollmentId'
+	| 'teacherCid'
+	| 'filedAt'
+	| 'voidedAt'
+	| 'cid'
+	| 'course'
+	| 'voidWrongStudent'
+>;
 
 /**
  * Whether the signed-in member may correct a gradesheet: a training admin
@@ -53,6 +64,9 @@ export async function correctionAccess(
 	if (isTrainingAdmin(session.roles)) return sheet.voidedAt ? voided : { ok: true };
 	if (sheet.teacherCid !== session.user.cid) return { ok: false, status: 404 };
 	if (!(await getActiveTeacher(db, session.user.cid))) return { ok: false, status: 404 };
+	// The filing teacher is no exception to who may read it (0056): without the
+	// course's qualification the gradesheet is a 404, and so is correcting it.
+	if (!(await gradesheetReader(db, session, sheet))) return { ok: false, status: 404 };
 	if (sheet.voidedAt) return voided;
 
 	const request = await getEnrollment(db, sheet.enrollmentId);

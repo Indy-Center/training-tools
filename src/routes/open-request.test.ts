@@ -175,7 +175,7 @@ describe('/ in training on gradesheets', () => {
 			// Titles alone, nested as the plan has them.
 			outline: [{ title: 'Brief', items: [{ title: 'Runways', items: [] }] }],
 			// Not the one for teachers only.
-			resources: [{ title: 'Made-up chart', url: 'https://charts.example.com/xxx' }],
+			resources: [{ title: 'Made-up chart', url: 'https://charts.example.com/xxx', linked: true }],
 			libraryUrl: `${LIBRARY}/courses/X-GC/lesson-plans/plan-x-gc-2`
 		});
 		expect(lessons.unreadable).toBe(false);
