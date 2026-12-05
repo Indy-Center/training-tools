@@ -777,6 +777,14 @@ card or a notice can still name them), with one lookup each
 - **A pair that changes.** The next read uses the new one. Cards and TRK
   options still carrying the old pair match nobody, and show as any value
   nobody holds does; nothing rewrites them.
+- **The CID behind a name this app writes.** A request holds the CID of the
+  teacher and of the examiner the app put on its card
+  (`enrollments.teacher_cid`, `re_instructor_cid`;
+  `src/lib/server/enrollments/held-cids.ts`), written straight after Jira
+  accepts the field: assigning or changing a teacher holds the teacher's, a
+  claim the examiner's, whichever value TRK's list names them by. A release
+  clears the examiner's, and Change course clears both. A name typed on the
+  board, and a request from before the columns, holds none.
 - **Identity can't be asked** (it is unreachable, answers anything but 200 or
   404, or `IDENTITY_API_CLIENT_SECRET` is unset). That is not the same as a
   teacher having none. A page shows the teacher without initials. A form action
@@ -1141,7 +1149,8 @@ change course.` at any other stage): any other course. The date joined and
   Jira has accepted (a card read doesn't apply the course), and Jira refusing
   changes nothing. A request not filed yet changes its row alone. The dates and
   reminders sent clear, and so do a kept edition, its passes, a placing and the
-  plans it credited, and the next lesson; for a request back from Needs CATP
+  plans it credited, the next lesson, and the CIDs held behind the teacher and
+  the examiner; for a request back from Needs CATP
   (`gradesheets_ended_on` set), the day gradesheets ended and the day a teacher
   was assigned clear too, so the new course gets gradesheets; an open lesson draft is deleted, and
   the request's `revision` moves on, so a Place dialog opened before is refused

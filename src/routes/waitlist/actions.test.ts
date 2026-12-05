@@ -287,6 +287,50 @@ describe('/waitlist ?/assignTeacher and ?/changeTeacher', () => {
 		expect(teacherWrites()).toEqual([{ id: '304' }]);
 	});
 
+	const held = async () => (await db.select().from(enrollmentsTable))[0].teacherCid;
+
+	it('holds the CID of the teacher it assigns, whatever the card names them by', async () => {
+		fake(usersWithInitials({ '2000001': 'QX', '2000002': 'QX' }));
+
+		await post('assignTeacher', '2000002');
+
+		expect(await held()).toBe('2000002');
+	});
+
+	it('holds the new teacher’s CID after a change of teacher', async () => {
+		fake(usersWithInitials({ '2000001': 'QX', '2000002': 'QZ' }));
+		await db
+			.update(enrollmentsTable)
+			.set({ status: 'in-training', teacher: 'QX', teacherCid: '2000001' });
+
+		expect(await post('changeTeacher', '2000002')).toEqual({
+			sheetDone: 'Teacher changed for Jo Rivera.'
+		});
+		expect(teacherWrites()).toEqual([{ id: '302' }]);
+		expect(await held()).toBe('2000002');
+	});
+
+	it.each([
+		['assignTeacher', null],
+		['changeTeacher', '2000001']
+	] as const)('%s holds what it held when Jira refuses the teacher', async (action, before) => {
+		fake(usersWithInitials({ '2000001': 'QX', '2000002': 'QZ' }));
+		const accepted = globalThis.fetch;
+		vi.stubGlobal('fetch', async (input: string, init: { method: string }) =>
+			init?.method === 'PUT' && String(input).startsWith('https://jira.test')
+				? Response.json({ errors: { x: 'no' } }, { status: 400 })
+				: accepted(input, init as RequestInit)
+		);
+		if (action === 'changeTeacher') {
+			await db
+				.update(enrollmentsTable)
+				.set({ status: 'in-training', teacher: 'QX', teacherCid: '2000001' });
+		}
+
+		expect((await post(action, '2000002')).status).toBe(502);
+		expect(await held()).toBe(before);
+	});
+
 	it.each(['assignTeacher', 'changeTeacher'] as const)(
 		"%s refuses with a 503 while any teacher's lookup is failing: no Jira call, no write",
 		async (action) => {

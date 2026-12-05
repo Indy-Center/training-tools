@@ -484,6 +484,36 @@ describe('/teach ?/claimExam', () => {
 		]);
 	});
 
+	const held = async () =>
+		(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, 'req-1') }))!
+			.reInstructorCid;
+
+	it('holds the claiming examiner’s CID behind the name on the card', async () => {
+		await addRequest({ status: 'rating-exam' });
+		examBoard();
+
+		await run('1000002');
+
+		expect(await held()).toBe('1000002');
+	});
+
+	it('holds nobody’s CID for a claim the card refuses as already taken', async () => {
+		await addRequest({ status: 'rating-exam' });
+		examBoard({ [RE_INSTRUCTOR_FIELD]: { value: 'XX' } });
+
+		expect(await run('1000002')).toMatchObject({ status: 502 });
+		expect(await held()).toBeNull();
+	});
+
+	it('holds nobody’s CID when Jira won’t take the claim', async () => {
+		await addRequest({ status: 'rating-exam' });
+		const trk = examBoard();
+		trk.fail((call) => call.method === 'PUT', 400);
+
+		expect(await run('1000002')).toMatchObject({ status: 502 });
+		expect(await held()).toBeNull();
+	});
+
 	it("refuses the student's own teacher, though they examine the course", async () => {
 		await addRequest({ status: 'rating-exam' });
 		const trk = examBoard();
@@ -591,6 +621,26 @@ describe('/teach ?/releaseExam', () => {
 		expect(trk.moves()).toEqual([]);
 		// Read back: nobody holds it now, and the student is still at Rating Exam.
 		expect(await row()).toMatchObject({ reInstructor: null, status: 'rating-exam' });
+	});
+
+	it.each([
+		['the examiner', '1000002', []],
+		['a training admin', '3000009', ['training:admin']]
+	])('clears the held examiner’s CID when %s releases it', async (_, cid, roles) => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT', reInstructorCid: '1000002' });
+		examBoard('OT');
+
+		expect(await release(cid, REASON, roles)).toEqual({ flowDone: 'Exam released for Jo Rivera.' });
+		expect(await row()).toMatchObject({ reInstructor: null, reInstructorCid: null });
+	});
+
+	it('keeps the held CID when Jira won’t take the release', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT', reInstructorCid: '1000002' });
+		const trk = examBoard('OT');
+		trk.fail((call) => call.method === 'PUT', 400);
+
+		expect(await release('1000002')).toMatchObject({ status: 502 });
+		expect(await row()).toMatchObject({ reInstructor: 'OT', reInstructorCid: '1000002' });
 	});
 
 	it('messages nobody directly: the student isn’t told', async () => {

@@ -200,6 +200,16 @@ describe('/waitlist ?/changeCourse', () => {
 		expect(await onFile()).toMatchObject({ teacherAssignedOn: '2026-09-10' });
 	});
 
+	it('clears the CIDs held behind the teacher and the examiner', async () => {
+		await setRequest({ teacherCid: '1000001', reInstructorCid: '1000002' });
+		await post({ id: 'req-1', course: 'T-RC' });
+		expect(await onFile()).toMatchObject({
+			course: 'T-RC',
+			teacherCid: null,
+			reInstructorCid: null
+		});
+	});
+
 	it('deletes an open lesson draft left from training', async () => {
 		await db.insert(lessonDraftsTable).values({
 			id: 'draft-1',
@@ -216,7 +226,11 @@ describe('/waitlist ?/changeCourse', () => {
 	});
 
 	it('changes nothing when Jira refuses', async () => {
-		await setRequest({ vatusaAssignedOn: '2026-10-01' });
+		await setRequest({
+			vatusaAssignedOn: '2026-10-01',
+			teacherCid: '1000001',
+			reInstructorCid: '1000002'
+		});
 		await db.insert(lessonDraftsTable).values({
 			id: 'draft-1',
 			enrollmentId: 'req-1',

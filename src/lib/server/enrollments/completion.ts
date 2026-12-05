@@ -31,6 +31,7 @@ import {
 } from '$lib/server/jira/progress';
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import { syncEnrollmentIssue } from './status-sync';
+import { holdExaminerCid } from './held-cids';
 import { announceArrivals } from './announce';
 import { announcePairings } from './pairings';
 import { notify } from '$lib/server/notify';
@@ -392,6 +393,7 @@ export async function claimExam(
 		}
 
 		await updateIssueFields(config, issueKey, { [RE_INSTRUCTOR_FIELD]: { id: option.id } });
+		await holdExaminerCid(db, enrollment.id, examiner.cid);
 		await note(config, issueKey, `Rating exam claimed by ${examiner.name}.`);
 	});
 }
@@ -457,6 +459,7 @@ export async function releaseExam(
 		}
 
 		await updateIssueFields(config, issueKey, { [RE_INSTRUCTOR_FIELD]: null });
+		await holdExaminerCid(db, enrollment.id, null);
 		await note(config, issueKey, releaseNote(actor.name, text));
 	});
 }

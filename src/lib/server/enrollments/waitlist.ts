@@ -53,6 +53,7 @@ import {
 	type WaitlistRow
 } from '$lib/waitlist';
 import { note, onCard, type CardWrite, type FlowResult } from './completion';
+import { holdTeacherCid } from './held-cids';
 import { inRestoreWindow } from './restore-window';
 import { syncEnrollmentIssue } from './status-sync';
 
@@ -522,6 +523,7 @@ export async function assignTeacher(
 		// `Teacher Assigned` is not dated here: the move into In Training is, when
 		// the card is read back (`dateCardMove`), the same as one made on the board.
 		await updateIssueFields(config, issueKey, { [TEACHER_FIELD]: { id: option.id } });
+		await holdTeacherCid(db, enrollment.id, teacher.cid);
 		await transitionIssueToStatus(config, issueKey, IN_TRAINING_STATUS);
 		await note(config, issueKey, `${label} assigned as teacher by ${by}.`);
 	};
@@ -579,6 +581,7 @@ export async function changeTeacher(
 		}
 
 		await updateIssueFields(config, issueKey, { [TEACHER_FIELD]: { id: option.id } });
+		await holdTeacherCid(db, enrollment.id, teacher.cid);
 		await note(config, issueKey, `Teacher changed from ${was} to ${label} by ${by}.`);
 	};
 	return onCard(db, env, enrollment, 'change teacher', write, reads);
@@ -593,8 +596,8 @@ export async function changeTeacher(
  * changes nothing. A request not filed yet has no card: the row alone.
  *
  * The kept edition and what it earned go with the old course (its passes, a
- * placing and the plans it credited), and so does a lesson draft left from
- * training. Back on the waitlist from Needs CATP (`gradesheetsEndedOn` set),
+ * placing and the plans it credited), and so do the CIDs held behind the
+ * teacher and the examiner, and a lesson draft left from training. Back on the waitlist from Needs CATP (`gradesheetsEndedOn` set),
  * the day a teacher was assigned and the day gradesheets ended go too, so the
  * new course gets gradesheets. The student isn't messaged, and
  * requirements aren't checked.
@@ -662,6 +665,9 @@ export async function changeCourse(
 			placedBy: null,
 			placedAt: null,
 			creditedPlanIds: null,
+			// Whoever taught or examined the old course holds nothing on the new one.
+			teacherCid: null,
+			reInstructorCid: null,
 			// A placing read before the change is stale.
 			revision: sql`${enrollmentsTable.revision} + 1`,
 			updatedAt: now
