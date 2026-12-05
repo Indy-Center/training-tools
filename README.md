@@ -590,7 +590,7 @@ src/
 │   │   ├── lessons/           TeacherNote: a note only teachers see (callers pass it only to them; empty draws nothing);
 │   │   │                      TaskRows: a lesson's tasks in areas that fold, with the page's controls under each task
 │   │   ├── reports/           Report: the gradesheet report's tables; Dumbbell: two values on one scale, first against latest
-│   │   ├── PagedList          a panel's list in pages under Centerline's Pagination, its tallest page's height throughout, with "Page x of y" beside the pager (`PagerRow`/`PageCount`, hidden from screen readers as the pager names the page; `/students` has it too); a page change scrolls the list's top into view when it is off screen and focuses the list (`$lib/show-list-top.ts`, shared with `/students`)
+│   │   ├── PagedList          a panel's list in pages under Centerline's Pagination, its tallest page's height throughout, with "Page x of y" under the pager (`PagerRow`/`PageCount`, hidden from screen readers as the pager names the page; `/students` has it too); a page change scrolls the list's top into view when it is off screen and focuses the list (`$lib/show-list-top.ts`, shared with `/students`)
 │   │   ├── PersonHeader       a person's page header: name, CID, rating, what they are here
 │   │   ├── Timeline           a person's timeline on Centerline, five to a page
 │   │   └── TrainingRecords    the Training records panel: VATUSA's records and gradesheets, ten to a page
@@ -1600,8 +1600,8 @@ Needs CATP, doesn't close it.
   outstanding one whatever the result (`nextPreset()`); any lesson plan that is not an exam
   may be chosen (`mayBeNext()`).
 - **A result's words** are `$lib/lesson-result.ts`'s, the one map every page,
-  notice and VATUSA record reads: "Passed" (a green badge), "Not passed" and
-  "Incomplete" (both orange), and "Already passed" (grey) for a repeat
+  notice and VATUSA record reads: "Passed" (a green badge), "Not passed"
+  (orange), "Incomplete" (yellow), and "Already passed" (grey) for a repeat
   short of a plan already passed; a sentence uses the same words in lower case.
   A lesson plan's standing on the request page is badged from it too.
 - **Saving:** each change goes to the server within half a second through
