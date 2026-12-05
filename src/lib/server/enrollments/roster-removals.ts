@@ -7,7 +7,7 @@ import {
 	type RosterRemovableStatus
 } from '$lib/db/schema/enrollments';
 import { isDueForRemoval, restoreByFor } from '$lib/roster-removal';
-import { findTeacher } from '$lib/teachers';
+import { teacherNamed } from '$lib/teachers';
 import { issueUrl, JiraError, resolveJiraConfig, type JiraConfig } from '$lib/server/jira/client';
 import { commentOnIssue, transitionIssueToStatus } from '$lib/server/jira/enrollment';
 import { JIRA_FIELDS, REMOVAL_REASONS } from '$lib/server/jira/fields';
@@ -345,8 +345,9 @@ async function announceRemoval(
 		if (outcome === 'failed') untold.push(`${who} (message refused)`);
 	};
 
-	// The teacher or examiner a card names, by initials: an active teacher first.
-	const cidOf = (initials: string) => findTeacher(initials, teachers)?.cid ?? null;
+	// The teacher or examiner the request names: the CID it holds, else the initials.
+	const teacherCid = teacherNamed(request, 'teacher', teachers)?.cid ?? null;
+	const examinerCid = teacherNamed(request, 'examiner', teachers)?.cid ?? null;
 
 	if (request.notificationPreference === 'email') {
 		untold.push('the student (chose email)');
@@ -360,16 +361,12 @@ async function announceRemoval(
 
 	const about = { name: described.name, course: request.course, restoreBy };
 	if (request.status === 'in-training' && request.teacher) {
-		await tell(
-			`teacher ${request.teacher}`,
-			cidOf(request.teacher),
-			rosterRemovalTeacherMessage(about)
-		);
+		await tell(`teacher ${request.teacher}`, teacherCid, rosterRemovalTeacherMessage(about));
 	}
 	if (request.reInstructor) {
 		await tell(
 			`examiner ${request.reInstructor}`,
-			cidOf(request.reInstructor),
+			examinerCid,
 			rosterRemovalExaminerMessage(about)
 		);
 	}

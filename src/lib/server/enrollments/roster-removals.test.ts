@@ -493,6 +493,23 @@ describe('processRosterRemovals: notices', () => {
 			expect(notTold(channel)).toEqual([undefined]);
 		});
 
+		it('the holder of the CID the request holds is messaged, not the older', async () => {
+			await addRequest({
+				id: 'a',
+				cid: '1000001',
+				status: 'rating-exam',
+				teacher: 'QX',
+				teacherCid: '2000001',
+				reInstructor: 'QX',
+				reInstructorCid: '2000001'
+			});
+			const { env, direct } = fakeLarry();
+
+			await processRosterRemovals(db, env, NOW);
+
+			expect(direct.map((m) => m.cid)).toEqual(['1000001', '2000001']);
+		});
+
 		it('only the older is messaged as the examiner', async () => {
 			await addRequest({ id: 'a', cid: '1000001', status: 'rating-exam', reInstructor: 'QX' });
 			const { env, direct } = fakeLarry();

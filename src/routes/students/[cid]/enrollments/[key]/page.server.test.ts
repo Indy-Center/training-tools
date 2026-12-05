@@ -383,6 +383,38 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 	});
 });
 
+describe('/students/[cid]/enrollments/[key]: a teacher sharing the request teacher’s initials', () => {
+	it('opens it as a cover, not as its teacher, when the request holds the other’s CID', async () => {
+		const db = testDb();
+		const { users } = await seedSharedPair(db, {
+			teacherCid: NEWER_TEACHER.cid,
+			editionId: 'x-gc-v1'
+		});
+		vi.stubGlobal(
+			'fetch',
+			identityBeside(routeFetch(fakeBoard({ 'TRK-1': { status: 'In Training' } })), { users }).fetch
+		);
+
+		const data = (await load({
+			locals: { db, session: testSession({ cid: TEACHER.cid }, []) },
+			params: { cid: STUDENT.cid, key: 'TRK-1' },
+			platform: { env: ENV }
+		} as unknown as Parameters<typeof load>[0])) as any;
+
+		expect(data.viewer).toBe('teacher');
+		expect(data.offer).toMatchObject({
+			teach: true,
+			report: true,
+			changeNext: false,
+			completeTraining: null,
+			result: false,
+			release: false
+		});
+		expect(data.mayEditAvailability).toBe(false);
+		expect(data.request).toMatchObject({ teacher: 'Nia Newer' });
+	});
+});
+
 describe('/admin/cards/[issueKey]', () => {
 	async function redirectRun(db: ReturnType<typeof testDb>, issueKey: string, roles = ADMIN) {
 		return redirectLoad({

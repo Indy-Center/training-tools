@@ -727,6 +727,48 @@ describe('processRosterRemovals: notices on restore', () => {
 		expect(notTold(channel)).toEqual([undefined, undefined]);
 	});
 
+	it('messages the holder of the CID a request holds, not the older of a shared pair', async () => {
+		await db.insert(teachersTable).values({
+			cid: '2000003',
+			roles: ['MTR'],
+			joinedAt: new Date('2026-01-01T00:00:00Z')
+		});
+		await db
+			.update(teachersTable)
+			.set({ joinedAt: new Date('2026-05-01T00:00:00Z') })
+			.where(eq(teachersTable.cid, '2000001'));
+		await addMember({ cid: '2000003', firstName: 'Ana', lastName: 'Lind' });
+		await addMember({ cid: '1000001' });
+		await addMember({ cid: '1000003' });
+		await addRemoved({
+			id: 'a',
+			cid: '1000001',
+			from: 'in-training',
+			teacher: 'QX',
+			teacherCid: '2000001'
+		});
+		await addRemoved({
+			id: 'b',
+			cid: '1000003',
+			from: 'rating-exam',
+			reInstructor: 'QX',
+			reInstructorCid: '2000001',
+			createdAt: new Date('2026-09-02T00:00:00Z')
+		});
+		fakeJira(
+			{
+				'TRK-a': { status: 'Removed', teacher: 'QX' },
+				'TRK-b': { status: 'Removed', reInstructor: 'QX' }
+			},
+			{ users: usersWithInitials({ '2000001': 'QX', '2000002': 'QZ', '2000003': 'QX' }) }
+		);
+		const { env, direct } = fakeLarry();
+
+		await processRosterRemovals(db, env, NOW);
+
+		expect(direct.map((m) => m.cid)).toEqual(['1000001', '2000001', '1000003', '2000001']);
+	});
+
 	it('messages nobody, and restores nothing, while a teacher could not be looked up', async () => {
 		await addMember({ cid: '1000001' });
 		await addRemoved({ id: 'a', cid: '1000001', from: 'in-training', teacher: 'QX' });
