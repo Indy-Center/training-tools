@@ -260,10 +260,10 @@ copy, the next lesson gives way to "You’re in training". Library links are
 
 "Your training request" is `ownTimeline()` in `src/lib/own-timeline.ts`, a
 plain function the load (`ownTimelineSteps()`) feeds: joined; VATUSA's written
-course where the course has one; Teacher assigned (the card's date); the
-edition's lesson plans, or one Training step; at Needs CATP "Rating exam not
-passed" (`unmet`, on the card's `RE Failed` day, when the card has one) and the
-plan being put together; the rating exam; "Course complete". Plans are listed when the request
+course where the course has one; the teacher (the card's date); the
+edition's lesson plans, or one Training step; "Rating exam not passed"
+(`unmet`, on the card's `RE Failed` day) whenever the card has one, kept once
+the exam is later passed; at Needs CATP the plan being put together; the rating exam; "Course complete". Plans are listed when the request
 has a kept edition, or on the waitlist of a course switched on (its current
 edition); the CMS down with no copy gives the Training step. Each lesson is a
 line by its start, with a "Gradesheet" link: `done` passed, `unmet` not passed
@@ -271,7 +271,7 @@ or incomplete (a screen reader hears which), `note` short of a plan already pass
 voided, none filed for the wrong student; a credited plan is `skipped`. Passing
 is `standing()`'s, voided lessons left out. Past the waitlist, VATUSA's records
 of ours since the request's day that no gradesheet filed, exams left out, are
-`note` lines among them: "Network monitoring" when live, else "Extra training";
+`note` lines among them: "Network monitoring" when live, else "Training record", linked "View";
 VATUSA unreadable leaves those out. The load passes the lessons that were
 voided and the plans a placing credited (`own-request.ts`).
 

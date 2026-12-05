@@ -137,4 +137,29 @@ describe('currentNavPath', () => {
 		expect(at('/students/1000123')).toBe('/teach');
 		expect(at('/students/1000123', [Role.STUDENTS, Role.TEACHERS])).toBe('/teach');
 	});
+
+	describe('a gradesheet and a record', () => {
+		const as = (path: string, roles: string[], own = false) =>
+			currentNavPath(new URL(path, 'https://training.example.test'), roles, own);
+
+		it('marks Admin › Students for whoever has that link', () => {
+			expect(as('/gradesheets/g1', [Role.ADMIN])).toBe('/students');
+			expect(as('/gradesheets/g1/correct', [Role.CERTIFICATIONS])).toBe('/students');
+		});
+
+		it('marks Teach for another teacher', () => {
+			expect(as('/gradesheets/g1', [])).toBe('/teach');
+			expect(as('/gradesheets/g1/correct', [Role.TEACHERS])).toBe('/teach');
+		});
+
+		it("marks Training records on the student's own gradesheet, whatever their roles", () => {
+			expect(as('/gradesheets/g1', [], true)).toBe('/records');
+			expect(as('/gradesheets/g1', [Role.ADMIN], true)).toBe('/records');
+		});
+
+		it('marks Training records on a record', () => {
+			expect(as('/records/42', [])).toBe('/records');
+			expect(as('/records/42', [Role.ADMIN])).toBe('/records');
+		});
+	});
 });

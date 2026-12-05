@@ -28,8 +28,8 @@ describe('a lesson’s result, as it is worded', () => {
 		});
 	});
 
-	it('gives incomplete the badge not passed has, under its own label', () => {
-		expect(RESULT_BADGE.incomplete).toEqual({ label: 'Incomplete', variant: 'orange' });
+	it('gives incomplete a yellow badge, and not passed an orange one', () => {
+		expect(RESULT_BADGE.incomplete).toEqual({ label: 'Incomplete', variant: 'yellow' });
 		expect(RESULT_BADGE['not-passed']).toEqual({ label: 'Not passed', variant: 'orange' });
 		expect(RESULT_BADGE.passed).toEqual({ label: 'Passed', variant: 'green' });
 	});
@@ -45,7 +45,7 @@ describe('a lesson’s result, as it is worded', () => {
 			passed: { label: 'Passed', variant: 'green' },
 			neutral: { label: 'Passed', variant: 'green' },
 			'not-passed': { label: 'Not passed', variant: 'orange' },
-			incomplete: { label: 'Incomplete', variant: 'orange' },
+			incomplete: { label: 'Incomplete', variant: 'yellow' },
 			'not-started': { label: 'Not started', variant: 'gray' }
 		});
 	});

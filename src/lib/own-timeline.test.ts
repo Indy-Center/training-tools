@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	ownTimeline,
+	stepWords,
 	type TimelineInput,
 	type TimelineLesson,
 	type TimelineRecord
@@ -84,7 +85,10 @@ describe('ownTimeline, the request’s own steps', () => {
 			'complete:upcoming'
 		]);
 		expect(steps[0]).toMatchObject({ label: 'Joined the waitlist', date: '2026-09-01' });
-		expect(steps[1]).toMatchObject({ label: 'Teacher assigned', date: null });
+		expect(steps[1]).toMatchObject({
+			label: 'Waiting for a teacher assignment',
+			date: null
+		});
 		expect(steps[2]).toMatchObject({ label: 'Training' });
 		expect(steps[3]).toMatchObject({ label: 'Rating exam', detail: null });
 		expect(steps[4]).toMatchObject({ label: 'Course complete' });
@@ -111,8 +115,55 @@ describe('ownTimeline, the request’s own steps', () => {
 		expect(steps.slice(1, 4)).toMatchObject([
 			{ label: 'VATUSA Academy course assigned', state: 'done', date: '2026-09-05' },
 			{ label: 'VATUSA Academy course passed', state: 'done', date: '2026-09-20' },
-			{ label: 'Teacher assigned', state: 'current' }
+			{ label: 'Waiting for a teacher assignment', state: 'current' }
 		]);
+	});
+
+	describe('words by state', () => {
+		const labels = (input: Partial<TimelineInput>) =>
+			Object.fromEntries(
+				ownTimeline({ ...base, ...input }).map((s) => [s.key, `${s.state}: ${s.label}`])
+			);
+
+		it('request at Waitlist with no Academy course: the teacher step is current', () => {
+			expect(labels({ status: 'waitlist', teacherAssignedOn: null }).teacher).toBe(
+				'current: Waiting for a teacher assignment'
+			);
+		});
+
+		it('request waiting on the Academy course: teacher upcoming, assigned current, passed upcoming', () => {
+			const l = labels({ course: 'T-RC', status: 'waitlist', teacherAssignedOn: null });
+			expect(l.teacher).toBe('upcoming: Teacher assignment');
+			expect(l['vatusa-assigned']).toBe(
+				'current: Waiting for the VATUSA Academy course to be assigned'
+			);
+			expect(l['vatusa-passed']).toBe('upcoming: Pass the VATUSA Academy course');
+		});
+
+		it('assigned but not passed: passed is current', () => {
+			const l = labels({
+				course: 'T-RC',
+				status: 'waitlist',
+				teacherAssignedOn: null,
+				vatusaAssignedOn: '2026-09-05'
+			});
+			expect(l['vatusa-assigned']).toBe('done: VATUSA Academy course assigned');
+			expect(l['vatusa-passed']).toBe('current: Pass the VATUSA Academy course');
+		});
+
+		it('request with a teacher and a passed course: every step done', () => {
+			const l = labels({
+				course: 'T-RC',
+				vatusaAssignedOn: '2026-09-05',
+				vatusaCompletedOn: '2026-09-20'
+			});
+			expect(l.teacher).toBe('done: Teacher assigned');
+			expect(l['vatusa-passed']).toBe('done: VATUSA Academy course passed');
+		});
+
+		it('stepWords falls back to the course’s plain name for a state a step never takes', () => {
+			expect(stepWords('vatusa-assigned', 'upcoming')).toBe('VATUSA Academy course');
+		});
 	});
 
 	it('marks the written course passed as current once it is assigned', () => {
@@ -186,13 +237,33 @@ describe('ownTimeline, the request’s own steps', () => {
 		});
 	});
 
-	it('has no failed exam line away from Needs CATP, whatever the card holds', () => {
-		expect(shape({ status: 'in-training', reFailedOn: '2026-11-18' })).not.toContain(
-			'exam-failed:unmet'
-		);
-		expect(shape({ status: 'rating-exam', reFailedOn: '2026-11-18' })).not.toContain(
-			'exam-failed:unmet'
-		);
+	it('shows the failed exam line at any status once the card has a fail date', () => {
+		for (const status of [
+			'in-training',
+			'rating-exam',
+			'certification-update',
+			'audit',
+			'completed'
+		]) {
+			const keys = shape({ status, reFailedOn: '2026-11-18' });
+			expect(keys, status).toContain('exam-failed:unmet');
+			expect(keys, status).not.toContain('catp:current');
+		}
+	});
+
+	it('at Rating Exam puts the failed exam line between training and the exam', () => {
+		const steps = ownTimeline({ ...base, status: 'rating-exam', reFailedOn: '2026-11-18' });
+		expect(steps.map((s) => s.key).slice(-3)).toEqual(['exam-failed', 'exam', 'complete']);
+		expect(steps.find((s) => s.key === 'exam-failed')).toMatchObject({
+			label: 'Rating exam not passed',
+			date: '2026-11-18'
+		});
+	});
+
+	it('has no failed exam line without a fail date', () => {
+		for (const status of ['needs-catp', 'rating-exam', 'audit', 'completed']) {
+			expect(shape({ status, reFailedOn: null }), status).not.toContain('exam-failed:unmet');
+		}
 	});
 
 	it('lists the lesson plans in place of Training when there are some', () => {
@@ -430,12 +501,12 @@ describe('ownTimeline, a line per lesson', () => {
 				said: null,
 				date: '2026-10-01',
 				detail: null,
-				link: { href: '/records/502', text: 'Training record' }
+				link: { href: '/records/502', text: 'View' }
 			});
 			expect(steps.slice(4, 7).map((s) => s.label)).toEqual([
-				'Extra training',
-				'Extra training',
-				'Extra training'
+				'Training record',
+				'Training record',
+				'Training record'
 			]);
 		});
 

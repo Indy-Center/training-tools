@@ -92,7 +92,7 @@ describe('readOwnRecords', () => {
 			minutes: 90,
 			result: null
 		});
-		expect(byKey['record:502'].name).toBe('Extra training');
+		expect(byKey['record:502'].name).toBe('Training record');
 		// An exam is listed, with its result.
 		expect(byKey['record:503']).toMatchObject({
 			name: 'Rating exam',
@@ -105,7 +105,7 @@ describe('readOwnRecords', () => {
 		await seedGradesheet(db, { result: 'incomplete' });
 		const { rows } = await list(db);
 		expect(rows.map((row) => [row.key, row.result])).toEqual([
-			['gradesheet:sheet-1', { label: 'Incomplete', variant: 'orange' }]
+			['gradesheet:sheet-1', { label: 'Incomplete', variant: 'yellow' }]
 		]);
 	});
 

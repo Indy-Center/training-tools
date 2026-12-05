@@ -63,7 +63,7 @@ const EXAM_RESULT: Record<number, OwnRecordRow['result']> = {
 /** What the student sees a record of no lesson plan called. */
 function recordName(record: CtrsRecord): string {
 	if (examResultOf(record.otsStatus) !== null) return 'Rating exam';
-	return record.location === 1 ? 'Network monitoring' : 'Extra training';
+	return record.location === 1 ? 'Network monitoring' : 'Training record';
 }
 
 export type Sheet = Pick<Gradesheet, 'id' | 'vatusaRecordId'>;
