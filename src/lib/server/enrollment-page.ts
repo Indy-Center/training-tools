@@ -67,9 +67,10 @@ export async function studentPanelGradesheets(
 /**
  * Everything `/students/[cid]/enrollments/[key]` shows of one request: the
  * request, its TRK card read live and staff's actions on it while it is open
- * (an admin only), its lesson plans rolled up, and its training records with
+ * (an admin only), where its training stands, and its training records with
  * every gradesheet of the request among them. `session` is who is looking:
- * each gradesheet is linked for them as `gradesheetReader()` says.
+ * each gradesheet is linked for them as `gradesheetReader()` says. Its lesson
+ * plans are the report page's: `readLessonPlans()`.
  */
 export async function readEnrollmentPage(
 	db: Database,
@@ -96,7 +97,6 @@ export async function readEnrollmentPage(
 		{ enrollmentId: enrollment.id },
 		(sheet) => RESULT_BADGE[results[sheet.id]] ?? null
 	);
-	const linked = new Set(gradesheets.filter((sheet) => sheet.linked).map((sheet) => sheet.id));
 
 	const [card, people, teachersRead, sheet, records, plans, identity, placing, shares] =
 		await Promise.all([
@@ -116,7 +116,8 @@ export async function readEnrollmentPage(
 					)
 				: Promise.resolve([]),
 			readRecordsPanel(db, env, cid, { otherFacilities, now, gradesheets }),
-			lessonPlans(env, db, enrollment, filed, linked, now),
+			// Lesson plans themselves are the report page's (`readLessonPlans()`).
+			lessonPlans(env, db, enrollment, filed, null, now),
 			reads.lookUp([cid]).then((answers) => {
 				const answer = answers.get(cid);
 				return {
@@ -255,8 +256,6 @@ export async function readEnrollmentPage(
 		 * admin, who may discard each; empty for anyone else.
 		 */
 		openLessons: open,
-		/** Lesson plans: null for a student without gradesheets. */
-		plans: plans.plans,
 		/** What is outstanding on the next lesson, when it is a repeat; null otherwise. */
 		outstanding: plans.outstanding,
 		vatusaKeySet: Boolean(env?.VATUSA_API_KEY?.trim()),
@@ -266,6 +265,30 @@ export async function readEnrollmentPage(
 		vatusaReadable: records.readable,
 		lead: records.readable ? narrowed.lead : null
 	};
+}
+
+/**
+ * The Lesson plans panel of a request's report page
+ * (`/students/[cid]/enrollments/[key]/report`): each plan of the kept edition
+ * with its standing and lessons (`lessonPlans()`), linked to its latest
+ * gradesheet when `session` may read it (`gradesheetReader()`). Null for a
+ * student without gradesheets; `unreadable` while the edition can't be read.
+ */
+export async function readLessonPlans(
+	db: Database,
+	env: Partial<Env> | undefined,
+	enrollment: Enrollment,
+	session: NonNullable<App.Locals['session']>,
+	now: Date
+) {
+	const [lessons, gradesheets] = await Promise.all([
+		namedLessons(db, enrollment.id),
+		// Only whether each is linked: the panel shows no gradesheet's result.
+		panelGradesheets(db, session, { enrollmentId: enrollment.id }, () => null)
+	]);
+	const filed = lessons.filter((lesson) => lesson.voided === null);
+	const linked = new Set(gradesheets.filter((sheet) => sheet.linked).map((sheet) => sheet.id));
+	return (await lessonPlans(env, db, enrollment, filed, linked, now)).plans;
 }
 
 /** A plan's latest lesson by its start, the later filed of two with the same; null before any. */
@@ -310,14 +333,16 @@ export function reasonFor(
  * standing and how many lessons it took (`planStandings()`), and the items
  * outstanding on their next lesson when it is a repeat (`outstandingOn()`).
  * `filed` is the request's lessons, voided ones left out; each plan links its
- * latest of them when it is one of `linked`, the gradesheets the viewer may read.
+ * latest of them when it is one of `linked`, the gradesheets the viewer may
+ * read. With `linked` null (the request page, which lists no plan) no plan's
+ * row is read: `plans` is null.
  */
 async function lessonPlans(
 	env: Partial<Env> | undefined,
 	db: Database,
 	enrollment: Enrollment,
 	filed: Awaited<ReturnType<typeof namedLessons>>,
-	linked: ReadonlySet<string>,
+	linked: ReadonlySet<string> | null,
 	now: Date
 ) {
 	const unknown = () => null;
@@ -335,22 +360,24 @@ async function lessonPlans(
 	const all = edition.modules.flatMap((module) => module.lessonPlans);
 	/** A lesson plan of the kept edition, by id, as its code. */
 	const codeOf = (planId: string) => all.find((plan) => plan.id === planId)?.code ?? null;
-	const rows = planStandings(
-		all,
-		filed,
-		Object.keys(enrollment.lessonPasses ?? {}),
-		enrollment.creditedPlanIds ?? []
-	).map((row) => {
-		const latest = latestOn(row.plan.id, filed);
-		return {
-			code: row.plan.code,
-			title: row.plan.title,
-			lessons: row.lessons,
-			standing: row.standing,
-			/** The plan's latest gradesheet, when the viewer may read it; null otherwise. */
-			gradesheet: latest && linked.has(latest.id) ? latest.id : null
-		};
-	});
+	const rows = linked
+		? planStandings(
+				all,
+				filed,
+				Object.keys(enrollment.lessonPasses ?? {}),
+				enrollment.creditedPlanIds ?? []
+			).map((row) => {
+				const latest = latestOn(row.plan.id, filed);
+				return {
+					code: row.plan.code,
+					title: row.plan.title,
+					lessons: row.lessons,
+					standing: row.standing,
+					/** The plan's latest gradesheet, when the viewer may read it; null otherwise. */
+					gradesheet: latest && linked.has(latest.id) ? latest.id : null
+				};
+			})
+		: null;
 
 	const { next } = await ownLessons(db, enrollment, read);
 	const plan = next?.repeat ? all.find((p) => p.code === next.code) : undefined;
@@ -383,7 +410,7 @@ async function lessonPlans(
 	}));
 
 	return {
-		plans: { unreadable: false, rows },
+		plans: rows ? { unreadable: false, rows } : null,
 		outstanding: plan && items.length ? { code: plan.code, items } : null,
 		edition: `${edition.course.code} edition ${edition.version.number}`,
 		progress: passedOf(all, enrollment),

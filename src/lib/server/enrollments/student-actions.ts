@@ -341,6 +341,31 @@ export async function mayOpenRequestPage(
 	return (await openingLevels(db, session.user.cid, enrollment)) !== null;
 }
 
+/** Who has a request's page and its report open: staff who manage students, or a teacher on it. */
+export type RequestPageOpener =
+	{ staff: true; teacher: null } | { staff: false; teacher: TeacherOnRequest };
+
+/**
+ * The gate of a request's page (`/students/[cid]/enrollments/[key]`) and of
+ * its report (`…/report`), one check for both: staff who manage students, even
+ * if they also teach the student; otherwise a teacher `teacherOnRequest()`
+ * lets in, with what it offers them. Null for anyone else, whom both answer
+ * with a 404.
+ */
+export async function openRequestPage(
+	env: Partial<Env> | undefined,
+	db: Database,
+	reads: IdentityReads,
+	session: { user: { cid: string }; roles: string[] },
+	enrollment: Enrollment,
+	now: Date
+): Promise<RequestPageOpener | null> {
+	if (!(await mayOpenRequestPage(db, session, enrollment))) return null;
+	if (canManageStudents(session.roles)) return { staff: true, teacher: null };
+	const teacher = await teacherOnRequest(env, db, reads, session.user.cid, enrollment, now);
+	return teacher ? { staff: false, teacher } : null;
+}
+
 /** What a student's request page offers the teacher looking at it: `/teach`'s row, by the same rules. */
 export type TeacherOnRequest = {
 	offer: TeacherOffers;

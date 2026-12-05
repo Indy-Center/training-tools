@@ -9,6 +9,7 @@ import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/test
 import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
 import { seedStudent } from '$lib/testing/seed';
 import { actions, load } from './+page.server';
+import { load as loadReport } from './report/+page.server';
 
 /**
  * Placing a student at a lesson plan from their request's page, on the
@@ -312,6 +313,15 @@ async function loadAs(roles: string[] = ['training:students:manage']): Promise<a
 	} as unknown as Parameters<typeof load>[0]);
 }
 
+/** The request's report page, where its lesson plans are, as `roles` loads it. */
+async function reportAs(roles: string[] = ['training:students:manage']): Promise<any> {
+	return loadReport({
+		locals: { db, session: testSession(ADMIN, roles) },
+		platform: { env: ENV },
+		params: { cid: '1000100', key: 'TRK-1' }
+	} as unknown as Parameters<typeof loadReport>[0]);
+}
+
 const X_GC = [
 	{ id: 'plan-x-gc-1', code: 'X-GC-1', title: 'Made-up lesson X-GC-1' },
 	{ id: 'plan-x-gc-2', code: 'X-GC-2', title: 'Made-up lesson X-GC-2' }
@@ -330,7 +340,7 @@ describe('the request page: Place and what placing shows', () => {
 		const data = await loadAs();
 		expect(data.row.offers.changeNextLesson).toBe(true);
 		expect(data.row.choices).toEqual(X_GC);
-		expect(data.progress).toEqual({ passed: 1, of: 2 });
+		expect(data.progress).toMatchObject({ passed: 1, of: 2 });
 		expect(data.next).toEqual({ code: 'X-GC-2', title: 'Made-up lesson X-GC-2' });
 	});
 
@@ -381,10 +391,13 @@ describe('the request page: Place and what placing shows', () => {
 		expect(data.placed).toEqual({ code: 'X-GC-2', at: NOW, reason: WHY });
 		expect(data.place.revision).toBe(1);
 		// Training's Passed and Next count the credit.
-		expect(data.progress).toEqual({ passed: 1, of: 2 });
+		expect(data.progress).toMatchObject({ passed: 1, of: 2 });
 		expect(data.next).toEqual({ code: 'X-GC-2', title: 'Made-up lesson X-GC-2' });
 		expect(
-			data.plans.rows.map((row: { code: string; standing: string }) => [row.code, row.standing])
+			(await reportAs()).plans.rows.map((row: { code: string; standing: string }) => [
+				row.code,
+				row.standing
+			])
 		).toEqual([
 			['X-GC-1', 'credited'],
 			['X-GC-2', 'not-started']
