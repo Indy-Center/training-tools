@@ -765,6 +765,19 @@ describe('/teach/lesson/[id]/finish file', () => {
 			expect(await request()).toMatchObject({ status: 'rating-exam', revision: 0 });
 		});
 
+		it('answers the moved message, not the stale one, when the draft was also saved elsewhere', async () => {
+			const id = await teach('X-GC-1', PASSING);
+			await saveDraft(
+				db,
+				{ id, teacherCid: TEACHER.cid, revision: 1, content: { outline: {}, grades: PASSING } },
+				NOW
+			);
+			await move('rating-exam');
+
+			expect(await filing(TEACHER.cid, id)).toEqual({ status: 409, error: MOVED });
+			expect(await sheets()).toEqual([]);
+		});
+
 		it('files when the status is the one Finish was opened at, even if it is not In Training', async () => {
 			await move('needs-catp');
 			const id = await teach('X-GC-1', PASSING);

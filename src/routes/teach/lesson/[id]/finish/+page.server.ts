@@ -222,7 +222,6 @@ export const actions: Actions = {
 			const value = form.get(name);
 			return typeof value === 'string' ? value : '';
 		};
-		if (Number(text('revision')) !== draft.revision) return fail(409, { error: STALE_DRAFT });
 		// A status change doesn't move the request's revision, so the request is
 		// compared with the status Finish was opened at (sent back as `status`).
 		// First, so a moved request wins over every refusal or confirm below. A
@@ -233,6 +232,7 @@ export const actions: Actions = {
 			const status = STATUS_LABELS[request.status] ?? request.status;
 			return fail(409, { error: requestMoved(name, status) });
 		}
+		if (Number(text('revision')) !== draft.revision) return fail(409, { error: STALE_DRAFT });
 
 		const now = new Date();
 		const finish = await finishing(event, draft, request, now);
