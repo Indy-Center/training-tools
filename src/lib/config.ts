@@ -25,7 +25,7 @@ export const VATUSA_DIVISION_ID = 'USA';
  * evaluations to itself, so the examiner fills the form in there.
  */
 export function vatusaEvaluationUrl(cid: string): string {
-	return `https://www.vatusa.net/legacy/mgt/controller/${cid}/eval`;
+	return `https://www.vatusa.net/legacy/mgt/controller/${cid}/promote`;
 }
 
 /** VATSIM rating ids. Anything below S1 cannot control. */
