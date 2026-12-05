@@ -155,6 +155,7 @@ type Reportable = {
 	course: string;
 	status: string;
 	teacher: string | null;
+	teacherCid: string | null;
 	reInstructor: string | null;
 };
 type Reporter = { cid: string; initials: string | null };

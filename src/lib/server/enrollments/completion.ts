@@ -13,7 +13,9 @@ import {
 	type CredentialChange
 } from '$lib/course-completion';
 import { findCourse } from '$lib/courses';
+import { heldBehind } from '$lib/teachers';
 import { getHeldCredentials, grantCredential, setCertification } from '$lib/server/certifications';
+import { logRequestEvent } from '$lib/server/activity';
 import { syncMembers } from '$lib/server/discord/larry';
 import { issueUrl, JiraError, resolveJiraConfig, type JiraConfig } from '$lib/server/jira/client';
 import { commentOnIssue, transitionIssueToStatus } from '$lib/server/jira/enrollment';
@@ -31,6 +33,7 @@ import {
 } from '$lib/server/jira/progress';
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import { syncEnrollmentIssue } from './status-sync';
+import { holdExaminerCid } from './held-cids';
 import { announceArrivals } from './announce';
 import { announcePairings } from './pairings';
 import { notify } from '$lib/server/notify';
@@ -209,8 +212,11 @@ const refusedFor = (answer: ExamStepAnswer): FlowResult => ({
 });
 
 /**
- * Whether a teacher may give this exam's result, the request's shares read
- * live (`readTrainingShares()`: the saved ones while VATUSA can't be read).
+ * Whether a teacher may give this exam's result (`mayRecordExam()`), on their
+ * current qualifications and the request's shares read live
+ * (`readTrainingShares()`: the saved ones while VATUSA can't be read). An
+ * examiner who no longer evaluates the course, and wasn't allowed for this
+ * exam, is told what a claim refused as `not-qualified` is told: `NOT_YOURS`.
  * Null when they may, or the actor isn't a teacher: a CTRS record's result was
  * judged by the read-back (`ctrs-decisions.ts`), with the shares it read.
  */
@@ -221,11 +227,15 @@ async function resultRefusal(
 	actor: Actor
 ): Promise<FlowResult | null> {
 	if (actor.kind !== 'teacher') return null;
-	// Not theirs at all (no share changes that) is refused before VATUSA is asked.
-	const step = await mayRecordExam(enrollment, actor, CANT_TELL);
-	if (!step.ok && step.reason === 'not-theirs') return refused();
+	const qualifications = await getCurrentQualifications(db, actor.cid);
+	const levels = new Map(qualifications.map((row) => [row.code, row.level]));
+	// Not theirs at all, or not an evaluator (no share changes either), is refused before VATUSA is asked.
+	const step = await mayRecordExam(enrollment, actor, levels, CANT_TELL);
+	if (!step.ok && (step.reason === 'not-theirs' || step.reason === 'not-qualified')) {
+		return refused();
+	}
 	const { shares } = await readTrainingShares(db, env, enrollment);
-	const answer = await mayRecordExam(enrollment, actor, shares);
+	const answer = await mayRecordExam(enrollment, actor, levels, shares);
 	return answer.ok ? null : refusedFor(answer);
 }
 
@@ -361,7 +371,7 @@ export async function claimExam(
 	// Read live once, before the card: the claim and its check again share it.
 	const { shares } = await readTrainingShares(db, env, enrollment);
 	const first = await mayClaimExam(
-		{ ...enrollment, reInstructor: null },
+		{ ...enrollment, reInstructor: null, reInstructorCid: null },
 		candidate,
 		levels,
 		shares
@@ -392,7 +402,14 @@ export async function claimExam(
 		}
 
 		await updateIssueFields(config, issueKey, { [RE_INSTRUCTOR_FIELD]: { id: option.id } });
+		await holdExaminerCid(db, enrollment.id, examiner.cid);
 		await note(config, issueKey, `Rating exam claimed by ${examiner.name}.`);
+		await logRequestEvent(db, {
+			cid: enrollment.cid,
+			event: 'exam.claimed',
+			actor: examiner.cid,
+			note: `${enrollment.course}, card ${issueKey}`
+		});
 	});
 }
 
@@ -448,7 +465,14 @@ export async function releaseExam(
 		const live = await fetchEnrollmentIssue(config, issueKey);
 		const named = live?.fields?.[RE_INSTRUCTOR_FIELD]?.value?.trim() || null;
 		const refusal = releaseRefusal(
-			mayReleaseExam({ status: enrollment.status, reInstructor: named }, who),
+			mayReleaseExam(
+				{
+					status: enrollment.status,
+					reInstructor: named,
+					reInstructorCid: heldBehind(named, enrollment.reInstructor, enrollment.reInstructorCid)
+				},
+				who
+			),
 			text
 		);
 		if (refusal) {
@@ -457,7 +481,14 @@ export async function releaseExam(
 		}
 
 		await updateIssueFields(config, issueKey, { [RE_INSTRUCTOR_FIELD]: null });
+		await holdExaminerCid(db, enrollment.id, null);
 		await note(config, issueKey, releaseNote(actor.name, text));
+		await logRequestEvent(db, {
+			cid: enrollment.cid,
+			event: 'exam.released',
+			actor: actor.cid,
+			note: `${enrollment.course}, card ${issueKey}. Reason: ${text}`
+		});
 	});
 }
 

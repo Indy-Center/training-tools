@@ -358,6 +358,13 @@
       "when": 1796372224575,
       "tag": "0051_little_starfox",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "6",
+      "when": 1796444824285,
+      "tag": "0052_glorious_malcolm_colcord",
+      "breakpoints": true
     }
   ]
 }

@@ -14,7 +14,7 @@ import {
 	type CtrsRecord
 } from '$lib/server/ctrs-records';
 import { isGradesheetStudent } from '$lib/gradesheet-student';
-import { isAssignedTo } from '$lib/teachers';
+import { isTheirs } from '$lib/teachers';
 import { mayExamine } from './examiners';
 import type { TrainingShares } from './training-share';
 
@@ -51,7 +51,14 @@ type Tell<Reason> = {
 /** As much of a request as the Rating Exam rule reads. */
 export type ExamCard = Pick<
 	Enrollment,
-	'cid' | 'course' | 'teacher' | 'reInstructor' | 'statusSince' | 'ctrsNotice'
+	| 'cid'
+	| 'course'
+	| 'teacher'
+	| 'teacherCid'
+	| 'reInstructor'
+	| 'reInstructorCid'
+	| 'statusSince'
+	| 'ctrsNotice'
 > &
 	Partial<Pick<Enrollment, 'allowedExaminers'>>;
 
@@ -173,7 +180,7 @@ export async function decideRatingExam(input: {
 					VATUSA_EXAMINER
 				]
 			}
-		: isAssignedTo(onCard, instructor)
+		: isTheirs(card, 'examiner', instructor)
 			? { kind: 'same' }
 			: { kind: 'named', examiner: onCard };
 
@@ -191,7 +198,13 @@ export async function decideRatingExam(input: {
 /** As much of a request as the In Training rule reads. */
 export type RecommendCard = Pick<
 	Enrollment,
-	'course' | 'teacher' | 'statusSince' | 'ctrsNotice' | 'editionId' | 'gradesheetsEndedOn'
+	| 'course'
+	| 'teacher'
+	| 'teacherCid'
+	| 'statusSince'
+	| 'ctrsNotice'
+	| 'editionId'
+	| 'gradesheetsEndedOn'
 >;
 
 /**
@@ -248,7 +261,7 @@ export function decideRecommend(input: {
 	if (card.course === 'CUSTOM' && otherOpenCards) return tellOnce(found, 'unclear-course');
 	if (!card.teacher?.trim()) return tellOnce(found, 'no-teacher');
 	if (!instructor) return tellOnce(found, 'no-instructor');
-	if (!isAssignedTo(card.teacher, instructor)) return tellOnce(found, 'not-teacher');
+	if (!isTheirs(card, 'teacher', instructor)) return tellOnce(found, 'not-teacher');
 
 	return {
 		action: 'act',

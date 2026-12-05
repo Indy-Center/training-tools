@@ -19,7 +19,7 @@ import type { Database } from '$lib/server/db';
 import { examinerSharesTable } from '$lib/db/schema/examiner-shares';
 import { gradesheetLink } from '$lib/gradesheet-ctrs';
 import { OTS_NOT_PASSED, OTS_PASSED } from '$lib/ctrs';
-import { isAssignedTo } from '$lib/teachers';
+import { isTheirs, type TeacherName } from '$lib/teachers';
 import type { CtrsRecord } from '$lib/server/ctrs-records';
 import { voidedGradesheets } from '$lib/server/lessons/gradesheets';
 import { listTrainingRecords, recordHoldsLink, type RecordsEnv } from '$lib/server/vatusa-records';
@@ -102,8 +102,8 @@ export type ShareTeacher = { cid: string; initials: string | null };
 
 /**
  * Whether the 40% rule lets a teacher examine. `percent` is their share, null
- * when it can't be told; then only the assigned teacher (the card's `Teacher`
- * value, initials or CID) may not.
+ * when it can't be told; then only the request's assigned teacher
+ * (`isTheirs()`) may not.
  */
 export type ExaminerShare =
 	| { may: true; percent: number | null }
@@ -113,10 +113,10 @@ export type ExaminerShare =
 export function examinerShare(
 	shares: TrainingShares,
 	teacher: ShareTeacher,
-	assignedTeacher: string | null
+	request: TeacherName
 ): ExaminerShare {
 	if (!shares.known) {
-		return isAssignedTo(assignedTeacher, teacher)
+		return isTheirs(request, 'teacher', teacher)
 			? { may: false, reason: 'assigned-teacher' }
 			: { may: true, percent: null };
 	}

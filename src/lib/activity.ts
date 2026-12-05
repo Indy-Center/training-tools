@@ -31,7 +31,14 @@ export const ACTIVITY_EVENTS = [
 	'teacher.slots',
 	// A course's gradesheets switch, written under the training admin who
 	// changed it: `note` is the course. No controller's timeline shows it.
-	'course.gradesheets'
+	'course.gradesheets',
+	// A training request's actions, written on the student's CID under the
+	// actor who took them. The student's own page never shows them.
+	'exam.claimed',
+	'exam.released',
+	'exam.examiner-allowed',
+	'request.placed',
+	'lesson.discarded'
 ] as const;
 export type ActivityEvent = (typeof ACTIVITY_EVENTS)[number];
 
@@ -44,7 +51,21 @@ export type ActivityDetail = {
 	to?: string | number | null;
 	role?: string;
 	note?: string;
+	/** Why, for a row whose reason only training admins read (a placing's). */
+	reason?: string;
 };
+
+/** The events a request's actions write: `exam.*` are also the examiner's own history. */
+export const REQUEST_EVENTS: readonly ActivityEvent[] = [
+	'exam.claimed',
+	'exam.released',
+	'exam.examiner-allowed',
+	'request.placed',
+	'lesson.discarded'
+];
+
+/** The exam events shown on the actor's `/teachers/[cid]` as well as the student's page. */
+export const EXAMINER_EVENTS: readonly ActivityEvent[] = ['exam.claimed', 'exam.released'];
 
 export const ACTIVITY_LABELS: Record<ActivityEvent, string> = {
 	'roster.joined': 'Joined the ZID roster',
@@ -60,5 +81,10 @@ export const ACTIVITY_LABELS: Record<ActivityEvent, string> = {
 	'teacher.availability': 'Availability changed',
 	'teacher.message': 'Message to students changed',
 	'teacher.slots': 'Student slots changed',
-	'course.gradesheets': 'Gradesheets switch changed'
+	'course.gradesheets': 'Gradesheets switch changed',
+	'exam.claimed': 'Exam claimed',
+	'exam.released': 'Exam released',
+	'exam.examiner-allowed': 'Examiner allowed',
+	'request.placed': 'Placed at a lesson plan',
+	'lesson.discarded': 'Lesson discarded'
 };

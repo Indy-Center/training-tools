@@ -34,6 +34,37 @@ export function activityInsert(db: Database, input: ActivityInput) {
 	});
 }
 
+/**
+ * Log one action on a training request, on the student's CID, under whoever
+ * took it. One short call for every such action. A log that can't be written
+ * is reported, never thrown: the action it describes has already happened.
+ */
+export async function logRequestEvent(
+	db: Database,
+	input: {
+		cid: string;
+		event: ActivityEvent;
+		actor: string;
+		note: string;
+		reason?: string;
+		at?: Date;
+	}
+): Promise<void> {
+	const detail: ActivityDetail = { note: input.note };
+	if (input.reason) detail.reason = input.reason;
+	try {
+		await activityInsert(db, {
+			cid: input.cid,
+			event: input.event,
+			actor: input.actor,
+			detail,
+			at: input.at
+		});
+	} catch (err) {
+		console.error(`[training-tools] could not log ${input.event} for ${input.cid}`, err);
+	}
+}
+
 /** One statement of any kind that `db.batch` accepts. */
 export type BatchStatement = Parameters<Database['batch']>[0][number];
 

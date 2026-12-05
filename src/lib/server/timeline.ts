@@ -1,11 +1,17 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray, or } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { activityLogTable, type ActivityLogEntry } from '$lib/db/schema/activity-log';
 import { certificationsTable, type Certification } from '$lib/db/schema/certifications';
 import type { Comment } from '$lib/db/schema/comments';
 import { getComments } from '$lib/server/comments';
 import { teacherQualificationsTable, type TeacherQualification } from '$lib/db/schema/teachers';
-import { ACTIVITY_LABELS, type ActivityDetail, type ActivityEvent } from '$lib/activity';
+import {
+	ACTIVITY_LABELS,
+	EXAMINER_EVENTS,
+	REQUEST_EVENTS,
+	type ActivityDetail,
+	type ActivityEvent
+} from '$lib/activity';
 import {
 	QUALIFICATION_LEVEL_LABELS,
 	TEACHER_STATUS_LABELS,
@@ -25,7 +31,8 @@ import {
  * read these tables for history themselves.
  */
 
-export type TimelineKind = 'roster' | 'teacher' | 'qualification' | 'certification' | 'comment';
+export type TimelineKind =
+	'roster' | 'teacher' | 'request' | 'qualification' | 'certification' | 'comment';
 
 export type TimelineEntry = {
 	at: Date;
@@ -58,7 +65,8 @@ function orNotSet(value: unknown): string {
 /** The one line under an activity entry. Pure. */
 export function describeActivity(
 	event: ActivityEvent,
-	detail: ActivityDetail | null
+	detail: ActivityDetail | null,
+	{ reasons = false }: { reasons?: boolean } = {}
 ): string | null {
 	if (!detail) return null;
 
@@ -77,15 +85,20 @@ export function describeActivity(
 	}
 
 	if (detail.note) parts.push(detail.note);
+	if (reasons && detail.reason) parts.push(detail.reason);
 	return parts.length > 0 ? parts.join(' · ') : null;
 }
 
-function fromActivity(row: ActivityLogEntry): TimelineEntry {
+function fromActivity(row: ActivityLogEntry, reasons: boolean): TimelineEntry {
 	return {
 		at: row.at,
-		kind: row.event.startsWith('roster.') ? 'roster' : 'teacher',
+		kind: row.event.startsWith('roster.')
+			? 'roster'
+			: REQUEST_EVENTS.includes(row.event)
+				? 'request'
+				: 'teacher',
 		title: ACTIVITY_LABELS[row.event] ?? row.event,
-		detail: describeActivity(row.event, row.detail ?? null),
+		detail: describeActivity(row.event, row.detail ?? null, { reasons }),
 		actor: row.actor,
 		tag: null,
 		flag: null
@@ -176,10 +189,14 @@ export function buildTimeline(input: {
 	qualifications: readonly TeacherQualification[];
 	certifications: readonly Certification[];
 	comments?: readonly Comment[];
+	/** Show the reasons only training admins read (a placing's). */
+	reasons?: boolean;
 }): TimelineEntry[] {
 	return [
 		// A course's switch is logged under the admin who changed it, and is not their history.
-		...input.activity.filter((row) => !row.event.startsWith('course.')).map(fromActivity),
+		...input.activity
+			.filter((row) => !row.event.startsWith('course.'))
+			.map((row) => fromActivity(row, input.reasons ?? false)),
 		...fromQualifications(input.qualifications),
 		...fromCertifications(input.certifications),
 		...(input.comments ?? []).map(fromComment)
@@ -194,24 +211,45 @@ export function buildTimeline(input: {
 export async function getTimeline(
 	db: Database,
 	cid: string,
-	options?: { comments?: false }
+	options?: { comments?: false; reasons?: boolean; examiner?: boolean }
 ): Promise<(TimelineEntry & { kind: Exclude<TimelineKind, 'comment'> })[]>;
 export async function getTimeline(
 	db: Database,
 	cid: string,
-	options: { comments: boolean }
+	options: { comments: boolean; reasons?: boolean; examiner?: boolean }
 ): Promise<TimelineEntry[]>;
 export async function getTimeline(
 	db: Database,
 	cid: string,
-	options: { comments?: boolean } = {}
+	options: { comments?: boolean; reasons?: boolean; examiner?: boolean } = {}
 ): Promise<TimelineEntry[]> {
+	// `examiner`: also the exams this person claimed or released, which are logged on their students.
+	const own = eq(activityLogTable.cid, cid);
 	const [activity, qualifications, certifications, comments] = await Promise.all([
-		db.select().from(activityLogTable).where(eq(activityLogTable.cid, cid)),
+		db
+			.select()
+			.from(activityLogTable)
+			.where(
+				options.examiner
+					? or(
+							own,
+							and(
+								eq(activityLogTable.actor, cid),
+								inArray(activityLogTable.event, [...EXAMINER_EVENTS])
+							)
+						)
+					: own
+			),
 		db.select().from(teacherQualificationsTable).where(eq(teacherQualificationsTable.cid, cid)),
 		db.select().from(certificationsTable).where(eq(certificationsTable.cid, cid)),
 		options.comments ? getComments(db, cid) : Promise.resolve([])
 	]);
 
-	return buildTimeline({ activity, qualifications, certifications, comments });
+	return buildTimeline({
+		activity,
+		qualifications,
+		certifications,
+		comments,
+		reasons: options.reasons
+	});
 }

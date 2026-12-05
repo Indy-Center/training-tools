@@ -28,6 +28,8 @@ let db: Database;
 let trk: ReturnType<typeof fakeBoard>;
 let larry: ReturnType<typeof fakeLarry>;
 let env: Record<string, unknown>;
+/** Identity's answer for each teacher: a test may add to it. */
+let users: Record<string, Reply>;
 
 beforeEach(async () => {
 	vi.useFakeTimers({ toFake: ['Date'], now: NOW });
@@ -44,7 +46,7 @@ beforeEach(async () => {
 		teacher: { cid: COVER.cid, initials: COVER.initials },
 		teacherMember: { firstName: 'Kim', lastName: 'Cover' }
 	});
-	const users: Record<string, Reply> = { ...seeded.users, ...cover.users };
+	users = { ...seeded.users, ...cover.users };
 	trk = fakeBoard({
 		'TRK-1': { status: 'In Training', fields: { [JIRA_FIELDS.availability]: 'Weekends' } }
 	});
@@ -136,6 +138,47 @@ describe('?/editAvailabilityAndContact: who may', () => {
 		expect(result).toMatchObject({ status: 404 });
 		expect((await row()).availability).toBe('Weekends');
 		expect(trk.calls).toHaveLength(0);
+	});
+
+	describe('a pair two active teachers hold', () => {
+		/** On the teacher roster long before the seeded teacher, and holding their pair too. */
+		const OLDER = '1000009';
+
+		beforeEach(async () => {
+			const older = await seedStudent(db, {
+				member: null,
+				request: null,
+				teacher: {
+					cid: OLDER,
+					initials: TEACHER.initials,
+					joinedAt: new Date('2020-01-01T00:00:00Z')
+				},
+				teacherMember: { firstName: 'Lee', lastName: 'Older' }
+			});
+			Object.assign(users, older.users);
+		});
+
+		it('refuses the older teacher, and lets the one whose CID the request holds save', async () => {
+			await setRequest({ teacherCid: TEACHER.cid });
+
+			expect(await edit(NEW, { cid: OLDER }, [])).toMatchObject({ status: 404 });
+			expect((await row()).availability).toBe('Weekends');
+			expect(trk.calls).toHaveLength(0);
+			expect((await page(OLDER, [])).mayEditAvailability).toBe(false);
+			expect((await page(TEACHER.cid, [])).mayEditAvailability).toBe(true);
+
+			expect(await edit(NEW, { cid: TEACHER.cid, name: 'Sam Teacher' }, [])).toEqual({
+				sheetDone: 'Saved Jo Rivera’s availability and contact.'
+			});
+			expect((await row()).availability).toBe('Weeknights after 7pm');
+		});
+
+		it('goes by initials where the request holds no CID: the older teacher’s, as before', async () => {
+			expect(await edit(NEW, { cid: TEACHER.cid }, [])).toMatchObject({ status: 404 });
+			expect(await edit(NEW, { cid: OLDER, name: 'Lee Older' }, [])).toEqual({
+				sheetDone: 'Saved Jo Rivera’s availability and contact.'
+			});
+		});
 	});
 
 	it('refuses staff who only manage students, and anyone with no part in teaching', async () => {

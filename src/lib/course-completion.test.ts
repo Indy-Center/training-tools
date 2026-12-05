@@ -114,12 +114,15 @@ describe('credentialChangeFor', () => {
 
 const teacher = { cid: '100', initials: 'JR' };
 
-function request(overrides: Partial<Parameters<typeof canCompleteTraining>[0]> = {}) {
+function request(
+	overrides: Partial<Parameters<typeof canCompleteTraining>[0]> = {}
+): Parameters<typeof canCompleteTraining>[0] {
 	return {
 		cid: '200',
 		course: 'T-RC',
 		status: 'in-training',
 		teacher: 'JR',
+		teacherCid: null,
 		reInstructor: null,
 		...overrides
 	};
@@ -142,6 +145,13 @@ describe('canCompleteTraining', () => {
 
 	it('is never for their own request', () => {
 		expect(canCompleteTraining(request({ cid: '100' }), teacher)).toBe(false);
+	});
+
+	it('goes by the CID the request holds, whatever pair the card shows', () => {
+		// Another teacher's student, on a card that shows this teacher's pair.
+		expect(canCompleteTraining(request({ teacherCid: '300' }), teacher)).toBe(false);
+		// Their own, after they changed their initials.
+		expect(canCompleteTraining(request({ teacher: 'SW', teacherCid: '100' }), teacher)).toBe(true);
 	});
 });
 

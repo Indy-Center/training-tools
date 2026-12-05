@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
+import { loggedRequestEvents } from '$lib/testing/activity';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { claimExam, failExam } from '$lib/server/enrollments/completion';
 import { allowExaminer } from '$lib/server/enrollments/allow-examiner';
@@ -124,6 +125,23 @@ describe('?/allowExaminer', () => {
 		expect(larry.direct).toEqual([]);
 		expect(board.writes('TRK-1')).toEqual([]);
 		expect(board.moves()).toEqual([]);
+	});
+
+	it('logs it on the student under the admin, naming the examiner; a refusal logs nothing', async () => {
+		await allow({ approved: 'on' });
+		expect(await loggedRequestEvents(db)).toEqual([]);
+
+		await allow(OK);
+		await allow(OK);
+
+		expect(await loggedRequestEvents(db)).toMatchObject([
+			{
+				cid: STUDENT.cid,
+				event: 'exam.examiner-allowed',
+				actor: ADMIN.cid,
+				detail: { note: 'Kim Cover' }
+			}
+		]);
 	});
 
 	it('asks for a teacher, then for the confirmation', async () => {

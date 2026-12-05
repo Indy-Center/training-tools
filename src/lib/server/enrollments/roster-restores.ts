@@ -6,7 +6,7 @@ import {
 	type RosterRemovableStatus
 } from '$lib/db/schema/enrollments';
 import { boardMoveOutcome, isBackOnHomeRoster } from '$lib/roster-removal';
-import { findTeacher, isAssignedTo } from '$lib/teachers';
+import { findTeacher, isTheirs, type TeacherName } from '$lib/teachers';
 import { issueUrl, resolveJiraConfig, type JiraConfig } from '$lib/server/jira/client';
 import { commentOnIssue, transitionIssueByName } from '$lib/server/jira/enrollment';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
@@ -224,11 +224,13 @@ export async function restoreReturnedStudents(
 	return { restored, restoreRefused };
 }
 
-/** Whether a card's `Teacher` names a teacher who is on the roster and not on LOA. */
-function hasActiveTeacher(initials: string | null, teachers: TeacherWithInitials[]): boolean {
+/** Whether a request's teacher (`isTheirs()`) is on the roster and not on LOA. */
+function hasActiveTeacher(request: TeacherName, teachers: TeacherWithInitials[]): boolean {
 	return teachers.some(
 		(teacher) =>
-			teacher.removedAt === null && teacher.status === 'active' && isAssignedTo(initials, teacher)
+			teacher.removedAt === null &&
+			teacher.status === 'active' &&
+			isTheirs(request, 'teacher', teacher)
 	);
 }
 
@@ -296,8 +298,7 @@ async function restoreRequest(
 	admin: RestoringAdmin | null = null
 ): Promise<RestoreOutcome> {
 	const from = request.rosterRemovedFrom!;
-	const clearTeacher =
-		from === 'in-training' && !hasActiveTeacher(request.teacher, context.teachers);
+	const clearTeacher = from === 'in-training' && !hasActiveTeacher(request, context.teachers);
 	const stage: RosterRemovableStatus = clearTeacher ? 'waitlist' : from;
 	const teacherCleared = clearTeacher ? request.teacher : null;
 	const keptBy =

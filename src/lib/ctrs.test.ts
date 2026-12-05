@@ -21,6 +21,7 @@ const enrollment = {
 	course: 'T-RC',
 	status: 'in-training',
 	teacher: 'AB',
+	teacherCid: null as string | null,
 	reInstructor: null as string | null
 };
 

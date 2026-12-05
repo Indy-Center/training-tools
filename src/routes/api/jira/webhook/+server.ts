@@ -96,7 +96,13 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 		let outcome: string;
 
 		if (delivery.issue) {
-			const applied = await applyIssueMove(locals.db, delivery.issue, delivery.observedAt);
+			const applied = await applyIssueMove(
+				locals.db,
+				delivery.issue,
+				delivery.observedAt,
+				new Date(),
+				identityReads(env)
+			);
 			outcome = applied.outcome;
 			// A card seen to change status gets the dates the move calls for. Off
 			// the response path, like everything else that calls Jira.
@@ -133,9 +139,10 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 		// "failed" for the same delivery, and the tech team is told when the
 		// webhook starts failing, not at every card moved while it does.
 		const delivered = { ok: true, summary: { issue: delivery.key, outcome } } as const;
-		// A delivery that changed no card asks identity nothing, so it can't say
-		// initials are readable again: a failure recorded for that stands, and
-		// this delivery goes unrecorded, until a card's change reads them.
+		// A delivery that changed no card runs none of the passes that need every
+		// teacher's initials, so it can't say they are readable again: a failure
+		// recorded for that stands, and this delivery goes unrecorded, until a
+		// card's change reads them.
 		if (outcome !== 'updated') record(delivered, { keepsFailure: isInitialsUnavailableError });
 
 		// A card that has just reached Certification Update — by any hand — gets

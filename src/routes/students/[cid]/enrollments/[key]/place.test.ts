@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
+import { loggedRequestEvents } from '$lib/testing/activity';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { CMS_ENV, fakeCms, fakeEdition, fakeGradePoint, fakeScale } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
@@ -181,6 +182,26 @@ describe('?/place: placing a student in training', () => {
 		const result = await place({ plan: 'plan-x-gc-2', why: '   ' });
 		expect(result).toEqual({ status: 400, data: { sheetError: 'Say why.' } });
 		expect((await onFile()).placedPlanId).toBeNull();
+		expect(await loggedRequestEvents(db)).toEqual([]);
+	});
+
+	it('logs it on the student under the placer, the reason kept apart from the note', async () => {
+		await place({ plan: 'plan-x-gc-2', why: WHY });
+
+		expect(await loggedRequestEvents(db)).toMatchObject([
+			{
+				cid: '1000100',
+				event: 'request.placed',
+				actor: ADMIN.cid,
+				detail: { note: 'X-GC-2', reason: WHY }
+			}
+		]);
+	});
+
+	it('logs nothing for a placing refused as stale', async () => {
+		await place({ plan: 'plan-x-gc-2', why: WHY });
+		await place({ plan: 'plan-x-gc-1', why: WHY, revision: '0' });
+		expect(await loggedRequestEvents(db)).toHaveLength(1);
 	});
 
 	it('refuses with the CMS’s line while the edition can’t be read', async () => {

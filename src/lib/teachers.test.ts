@@ -4,7 +4,10 @@ import {
 	canEvaluate,
 	downgradeFor,
 	hasEvaluation,
+	heldBehind,
 	isAssignedTo,
+	isTheirs,
+	teacherNamed,
 	automaticLevel,
 	jiraOptionValue,
 	levelProblem,
@@ -286,6 +289,94 @@ describe('isAssignedTo', () => {
 		expect(isAssignedTo('SW', teacher)).toBe(false);
 		expect(isAssignedTo(null, teacher)).toBe(false);
 		expect(isAssignedTo('1530662', { cid: '1', initials: null })).toBe(false);
+	});
+});
+
+describe('isTheirs', () => {
+	// Made-up people: two teachers who hold the pair AB, and a third.
+	const first = { cid: '1000200', initials: 'AB' };
+	const second = { cid: '1000300', initials: 'AB' };
+	const other = { cid: '1000400', initials: 'CD' };
+	const asTeacher = (teacher: string | null, teacherCid: string | null = null) => ({
+		teacher,
+		teacherCid
+	});
+
+	it('goes by the held CID alone, whoever holds the pair the card shows', () => {
+		const request = asTeacher('AB', second.cid);
+		expect(isTheirs(request, 'teacher', second)).toBe(true);
+		expect(isTheirs(request, 'teacher', first)).toBe(false);
+		// The holder reads as having no initials while another keeps the pair.
+		expect(isTheirs(request, 'teacher', { ...second, initials: null })).toBe(true);
+	});
+
+	it('keeps to the held CID when the card’s value no longer matches their pair', () => {
+		const request = asTeacher('AB', other.cid);
+		expect(isTheirs(request, 'teacher', other)).toBe(true);
+		expect(isTheirs(request, 'teacher', first)).toBe(false);
+		// Nor does a card showing the held teacher's CID for someone else's hold.
+		expect(isTheirs(asTeacher(first.cid, other.cid), 'teacher', first)).toBe(false);
+	});
+
+	it('goes by the card’s value, initials or CID, where no CID is held', () => {
+		expect(isTheirs(asTeacher('ab '), 'teacher', first)).toBe(true);
+		expect(isTheirs(asTeacher(first.cid), 'teacher', first)).toBe(true);
+		expect(isTheirs(asTeacher('AB'), 'teacher', other)).toBe(false);
+		expect(isTheirs(asTeacher('AB'), 'teacher', { ...second, initials: null })).toBe(false);
+	});
+
+	it('is nobody’s when the card names nobody, even with a CID still held', () => {
+		expect(isTheirs(asTeacher(null), 'teacher', first)).toBe(false);
+		expect(isTheirs(asTeacher(null, first.cid), 'teacher', first)).toBe(false);
+		expect(isTheirs(asTeacher('  ', first.cid), 'teacher', first)).toBe(false);
+	});
+
+	it('reads the examiner’s name and CID for the examiner, never the teacher’s', () => {
+		const request = {
+			teacher: 'CD',
+			teacherCid: other.cid,
+			reInstructor: 'AB',
+			reInstructorCid: second.cid
+		};
+		expect(isTheirs(request, 'examiner', second)).toBe(true);
+		expect(isTheirs(request, 'examiner', first)).toBe(false);
+		expect(isTheirs(request, 'examiner', other)).toBe(false);
+		expect(isTheirs(request, 'teacher', other)).toBe(true);
+		expect(isTheirs({ ...request, reInstructorCid: null }, 'examiner', first)).toBe(true);
+	});
+});
+
+describe('teacherNamed', () => {
+	const on = { cid: '1000200', initials: 'AB', removedAt: null };
+	const shares = { cid: '1000300', initials: null, removedAt: null };
+	const left = { cid: '1000400', initials: 'AB', removedAt: new Date('2026-09-01T00:00:00Z') };
+	const teachers = [left, on, shares];
+
+	it('is the teacher whose CID the request holds, whatever the card shows', () => {
+		expect(teacherNamed({ teacher: 'AB', teacherCid: shares.cid }, 'teacher', teachers)).toBe(
+			shares
+		);
+		expect(teacherNamed({ teacher: 'AB', teacherCid: '1000999' }, 'teacher', teachers)).toBeNull();
+	});
+
+	it('is whoever the card’s value means where no CID is held, a current teacher first', () => {
+		expect(teacherNamed({ teacher: 'AB', teacherCid: null }, 'teacher', teachers)).toBe(on);
+		expect(teacherNamed({ teacher: 'ZZ', teacherCid: null }, 'teacher', teachers)).toBeNull();
+		expect(teacherNamed({ teacher: null, teacherCid: on.cid }, 'teacher', teachers)).toBeNull();
+	});
+});
+
+describe('heldBehind', () => {
+	it('keeps the held CID while the card shows the value our row has', () => {
+		expect(heldBehind('AB', 'AB', '1000200')).toBe('1000200');
+		expect(heldBehind(' ab', 'AB ', '1000200')).toBe('1000200');
+	});
+
+	it('drops it for a card that shows another value, or none', () => {
+		expect(heldBehind('CD', 'AB', '1000200')).toBeNull();
+		expect(heldBehind(null, 'AB', '1000200')).toBeNull();
+		expect(heldBehind('', null, '1000200')).toBeNull();
+		expect(heldBehind('AB', 'AB', null)).toBeNull();
 	});
 });
 

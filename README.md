@@ -781,6 +781,43 @@ card or a notice can still name them), with one lookup each
 - **A pair that changes.** The next read uses the new one. Cards and TRK
   options still carrying the old pair match nobody, and show as any value
   nobody holds does; nothing rewrites them.
+- **The CID behind a name this app writes.** A request holds the CID of the
+  teacher and of the examiner the app put on its card
+  (`enrollments.teacher_cid`, `re_instructor_cid`;
+  `src/lib/server/enrollments/held-cids.ts`), written straight after Jira
+  accepts the field: assigning or changing a teacher holds the teacher's, a
+  claim the examiner's, whichever value TRK's list names them by. A release
+  clears the examiner's, and Change course clears both.
+- **The CID behind a name on a card that is read.** Every read of a card
+  (`applyIssueMove()`: the webhook, the sweep, the read-back after a step
+  here) settles the CID behind `Teacher` and behind `RE Instructor` in the
+  same write as the name (`heldCidAfter()` in `held-cids.ts`). An empty field
+  holds nobody. A held CID stays while the card shows the value our row has,
+  whatever its holder's pair is now, and when the card shows what the app
+  writes for its holder (their CID, or the value TRK's list names them by):
+  the read after the app's own write. Any other value is one the app didn't
+  write (typed on the board, set by Edit card, filled by the CTRS read-back,
+  or a name from before the columns), and whoever was held is let go: it
+  becomes the active teacher whose CID it is, or the one active teacher who
+  holds it as their pair in identity. A pair two active teachers hold, or
+  none, holds nobody, and initials decide as below. While identity can't be
+  asked about every teacher, no pair is resolved and a held CID the card's
+  new value can't be checked against is let go; only a CID on the card is
+  matched. A CID resolved this way stands like one the app wrote: it changes
+  only when the card's value does.
+- **Whose a request is.** One function says, `isTheirs()` in
+  `$lib/teachers.ts`, as its teacher or as its examiner, and every check asks
+  it: who may end the training, change the next lesson, edit availability and
+  contact, record or release the exam, whose students `/teach` lists, who is a
+  cover, who the 40% rule's assigned teacher is, whose CTRS record moves a
+  card. Where the request holds a CID behind the name, that CID alone decides,
+  whatever pair the card shows and whoever holds that pair now: a teacher who
+  changes their initials keeps their students, and one who takes a
+  colleague's pair gets nothing of theirs. Where it holds none, the card's
+  value decides, by initials or CID (`isAssignedTo()`), under the rules above.
+  A card read live just before a write (a release, Edit card's examiner) is
+  judged by the held CID only while it still shows the value our row has
+  (`heldBehind()`).
 - **Identity can't be asked** (it is unreachable, answers anything but 200 or
   404, or `IDENTITY_API_CLIENT_SECRET` is unset). That is not the same as a
   teacher having none. A page shows the teacher without initials. A form action
@@ -843,6 +880,14 @@ meant to move to a **central log on identity** — that is the file to repoint.
 `activity_log` also holds each change of a course's gradesheets switch
 (`course.gradesheets`), under the CID of the admin who made it; no timeline
 shows those.
+
+A request's actions are logged on the **student's** CID through `logRequestEvent()`
+(`$lib/server/activity.ts`), under the actor who took them: an exam claimed or
+released (`exam.claimed`, `exam.released`), an examiner allowed over the 40% rule,
+a placing, a discarded lesson. They show on `/students/{cid}`; the exam two also
+show on the examiner's `/teachers/{cid}` (`getTimeline(…, { examiner: true })`).
+A placing's reason (`detail.reason`) is read by training admins only. The
+student's own `/` never reads `activity_log`. A refused action logs nothing.
 
 **Comments** are notes staff and teachers leave about a controller (`comments`
 table, `$lib/server/comments.ts`), shown in the timeline. They are never shown to
@@ -1145,7 +1190,8 @@ change course.` at any other stage): any other course. The date joined and
   Jira has accepted (a card read doesn't apply the course), and Jira refusing
   changes nothing. A request not filed yet changes its row alone. The dates and
   reminders sent clear, and so do a kept edition, its passes, a placing and the
-  plans it credited, and the next lesson; for a request back from Needs CATP
+  plans it credited, the next lesson, and the CIDs held behind the teacher and
+  the examiner; for a request back from Needs CATP
   (`gradesheets_ended_on` set), the day gradesheets ended and the day a teacher
   was assigned clear too, so the new course gets gradesheets; an open lesson draft is deleted, and
   the request's `revision` moves on, so a Place dialog opened before is refused
@@ -2041,6 +2087,16 @@ whenever a teacher reaches a student (`mayOpenRequest()`).
 TRK's status for a finished course waiting on the TA is **Audit** (Certification
 Update until 2026-10-06). The app's own name for it is still
 `certification-update`, and it reads either name off the board.
+
+"The teacher on the card" and "that examiner" are whoever `isTheirs()` says
+("Whose a request is", under [Teachers](#teachers)): the CID the request holds
+behind the name, or the card's value where it holds none. Recording the result,
+by the buttons or a training report, also needs what a claim needs: the
+examiner is an evaluator on the course now (`mayRecordExam()`), unless a
+training admin allowed them for this exam (`allowedExaminers`). One who no
+longer is isn't offered Passed, Not passed, the evaluation form or the report's
+result, and a post is refused as a claim is ("That is not yours to do, or it has
+already been done. Reload the page.", 403); they may still release the exam.
 
 Four courses end in a rating exam — S-GC, A-LC, T-RC, E-RC (`RATING_EXAMS`).
 A-GC and S-LC do not, and go straight to Audit.

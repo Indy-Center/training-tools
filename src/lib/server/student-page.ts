@@ -116,7 +116,8 @@ export async function readStudentPage(
 
 	const [held, timeline, people, teachers, teacherRow] = await Promise.all([
 		getHeldCredentials(db, cid),
-		getTimeline(db, cid, { comments }),
+		// A placing's reason is a training admin's to read.
+		getTimeline(db, cid, { comments, reasons: isTrainingAdmin(session.roles) }),
 		getPeople(db),
 		// Identity is asked only when a card names a teacher.
 		requests.some((request) => request.teacher)

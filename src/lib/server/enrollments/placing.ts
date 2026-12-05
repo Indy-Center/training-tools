@@ -23,6 +23,7 @@ import { creditedBefore, mayBeNext } from '$lib/passing';
 import { PLACE_STALE, SAY_WHY, isPlaceable, noEditionToPlace } from '$lib/placing';
 import { CmsError } from '$lib/server/cms';
 import { getCurrentEdition, type CourseEdition } from '$lib/server/cms/courseware';
+import { logRequestEvent } from '$lib/server/activity';
 import { resolveJiraConfig } from '$lib/server/jira/client';
 import { note } from './completion';
 import { getKeptEdition } from './edition';
@@ -133,6 +134,16 @@ export async function placeStudent(
 		)
 		.returning({ id: enrollmentsTable.id });
 	if (placed.length === 0) return { ok: false, status: 409, message: PLACE_STALE };
+
+	// The reason is kept apart from the note: only a training admin's timeline reads it.
+	await logRequestEvent(db, {
+		cid: enrollment.cid,
+		event: 'request.placed',
+		actor: input.by.cid,
+		note: plan.code,
+		reason,
+		at: input.now
+	});
 
 	const config = resolveJiraConfig(env);
 	if (config && enrollment.jiraIssueKey) {

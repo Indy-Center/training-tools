@@ -82,7 +82,7 @@ async function reporting(event: Pick<RequestEvent, 'locals' | 'params' | 'platfo
 			? await courseEndRefusal(event.platform?.env, event.locals.db, enrollment, now)
 			: null;
 
-	const result = await reportResult(event.locals.db, enrollment, teacher);
+	const result = await reportResult(event.locals.db, enrollment, teacher, levels);
 	return {
 		session,
 		teacher,

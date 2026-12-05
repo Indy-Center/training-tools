@@ -6,6 +6,8 @@ import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollme
 import { lessonDraftsTable } from '$lib/db/schema/lessons';
 import { testSession } from '$lib/testing/identity';
 import { seedStudent } from '$lib/testing/seed';
+import { fakeBoard } from '$lib/testing/jira';
+import { syncEnrollmentIssue } from '$lib/server/enrollments/status-sync';
 import { actions } from './+page.server';
 
 /**
@@ -17,6 +19,7 @@ import { actions } from './+page.server';
 const COURSE_FIELD = 'customfield_10241';
 const ASSIGNED_FIELD = 'customfield_10289';
 const COMPLETED_FIELD = 'customfield_10288';
+const TEACHER_ASSIGNED_FIELD = 'customfield_10247';
 const WRONG_STAGE = 'Only a student on the waitlist can change course.';
 const ENV = {
 	JIRA_BASE_URL: 'https://jira.test',
@@ -200,6 +203,52 @@ describe('/waitlist ?/changeCourse', () => {
 		expect(await onFile()).toMatchObject({ teacherAssignedOn: '2026-09-10' });
 	});
 
+	it('clears the card’s Teacher Assigned in the same write as the course, from Needs CATP', async () => {
+		await setRequest({ teacherAssignedOn: '2026-09-10', gradesheetsEndedOn: '2026-11-01' });
+		await post({ id: 'req-1', course: 'T-RC' });
+		expect(writes()[0]).toEqual({
+			fields: {
+				[COURSE_FIELD]: { id: '10094' },
+				[ASSIGNED_FIELD]: null,
+				[COMPLETED_FIELD]: null,
+				[TEACHER_ASSIGNED_FIELD]: null
+			}
+		});
+	});
+
+	it('empties the card’s Teacher Assigned on the board, and a read-back leaves the day null', async () => {
+		const trk = fakeBoard({
+			'TRK-1': {
+				status: 'Waitlist',
+				fields: { [TEACHER_ASSIGNED_FIELD]: '2026-09-10', [ASSIGNED_FIELD]: null }
+			}
+		});
+		vi.stubGlobal('fetch', trk.fetch);
+		await setRequest({ teacherAssignedOn: '2026-09-10', gradesheetsEndedOn: '2026-11-01' });
+
+		await post({ id: 'req-1', course: 'T-RC' });
+		expect(trk.card('TRK-1')?.fields[TEACHER_ASSIGNED_FIELD]).toBeNull();
+
+		await syncEnrollmentIssue(db, { ...ENV }, 'TRK-1', new Date('2026-12-01T09:00:00Z'));
+		expect(await onFile()).toMatchObject({ course: 'T-RC', teacherAssignedOn: null });
+	});
+
+	it('leaves the card’s Teacher Assigned alone from any other stage', async () => {
+		await setRequest({ teacherAssignedOn: '2026-09-10' });
+		await post({ id: 'req-1', course: 'T-RC' });
+		expect(JSON.stringify(writes())).not.toContain(TEACHER_ASSIGNED_FIELD);
+	});
+
+	it('clears the CIDs held behind the teacher and the examiner', async () => {
+		await setRequest({ teacherCid: '1000001', reInstructorCid: '1000002' });
+		await post({ id: 'req-1', course: 'T-RC' });
+		expect(await onFile()).toMatchObject({
+			course: 'T-RC',
+			teacherCid: null,
+			reInstructorCid: null
+		});
+	});
+
 	it('deletes an open lesson draft left from training', async () => {
 		await db.insert(lessonDraftsTable).values({
 			id: 'draft-1',
@@ -216,7 +265,11 @@ describe('/waitlist ?/changeCourse', () => {
 	});
 
 	it('changes nothing when Jira refuses', async () => {
-		await setRequest({ vatusaAssignedOn: '2026-10-01' });
+		await setRequest({
+			vatusaAssignedOn: '2026-10-01',
+			teacherCid: '1000001',
+			reInstructorCid: '1000002'
+		});
 		await db.insert(lessonDraftsTable).values({
 			id: 'draft-1',
 			enrollmentId: 'req-1',

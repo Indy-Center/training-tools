@@ -106,7 +106,7 @@ export const load: PageServerLoad = async (event) => {
 		getPeople(locals.db),
 		getCurrentQualifications(locals.db, teacher.cid),
 		getAssignedEnrollments(locals.db),
-		getTimeline(locals.db, teacher.cid, { comments }),
+		getTimeline(locals.db, teacher.cid, { comments, examiner: true }),
 		// Every gradesheet they filed is listed, alone when VATUSA can't be read
 		// (`vatusaReadable` below); the rest of the page loads either way.
 		teacherPanelGradesheets(locals.db, session, teacher.cid).then((gradesheets) =>

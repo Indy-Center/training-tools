@@ -17,7 +17,14 @@ import {
 } from '$lib/server/jira/status';
 import { isGradesheetsOn } from '$lib/server/courses/gradesheets';
 import { deleteClosedDrafts } from '$lib/server/lessons/drafts';
+import {
+	identityReads,
+	readTeachers,
+	type IdentityReads,
+	type TeachersRead
+} from '$lib/server/teachers/initials';
 import { clearAllowedExaminers } from './examiners';
+import { heldCidAfter } from './held-cids';
 import { forgetShares } from './training-share';
 import {
 	gradesheetsEndedOnAfter,
@@ -101,13 +108,24 @@ export type AppliedMove = {
  * switched on for gradesheets now: the write marks the request as owed the
  * edition, and the caller keeps it (`keepOwedEdition()`), or the `owed
  * editions` job does.
+ *
+ * The same write keeps the CID held behind each name in step with the card
+ * (`heldCidAfter()`): cleared with the name, kept while the card shows what
+ * was held for, and a value this app didn't write resolved to the one active
+ * teacher it means. `reads` is identity, asked only for a name that needs it;
+ * with none, no pair is resolved.
  */
 export async function applyIssueMove(
 	db: Database,
 	issue: JiraStatusIssue,
 	observedAt: Date | null,
-	now = new Date()
+	now = new Date(),
+	reads: IdentityReads | null = null
 ): Promise<AppliedMove> {
+	// Read once, and only for a card whose name can't be settled without it.
+	let teachersRead: Promise<TeachersRead> | undefined;
+	const teachers = reads ? () => (teachersRead ??= readTeachers(db, reads)) : null;
+
 	const settled = (outcome: ApplyOutcome) => ({
 		outcome,
 		moved: null,
@@ -163,9 +181,18 @@ export async function applyIssueMove(
 		// what it is at that moment.
 		const owes = isFirstAssignment(row, read) && (await isGradesheetsOn(db, row.course));
 		const editionOwedAt = owes ? now : row.editionOwedAt;
+		const teacherCid = await heldCidAfter(teacher, row.teacher, row.teacherCid, teachers);
+		const reInstructorCid = await heldCidAfter(
+			reInstructor,
+			row.reInstructor,
+			row.reInstructorCid,
+			teachers
+		);
 
 		const changed =
 			owes ||
+			row.teacherCid !== teacherCid ||
+			row.reInstructorCid !== reInstructorCid ||
 			row.teacherAssignedOn !== teacherAssignedOn ||
 			row.gradesheetsEndedOn !== gradesheetsEndedOn ||
 			row.availability !== availability ||
@@ -185,7 +212,9 @@ export async function applyIssueMove(
 					? {
 							status,
 							teacher,
+							teacherCid,
 							reInstructor,
+							reInstructorCid,
 							availability,
 							notificationPreference,
 							vatusaAssignedOn,
@@ -208,7 +237,15 @@ export async function applyIssueMove(
 					eq(enrollmentsTable.id, row.id),
 					row.jiraUpdatedAt
 						? eq(enrollmentsTable.jiraUpdatedAt, row.jiraUpdatedAt)
-						: isNull(enrollmentsTable.jiraUpdatedAt)
+						: isNull(enrollmentsTable.jiraUpdatedAt),
+					// A step here holds a CID outside this compare-and-set
+					// (`./held-cids.ts`): one held since the row was read is read again.
+					row.teacherCid
+						? eq(enrollmentsTable.teacherCid, row.teacherCid)
+						: isNull(enrollmentsTable.teacherCid),
+					row.reInstructorCid
+						? eq(enrollmentsTable.reInstructorCid, row.reInstructorCid)
+						: isNull(enrollmentsTable.reInstructorCid)
 				)
 			)
 			.returning({ id: enrollmentsTable.id });
@@ -289,7 +326,8 @@ export async function syncEnrollmentIssue(
 	db: Database,
 	env: Partial<Env> | undefined,
 	issueKey: string,
-	now = new Date()
+	now = new Date(),
+	reads: IdentityReads = identityReads(env)
 ): Promise<SyncIssueResult> {
 	const config = resolveJiraConfig(env);
 	if (!config) return { ok: false, reason: 'jira-not-configured' };
@@ -301,7 +339,8 @@ export async function syncEnrollmentIssue(
 		db,
 		issue,
 		parseJiraTimestamp(issue.fields?.updated),
-		now
+		now,
+		reads
 	);
 	await dateCardMove(env, issue, moved, now);
 	await keepOwedEdition(env, db, owesEdition, now);
@@ -379,9 +418,11 @@ export async function sweepEnrollmentStatuses(
 
 	let updated = 0;
 	const regrouped: string[] = [];
+	// One set of reads of identity for the run, asked only if a card needs it.
+	const reads = identityReads(env);
 	for (const issue of issues) {
 		const observedAt = parseJiraTimestamp(issue.fields?.updated);
-		const applied = await applyIssueMove(db, issue, observedAt, now);
+		const applied = await applyIssueMove(db, issue, observedAt, now, reads);
 		if (applied.outcome === 'updated') updated += 1;
 		if (applied.regrouped) regrouped.push(applied.regrouped);
 		await dateCardMove(env, issue, applied.moved, now);

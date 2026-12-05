@@ -16,6 +16,7 @@
 import { and, eq, sql } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
+import { logRequestEvent } from '$lib/server/activity';
 import { resolveJiraConfig } from '$lib/server/jira/client';
 import { getPeople } from '$lib/server/roster';
 import {
@@ -123,6 +124,14 @@ export async function allowExaminer(
 		const message = current?.status === 'rating-exam' ? justAllowed(enrollment) : NOT_AT_EXAM;
 		return { ok: false, status: 409, message };
 	}
+
+	await logRequestEvent(db, {
+		cid: enrollment.cid,
+		event: 'exam.examiner-allowed',
+		actor: input.by.cid,
+		note: chosen.name,
+		at: input.now
+	});
 
 	// Noted only: the allowance stands though Jira can't be reached.
 	const config = resolveJiraConfig(env);

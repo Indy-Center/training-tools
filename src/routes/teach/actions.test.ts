@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { testDb } from '$lib/server/test-db';
+import { loggedRequestEvents } from '$lib/testing/activity';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { teacherQualificationsTable, teachersTable } from '$lib/db/schema/teachers';
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
@@ -86,8 +87,18 @@ function fakeTrk(status = 'In Training') {
 	return trk;
 }
 
+/** Make these teachers evaluators on S-GC, or give them `level`. */
+async function qualify(cids: string[], level: 'teacher' | 'evaluator' = 'evaluator') {
+	await db
+		.insert(teacherQualificationsTable)
+		.values(
+			cids.map((cid) => ({ id: `q-${cid}`, cid, code: 'S-GC', level, basis: 'manual' }) as const)
+		);
+}
+
 describe('/teach ?/failExam keeps Training Completed', () => {
 	it('moves to Needs CATP and comments, writing no field to the card', async () => {
+		await qualify(['1000002']);
 		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
 		const trk = fakeTrk('Rating Exam');
 		// The card can't be read, so the move stamps nothing (RE Failed, RE Attempts) either.
@@ -161,6 +172,7 @@ describe('/teach ?/completeTraining', () => {
 		expect(result).toMatchObject({ status: 503 });
 	});
 
+	// No CID held behind the name: initials decide.
 	it('takes a card naming a shared pair as the older teacher’s, not the newer one’s', async () => {
 		// 1000003 joined later and holds ST too: the pair stays with 1000001.
 		await db
@@ -382,6 +394,7 @@ describe.each([
 
 	beforeEach(async () => {
 		await db.insert(teachersTable).values({ cid: '1000003', roles: ['INS'] });
+		await qualify(['1000001', '1000002', '1000003']);
 	});
 
 	it('lets the examiner on the card record it, saying no report was filed', async () => {
@@ -439,6 +452,7 @@ describe('/teach stamps the card with today', () => {
 	});
 
 	it('dates RE Completed today when the examiner marks it passed', async () => {
+		await qualify(['1000002']);
 		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
 		const trk = fakeTrk('Rating Exam');
 
@@ -482,6 +496,65 @@ describe('/teach ?/claimExam', () => {
 		expect(trk.comments()).toEqual([
 			'Rating exam claimed by Sam Teacher. (through training.flyindycenter.com)'
 		]);
+	});
+
+	const logged = () => loggedRequestEvents(db);
+
+	it('logs one row on the student, under the examiner, naming the course and card', async () => {
+		await addRequest({ status: 'rating-exam' });
+		examBoard();
+
+		await run('1000002');
+
+		expect(await logged()).toMatchObject([
+			{
+				cid: '1000100',
+				event: 'exam.claimed',
+				actor: '1000002',
+				detail: { note: 'S-GC, card TRK-1' }
+			}
+		]);
+	});
+
+	it('logs nothing for a claim that is refused or that Jira will not take', async () => {
+		await addRequest({ status: 'rating-exam' });
+		const trk = examBoard();
+
+		expect(await run('1000001')).toMatchObject({ status: 403 });
+		trk.fail((call) => call.method === 'PUT', 400);
+		expect(await run('1000002')).toMatchObject({ status: 502 });
+		expect(await logged()).toEqual([]);
+	});
+
+	const held = async () =>
+		(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, 'req-1') }))!
+			.reInstructorCid;
+
+	it('holds the claiming examiner’s CID behind the name on the card', async () => {
+		await addRequest({ status: 'rating-exam' });
+		examBoard();
+
+		await run('1000002');
+
+		expect(await held()).toBe('1000002');
+	});
+
+	// The read-back resolves the name already on the card to the one teacher who holds it.
+	it('does not hold the claimant’s CID for a claim the card refuses as already taken', async () => {
+		await addRequest({ status: 'rating-exam' });
+		examBoard({ [RE_INSTRUCTOR_FIELD]: { value: 'XX' } });
+
+		expect(await run('1000002')).toMatchObject({ status: 502 });
+		expect(await held()).toBe('1000003');
+	});
+
+	it('holds nobody’s CID when Jira won’t take the claim', async () => {
+		await addRequest({ status: 'rating-exam' });
+		const trk = examBoard();
+		trk.fail((call) => call.method === 'PUT', 400);
+
+		expect(await run('1000002')).toMatchObject({ status: 502 });
+		expect(await held()).toBeNull();
 	});
 
 	it("refuses the student's own teacher, though they examine the course", async () => {
@@ -591,6 +664,62 @@ describe('/teach ?/releaseExam', () => {
 		expect(trk.moves()).toEqual([]);
 		// Read back: nobody holds it now, and the student is still at Rating Exam.
 		expect(await row()).toMatchObject({ reInstructor: null, status: 'rating-exam' });
+	});
+
+	it.each([
+		['the examiner', '1000002', []],
+		['a training admin', '3000009', ['training:admin']]
+	])('clears the held examiner’s CID when %s releases it', async (_, cid, roles) => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT', reInstructorCid: '1000002' });
+		examBoard('OT');
+
+		expect(await release(cid, REASON, roles)).toEqual({ flowDone: 'Exam released for Jo Rivera.' });
+		expect(await row()).toMatchObject({ reInstructor: null, reInstructorCid: null });
+	});
+
+	it('keeps the held CID when Jira won’t take the release', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT', reInstructorCid: '1000002' });
+		const trk = examBoard('OT');
+		trk.fail((call) => call.method === 'PUT', 400);
+
+		expect(await release('1000002')).toMatchObject({ status: 502 });
+		expect(await row()).toMatchObject({ reInstructor: 'OT', reInstructorCid: '1000002' });
+	});
+
+	const logged = () => loggedRequestEvents(db);
+
+	it('logs one row on the student with the reason, the examiner as actor', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+		examBoard('OT');
+
+		await release('1000002');
+
+		expect(await logged()).toMatchObject([
+			{
+				cid: '1000100',
+				event: 'exam.released',
+				actor: '1000002',
+				detail: { note: `S-GC, card TRK-1. Reason: ${REASON}` }
+			}
+		]);
+	});
+
+	it('logs the admin as actor when an admin releases another’s claim', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+		examBoard('OT');
+
+		await release('3000009', REASON, ['training:admin']);
+
+		expect(await logged()).toMatchObject([{ event: 'exam.released', actor: '3000009' }]);
+	});
+
+	it('logs nothing for a release that is refused', async () => {
+		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });
+		examBoard('OT');
+
+		expect(await release('1000003')).toMatchObject({ status: 403 });
+		expect(await release('1000002', '')).toMatchObject({ status: 400 });
+		expect(await logged()).toEqual([]);
 	});
 
 	it('messages nobody directly: the student isn’t told', async () => {
@@ -882,5 +1011,168 @@ describe('/teach, the claim and the result by the 40% rule', () => {
 		});
 		expect(await run('claimExam', '1000002')).toEqual({ flowDone: 'Exam claimed for Jo Rivera.' });
 		expect(vatusa.calls).toEqual([]);
+	});
+});
+
+describe('/teach, a pair two active teachers hold, the request holding the newer one’s CID', () => {
+	const OLDER = '1000001';
+	const NEWER = '1000003';
+	const REFUSED = { status: 403, data: { flowError: NOT_YOURS } };
+
+	// 1000003 joined later and was put on the card as ST; 1000001 holds ST too,
+	// and keeps the pair as the older of the two.
+	beforeEach(async () => {
+		await db
+			.insert(teachersTable)
+			.values({ cid: NEWER, roles: ['MTR'], joinedAt: new Date('2030-01-01T00:00:00Z') });
+		users[NEWER] = usersWithInitials({ [NEWER]: 'ST' })[NEWER];
+		await qualify([OLDER, NEWER]);
+	});
+
+	/** TRK at Rating Exam, its RE Instructor reading ST unless told. */
+	function examBoard(value = 'ST') {
+		const trk = fakeBoard(
+			{ 'TRK-1': { status: 'Rating Exam', fields: { [RE_INSTRUCTOR_FIELD]: { value } } } },
+			{
+				options: { [RE_INSTRUCTOR_FIELD]: ['OT', 'ST'] },
+				transitions: [
+					{ id: '2', name: 'To Audit', to: { id: '2', name: 'Audit' } },
+					{ id: '3', name: 'To Needs CATP', to: { id: '3', name: 'Needs CATP' } }
+				]
+			}
+		);
+		vi.stubGlobal('fetch', identityBeside(routeFetch(trk), { users }).fetch);
+		return trk;
+	}
+
+	const claimed = () =>
+		addRequest({
+			status: 'rating-exam',
+			teacher: 'OT',
+			reInstructor: 'ST',
+			reInstructorCid: NEWER
+		});
+
+	it('completeTraining: refuses the older teacher, and lets the held one through', async () => {
+		await addRequest({ teacherCid: NEWER });
+		const trk = fakeTrk();
+
+		expect(await actions.completeTraining(post(OLDER, { id: 'req-1' }))).toMatchObject(REFUSED);
+		expect(trk.calls).toEqual([]);
+
+		expect(await actions.completeTraining(post(NEWER, { id: 'req-1' }))).toEqual({
+			flowDone: 'Training marked complete for Jo Rivera.'
+		});
+		expect(trk.moves()).toHaveLength(1);
+	});
+
+	it.each(['completeExam', 'failExam'] as const)(
+		'%s: refuses the older teacher, and lets the claimant through',
+		async (action) => {
+			await claimed();
+			const trk = examBoard();
+
+			expect(await actions[action](post(OLDER, { id: 'req-1' }))).toMatchObject(REFUSED);
+			expect(trk.calls).toEqual([]);
+
+			expect(await actions[action](post(NEWER, { id: 'req-1' }))).toHaveProperty('flowDone');
+			expect(trk.moves()).toHaveLength(1);
+		}
+	);
+
+	it('releaseExam: refuses the older teacher, and lets the claimant through', async () => {
+		await claimed();
+		const trk = examBoard();
+		const release = (cid: string) =>
+			actions.releaseExam(post(cid, { id: 'req-1', reason: 'Made-up reason: away.' }));
+
+		expect(await release(OLDER)).toMatchObject({
+			status: 403,
+			data: { flowError: 'This exam is claimed by ST, not you.' }
+		});
+		expect(trk.calls).toEqual([]);
+
+		expect(await release(NEWER)).toEqual({ flowDone: 'Exam released for Jo Rivera.' });
+		expect(trk.writes('TRK-1')).toEqual([{ [RE_INSTRUCTOR_FIELD]: null }]);
+	});
+
+	it('releaseExam: judges a card that names another value now by that value alone', async () => {
+		await claimed();
+		// Changed on the board since our row was read.
+		const trk = examBoard('OT');
+
+		const result = await actions.releaseExam(
+			post(NEWER, { id: 'req-1', reason: 'Made-up reason: away.' })
+		);
+		expect(result).toMatchObject({
+			status: 403,
+			data: { flowError: 'This exam is claimed by OT, not you.' }
+		});
+		expect(trk.writes()).toEqual([]);
+	});
+
+	it('goes by initials where the request holds no CID: the older teacher’s, as before', async () => {
+		await addRequest({ status: 'rating-exam', teacher: 'OT', reInstructor: 'ST' });
+		const trk = examBoard();
+
+		expect(await actions.completeExam(post(NEWER, { id: 'req-1' }))).toMatchObject(REFUSED);
+		expect(trk.calls).toEqual([]);
+		expect(await actions.completeExam(post(OLDER, { id: 'req-1' }))).toHaveProperty('flowDone');
+	});
+});
+
+describe('/teach, the result needs the evaluator level', () => {
+	const allowed = [{ cid: '1000002', by: '3000001', at: 1_760_000_000_000 }];
+	const claimed = (overrides: Partial<InsertEnrollment> = {}) =>
+		addRequest({
+			status: 'rating-exam',
+			reInstructor: 'OT',
+			reInstructorCid: '1000002',
+			...overrides
+		});
+
+	it.each(['completeExam', 'failExam'] as const)(
+		'%s: refuses the examiner on the card who no longer evaluates the course, as a claim is refused',
+		async (action) => {
+			// Lowered to Teacher since they claimed it; then with no qualification at all.
+			await qualify(['1000002'], 'teacher');
+			await claimed();
+			const trk = fakeTrk('Rating Exam');
+
+			expect(await actions[action](post('1000002', { id: 'req-1' }))).toMatchObject({
+				status: 403,
+				data: { flowError: NOT_YOURS }
+			});
+			await db.delete(teacherQualificationsTable);
+			expect(await actions[action](post('1000002', { id: 'req-1' }))).toMatchObject({
+				status: 403,
+				data: { flowError: NOT_YOURS }
+			});
+			expect(trk.calls).toEqual([]);
+		}
+	);
+
+	it.each(['completeExam', 'failExam'] as const)(
+		'%s: lets them record it when a training admin allowed them for this exam',
+		async (action) => {
+			await qualify(['1000002'], 'teacher');
+			await claimed({ allowedExaminers: allowed });
+			const trk = fakeTrk('Rating Exam');
+
+			expect(await actions[action](post('1000002', { id: 'req-1' }))).toHaveProperty('flowDone');
+			expect(trk.moves()).toHaveLength(1);
+		}
+	);
+
+	it('does not take an allowance for another teacher', async () => {
+		await qualify(['1000002'], 'teacher');
+		await claimed({ allowedExaminers: [{ ...allowed[0], cid: '1000001' }] });
+		const trk = fakeTrk('Rating Exam');
+
+		expect(await actions.completeExam(post('1000002', { id: 'req-1' }))).toMatchObject({
+			status: 403,
+			data: { flowError: NOT_YOURS }
+		});
+		expect(trk.calls).toEqual([]);
 	});
 });

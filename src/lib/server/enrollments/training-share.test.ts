@@ -29,6 +29,12 @@ const AB = 1000200;
 const CD = 1000300;
 const EF = 1000400;
 
+/** A request whose card shows `teacher`, holding `teacherCid` behind it or none. */
+const named = (teacher: string | null, teacherCid: string | null = null) => ({
+	teacher,
+	teacherCid
+});
+
 let nextId = 1;
 
 /** A record as VATUSA lists it: a lesson by default. */
@@ -178,24 +184,51 @@ describe('examinerShare', () => {
 
 	it('lets a teacher who gave exactly 40% examine, even the assigned teacher', () => {
 		const shares = known({ [AB]: 40, [CD]: 60 });
-		expect(examinerShare(shares, ab, 'AB')).toEqual({ may: true, percent: 40 });
+		expect(examinerShare(shares, ab, named('AB'))).toEqual({ may: true, percent: 40 });
 	});
 
 	it('refuses a teacher who gave over 40%', () => {
 		const shares = known({ [AB]: 401, [CD]: 599 });
-		expect(examinerShare(shares, ab, 'CD')).toEqual({ may: false, reason: 'over', percent: 40.1 });
-		expect(examinerShare(shares, cd, 'AB')).toEqual({ may: false, reason: 'over', percent: 59.9 });
+		expect(examinerShare(shares, ab, named('CD'))).toEqual({
+			may: false,
+			reason: 'over',
+			percent: 40.1
+		});
+		expect(examinerShare(shares, cd, named('AB'))).toEqual({
+			may: false,
+			reason: 'over',
+			percent: 59.9
+		});
 	});
 
 	it('lets a teacher who gave none examine', () => {
-		expect(examinerShare(known({ [CD]: 100 }), ab, 'CD')).toEqual({ may: true, percent: 0 });
+		expect(examinerShare(known({ [CD]: 100 }), ab, named('CD'))).toEqual({
+			may: true,
+			percent: 0
+		});
 	});
 
 	it('when it can’t tell, lets everyone but the assigned teacher, by initials or CID', () => {
 		const unknown = { known: false as const };
-		expect(examinerShare(unknown, ab, 'CD')).toEqual({ may: true, percent: null });
-		expect(examinerShare(unknown, ab, 'ab ')).toEqual({ may: false, reason: 'assigned-teacher' });
-		expect(examinerShare(unknown, ab, String(AB))).toEqual({
+		expect(examinerShare(unknown, ab, named('CD'))).toEqual({ may: true, percent: null });
+		expect(examinerShare(unknown, ab, named('ab '))).toEqual({
+			may: false,
+			reason: 'assigned-teacher'
+		});
+		expect(examinerShare(unknown, ab, named(String(AB)))).toEqual({
+			may: false,
+			reason: 'assigned-teacher'
+		});
+	});
+
+	it('when it can’t tell, takes the assigned teacher by the CID the request holds', () => {
+		const unknown = { known: false as const };
+		// The card shows AB's pair, but the student is CD's.
+		expect(examinerShare(unknown, ab, named('AB', String(CD)))).toEqual({
+			may: true,
+			percent: null
+		});
+		expect(examinerShare(unknown, cd, named('AB', String(CD)))).toEqual({
 			may: false,
 			reason: 'assigned-teacher'
 		});
@@ -265,11 +298,11 @@ describe('readTrainingShares', () => {
 	it('reads VATUSA live', async () => {
 		const read = await readTrainingShares(db, ENV, REQUEST);
 		expect(read.from).toBe('live');
-		expect(examinerShare(read.shares, { cid: String(AB), initials: null }, null)).toEqual({
+		expect(examinerShare(read.shares, { cid: String(AB), initials: null }, named(null))).toEqual({
 			may: true,
 			percent: 25
 		});
-		expect(examinerShare(read.shares, { cid: String(CD), initials: null }, null)).toEqual({
+		expect(examinerShare(read.shares, { cid: String(CD), initials: null }, named(null))).toEqual({
 			may: false,
 			reason: 'over',
 			percent: 75
@@ -318,7 +351,9 @@ describe('readTrainingShares', () => {
 		const read = await readTrainingShares(db, ENV, REQUEST);
 		expect(read.from).toBe('saved');
 		expect(read.readAt).toEqual(READ_AT);
-		expect(examinerShare(read.shares, { cid: String(AB), initials: null }, null)).toMatchObject({
+		expect(
+			examinerShare(read.shares, { cid: String(AB), initials: null }, named(null))
+		).toMatchObject({
 			may: false,
 			percent: 100
 		});
