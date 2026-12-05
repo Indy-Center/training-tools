@@ -12,7 +12,12 @@ import {
 	type Grades,
 	type Reason
 } from '$lib/grading';
-import { hiddenLines, shownLines, type Gradesheet } from '$lib/db/schema/gradesheets';
+import {
+	hiddenLines,
+	notObservedLine,
+	shownLines,
+	type Gradesheet
+} from '$lib/db/schema/gradesheets';
 import {
 	checkFinish,
 	gradesheetLines,
@@ -20,7 +25,7 @@ import {
 	type FinishFields,
 	type FinishTask
 } from '$lib/lesson-finish';
-import { lessonResult, type FiledLesson } from '$lib/passing';
+import { rejudged, type FiledLesson } from '$lib/passing';
 
 /** What a correction reads of a gradesheet. */
 export type CorrectionSheet = Pick<
@@ -92,16 +97,22 @@ export function gradesFromForm(sheet: CorrectionSheet, form: FormData): Grades {
 /**
  * The correction, checked as Finish checks a lesson: what is left to fix,
  * each field's refusal, and the lesson's result among `others`, the lessons
- * filed for the request. Its own earlier version is left out of them.
+ * filed for the request (its own earlier version among them or not). The
+ * result is the one saving stores: the request judged again for this
+ * correction with its `passes` (`rejudged()`), so a pass the request keeps
+ * makes a lesson after the one that earned it a neutral repeat here too.
  *
  * The gradesheet's hidden lines stay part of the lesson: each is a required
  * task with no grade, so the result is incomplete where no earlier lesson
  * meets one any more, and it counts among the outstanding items. It is
- * nothing to fix, since the correction can't grade it.
+ * nothing to fix: saving makes it a not observed line (`correctedLines()`),
+ * which the next correction can grade.
  */
 export function checkCorrection(input: {
 	sheet: CorrectionSheet;
 	others: readonly FiledLesson[];
+	/** The request's passes (`lessonPasses`). */
+	passes: Readonly<Record<string, string>>;
 	/** What is graded; the gradesheet's own lines when left out. */
 	grades?: Grades;
 	fields: CorrectionFields;
@@ -118,7 +129,7 @@ export function checkCorrection(input: {
 		minimumPosition: sheet.minimum?.position ?? null,
 		grades: input.grades ?? correctionGrades(sheet.lines),
 		filed,
-		// The preview goes by the rule alone, as before: no pass the request keeps is read here.
+		// Only its result is read here, and that is worked out again below, as a correction.
 		passes: {},
 		// Next is not corrected, so nothing here needs the edition's plans.
 		plans: [],
@@ -128,19 +139,22 @@ export function checkCorrection(input: {
 		now: input.now
 	});
 	const hidden = hiddenLines(sheet.lines);
-	if (hidden.length === 0) return check;
-
-	const lesson: FiledLesson = {
-		...check.lesson,
-		lines: [
-			...check.lesson.lines,
-			...hidden.map((line) => ({ taskId: line.taskId, required: true, mark: null }))
-		]
-	};
+	const lesson: FiledLesson =
+		hidden.length === 0
+			? check.lesson
+			: {
+					...check.lesson,
+					lines: [
+						...check.lesson.lines,
+						...hidden.map((line) => ({ taskId: line.taskId, required: true, mark: null }))
+					]
+				};
+	// As saving judges it: in place of its earlier version, which keeps its place in filing order.
+	const before = filed.length < input.others.length ? input.others : [...filed, lesson];
 	return {
 		...check,
 		lesson,
-		result: lessonResult(lesson, filed),
+		result: rejudged(before, { corrected: lesson }, input.passes).results[sheet.id],
 		outstanding: check.outstanding + hidden.filter((line) => !(line.taskId in check.metBy)).length
 	};
 }
@@ -148,9 +162,11 @@ export function checkCorrection(input: {
 /**
  * The lines a correction saves, in the gradesheet's order: each line's task
  * as copied, with its new mark, reason and comment. A hidden line stays one,
- * naming the gradesheet that meets its task now (`metBy`, `checkCorrection`'s)
- * or, when none does, the one it named before; a required task the correction
- * blanked because an earlier lesson meets it becomes one.
+ * naming the gradesheet that meets its task now (`metBy`, `checkCorrection`'s);
+ * when none does, it becomes a not observed line (`notObservedLine()`), as
+ * another lesson's does when a filing, a correction or a void leaves its task
+ * met nowhere. A required task the correction blanked because an earlier
+ * lesson meets it becomes a hidden line.
  */
 export function correctedLines(
 	sheet: CorrectionSheet,
@@ -166,7 +182,10 @@ export function correctedLines(
 		])
 	);
 	return sheet.lines.flatMap((line) => {
-		if (line.mark === null) return [{ ...line, metBy: metBy[line.taskId] ?? line.metBy }];
+		if (line.mark === null) {
+			const by = metBy[line.taskId];
+			return [by === undefined ? notObservedLine(line) : { ...line, metBy: by }];
+		}
 		return made.get(line.taskId) ?? [];
 	});
 }

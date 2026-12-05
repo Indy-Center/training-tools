@@ -6,6 +6,7 @@ import {
 	latestGrades,
 	lessonResult,
 	linesOf,
+	madeIncomplete,
 	mayBeNext,
 	metEarlierBy,
 	nextPreset,
@@ -108,7 +109,11 @@ describe('a lesson’s result', () => {
 		const first = lesson('l1', 1, [line('a', 4), line('b', 2)]);
 		const repeat = lesson('l2', 2, [line('a', null), line('b', 3)]);
 		expect(standing([first, repeat]).results.l2).toBe('passed');
-		expect(standing([repeat])).toEqual({ results: { l2: 'incomplete' }, passedBy: {} });
+		expect(standing([repeat])).toEqual({
+			results: { l2: 'incomplete' },
+			passedBy: {},
+			unmet: { l2: ['a'] }
+		});
 	});
 
 	it('is incomplete on a repeat once the earlier lesson is corrected to below the minimum', () => {
@@ -230,7 +235,11 @@ describe('where a student stands', () => {
 		const second = lesson('l2', 2, [line('a', null), line('b', 3)]);
 		expect(standing([first, second]).passedBy).toEqual({ [PLAN]: 'l2' });
 		// Without the first, "a" was never met.
-		expect(standing([second])).toEqual({ results: { l2: 'incomplete' }, passedBy: {} });
+		expect(standing([second])).toEqual({
+			results: { l2: 'incomplete' },
+			passedBy: {},
+			unmet: { l2: ['a'] }
+		});
 	});
 
 	it('names the lesson that met each task before, by the task’s latest grade', () => {
@@ -249,11 +258,25 @@ describe('where a student stands', () => {
 		const first = lesson('l1', 1, [line('a', 3)]);
 		const second = lesson('l2', 2, [line('a', 4)]);
 		const worse = { ...first, lines: [line('a', 1)] };
-		expect(passChange([first, second], worse)).toBeNull();
-		expect(passChange([first], worse)).toBe('lost');
+		const passes = { [PLAN]: 'l1' };
+		expect(passChange([first, second], worse, passes)).toBeNull();
+		expect(passChange([first], worse, passes)).toBe('lost');
 		const worseSecond = { ...second, lines: [line('a', 1)] };
-		expect(passChange([first, second], worseSecond)).toBeNull();
-		expect(passChange([worse], first)).toBe('gained');
+		expect(passChange([first, second], worseSecond, passes)).toBeNull();
+		expect(passChange([worse], first, {})).toBe('gained');
+	});
+
+	it('goes by the request’s passes: a kept pass the rule alone wouldn’t give is lost with the lesson that earned it', () => {
+		// The repeat earned the pass on "a" met by the first; a backdated lesson between undid that.
+		const first = lesson('l1', 1, [line('a', 4), line('b', 2)]);
+		const between = lesson('l2', 2, [line('a', 1), line('b', 3)]);
+		const repeat = lesson('l3', 3, [line('a', null), line('b', 3)]);
+		const filed = [first, between, repeat];
+		const passes = { [PLAN]: 'l3' };
+		const worse = { ...repeat, lines: [line('a', null), line('b', 1)] };
+		// By the rule alone the plan was never passed, so nothing seemed lost.
+		expect(passChange(filed, worse, standing(filed).passedBy)).toBeNull();
+		expect(passChange(filed, worse, passes)).toBe('lost');
 	});
 
 	it('keeps each plan apart', () => {
@@ -898,5 +921,57 @@ describe('credit, from placing', () => {
 				})
 			)?.id
 		).toBe('p2');
+	});
+});
+
+describe('tasks met nowhere', () => {
+	const first = lesson('l1', 1, [line('a', 4), line('b', 2)]);
+	const repeat = lesson('l2', 2, [line('a', null), line('b', 3)]);
+
+	it('names each lesson’s required tasks with no grade that no earlier lesson meets', () => {
+		expect(standing([first, repeat]).unmet).toEqual({});
+		// Not observed and blank alike; an optional task never.
+		const third = lesson('l3', 3, [line('a', NO), line('b', null), line('c', NO, false)]);
+		expect(standing([repeat, third]).unmet).toEqual({ l2: ['a'], l3: ['a'] });
+		expect(standing([first, repeat, third]).unmet).toEqual({});
+	});
+
+	it('names a later lesson a void makes Incomplete, with the task it leaves met nowhere', () => {
+		expect(madeIncomplete([first, repeat], { voided: 'l1' }, {})).toEqual([
+			{ id: 'l2', startedAt: day(2), taskIds: ['a'] }
+		]);
+	});
+
+	it('names one a correction makes Incomplete, and never the lesson corrected', () => {
+		const corrected = lesson('l1', 1, [line('a', 2), line('b', 2)]);
+		expect(madeIncomplete([first, repeat], { corrected }, {})).toEqual([
+			{ id: 'l2', startedAt: day(2), taskIds: ['a'] }
+		]);
+		const repeatWorse = lesson('l2', 2, [line('a', null), line('b', 1)]);
+		expect(madeIncomplete([first, repeat], { corrected: repeatWorse }, {})).toEqual([]);
+	});
+
+	it('names none that stays met, or that falls short below the minimum, or that a kept pass makes neutral', () => {
+		// "a" met again by a lesson in between.
+		const between = lesson('l1b', 1.5, [line('a', 3), line('b', 2)]);
+		expect(madeIncomplete([first, between, repeat], { voided: 'l1' }, {})).toEqual([]);
+		// Not passed wins over incomplete.
+		const below = lesson('l2', 2, [line('a', null), line('b', 1)]);
+		expect(madeIncomplete([first, below], { voided: 'l1' }, {})).toEqual([]);
+		// The plan's pass is kept by a lesson before the repeat, so the repeat is neutral.
+		const earned = lesson('l0', 0.5, [line('a', 1), line('b', 3)], { planId: PLAN });
+		const passedFirst = lesson('l1', 1, [line('a', 4), line('b', 3)]);
+		expect(
+			madeIncomplete([earned, passedFirst, repeat], { voided: 'l1' }, { [PLAN]: 'l0' })
+		).toEqual([]);
+	});
+
+	it('names no task already met nowhere before', () => {
+		const lacking = lesson('l2', 2, [line('a', null), line('b', null)]);
+		const onlyB = lesson('l1', 1, [line('a', 1), line('b', 4)]);
+		// "a" was met nowhere already; voiding the first leaves "b" met nowhere too.
+		expect(madeIncomplete([onlyB, lacking], { voided: 'l1' }, {})).toEqual([
+			{ id: 'l2', startedAt: day(2), taskIds: ['b'] }
+		]);
 	});
 });

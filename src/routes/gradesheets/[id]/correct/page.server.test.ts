@@ -5,6 +5,8 @@ import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { gradesheetsTable, type InsertGradesheet } from '$lib/db/schema/gradesheets';
 import { CORRECTION_CLOSED, CORRECTION_LATER_FILED } from '$lib/server/lessons/corrections';
+import { noLongerMet, type LessonNames } from '$lib/no-longer-met';
+import type { FiledLesson } from '$lib/passing';
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
 import { testSession } from '$lib/testing/identity';
@@ -524,6 +526,108 @@ describe('/gradesheets/[id]/correct save', () => {
 			expect((await stored()).result).toBe('passed');
 			expect((await stored('sheet-2')).result).toBe('passed');
 			expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
+		});
+
+		describe('once its task is met nowhere', () => {
+			const LOWER = { ...FIELDS, 'mark-t2': '1', 'reason-t2': 'skill', 'comment-t2': 'Missed.' };
+			const notObserved = {
+				taskId: 't2',
+				number: '1.2',
+				name: 'Made-up task 2',
+				required: true,
+				mark: 'not-observed',
+				reason: null,
+				comment: ''
+			};
+
+			it('makes the repeat’s hidden line a not observed one, in its place, and puts its VATUSA record behind', async () => {
+				live();
+				await sheetOne();
+				await repeat({ vatusaRecordId: 70_002 });
+
+				await save(ADMIN, LOWER, ['training:admin']);
+
+				expect(await stored('sheet-2')).toMatchObject({
+					result: 'incomplete',
+					lines: [line(1, 3), notObserved],
+					revision: 0,
+					vatusaUpdateSince: NOW
+				});
+			});
+
+			it('lists the task on the repeat’s Correct, and grading it at the minimum turns Incomplete into Passed', async () => {
+				await sheetOne();
+				await repeat();
+				await save(ADMIN, LOWER, ['training:admin']);
+
+				const data = (await open(ADMIN, ['training:admin'], 'sheet-2')) as {
+					sheet: { lines: { taskId: string; mark: unknown }[]; result: string };
+					grades: { marks: Record<string, unknown> };
+				};
+				expect(data.sheet.result).toBe('incomplete');
+				expect(data.sheet.lines.map((l) => [l.taskId, l.mark])).toEqual([
+					['t1', point(3)],
+					['t2', 'not-observed']
+				]);
+				expect(data.grades.marks).toEqual({ t1: point(3), t2: 'not-observed' });
+
+				const result = await save(
+					ADMIN,
+					{ ...FIELDS, start: '2026-11-11T15:00:00.000Z', revision: '0' },
+					['training:admin'],
+					'sheet-2'
+				);
+
+				expect(result).toMatchObject({ status: 303, location: '/gradesheets/sheet-2?corrected' });
+				expect(await stored('sheet-2')).toMatchObject({
+					result: 'passed',
+					lines: [line(1, 3), line(2, 3)]
+				});
+				expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-2' });
+			});
+
+			it('makes it one when the repeat itself is corrected to a start before the lesson that met it', async () => {
+				await sheetOne();
+				await repeat();
+				const fields: Record<string, string> = { ...FIELDS, start: '2026-11-09T15:00:00.000Z' };
+				delete fields['mark-t2'];
+
+				await save(ADMIN, fields, ['training:admin'], 'sheet-2');
+
+				expect(await stored('sheet-2')).toMatchObject({
+					result: 'incomplete',
+					lines: [line(1, 3), notObserved]
+				});
+			});
+
+			it('sends the page what its warning needs: the request’s passes and the tasks that can be left unmet', async () => {
+				await sheetOne();
+				await repeat();
+				const data = (await open(ADMIN, ['training:admin'])) as {
+					filed: FiledLesson[];
+					passes: Record<string, string>;
+					names: Record<string, LessonNames>;
+				};
+				expect(data.passes).toEqual({ 'plan-x-gc-1': 'sheet-1' });
+				expect(data.names['sheet-2']).toEqual({
+					planCode: 'X-GC-1',
+					tasks: { t2: '1.2 Made-up task 2' }
+				});
+				// What the page works out as the admin lowers task 2.
+				const lowered = data.filed.find((l) => l.id === 'sheet-1')!;
+				const corrected = {
+					...lowered,
+					lines: lowered.lines.map((l) => (l.taskId === 't2' ? { ...l, mark: point(1) } : l))
+				};
+				expect(noLongerMet(data.filed, { corrected }, data.passes, data.names)).toEqual([
+					{
+						id: 'sheet-2',
+						planCode: 'X-GC-1',
+						startedAt: new Date('2026-11-11T15:00:00Z'),
+						task: '1.2 Made-up task 2'
+					}
+				]);
+			});
 		});
 
 		it('keeps the hidden line when the repeat itself is corrected, and its result', async () => {

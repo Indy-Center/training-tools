@@ -12,7 +12,7 @@
  */
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { CLOSED_ENROLLMENT_STATUSES } from '$lib/db/schema/enrollments';
-import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
+import { gradesheetsTable, type Gradesheet, type StoredLine } from '$lib/db/schema/gradesheets';
 import type { LessonResult } from '$lib/passing';
 import type { Database } from '$lib/server/db';
 import { getEnrollment } from '$lib/server/enrollments';
@@ -128,6 +128,8 @@ export async function saveCorrection(
 		enrollment: { lessonPasses: Record<string, string>; revision: number };
 		/** The other lessons' results where they changed, by gradesheet id. */
 		results: Record<string, LessonResult>;
+		/** The other lessons' lines where a hidden one is shown (`rejudgeRequest()`'s `shown`). */
+		shown?: Record<string, StoredLine[]>;
 		vatusaOwed: boolean;
 		/** Whether VATUSA is being sent to: another lesson's changed result then puts its record behind. */
 		vatusaLive: boolean;
@@ -151,6 +153,7 @@ export async function saveCorrection(
 			},
 			enrollment: input.enrollment,
 			results: input.results,
+			shown: input.shown,
 			vatusaLive: input.vatusaLive
 		},
 		now

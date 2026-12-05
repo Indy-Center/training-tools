@@ -9,6 +9,7 @@
  * each lesson's result follow; its next lesson plan and the card are not
  * touched, and it can't be undone.
  */
+import type { StoredLine } from '$lib/db/schema/gradesheets';
 import type { LessonResult } from '$lib/passing';
 import type { Database } from '$lib/server/db';
 import { isTrainingAdmin } from '$lib/utils/permissions';
@@ -66,6 +67,8 @@ export async function saveVoid(
 		enrollmentRevision: number;
 		/** The other lessons' results where they changed, by gradesheet id. */
 		results: Record<string, LessonResult>;
+		/** The other lessons' lines where a hidden one is shown (`rejudgeRequest()`'s `shown`). */
+		shown?: Record<string, StoredLine[]>;
 		/** Whether VATUSA is being sent to: another lesson's changed result then puts its record behind. */
 		vatusaLive: boolean;
 	},
@@ -86,6 +89,7 @@ export async function saveVoid(
 			},
 			enrollment: { revision: input.enrollmentRevision, lessonPasses: input.lessonPasses },
 			results: input.results,
+			shown: input.shown,
 			vatusaLive: input.vatusaLive
 		},
 		now

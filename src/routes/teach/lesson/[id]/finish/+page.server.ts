@@ -331,6 +331,7 @@ export const actions: Actions = {
 					nextLessonPlanId: next?.id ?? null
 				},
 				results: judged.changed,
+				shown: judged.shown,
 				vatusaLive: recordsSettings(event.platform?.env).mode === 'live'
 			},
 			now

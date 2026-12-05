@@ -134,13 +134,25 @@ export async function voidedGradesheets(
 		.where(and(eq(gradesheetsTable.cid, cid), isNotNull(gradesheetsTable.voidedAt)));
 }
 
-/** Each lesson's stored result of a request, by gradesheet id: what a recalculation is compared with. */
-export async function storedResults(db: Database, enrollmentId: string) {
+/**
+ * Each gradesheet of a request as stored, by its id: its plan's code, result
+ * and lines. What a recalculation is compared with, and what names the tasks
+ * it would leave met nowhere.
+ */
+export async function storedGradesheets(
+	db: Database,
+	enrollmentId: string
+): Promise<Map<string, Pick<Gradesheet, 'planCode' | 'result' | 'lines'>>> {
 	const rows = await db
-		.select({ id: gradesheetsTable.id, result: gradesheetsTable.result })
+		.select({
+			id: gradesheetsTable.id,
+			planCode: gradesheetsTable.planCode,
+			result: gradesheetsTable.result,
+			lines: gradesheetsTable.lines
+		})
 		.from(gradesheetsTable)
 		.where(eq(gradesheetsTable.enrollmentId, enrollmentId));
-	return new Map(rows.map((row) => [row.id, row.result]));
+	return new Map(rows.map(({ id, ...row }) => [id, row]));
 }
 
 /**

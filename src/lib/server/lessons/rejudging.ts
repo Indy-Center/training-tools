@@ -12,16 +12,19 @@
 import { and, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import type { SQLiteUpdateSetSource } from 'drizzle-orm/sqlite-core';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
-import { gradesheetsTable } from '$lib/db/schema/gradesheets';
+import { gradesheetsTable, linesShowingUnmet, type StoredLine } from '$lib/db/schema/gradesheets';
+import { lessonNames, noLongerMet, type NoLongerMet } from '$lib/no-longer-met';
 import {
+	changedLessons,
 	rejudged,
+	standing,
 	type FiledLesson,
 	type LessonResult,
 	type Rejudged,
 	type Rejudging
 } from '$lib/passing';
 import type { Database } from '$lib/server/db';
-import { filedLessons, storedResults } from './gradesheets';
+import { filedLessons, storedGradesheets } from './gradesheets';
 
 /** A request judged again, with what that changes among the gradesheets already stored. */
 export type RequestRejudged = Rejudged & {
@@ -31,13 +34,29 @@ export type RequestRejudged = Rejudged & {
 	 * voided, which its own write saves.
 	 */
 	changed: Record<string, LessonResult>;
+	/**
+	 * The other lessons with a hidden line whose task is now met nowhere, by
+	 * gradesheet id, each with its lines as they become (`linesShowingUnmet()`):
+	 * that line a not observed one. Never the lesson being filed, corrected or
+	 * voided.
+	 */
+	shown: Record<string, StoredLine[]>;
 };
+
+/** The lesson a filing, a correction or a void is of. */
+function ownId(change: Rejudging): string {
+	return 'filed' in change
+		? change.filed.id
+		: 'corrected' in change
+			? change.corrected.id
+			: change.voided;
+}
 
 /**
  * Judge a request again for a filing, a correction or a void (`rejudged()`),
- * and compare each other lesson's result with the one its gradesheet stores.
- * `filed` is the request's lessons not voided, as the caller already read
- * them; read here (`filedLessons()`) when left out.
+ * and compare each other lesson's result and lines with what its gradesheet
+ * stores. `filed` is the request's lessons not voided, as the caller already
+ * read them; read here (`filedLessons()`) when left out.
  */
 export async function rejudgeRequest(
 	db: Database,
@@ -47,47 +66,71 @@ export async function rejudgeRequest(
 ): Promise<RequestRejudged> {
 	const lessons = filed ?? (await filedLessons(db, request.id));
 	const next = rejudged(lessons, change, request.lessonPasses ?? {});
-	const own =
-		'filed' in change
-			? change.filed.id
-			: 'corrected' in change
-				? change.corrected.id
-				: change.voided;
-	const stored = await storedResults(db, request.id);
+	const own = ownId(change);
+	const stored = await storedGradesheets(db, request.id);
 	const changed = Object.fromEntries(
 		Object.entries(next.results).filter(
-			([id, result]) => id !== own && stored.has(id) && stored.get(id) !== result
+			([id, result]) => id !== own && stored.has(id) && stored.get(id)!.result !== result
 		)
 	);
-	return { ...next, changed };
+	const shown: Record<string, StoredLine[]> = {};
+	for (const [id, unmet] of Object.entries(standing(changedLessons(lessons, change)).unmet)) {
+		const sheet = stored.get(id);
+		const lines = id !== own && sheet ? linesShowingUnmet(sheet.lines, unmet) : null;
+		if (lines) shown[id] = lines;
+	}
+	return { ...next, changed, shown };
 }
 
 /**
- * The writes that keep the other lessons' stored results right: one update
- * for each gradesheet in `changed`, to go in the batch of the write that
- * changed them, each applying only under that write's `guard`.
+ * What the void dialog or Correct warns of before a void or a correction
+ * (`change`): each other lesson it would make Incomplete, and each task it
+ * would leave met nowhere (`noLongerMet()`), named as the gradesheets copied
+ * them. `filed` as `rejudgeRequest()` takes it.
+ */
+export async function noLongerMetBy(
+	db: Database,
+	request: Pick<Enrollment, 'id' | 'lessonPasses'>,
+	change: Rejudging,
+	filed?: readonly FiledLesson[]
+): Promise<NoLongerMet[]> {
+	const lessons = filed ?? (await filedLessons(db, request.id));
+	const names = lessonNames(await storedGradesheets(db, request.id));
+	return noLongerMet(lessons, change, request.lessonPasses ?? {}, names);
+}
+
+/**
+ * The writes that keep the other lessons' stored results and lines right:
+ * one update for each gradesheet in `changed` or `shown`, to go in the batch
+ * of the write that changed them, each applying only under that write's
+ * `guard`.
  *
- * A changed result puts the gradesheet's VATUSA record behind
- * (`vatusaUpdateSince`, from now unless it already was), since VATUSA's notes
- * carry the result: only where VATUSA holds the record (`vatusaLive`: not in
- * test mode; a record id, not missing). One not filed yet is sent as it now
- * is by the filing job.
+ * A changed result, or a hidden line shown, puts the gradesheet's VATUSA
+ * record behind (`vatusaUpdateSince`, from now unless it already was), since
+ * VATUSA's notes carry both: only where VATUSA holds the record (`vatusaLive`:
+ * not in test mode; a record id, not missing). One not filed yet is sent as
+ * it now is by the filing job.
  */
 export function resultWrites(
 	db: Database,
 	input: {
 		enrollmentId: string;
 		changed: Readonly<Record<string, LessonResult>>;
+		/** `rejudgeRequest()`'s `shown`; none when left out. */
+		shown?: Readonly<Record<string, StoredLine[]>>;
 		guard: SQL;
 		vatusaLive: boolean;
 	},
 	now: Date
 ) {
-	return Object.entries(input.changed).map(([id, result]) =>
+	const shown = input.shown ?? {};
+	const ids = [...new Set([...Object.keys(input.changed), ...Object.keys(shown)])];
+	return ids.map((id) =>
 		db
 			.update(gradesheetsTable)
 			.set({
-				result,
+				...(id in input.changed ? { result: input.changed[id] } : {}),
+				...(id in shown ? { lines: shown[id] } : {}),
 				...(input.vatusaLive
 					? {
 							vatusaUpdateSince: sql`case when ${gradesheetsTable.vatusaRecordId} is not null and ${gradesheetsTable.vatusaMissingAt} is null then coalesce(${gradesheetsTable.vatusaUpdateSince}, ${now.getTime()}) else ${gradesheetsTable.vatusaUpdateSince} end`
@@ -132,6 +175,8 @@ export async function saveRejudged(
 		enrollment: { revision: number; lessonPasses: Record<string, string> };
 		/** The other lessons' results where they changed (`rejudgeRequest()`'s `changed`). */
 		results: Readonly<Record<string, LessonResult>>;
+		/** The other lessons' lines where a hidden one is shown (`rejudgeRequest()`'s `shown`). */
+		shown?: Readonly<Record<string, StoredLine[]>>;
 		/** Whether VATUSA is being sent to: a changed result then puts its record behind. */
 		vatusaLive: boolean;
 	},
@@ -166,6 +211,7 @@ export async function saveRejudged(
 		{
 			enrollmentId: owner.enrollmentId,
 			changed: input.results,
+			shown: input.shown,
 			guard: sql`${stillOpen} and ${requestAsRead}`,
 			vatusaLive: input.vatusaLive
 		},

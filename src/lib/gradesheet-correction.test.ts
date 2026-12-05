@@ -104,6 +104,7 @@ describe('checkCorrection', () => {
 		const check = checkCorrection({
 			sheet: s,
 			others: [],
+			passes: {},
 			fields,
 			positions: ['ZID_GND'],
 			now: NOW
@@ -118,6 +119,7 @@ describe('checkCorrection', () => {
 		const check = checkCorrection({
 			sheet: s,
 			others: [],
+			passes: {},
 			grades,
 			fields,
 			positions: ['ZID_GND'],
@@ -135,6 +137,7 @@ describe('checkCorrection', () => {
 		const check = checkCorrection({
 			sheet: s,
 			others: [],
+			passes: {},
 			fields: { ...fields, start: '2026-12-01T00:00:00Z', duration: 'x', position: 'NOPE' },
 			positions: ['ZID_GND'],
 			now: NOW
@@ -157,6 +160,7 @@ describe('checkCorrection', () => {
 			sheet: s,
 			// Its own old self is among what is filed and must not count as earlier.
 			others: [earlier],
+			passes: {},
 			grades: correctionGrades([line(1, 'not-observed')]),
 			fields,
 			positions: ['ZID_GND'],
@@ -165,10 +169,43 @@ describe('checkCorrection', () => {
 		expect(check.result).toBe('passed');
 	});
 
+	it('judges it with the request’s passes, as saving does', () => {
+		const s = sheet([line(1, point(3))]);
+		const below = {
+			marks: { t1: point(1) },
+			reasons: { t1: 'skill' as const },
+			comments: { t1: 'Made-up miss.' }
+		};
+		// The pass is kept by a lesson the rule alone no longer gives it to.
+		const earning = earlierLesson('earning', 5, { t1: 'not-observed' });
+		const asFiled = { ...earlierLesson('sheet-1', 10, { t1: point(3) }) };
+		const run = (passes: Record<string, string>, others = [earning]) =>
+			checkCorrection({
+				sheet: s,
+				others,
+				passes,
+				grades: below,
+				fields,
+				positions: ['ZID_GND'],
+				now: NOW
+			}).result;
+		expect(run({})).toBe('not-passed');
+		expect(run({ 'plan-1': 'earning' })).toBe('neutral');
+		// A pass this lesson earned is judged again, so it can't make the lesson neutral.
+		expect(run({ 'plan-1': 'sheet-1' }, [earning, asFiled])).toBe('not-passed');
+	});
+
 	describe('on a repeat with a hidden line', () => {
 		const repeat = sheet([hidden(1, 'earlier'), line(2, point(3))]);
 		const check = (others: Parameters<typeof checkCorrection>[0]['others']) =>
-			checkCorrection({ sheet: repeat, others, fields, positions: ['ZID_GND'], now: NOW });
+			checkCorrection({
+				sheet: repeat,
+				others,
+				passes: {},
+				fields,
+				positions: ['ZID_GND'],
+				now: NOW
+			});
 
 		it('starts from no grade on it, and reads none for it from the form', () => {
 			expect(correctionGrades(repeat.lines).marks).toEqual({ t2: point(3) });
@@ -202,6 +239,7 @@ describe('checkCorrection', () => {
 			const low = checkCorrection({
 				sheet: repeat,
 				others: [],
+				passes: {},
 				grades: {
 					marks: { t2: point(1) },
 					reasons: { t2: 'skill' },
@@ -220,13 +258,16 @@ describe('correctedLines', () => {
 	it('keeps a hidden line in its place, naming the gradesheet that meets its task now', () => {
 		const s = sheet([hidden(1, 'earlier'), line(2, point(3))]);
 		const grades = { marks: { t2: point(4) }, reasons: {}, comments: {} };
-		const kept = [hidden(1, 'earlier'), line(2, point(4))];
-		// None meets it any more: it names the one it named before.
-		expect(correctedLines(s, grades)).toEqual(kept);
 		expect(correctedLines(s, grades, { repeat: true, metBefore: [] }, { t1: 'another' })).toEqual([
 			hidden(1, 'another'),
 			line(2, point(4))
 		]);
+	});
+
+	it('makes a hidden line whose task none meets any more a not observed line, in its place', () => {
+		const s = sheet([hidden(1, 'earlier'), line(2, point(3))]);
+		const grades = { marks: { t2: point(4) }, reasons: {}, comments: {} };
+		expect(correctedLines(s, grades)).toEqual([line(1, 'not-observed'), line(2, point(4))]);
 	});
 
 	it('makes a hidden line of a required task blanked because an earlier lesson meets it', () => {

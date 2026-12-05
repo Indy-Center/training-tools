@@ -34,7 +34,9 @@ export type GradesheetLine = {
  * this one was filed. It is there so the lesson is judged again when that
  * earlier gradesheet is corrected or voided (`standing()` in `$lib/passing`),
  * and for nothing else: it is not shown on the gradesheet, not sent in
- * VATUSA's notes, and not counted in an average or a reason.
+ * VATUSA's notes, and not counted in an average or a reason. Once a filing, a
+ * correction or a void leaves its task met nowhere, it becomes a not observed
+ * line (`linesShowingUnmet()`), and stays one.
  */
 export type MetEarlierLine = {
 	taskId: string;
@@ -56,6 +58,28 @@ export function shownLines(lines: readonly StoredLine[]): GradesheetLine[] {
 /** A gradesheet's hidden lines: the required tasks it left to an earlier lesson. */
 export function hiddenLines(lines: readonly StoredLine[]): MetEarlierLine[] {
 	return lines.filter((line): line is MetEarlierLine => line.mark === null);
+}
+
+/** A hidden line whose task is met nowhere any more, as the not observed line it becomes. */
+export function notObservedLine(line: MetEarlierLine): GradesheetLine {
+	const { taskId, number, name } = line;
+	return { taskId, number, name, required: true, mark: 'not-observed', reason: null, comment: '' };
+}
+
+/**
+ * A gradesheet's lines once the tasks in `unmet` are met nowhere (`Standing`'s
+ * `unmet` in `$lib/passing`): each hidden line among them becomes a not
+ * observed line in its place, shown, sent and counted like any other. Null
+ * when no hidden line is among them, so nothing changes.
+ */
+export function linesShowingUnmet(
+	lines: readonly StoredLine[],
+	unmet: readonly string[]
+): StoredLine[] | null {
+	const shows = (line: StoredLine): line is MetEarlierLine =>
+		line.mark === null && unmet.includes(line.taskId);
+	if (!lines.some(shows)) return null;
+	return lines.map((line) => (shows(line) ? notObservedLine(line) : line));
 }
 
 /** An outline item's title, and those of the items under it. */

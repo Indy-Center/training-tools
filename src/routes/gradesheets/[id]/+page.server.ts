@@ -11,7 +11,7 @@ import { vatusaStanding } from '$lib/server/lessons/vatusa-filing';
 import { vatusaCorrectionState } from '$lib/server/lessons/vatusa-update';
 import { checkVoid, saveVoid, voidAccess } from '$lib/server/lessons/voiding';
 import { gradesheetTrail } from '$lib/server/lessons/gradesheet-trail';
-import { rejudgeRequest } from '$lib/server/lessons/rejudging';
+import { noLongerMetBy, rejudgeRequest } from '$lib/server/lessons/rejudging';
 import { recordsSettings } from '$lib/server/vatusa-records';
 import { getPeople } from '$lib/server/roster';
 import { mayOpenStudentPage } from '$lib/server/student-page';
@@ -61,6 +61,13 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		actions,
 		/** The revision a void is made from; only an admin who may void is sent it. */
 		revision: actions.void ? sheet.revision : null,
+		/**
+		 * What the void dialog warns of: each later lesson voiding this would make
+		 * Incomplete, and the task it would leave met nowhere. Only an admin who
+		 * may void is sent it.
+		 */
+		noLongerMet:
+			actions.void && request ? await noLongerMetBy(db, request, { voided: sheet.id }, filed) : [],
 		/**
 		 * Voided: staff are told who, when, what was wrong and why; anyone else
 		 * only that it doesn't count. Null when it isn't voided.
@@ -197,6 +204,7 @@ export const actions: Actions = {
 				lessonPasses: next.passes,
 				enrollmentRevision: enrollment.revision,
 				results: next.changed,
+				shown: next.shown,
 				vatusaLive: recordsSettings(platform?.env).mode === 'live'
 			},
 			now

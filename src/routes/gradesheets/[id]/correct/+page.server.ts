@@ -19,7 +19,8 @@ import {
 	saveCorrection
 } from '$lib/server/lessons/corrections';
 import { movesWaitingOn, stopCardMoves } from '$lib/server/lessons/card-moves';
-import { filedLessons, getGradesheet } from '$lib/server/lessons/gradesheets';
+import { lessonNames } from '$lib/no-longer-met';
+import { filedLessons, getGradesheet, storedGradesheets } from '$lib/server/lessons/gradesheets';
 import { rejudgeRequest } from '$lib/server/lessons/rejudging';
 import { tellGradesheetCorrected } from '$lib/server/lessons/told';
 import { sendCorrection } from '$lib/server/lessons/vatusa-update';
@@ -77,9 +78,10 @@ export const load: PageServerLoad = async (event) => {
 		redirect(303, `/gradesheets/${sheet.id}`);
 	}
 	const { db } = event.locals;
-	const [people, filed, positions] = await Promise.all([
+	const [people, filed, stored, positions] = await Promise.all([
 		getPeople(db),
 		filedLessons(db, sheet.enrollmentId),
+		storedGradesheets(db, sheet.enrollmentId),
 		positionsFor(event, sheet, new Date())
 	]);
 	const request = await getEnrollment(db, sheet.enrollmentId);
@@ -104,6 +106,10 @@ export const load: PageServerLoad = async (event) => {
 		},
 		grades,
 		filed,
+		/** The request's passes, so the preview judges the lessons as saving does. */
+		passes: request?.lessonPasses ?? {},
+		/** What the warning names the other lessons and their tasks by (`noLongerMet()`). */
+		names: lessonNames(stored),
 		positions,
 		student: {
 			cid: sheet.cid,
@@ -142,6 +148,7 @@ export const actions: Actions = {
 		const check = checkCorrection({
 			sheet,
 			others: filed,
+			passes: request.lessonPasses ?? {},
 			grades,
 			fields: {
 				start: text('start'),
@@ -186,6 +193,7 @@ export const actions: Actions = {
 				values,
 				enrollment: { lessonPasses: next.passes, revision: request.revision },
 				results: next.changed,
+				shown: next.shown,
 				vatusaOwed,
 				vatusaLive
 			},

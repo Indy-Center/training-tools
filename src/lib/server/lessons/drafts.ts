@@ -16,7 +16,11 @@ import {
 	type SQL
 } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
-import { gradesheetsTable, type InsertGradesheet } from '$lib/db/schema/gradesheets';
+import {
+	gradesheetsTable,
+	type InsertGradesheet,
+	type StoredLine
+} from '$lib/db/schema/gradesheets';
 import { lessonDraftsTable, type LessonDraft } from '$lib/db/schema/lessons';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
@@ -218,6 +222,8 @@ export async function fileDraft(
 		};
 		/** The request's other lessons whose result this filing changes (`rejudgeRequest()`'s `changed`). */
 		results: Readonly<Record<string, LessonResult>>;
+		/** The other lessons' lines where a hidden one is shown (`rejudgeRequest()`'s `shown`). */
+		shown?: Readonly<Record<string, StoredLine[]>>;
 		/** Whether VATUSA is being sent to: a changed result then puts its record behind. */
 		vatusaLive: boolean;
 	},
@@ -254,6 +260,7 @@ export async function fileDraft(
 		{
 			enrollmentId: input.enrollment.id,
 			changed: input.results,
+			shown: input.shown,
 			guard: sql`${stillAtRevision}`,
 			vatusaLive: input.vatusaLive
 		},

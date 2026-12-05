@@ -1673,7 +1673,17 @@ earlier gradesheet judges the repeat again, which is then incomplete if nothing
 meets the task any more; it is not shown on the gradesheet or on Correct, not
 sent in VATUSA's notes or progress, and not counted in a report's averages or
 reasons (`shownLines()` in `$lib/db/schema/gradesheets.ts` is the lines
-without them). A correction keeps it. `$lib/server/lessons/gradesheets.ts`
+without them). A correction keeps it while an earlier lesson still meets its
+task. **Once a filing, a correction or a void leaves its task met nowhere**
+(no earlier lesson's latest grade on it reaches the minimum: `standing()`'s
+`unmet`, the same test that makes a lesson incomplete), it becomes an ordinary
+not observed line in its place (`linesShowingUnmet()`, written by
+`resultWrites()` in the same batch; the repeat's own correction does it in
+`correctedLines()`), and stays one: the gradesheet shows it as "Not observed",
+Correct lists it and can grade it, VATUSA's notes list it as not observed (its
+record is marked behind, as for a changed result), and outstanding items,
+reasons and the course report count it as any not observed required task.
+Repeats filed before hidden lines existed have none. `$lib/server/lessons/gradesheets.ts`
 reads them (`filedLessons()` is what `$lib/passing` takes).
 
 **A gradesheet as a CTRS record** is `gradesheetRecord()` in
@@ -1812,6 +1822,14 @@ says what its reader may do there.
   and over the gradesheet's own copied tasks, scale and minimum, never the
   CMS's. Its student, lesson plan, where it was taught, next lesson plan and
   card are not changed. Notes over VATUSA's limit are refused as at Finish.
+- **Previewed as saved:** the result shown, and whether the request has the
+  plan passed afterwards ("Only this lesson passed {plan}…", `passChange()`),
+  are worked out with the request's `lesson_passes` (`rejudged()`), as the
+  save does. When the correction would make a later lesson Incomplete by
+  leaving a task met nowhere (`madeIncomplete()`, `noLongerMet()` in
+  `$lib/no-longer-met.ts`), the page says, one line per lesson and task,
+  "Correcting this makes {plan code}, {date} Incomplete: {task number} {task
+  name} will no longer be met." It can still be saved.
 - **Saved** by `saveCorrection()`, one batch (`saveRejudged()`, which a void
   shares), only from the revision the form
   was opened at (`revision`) and while the request is at the revision its
@@ -1856,6 +1874,12 @@ its record is `./vatusa-delete.ts`.
   the revision the page was opened at: a gradesheet corrected or voided since
   is refused as a correction is (409). A void can't be undone and a voided
   gradesheet can't be corrected (`correctionAccess()`).
+- **Warned:** when voiding would make a later lesson Incomplete by leaving a
+  task met nowhere, the dialog says so before the admin confirms, one line per
+  lesson and task: "Voiding this makes {plan code}, {date} Incomplete: {task
+  number} {task name} will no longer be met." (`noLongerMetBy()` in
+  `rejudging.ts`, sent by the page's load to an admin who may void). The void
+  still goes through.
 - **Saved** by `saveVoid()`, one batch: `voided_at`, `voided_by_cid`,
   `void_wrong_student`, `void_reason` (staff see who, when and why; nobody
   else sees the reason), the revision up, and the request judged again
@@ -1903,10 +1927,11 @@ one place they work that out and write it:
 
 - **`rejudgeRequest()`** judges the request again (`rejudged()`) with the
   lesson being filed, the correction or without the voided one, and gives
-  the passes and the other lessons whose result is no longer the one stored.
+  the passes, the other lessons whose result is no longer the one stored, and
+  those with a hidden line whose task is now met nowhere (`shown`).
 - **Written in the same batch** as the gradesheet that caused it, under the
   same guards (`resultWrites()`): filed, corrected or voided and the others'
-  results all go in, or none does. The other gradesheets' `revision` doesn't
+  results and shown lines all go in, or none does. The other gradesheets' `revision` doesn't
   move.
 - **A pass stays** (`rejudged()`): a plan once passed is taken away only by a
   correction or a void of the gradesheet that earned it, and then only when no
@@ -1916,7 +1941,8 @@ one place they work that out and write it:
   still naming it. A lesson after it that falls short of the plan is a neutral
   repeat, as after any pass (`standing()` is given the passes kept); one
   before it gets what the rule gives it.
-- **VATUSA follows:** a gradesheet whose result changed this way has its
+- **VATUSA follows:** a gradesheet whose result changed this way, or whose
+  hidden line was shown, has its
   record marked behind (`vatusa_update_since`) where VATUSA holds it (not in
   test mode, not a test, not missing), and the `gradesheet filing` job sends
   it as a correction is sent. One not filed yet is sent as it now is. A result
@@ -1929,8 +1955,9 @@ one place they work that out and write it:
   stored result by `namedLessons()`) and the student's timeline
   (`ownTimeline()`) all show the stored result, and take the plans passed from
   the request's `lesson_passes`. None calls `standing()`: it is run only to
-  decide a write (`rejudged()`, which Finish also previews with), to preview a
-  correction (`lessonResult()`, `passChange()`), and by the course report for its own
+  decide a write (`rejudged()`, which Finish and Correct also preview with,
+  `passChange()` and the warnings of what is left met nowhere included), and by
+  the course report for its own
   count of students who passed every plan.
 
 On `/teach`, a student's row offers **Teach** (to setup) when the teacher may
