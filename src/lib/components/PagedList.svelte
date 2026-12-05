@@ -1,6 +1,7 @@
 <script lang="ts" generics="T">
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import { Pagination } from '@indy-center/centerline-svelte';
+	import { showListTop } from '$lib/show-list-top';
 
 	/**
 	 * A flush panel's list split into pages, with Centerline's `Pagination`
@@ -8,6 +9,10 @@
 	 * one hidden (`visibility: hidden` and `inert`, so out of the accessibility
 	 * tree and focus), so the list is its tallest page's height from the first
 	 * click, at any width, and moving page never moves what's below.
+	 *
+	 * A page change also brings the list's top into view when it is off screen
+	 * and moves focus to the list (`showListTop`), so every panel using this
+	 * component gets that with no code of its own.
 	 *
 	 * Workaround: Centerline's `Pagination` will size the list to its tallest
 	 * page itself. Once training-tools is on the release that does, use that and
@@ -29,6 +34,8 @@
 		children: Snippet<[rows: T[], page: number]>;
 	} = $props();
 
+	let list: HTMLElement | undefined = $state();
+
 	const pages = $derived(
 		Array.from({ length: Math.ceil(items.length / perPage) }, (_, index) =>
 			items.slice(index * perPage, (index + 1) * perPage)
@@ -36,7 +43,7 @@
 	);
 </script>
 
-<div class="grid">
+<div class="grid outline-none" tabindex="-1" bind:this={list}>
 	{#each pages as rows, index (index)}
 		{@const current = index + 1 === page}
 		<ul
@@ -51,6 +58,10 @@
 </div>
 <Pagination
 	bind:page
+	onchange={async () => {
+		await tick();
+		showListTop(list);
+	}}
 	pageCount={pages.length}
 	{label}
 	class="justify-center border-t border-border px-4 py-3"

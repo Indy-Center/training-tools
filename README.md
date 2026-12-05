@@ -581,7 +581,7 @@ src/
 │   │   ├── lessons/           TeacherNote: a note only teachers see (callers pass it only to them; empty draws nothing);
 │   │   │                      TaskRows: a lesson's tasks in areas that fold, with the page's controls under each task
 │   │   ├── reports/           Report: the gradesheet report's tables; Dumbbell: two values on one scale, first against latest
-│   │   ├── PagedList          a panel's list in pages under Centerline's Pagination, its tallest page's height throughout
+│   │   ├── PagedList          a panel's list in pages under Centerline's Pagination, its tallest page's height throughout; a page change scrolls the list's top into view when it is off screen and focuses the list (`$lib/show-list-top.ts`, shared with `/students`)
 │   │   ├── PersonHeader       a person's page header: name, CID, rating, what they are here
 │   │   ├── Timeline           a person's timeline on Centerline, five to a page
 │   │   └── TrainingRecords    the Training records panel: VATUSA's records and gradesheets, ten to a page
