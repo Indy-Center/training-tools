@@ -237,13 +237,33 @@ describe('ownTimeline, the request’s own steps', () => {
 		});
 	});
 
-	it('has no failed exam line away from Needs CATP, whatever the card holds', () => {
-		expect(shape({ status: 'in-training', reFailedOn: '2026-11-18' })).not.toContain(
-			'exam-failed:unmet'
-		);
-		expect(shape({ status: 'rating-exam', reFailedOn: '2026-11-18' })).not.toContain(
-			'exam-failed:unmet'
-		);
+	it('shows the failed exam line at any status once the card has a fail date', () => {
+		for (const status of [
+			'in-training',
+			'rating-exam',
+			'certification-update',
+			'audit',
+			'completed'
+		]) {
+			const keys = shape({ status, reFailedOn: '2026-11-18' });
+			expect(keys, status).toContain('exam-failed:unmet');
+			expect(keys, status).not.toContain('catp:current');
+		}
+	});
+
+	it('at Rating Exam puts the failed exam line between training and the exam', () => {
+		const steps = ownTimeline({ ...base, status: 'rating-exam', reFailedOn: '2026-11-18' });
+		expect(steps.map((s) => s.key).slice(-3)).toEqual(['exam-failed', 'exam', 'complete']);
+		expect(steps.find((s) => s.key === 'exam-failed')).toMatchObject({
+			label: 'Rating exam not passed',
+			date: '2026-11-18'
+		});
+	});
+
+	it('has no failed exam line without a fail date', () => {
+		for (const status of ['needs-catp', 'rating-exam', 'audit', 'completed']) {
+			expect(shape({ status, reFailedOn: null }), status).not.toContain('exam-failed:unmet');
+		}
 	});
 
 	it('lists the lesson plans in place of Training when there are some', () => {

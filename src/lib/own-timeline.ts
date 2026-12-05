@@ -184,16 +184,14 @@ export function ownTimeline(input: TimelineInput): TimelineStep[] {
 	if (input.plans) steps.push(...lessonSteps(input, input.plans));
 	else steps.push(step('training', 'Training', catp ? 'done' : stage('in-training')));
 
-	if (catp) {
-		// The exam they didn't pass, on the card's day, while the plan is put together. "Not
-		// passed" is in the label: Steps says `said` to screen readers only.
-		if (input.reFailedOn) {
-			steps.push(
-				step('exam-failed', 'Rating exam not passed', 'unmet', { date: input.reFailedOn })
-			);
-		}
-		steps.push(step('catp', 'Corrective Action Training Plan', 'current'));
+	// The exam they didn't pass, on the card's day, whenever it has one: the timeline is their
+	// history, so it stays once the exam is later passed. "Not passed" is in the label: Steps
+	// says `said` to screen readers only.
+	if (input.reFailedOn) {
+		steps.push(step('exam-failed', 'Rating exam not passed', 'unmet', { date: input.reFailedOn }));
 	}
+	// The plan is put together while Needs CATP.
+	if (catp) steps.push(step('catp', 'Corrective Action Training Plan', 'current'));
 
 	// A course with an optional exam shows it only once it is in one.
 	if (afterTraining(input.course) === 'rating-exam' || input.status === 'rating-exam') {
