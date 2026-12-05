@@ -145,7 +145,7 @@ describe('shown: the teacher and examiner the request holds', () => {
 			.update(enrollmentsTable)
 			.set({
 				rosterRemovedAt: new Date('2026-10-20T12:00:00Z'),
-				rosterRemovedFrom: 'home',
+				rosterRemovedFrom: 'in-training',
 				leftHomeAt: new Date('2026-10-17T12:00:00Z'),
 				restoreBy: new Date('2026-11-17T12:00:00Z')
 			})
