@@ -1,6 +1,6 @@
 <script lang="ts" generics="T">
 	import { tick, type Snippet } from 'svelte';
-	import { Pagination } from '@indy-center/centerline-svelte';
+	import PagerRow from '$lib/components/PagerRow.svelte';
 	import { showListTop } from '$lib/show-list-top';
 
 	/**
@@ -56,7 +56,7 @@
 		</ul>
 	{/each}
 </div>
-<Pagination
+<PagerRow
 	bind:page
 	onchange={async () => {
 		await tick();
@@ -64,5 +64,4 @@
 	}}
 	pageCount={pages.length}
 	{label}
-	class="justify-center border-t border-border px-4 py-3"
 />
