@@ -1123,6 +1123,21 @@ describe('/teach/lesson/[id]/finish file', () => {
 
 			expect(await sheet(repeat)).toMatchObject({ result: 'incomplete' });
 			expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': repeat });
+
+			// A lesson after the one that earned the pass falls short: a neutral repeat, as after any pass.
+			const after = await teach(
+				'X-GC-1',
+				grades(
+					{ 'p1-t1': point(3), 'p1-t2': point(1) },
+					{ reasons: { 'p1-t2': 'skill' }, comments: { 'p1-t2': 'Crossed the hold line.' } }
+				)
+			);
+			expect(
+				await filing(TEACHER.cid, after, { start: '2026-11-20T15:30:00.000Z', next: 'plan-x-gc-1' })
+			).toMatchObject({ status: 303 });
+			expect(await sheet(after)).toMatchObject({ result: 'neutral' });
+			expect(await sheet(repeat)).toMatchObject({ result: 'incomplete' });
+			expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': repeat });
 		});
 	});
 

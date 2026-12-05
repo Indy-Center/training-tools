@@ -1913,7 +1913,9 @@ one place they work that out and write it:
   other lesson earns it. A filing never takes one, and neither does a
   correction or a void of another lesson, even one the earning lesson stood
   on: that lesson's result may turn incomplete while the plan stays passed,
-  still naming it.
+  still naming it. A lesson after it that falls short of the plan is a neutral
+  repeat, as after any pass (`standing()` is given the passes kept); one
+  before it gets what the rule gives it.
 - **VATUSA follows:** a gradesheet whose result changed this way has its
   record marked behind (`vatusa_update_since`) where VATUSA holds it (not in
   test mode, not a test, not missing), and the `gradesheet filing` job sends

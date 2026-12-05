@@ -125,10 +125,21 @@ function judged(
  * settles two with the same start). The one place the rule is run: what a
  * filing, a correction, a void or a start typed in earlier changes shows
  * here, so record what this says.
+ *
+ * `kept` is the passes the request keeps whatever the rule says now
+ * (`rejudged()`), by plan id, each naming the lesson that earned it. A lesson
+ * after that one which falls short of the plan is a neutral repeat, as after
+ * any pass (decisions/0047); the earning lesson itself, and any before it,
+ * get what the rule gives them. `passedBy` is the rule's alone, without them.
  */
-export function standing(lessons: readonly FiledLesson[]): Standing {
+export function standing(
+	lessons: readonly FiledLesson[],
+	kept: Readonly<Record<string, string>> = {}
+): Standing {
 	const results: Record<string, LessonResult> = {};
 	const passedBy: Record<string, string> = {};
+	/** The plans whose kept pass was earned by a lesson already gone by. */
+	const held = new Set<string>();
 	/** Each plan's latest grades so far, by task. */
 	const latestOn = new Map<string, Map<string, Grade>>();
 
@@ -141,8 +152,10 @@ export function standing(lessons: readonly FiledLesson[]): Standing {
 			results[lesson.id] = 'passed';
 			passedBy[lesson.planId] ??= lesson.id;
 		} else {
-			results[lesson.id] = lesson.planId in passedBy ? 'neutral' : own;
+			const passed = lesson.planId in passedBy || held.has(lesson.planId);
+			results[lesson.id] = passed ? 'neutral' : own;
 		}
+		if (kept[lesson.planId] === lesson.id) held.add(lesson.planId);
 
 		for (const line of lesson.lines) {
 			if (isGrade(line.mark)) latest.set(line.taskId, line.mark);
@@ -186,7 +199,9 @@ export type Rejudged = {
  * voided, as they were (a corrected or voided one among them; one being filed
  * not yet); `passes` is what the request has passed now.
  *
- * Each lesson's result is the rule's, worked out afresh. **A pass stays**:
+ * Each lesson's result is the rule's, worked out afresh, but that a lesson
+ * falling short after the one that earned a kept pass is a neutral repeat,
+ * though the rule alone would no longer give the plan that pass. **A pass stays**:
  * a plan once passed is taken away only by a correction or a void of the
  * lesson that earned it, and then only when no lesson earns it any more. A
  * filing never takes one, and neither does a correction or a void of another
@@ -210,9 +225,9 @@ export function rejudged(
 		changed = change.corrected.id;
 		lessons = filed.map((lesson) => (lesson.id === changed ? change.corrected : lesson));
 	}
-	const { results, passedBy } = standing(lessons);
 	// Every pass stays but one the changed lesson earned, which the rule decides again.
 	const kept = Object.fromEntries(Object.entries(passes).filter(([, by]) => by !== changed));
+	const { results, passedBy } = standing(lessons, kept);
 	const now = { ...passedBy, ...kept };
 	return {
 		results,

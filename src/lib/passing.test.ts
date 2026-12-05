@@ -433,6 +433,69 @@ describe('a pass stays', () => {
 		});
 	});
 
+	describe('kept though the rule alone would no longer give it', () => {
+		// Started between the two, "a" below the minimum: the repeat no longer has it met.
+		const between = lesson('l2', 2, [line('a', 1), line('b', 3)]);
+		const filed = [first, between, repeat];
+		const stands = { l1: 'not-passed', l2: 'not-passed', l3: 'incomplete' };
+
+		it('makes a later lesson that falls short a neutral repeat, not passed or incomplete', () => {
+			const below = lesson('l4', 4, [line('a', 3), line('b', 1)]);
+			expect(rejudged(filed, { filed: below }, passes)).toEqual({
+				results: { ...stands, l4: 'neutral' },
+				passes,
+				lost: [],
+				gained: []
+			});
+			const unseen = lesson('l4', 4, [line('a', NO), line('b', 3)]);
+			expect(rejudged(filed, { filed: unseen }, passes).results).toEqual({
+				...stands,
+				l4: 'neutral'
+			});
+		});
+
+		it('still passes a later lesson that leaves a task to one that met it', () => {
+			const meets = lesson('l4', 4, [line('a', 3), line('b', 3)]);
+			const stoodOn = lesson('l5', 5, [line('a', null), line('b', 3)]);
+			expect(rejudged([...filed, meets], { filed: stoodOn }, passes).results).toEqual({
+				...stands,
+				l4: 'passed',
+				l5: 'passed'
+			});
+		});
+
+		it('leaves a lesson before the one that earned it, and that one, as the rule has them', () => {
+			const before = lesson('l0', 2.5, [line('a', NO), line('b', 1)]);
+			expect(rejudged(filed, { filed: before }, passes).results).toEqual({
+				...stands,
+				l0: 'not-passed'
+			});
+		});
+
+		it('keeps the later lesson neutral through its own correction or another’s void', () => {
+			const later = lesson('l4', 4, [line('a', 3), line('b', 1)]);
+			const corrected = lesson('l4', 4, [line('a', 3), line('b', 2)]);
+			expect(rejudged([...filed, later], { corrected }, passes)).toMatchObject({
+				results: { l3: 'incomplete', l4: 'neutral' },
+				passes
+			});
+			expect(rejudged([...filed, later], { voided: 'l1' }, passes)).toMatchObject({
+				results: { l3: 'incomplete', l4: 'neutral' },
+				passes
+			});
+		});
+
+		it('judges the later lesson afresh once the pass goes with the lesson that earned it', () => {
+			const later = lesson('l4', 4, [line('a', 3), line('b', 1)]);
+			expect(rejudged([...filed, later], { voided: 'l3' }, passes)).toEqual({
+				results: { l1: 'not-passed', l2: 'not-passed', l4: 'not-passed' },
+				passes: {},
+				lost: [PLAN],
+				gained: []
+			});
+		});
+	});
+
 	it('is not taken away by a correction or a void of another lesson', () => {
 		const corrected = lesson('l1', 1, [line('a', 2), line('b', 2)]);
 		expect(rejudged([first, repeat], { corrected }, passes)).toMatchObject({ passes, lost: [] });
