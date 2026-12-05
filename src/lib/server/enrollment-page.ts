@@ -6,10 +6,8 @@ import { CLOSED_ENROLLMENT_STATUSES, type Enrollment } from '$lib/db/schema/enro
 import { findCourse } from '$lib/courses';
 import { notificationLabel } from '$lib/enrollment-status';
 import { isGradesheetStudent } from '$lib/gradesheet-student';
-import { RESULT_BADGE as LESSON_RESULT_BADGE } from '$lib/lesson-result';
-import { outstandingOn, passedOf, planStandings, standing, type LessonResult } from '$lib/passing';
+import { outstandingOn, passedOf, planStandings } from '$lib/passing';
 import { findTeacher } from '$lib/teachers';
-import type { RecordLesson } from '$lib/training-records';
 import { loadCardPage } from '$lib/server/enrollments/card-page';
 import { stageChoices } from '$lib/server/enrollments/edit-card';
 import { ownEdition, ownLessons } from '$lib/server/enrollments/own-request';
@@ -38,38 +36,13 @@ import { narrowToRequest, panelGradesheets, readRecordsPanel } from '$lib/server
  */
 export type PageViewer = 'admin' | 'staff' | 'teacher';
 
-/** A lesson's result as a gradesheet row in Training records shows it; none for a neutral repeat. */
-export const RESULT_BADGE: Record<LessonResult, RecordLesson['result']> = LESSON_RESULT_BADGE;
-
-/**
- * Every gradesheet of `cid`'s, on all their requests, for the student page's
- * Training records: each with its result as its own request's lessons give it
- * (`standing()`, voided ones left out), and linked for `session` as
- * `gradesheetReader()` says.
- */
-export async function studentPanelGradesheets(
-	db: Database,
-	session: NonNullable<App.Locals['session']>,
-	cid: string
-) {
-	const requests = await db
-		.selectDistinct({ id: gradesheetsTable.enrollmentId })
-		.from(gradesheetsTable)
-		.where(eq(gradesheetsTable.cid, cid));
-	const results: Record<string, LessonResult> = {};
-	for (const { id } of requests) {
-		const lessons = await namedLessons(db, id);
-		Object.assign(results, standing(lessons.filter((lesson) => lesson.voided === null)).results);
-	}
-	return panelGradesheets(db, session, { cid }, (sheet) => RESULT_BADGE[results[sheet.id]] ?? null);
-}
-
 /**
  * Everything `/students/[cid]/enrollments/[key]` shows of one request: the
  * request, its TRK card read live and staff's actions on it while it is open
  * (an admin only), its lesson plans rolled up, and its training records with
  * every gradesheet of the request among them. `session` is who is looking:
- * each gradesheet is linked for them as `gradesheetReader()` says.
+ * each gradesheet is linked for them as `gradesheetReader()` says. Every
+ * result shown is the gradesheet's stored one; nothing is judged again here.
  */
 export async function readEnrollmentPage(
 	db: Database,
@@ -88,14 +61,8 @@ export async function readEnrollmentPage(
 	const closed = (CLOSED_ENROLLMENT_STATUSES as readonly string[]).includes(enrollment.status);
 	const lessons = await namedLessons(db, enrollment.id);
 	const filed = lessons.filter((lesson) => lesson.voided === null);
-	const { results } = standing(filed);
 	// Every gradesheet of the request, for Training records, each linked for whoever may read it.
-	const gradesheets = await panelGradesheets(
-		db,
-		session,
-		{ enrollmentId: enrollment.id },
-		(sheet) => RESULT_BADGE[results[sheet.id]] ?? null
-	);
+	const gradesheets = await panelGradesheets(db, session, { enrollmentId: enrollment.id });
 	const linked = new Set(gradesheets.filter((sheet) => sheet.linked).map((sheet) => sheet.id));
 
 	const [card, people, teachersRead, sheet, records, plans, identity, placing, shares] =
@@ -307,8 +274,9 @@ export function reasonFor(
 
 /**
  * A gradesheet student's lesson plans from their kept edition, each with its
- * standing and how many lessons it took (`planStandings()`), and the items
- * outstanding on their next lesson when it is a repeat (`outstandingOn()`).
+ * standing and how many lessons it took (`planStandings()`, from each
+ * lesson's stored result), and the items outstanding on their next lesson
+ * when it is a repeat (`outstandingOn()`).
  * `filed` is the request's lessons, voided ones left out; each plan links its
  * latest of them when it is one of `linked`, the gradesheets the viewer may read.
  */

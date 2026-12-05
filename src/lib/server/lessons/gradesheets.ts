@@ -157,6 +157,7 @@ export async function filedLessons(db: Database, enrollmentId: string): Promise<
 				planTitle: _title,
 				vatusaRecordId: _record,
 				voided: _voided,
+				result: _result,
 				...lesson
 			}) => lesson
 		);
@@ -240,16 +241,18 @@ export async function reportEditions(
 
 /**
  * A filed lesson as passing reads it, with its plan's code and title, its
- * VATUSA record, and whether it was voided and, if so, for the wrong student.
+ * result as stored (what every page shows), its VATUSA record, and whether it
+ * was voided and, if so, for the wrong student.
  */
 export type NamedLesson = FiledLesson &
-	Pick<Gradesheet, 'planCode' | 'planTitle' | 'vatusaRecordId'> & {
+	Pick<Gradesheet, 'planCode' | 'planTitle' | 'vatusaRecordId' | 'result'> & {
 		voided: { wrongStudent: boolean } | null;
 	};
 
 /**
  * The lessons filed for a request, in filing order, voided ones too, each
- * with what the student's timeline names it by and VATUSA's id for its record.
+ * with what the student's timeline names it by, its stored result and
+ * VATUSA's id for its record.
  * `filedLessons()` is these less the voided.
  */
 export async function namedLessons(db: Database, enrollmentId: string): Promise<NamedLesson[]> {
@@ -262,6 +265,7 @@ export async function namedLessons(db: Database, enrollmentId: string): Promise<
 			startedAt: gradesheetsTable.startedAt,
 			minimum: gradesheetsTable.minimum,
 			lines: gradesheetsTable.lines,
+			result: gradesheetsTable.result,
 			vatusaRecordId: gradesheetsTable.vatusaRecordId,
 			voidedAt: gradesheetsTable.voidedAt,
 			voidWrongStudent: gradesheetsTable.voidWrongStudent
@@ -277,6 +281,7 @@ export async function namedLessons(db: Database, enrollmentId: string): Promise<
 		startedAt: row.startedAt,
 		minimumPosition: row.minimum?.position ?? null,
 		lines: row.lines.map(({ taskId, required, mark }) => ({ taskId, required, mark })),
+		result: row.result,
 		vatusaRecordId: row.vatusaRecordId,
 		voided: row.voidedAt ? { wrongStudent: row.voidWrongStudent === true } : null
 	}));

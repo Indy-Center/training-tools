@@ -29,6 +29,7 @@ const base: TimelineInput = {
 	examiner: null,
 	plans: null,
 	lessons: [],
+	passed: [],
 	credited: [],
 	nextPlanId: null,
 	records: null
@@ -39,7 +40,10 @@ function shape(input: Partial<TimelineInput>): string[] {
 	return ownTimeline({ ...base, ...input }).map((step) => `${step.key}:${step.state}`);
 }
 
-/** A lesson on `planId` passing (`ok`) or not, its one required task at the minimum or below. */
+/**
+ * A lesson on `planId` stored as passed (`ok`) or not passed, its one required
+ * task at the minimum or below; `extra` gives another stored result.
+ */
 function lesson(
 	id: string,
 	planId: string,
@@ -63,6 +67,7 @@ function lesson(
 				mark: { position: ok ? 3 : 2, number: ok ? 3 : 2, label: ok ? 'Steady' : 'Shaky' }
 			}
 		],
+		result: ok ? 'passed' : 'not-passed',
 		vatusaRecordId: null,
 		voided: null,
 		...extra
@@ -243,11 +248,17 @@ describe('ownTimeline, a line per lesson', () => {
 		lesson('a', 'p1', '2026-10-05', true),
 		lesson('b', 'p2', '2026-10-12', false),
 		lesson('c', 'p2', '2026-10-19', true),
-		lesson('d', 'p1', '2026-10-26', false)
+		lesson('d', 'p1', '2026-10-26', false, { result: 'neutral' })
 	];
 
 	it('gives each lesson by date: done passed, unmet not passed, note short of a pass', () => {
-		const steps = ownTimeline({ ...base, plans: PLANS, lessons: LESSONS, nextPlanId: 'p3' });
+		const steps = ownTimeline({
+			...base,
+			plans: PLANS,
+			lessons: LESSONS,
+			passed: ['p1', 'p2'],
+			nextPlanId: 'p3'
+		});
 		expect(steps.map((s) => `${s.key}:${s.state}`)).toEqual([
 			'waitlist:done',
 			'teacher:done',
@@ -275,10 +286,49 @@ describe('ownTimeline, a line per lesson', () => {
 
 	it('says incomplete for a lesson with a required task not observed', () => {
 		const unobserved = lesson('e', 'p2', '2026-10-12', true, {
-			lines: [{ taskId: 'p2-t1', required: true, mark: 'not-observed' }]
+			lines: [{ taskId: 'p2-t1', required: true, mark: 'not-observed' }],
+			result: 'incomplete'
 		});
 		const steps = ownTimeline({ ...base, plans: PLANS, lessons: [LESSONS[0], unobserved] });
 		expect(steps[3]).toMatchObject({ key: 'lesson:e', state: 'unmet', said: 'incomplete' });
+	});
+
+	it('shows the result each gradesheet stores, and judges nothing again from its lines', () => {
+		// By their lines alone the first passes and the second, a repeat, would be a note.
+		const steps = ownTimeline({
+			...base,
+			plans: PLANS,
+			lessons: [
+				lesson('a', 'p1', '2026-10-05', true, { result: 'incomplete' }),
+				lesson('d', 'p1', '2026-10-26', false, { result: 'passed' })
+			]
+		});
+		expect(steps.slice(2, 4).map((s) => [s.key, s.state, s.said])).toEqual([
+			['lesson:a', 'unmet', 'incomplete'],
+			['lesson:d', 'done', null]
+		]);
+	});
+
+	it('takes the plans passed from the request’s passes, not from the lessons', () => {
+		// A pass kept though no lesson stored as passed remains; and a passed lesson with no pass kept.
+		expect(
+			shape({
+				plans: PLANS,
+				lessons: [
+					lesson('a', 'p1', '2026-10-05', true, { result: 'incomplete' }),
+					lesson('b', 'p2', '2026-10-12', true)
+				],
+				passed: ['p1'],
+				nextPlanId: 'p3'
+			}).slice(2)
+		).toEqual([
+			'lesson:a:unmet',
+			'lesson:b:done',
+			'plan:p3:current',
+			'plan:p2:upcoming',
+			'exam:upcoming',
+			'complete:upcoming'
+		]);
 	});
 
 	it('orders lessons by their start, not the order they were filed in', () => {
@@ -291,7 +341,12 @@ describe('ownTimeline, a line per lesson', () => {
 
 	it('lists a plan still to come after the lessons, and not one passed', () => {
 		expect(
-			shape({ plans: PLANS, lessons: LESSONS.slice(0, 2), nextPlanId: 'p2' }).slice(2)
+			shape({
+				plans: PLANS,
+				lessons: LESSONS.slice(0, 2),
+				passed: ['p1'],
+				nextPlanId: 'p2'
+			}).slice(2)
 		).toEqual([
 			'lesson:a:done',
 			'lesson:b:unmet',
@@ -305,7 +360,14 @@ describe('ownTimeline, a line per lesson', () => {
 	it('at the rating exam: every lesson listed, nothing still to come', () => {
 		const passed = [lesson('a', 'p1', '2026-10-05', true), lesson('c', 'p2', '2026-10-19', true)];
 		passed.push(lesson('e', 'p3', '2026-10-30', true));
-		expect(shape({ status: 'rating-exam', plans: PLANS, lessons: passed })).toEqual([
+		expect(
+			shape({
+				status: 'rating-exam',
+				plans: PLANS,
+				lessons: passed,
+				passed: ['p1', 'p2', 'p3']
+			})
+		).toEqual([
 			'waitlist:done',
 			'teacher:done',
 			'lesson:a:done',
@@ -321,12 +383,15 @@ describe('ownTimeline, a line per lesson', () => {
 		const steps = ownTimeline({
 			...base,
 			plans: PLANS,
-			lessons: [lesson('a', 'p1', '2026-10-05', true, { voided }), LESSONS[3]],
+			lessons: [
+				lesson('a', 'p1', '2026-10-05', true, { voided }),
+				lesson('d', 'p1', '2026-10-26', false)
+			],
 			nextPlanId: 'p1'
 		});
 		expect(steps.map((s) => `${s.key}:${s.state}`).slice(2, 5)).toEqual([
 			'lesson:a:cancelled',
-			// The voided pass doesn't stand, so this one is not passed.
+			// The voided pass doesn't stand, so this one was stored as not passed.
 			'lesson:d:unmet',
 			'plan:p1:current'
 		]);
@@ -440,7 +505,9 @@ describe('ownTimeline, a line per lesson', () => {
 		});
 
 		it('leaves those lines out, and nothing else, when VATUSA can’t be read', () => {
-			expect(shape({ plans: PLANS, lessons: [filed], nextPlanId: 'p2', records: null })).toEqual([
+			expect(
+				shape({ plans: PLANS, lessons: [filed], passed: ['p1'], nextPlanId: 'p2', records: null })
+			).toEqual([
 				'waitlist:done',
 				'teacher:done',
 				'lesson:a:done',
@@ -463,7 +530,9 @@ describe('ownTimeline, a line per lesson', () => {
 	});
 
 	it('after Needs CATP the lessons stay listed', () => {
-		expect(shape({ status: 'needs-catp', plans: PLANS, lessons: LESSONS })).toEqual([
+		expect(
+			shape({ status: 'needs-catp', plans: PLANS, lessons: LESSONS, passed: ['p1', 'p2'] })
+		).toEqual([
 			'waitlist:done',
 			'teacher:done',
 			'lesson:a:done',

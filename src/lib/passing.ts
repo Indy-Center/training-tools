@@ -80,7 +80,7 @@ export function linesOf(tasks: readonly Task[], grades: Grades): FiledLine[] {
 }
 
 /** Lessons by start, earliest first; those with the same start stay in the order given. */
-function byStart(lessons: readonly FiledLesson[]): FiledLesson[] {
+function byStart<L extends Pick<FiledLesson, 'startedAt'>>(lessons: readonly L[]): L[] {
 	return lessons
 		.map((lesson, place) => ({ lesson, place }))
 		.sort(
@@ -398,22 +398,30 @@ export function stillToPass(outstanding: readonly { code: string }[]): string | 
 export type PlanStanding = LessonResult | 'credited' | 'not-started';
 
 /**
+ * A filed lesson as a page reads it: its plan, its start and the result its
+ * gradesheet stores (`gradesheets.result`, the one source of a result).
+ */
+export type StoredLesson = Pick<FiledLesson, 'id' | 'planId' | 'startedAt'> & {
+	result: LessonResult;
+};
+
+/**
  * Each lesson plan of the edition that is not an exam, in the course's order,
  * with how many lessons were filed on it and where the student stands on it:
  * credited when the latest placing credited it, though a lesson was filed on
  * it too; passed when a counting pass is `passed` (`countingPasses()`);
  * otherwise the result of its latest lesson by start, otherwise not started.
- * `lessons` are the request's, voided ones left out.
+ * `lessons` are the request's, voided ones left out, each with its result as
+ * its gradesheet stores it: nothing is judged again here.
  */
 export function planStandings<P extends Plan>(
 	plans: readonly P[],
-	lessons: readonly FiledLesson[],
+	lessons: readonly StoredLesson[],
 	passed: Iterable<string>,
 	credited: Iterable<string> = []
 ): { plan: P; lessons: number; standing: PlanStanding }[] {
 	const counted = countingPasses(plans, passed);
 	const credit = new Set(credited);
-	const { results } = standing(lessons);
 	const ordered = byStart(lessons);
 	return plans
 		.filter((plan) => !plan.isExam)
@@ -428,7 +436,7 @@ export function planStandings<P extends Plan>(
 					: counted.has(plan.id)
 						? 'passed'
 						: latest
-							? results[latest.id]
+							? latest.result
 							: 'not-started'
 			};
 		});

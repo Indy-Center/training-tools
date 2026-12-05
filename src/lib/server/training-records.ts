@@ -8,6 +8,7 @@ import { FACILITY_ID } from '$lib/config';
 import type { Database } from '$lib/server/db';
 import { asc, eq } from 'drizzle-orm';
 import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
+import { RESULT_BADGE } from '$lib/lesson-result';
 import { gradesheetReader } from '$lib/server/lessons/gradesheets';
 import { teachersTable } from '$lib/db/schema/teachers';
 import { CLOSED_ENROLLMENT_STATUSES, type Enrollment } from '$lib/db/schema/enrollments';
@@ -33,7 +34,7 @@ import { readFacilityRecords, readTrainingRecords, type RecordsEnv } from './vat
 export type RecordsPanel = { readable: boolean; records: TrainingRecordRow[] };
 
 /**
- * A gradesheet as the panel lists it. The caller gives its result's badge and
+ * A gradesheet as the panel lists it, with its stored result's badge and
  * whether the viewer may open it (`gradesheetReader()`).
  */
 export type PanelGradesheet = Pick<
@@ -58,15 +59,14 @@ const LESSON_LOCATION: Record<PanelGradesheet['location'], RecordLocation> = {
 
 /**
  * The gradesheets the panel lists: one request's, or (`cid`) a student's on
- * every request, voided ones too. Each takes its result's badge from
- * `resultOf` (none for a voided one), and is linked when `gradesheetReader()`
- * lets `session` read it.
+ * every request, voided ones too. Each has its stored result's badge
+ * (`gradesheets.result`; none for a voided one), and is linked when
+ * `gradesheetReader()` lets `session` read it.
  */
 export async function panelGradesheets(
 	db: Database,
 	session: NonNullable<App.Locals['session']>,
-	of: { enrollmentId: string } | { cid: string },
-	resultOf: (sheet: Pick<Gradesheet, 'id' | 'enrollmentId'>) => RecordLesson['result']
+	of: { enrollmentId: string } | { cid: string }
 ): Promise<PanelGradesheet[]> {
 	const sheets = await db
 		.select()
@@ -89,7 +89,7 @@ export async function panelGradesheets(
 			position: sheet.position,
 			vatusaRecordId: sheet.vatusaRecordId,
 			voided: sheet.voidedAt !== null,
-			result: sheet.voidedAt === null ? resultOf(sheet) : null,
+			result: sheet.voidedAt === null ? RESULT_BADGE[sheet.result] : null,
 			linked: (await gradesheetReader(db, session, sheet)) !== null
 		}))
 	);

@@ -265,12 +265,14 @@ has a kept edition, or on the waitlist of a course switched on (its current
 edition); the CMS down with no copy gives the Training step. Each lesson is a
 line by its start, with a "Gradesheet" link: `done` passed, `unmet` not passed
 or incomplete (a screen reader hears which), `note` short of a plan already passed or credited, `cancelled` ("voided")
-voided, none filed for the wrong student; a credited plan is `skipped`. Passing
-is `standing()`'s, voided lessons left out. Past the waitlist, VATUSA's records
+voided, none filed for the wrong student; a credited plan is `skipped`. Each
+lesson's result is its gradesheet's stored one and the plans passed are the
+request's (`lesson_passes`); nothing is judged again. Past the waitlist, VATUSA's records
 of ours since the request's day that no gradesheet filed, exams left out, are
 `note` lines among them: "Network monitoring" when live, else "Extra training";
-VATUSA unreadable leaves those out. The load passes the lessons that were
-voided and the plans a placing credited (`own-request.ts`).
+VATUSA unreadable leaves those out. The load passes each lesson's stored
+result, the lessons that were voided, the request's passes and the plans a
+placing credited (`own-request.ts`).
 
 `?/withdraw` refuses a request paused by a roster removal ("Your request is
 paused.", 409), one at Audit ("Your training is finished, so there is nothing to
@@ -1899,6 +1901,15 @@ one place they work that out and write it:
   record marked behind (`vatusa_update_since`) where VATUSA holds it (not in
   test mode, not a test, not missing), and the `gradesheet filing` job sends
   it as a correction is sent. One not filed yet is sent as it now is.
+- **Every page reads it:** the gradesheet, "last lesson" on `/` and `/teach`,
+  `/records`, Training records on the request's and the student's page
+  (`panelGradesheets()`), Lesson plans (`planStandings()`, given each lesson's
+  stored result by `namedLessons()`) and the student's timeline
+  (`ownTimeline()`) all show the stored result, and take the plans passed from
+  the request's `lesson_passes`. None calls `standing()`: it is run only to
+  decide a write (`rejudged()`), to preview one on Finish and Correct
+  (`lessonResult()`, `passChange()`), and by the course report for its own
+  count of students who passed every plan.
 
 On `/teach`, a student's row offers **Teach** (to setup) when the teacher may
 teach them a lesson, and **Resume** with the plan's code when the teacher has a
@@ -2323,8 +2334,8 @@ sees the student's pronouns when identity has them, the Training panel with
 the kept edition as Course (`S-GC edition 2`), Passed ("n of N", `passedOf()`)
 and Next, and the contact, and for a
 gradesheet student a **Lesson plans** panel: each lesson plan of the kept
-edition but the exam, passed (a counting pass), else its latest lesson's result,
-else Not started, with how many lessons it took (`planStandings()` in
+edition but the exam, passed (a counting pass), else its latest lesson's result
+as stored, else Not started, with how many lessons it took (`planStandings()` in
 `$lib/passing`); a plan's name links its latest gradesheet (a voided one aside).
 While the edition can't be read the panel says the CMS can't
 be read. When the next lesson is a repeat, **Outstanding on {plan}** lists the

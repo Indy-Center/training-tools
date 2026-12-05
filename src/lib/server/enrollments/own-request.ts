@@ -173,8 +173,9 @@ export async function ownLessons(
  * VATUSA's records fill in training with no lesson plan; when VATUSA can't be
  * read those lines are left out and nothing else.
  *
- * Each lesson carries whether it was voided (`voided`); the plans the latest
- * placing credited (`creditedPlanIds`) are given as credited.
+ * Each lesson carries its stored result and whether it was voided (`voided`);
+ * the plans passed are the request's (`lessonPasses`), and the plans the
+ * latest placing credited (`creditedPlanIds`) are given as credited.
  */
 export async function ownTimelineSteps(
 	env: Partial<Env> | undefined,
@@ -190,6 +191,7 @@ export async function ownTimelineSteps(
 		| 'vatusaCompletedOn'
 		| 'teacherAssignedOn'
 		| 'reFailedOn'
+		| 'lessonPasses'
 		| 'creditedPlanIds'
 	>,
 	read: OwnEdition,
@@ -226,6 +228,7 @@ export async function ownTimelineSteps(
 			title: lesson.planTitle,
 			day: toFacilityDate(lesson.startedAt)
 		})),
+		passed: Object.keys(request.lessonPasses ?? {}),
 		credited: request.creditedPlanIds ?? [],
 		nextPlanId: plans?.find((plan) => plan.code === shown.next?.code)?.id ?? null,
 		records

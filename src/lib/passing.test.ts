@@ -19,7 +19,8 @@ import {
 	standing,
 	stillToPass,
 	type FiledLesson,
-	type FiledLine
+	type FiledLine,
+	type LessonResult
 } from './passing';
 import { FIRST_LESSON, NO_GRADES, type GradeMark, type Grades } from './grading';
 import { fakeGradePoint } from '$lib/testing/cms';
@@ -658,7 +659,9 @@ describe('each lesson plan’s standing', () => {
 		{ id: 'exam', isExam: true },
 		{ id: 'p3', isExam: false }
 	];
-	const rows = (filed: FiledLesson[], passed: string[]) =>
+	/** A lesson with the result its gradesheet stores. */
+	const stored = (filed: FiledLesson, result: LessonResult) => ({ ...filed, result });
+	const rows = (filed: ReturnType<typeof stored>[], passed: string[]) =>
 		planStandings(plans, filed, passed).map((row) => [row.plan.id, row.lessons, row.standing]);
 
 	it('is not started with no lessons, and leaves the exam out', () => {
@@ -671,23 +674,29 @@ describe('each lesson plan’s standing', () => {
 
 	it('is passed once passed, after a worse repeat too, counting every lesson', () => {
 		const filed = [
-			lesson('l1', 1, [line('a', 3)], { planId: 'p1' }),
-			lesson('l2', 2, [line('a', 1)], { planId: 'p1' })
+			stored(lesson('l1', 1, [line('a', 3)], { planId: 'p1' }), 'passed'),
+			stored(lesson('l2', 2, [line('a', 1)], { planId: 'p1' }), 'neutral')
 		];
 		expect(rows(filed, ['p1'])[0]).toEqual(['p1', 2, 'passed']);
 	});
 
 	it('is the latest lesson’s result by start, otherwise', () => {
 		const filed = [
-			lesson('l2', 5, [line('a', 1)], { planId: 'p2' }),
-			lesson('l1', 2, [line('a', 1)], { planId: 'p2' })
+			stored(lesson('l2', 5, [line('a', 1)], { planId: 'p2' }), 'not-passed'),
+			stored(lesson('l1', 2, [line('a', 3)], { planId: 'p2' }), 'incomplete')
 		];
 		expect(rows(filed, [])[1]).toEqual(['p2', 2, 'not-passed']);
 	});
 
 	it('takes passed from the passes kept, not the lessons alone', () => {
-		const filed = [lesson('l1', 1, [line('a', 1)], { planId: 'p3' })];
+		const filed = [stored(lesson('l1', 1, [line('a', 1)], { planId: 'p3' }), 'not-passed')];
 		expect(rows(filed, ['p3'])[2]).toEqual(['p3', 1, 'passed']);
+	});
+
+	it('shows the result the gradesheet stores, and judges nothing again from its lines', () => {
+		// Its lines alone would pass; the stored result is what every page shows.
+		const filed = [stored(lesson('l1', 1, [line('a', 3)], { planId: 'p2' }), 'incomplete')];
+		expect(rows(filed, [])[1]).toEqual(['p2', 1, 'incomplete']);
 	});
 });
 
@@ -788,8 +797,8 @@ describe('credit, from placing', () => {
 
 	it('shows a credited plan as credited, a credited plan later graded too, and the rest as before', () => {
 		const filed = [
-			lesson('l1', 1, [line('a', 1)], { planId: 'p2' }),
-			lesson('l2', 2, [line('a', 1)], { planId: 'p3' })
+			{ ...lesson('l1', 1, [line('a', 1)], { planId: 'p2' }), result: 'not-passed' as const },
+			{ ...lesson('l2', 2, [line('a', 1)], { planId: 'p3' }), result: 'not-passed' as const }
 		];
 		expect(
 			planStandings(plans, filed, [], ['p1', 'p2']).map((row) => [

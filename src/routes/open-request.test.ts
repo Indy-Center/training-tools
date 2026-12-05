@@ -606,7 +606,12 @@ describe('/: your training request', () => {
 	});
 
 	it('leaves VATUSA’s lines out, and nothing else, while it can’t be read', async () => {
-		await student({ ...IN_TRAINING, createdAt: JOINED, nextLessonPlanId: 'plan-x-gc-2' });
+		await student({
+			...IN_TRAINING,
+			createdAt: JOINED,
+			nextLessonPlanId: 'plan-x-gc-2',
+			lessonPasses: { 'plan-x-gc-1': 'sheet-1' }
+		});
 		await lessons();
 		ctrs = fakeVatusaRecords({ [STUDENT.cid]: records() });
 		ctrs.answer('list', 'down');
@@ -642,7 +647,8 @@ describe('/: your training request', () => {
 			...IN_TRAINING,
 			status: 'needs-catp',
 			createdAt: JOINED,
-			gradesheetsEndedOn: '2026-11-18'
+			gradesheetsEndedOn: '2026-11-18',
+			lessonPasses: { 'plan-x-gc-1': 'sheet-1' }
 		});
 		await lessons();
 

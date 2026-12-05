@@ -389,6 +389,31 @@ describe('what a teacher sees of a gradesheet student', () => {
 		});
 	});
 
+	it('shows each result as its gradesheet stores it, judging nothing again from the lines', async () => {
+		// By its lines alone the first passes, and the later one is a repeat already passed.
+		await seedGradesheet(db, { result: 'incomplete' });
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			startedAt: new Date('2026-11-12T15:00:00Z'),
+			filedAt: new Date('2026-11-12T16:00:00Z'),
+			lines: [lineAt(1, 'plan-x-gc-1-t1')],
+			result: 'not-passed'
+		});
+		const data = await run();
+
+		expect(data.plans.rows[0]).toMatchObject({
+			code: 'X-GC-1',
+			lessons: 2,
+			standing: 'not-passed'
+		});
+		const results = Object.fromEntries(
+			data.records
+				.filter((record: any) => record.lesson)
+				.map((record: any) => [record.lesson.id, record.lesson.result?.label ?? null])
+		);
+		expect(results).toEqual({ 'sheet-1': 'Incomplete', 'sheet-2': 'Not passed' });
+	});
+
 	it.each<[string, string, string[]]>([
 		['the request’s teacher', TEACHER.cid, []],
 		['a training admin', '3000009', ['training:admin']]
