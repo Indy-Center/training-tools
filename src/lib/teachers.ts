@@ -445,12 +445,22 @@ export function heldBehind(
  */
 export function teacherNamed<
 	T extends { cid: string; initials: string | null; removedAt: Date | null }
->(request: TeacherName, as: 'teacher', teachers: readonly T[]): T | null {
-	if (!request.teacher?.trim()) return null;
-	if (request.teacherCid) {
-		return teachers.find((teacher) => teacher.cid === request.teacherCid) ?? null;
-	}
-	return findTeacher(request.teacher, teachers);
+>(request: TeacherName, as: 'teacher', teachers: readonly T[]): T | null;
+export function teacherNamed<
+	T extends { cid: string; initials: string | null; removedAt: Date | null }
+>(request: ExaminerName, as: 'examiner', teachers: readonly T[]): T | null;
+export function teacherNamed<
+	T extends { cid: string; initials: string | null; removedAt: Date | null }
+>(
+	request: Partial<TeacherName & ExaminerName>,
+	as: 'teacher' | 'examiner',
+	teachers: readonly T[]
+): T | null {
+	const value = (as === 'teacher' ? request.teacher : request.reInstructor) ?? null;
+	const held = (as === 'teacher' ? request.teacherCid : request.reInstructorCid) ?? null;
+	if (!value?.trim()) return null;
+	if (held) return teachers.find((teacher) => teacher.cid === held) ?? null;
+	return findTeacher(value, teachers);
 }
 
 /**

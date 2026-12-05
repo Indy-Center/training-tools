@@ -7,7 +7,7 @@ import { findCourse } from '$lib/courses';
 import { notificationLabel } from '$lib/enrollment-status';
 import { isGradesheetStudent } from '$lib/gradesheet-student';
 import { outstandingOn, passedOf, planStandings } from '$lib/passing';
-import { findTeacher } from '$lib/teachers';
+import { teacherNamed } from '$lib/teachers';
 import { loadCardPage } from '$lib/server/enrollments/card-page';
 import { stageChoices } from '$lib/server/enrollments/edit-card';
 import { ownEdition, ownLessons } from '$lib/server/enrollments/own-request';
@@ -103,9 +103,8 @@ export async function readEnrollmentPage(
 	const identityDown = identity.failed || (teachersRead?.failed.length ?? 0) > 0;
 
 	/** A board value (initials, or `VATUSA`) as the teacher's name, or as it is. */
-	const nameOf = (value: string | null) => {
+	const nameOf = (value: string | null, teacher: { cid: string } | null) => {
 		if (!value) return null;
-		const teacher = findTeacher(value, teachers);
 		return (teacher && people.get(teacher.cid)?.name) || value;
 	};
 	// Allow an examiner is a training admin's, at Rating Exam: who may be chosen, and who is allowed.
@@ -145,8 +144,8 @@ export async function readEnrollmentPage(
 			courseName: findCourse(enrollment.course)?.name ?? enrollment.course,
 			status: enrollment.status,
 			closed,
-			teacher: nameOf(enrollment.teacher),
-			examiner: nameOf(enrollment.reInstructor),
+			teacher: nameOf(enrollment.teacher, teacherNamed(enrollment, 'teacher', teachers)),
+			examiner: nameOf(enrollment.reInstructor, teacherNamed(enrollment, 'examiner', teachers)),
 			/** The kept edition, as "S-GC edition 2"; null without gradesheets or while it can't be read. */
 			edition: plans.edition,
 			requestedAt: enrollment.createdAt,

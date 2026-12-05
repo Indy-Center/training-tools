@@ -12,7 +12,7 @@ import {
 	highestCertification,
 	requirementText
 } from '$lib/certifications';
-import { findTeacher, mayOpenRequest } from '$lib/teachers';
+import { mayOpenRequest, teacherNamed } from '$lib/teachers';
 import { canEditCertifications, canManageTeachers, isTrainingAdmin } from '$lib/utils/permissions';
 import { getHeldCredentials } from '$lib/server/certifications';
 import { getPeople, getRosterMember, namesFor } from '$lib/server/roster';
@@ -133,17 +133,17 @@ export async function readStudentPage(
 	const heldCodes = held.map((row) => row.code);
 	const certification = highestCertification(heldCodes)?.code ?? null;
 
-	const teacherName = (value: string | null) => {
-		if (!value) return null;
-		const teacher = findTeacher(value, teachers);
-		return (teacher && people.get(teacher.cid)?.name) || value;
+	const teacherName = (request: Pick<Enrollment, 'teacher' | 'teacherCid'>) => {
+		if (!request.teacher) return null;
+		const teacher = teacherNamed(request, 'teacher', teachers);
+		return (teacher && people.get(teacher.cid)?.name) || request.teacher;
 	};
 
 	const enrollments: StudentEnrollment[] = requests.map((request) => ({
 		course: request.course,
 		courseName: findCourse(request.course)?.name ?? request.course,
 		status: request.status,
-		teacher: teacherName(request.teacher),
+		teacher: teacherName(request),
 		requestedAt: request.createdAt,
 		href:
 			request.jiraIssueKey && viewer.mayOpen(request)

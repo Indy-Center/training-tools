@@ -131,6 +131,33 @@ export async function seedStudent(
 	return { member, teacher, teacherMember, qualification, request, users };
 }
 
+/** The second teacher of a pair: the same operating initials as `TEACHER`, a newer holder. */
+export const NEWER_TEACHER = {
+	cid: '1000003',
+	firstName: 'Nia',
+	lastName: 'Newer',
+	initials: TEACHER.initials
+};
+
+/**
+ * `seedStudent()` with two active teachers holding one pair of initials
+ * (`TEACHER` and `NEWER_TEACHER`), the request naming that pair and holding
+ * the newer one's CID (`teacherCid`; give `null` for a request holding none).
+ * Identity's `users` holds both.
+ */
+export async function seedSharedPair(db: Database, request: Partial<InsertEnrollment> = {}) {
+	const first = await seedStudent(db, {
+		request: { teacherCid: NEWER_TEACHER.cid, ...request }
+	});
+	const second = await seedStudent(db, {
+		member: null,
+		request: null,
+		teacher: { cid: NEWER_TEACHER.cid, initials: NEWER_TEACHER.initials },
+		teacherMember: { firstName: NEWER_TEACHER.firstName, lastName: NEWER_TEACHER.lastName }
+	});
+	return { users: { ...first.users, ...second.users } };
+}
+
 /**
  * A gradesheet filed for the seeded student's request: X-GC-1, taught by the
  * seeded teacher in the classroom, its one line a grade at the third point

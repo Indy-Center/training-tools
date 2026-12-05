@@ -9,9 +9,9 @@ import {
 	ASSIGNED_STATUSES,
 	QUALIFICATION_CREDENTIALS,
 	SLOT_STATUSES,
-	findTeacher,
 	isTheirs,
 	levelProblem,
+	teacherNamed,
 	type QualificationLevel,
 	type TeacherFacts,
 	type TeacherStatus
@@ -74,9 +74,10 @@ export type TeacherForStudent = {
 export async function findTeacherForStudent(
 	db: Database,
 	reads: IdentityReads,
-	value: string | null
+	value: string | null,
+	held: string | null = null
 ): Promise<TeacherForStudent | null> {
-	return (await findTeacherWithCid(db, reads, value))?.shown ?? null;
+	return (await findTeacherWithCid(db, reads, value, held))?.shown ?? null;
 }
 
 /**
@@ -87,13 +88,15 @@ export async function findTeacherForStudent(
 export async function findTeacherWithCid(
 	db: Database,
 	reads: IdentityReads,
-	value: string | null
+	value: string | null,
+	held: string | null = null
 ): Promise<{ shown: TeacherForStudent; cid: string | null } | null> {
 	const trimmed = value?.trim();
 	if (!trimmed) return null;
 
 	const { teachers } = await readTeachers(db, reads);
-	const teacher = findTeacher(trimmed, teachers);
+	// The CID the request holds decides who it is; the value, where none is held.
+	const teacher = teacherNamed({ teacher: trimmed, teacherCid: held }, 'teacher', teachers);
 	if (!teacher) {
 		if (/^\d+$/.test(trimmed)) return null;
 		// A pair nobody holds, or nobody can be matched to while identity is down.
