@@ -61,10 +61,7 @@ the cron in `src/worker.ts`.
   `src/app.css` imports `@indy-center/centerline-tokens`, whose `@theme` brings
   the colour roles, light and dark. The member picks the scheme in the header's
   user menu; dark is the default. The header and footer are Centerline's
-  (`@indy-center/centerline-svelte`). Pages not yet moved to Centerline keep
-  their stock-palette, **sky**-accent classes on the layout's dark backdrop,
-  which is Centerline's dark scheme (`data-theme="dark"`); their links are
-  Centerline's `Link` all the same.
+  (`@indy-center/centerline-svelte`).
 - **Icons**: new icons are `@mdi/js` paths. The `unplugin-icons` imports from
   `~icons/mdi/*` (aliased `IconFoo`) remain until their pages move. Not lucide.
 - **Prettier only, no ESLint.** Tabs, single quotes, no trailing comma, 100 cols.
