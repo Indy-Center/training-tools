@@ -186,10 +186,15 @@ export function resultWrites(
  *
  * The gradesheets are written first and the request last, so each gradesheet
  * write checks the request's revision as it was read; the request's write then
- * checks that the gradesheet's went in (it is a revision on). A gradesheet's
- * revision moves only here, with its request's in the same step, so one found
- * at the revision read just before the batch can't be a revision on by another
- * write while the request is still where it was read.
+ * checks that the gradesheet's went in (it is a revision on). A gradesheet of
+ * the request's current course has its revision moved only here, with its
+ * request's in the same step, so one found at the revision read just before
+ * the batch can't be a revision on by another write while the request is
+ * still where it was read.
+ *
+ * With no `enrollment` (a gradesheet of a course the request has left: a
+ * record, counting towards nothing) the request is neither guarded nor
+ * written, and only the gradesheet's own revision and voided mark are checked.
  */
 export async function saveRejudged(
 	db: Database,

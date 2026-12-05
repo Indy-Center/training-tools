@@ -1141,6 +1141,26 @@ describe('/teach/lesson/[id]/finish file', () => {
 		});
 	});
 
+	it('keeps only the new course’s plans in the passes when filing after Change course', async () => {
+		const old = await teach('X-GC-1', PASSING);
+		await filing(TEACHER.cid, old);
+		expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': old });
+
+		// Changed to another course: the passes were cleared, the gradesheet stays as a record.
+		await db
+			.update(enrollmentsTable)
+			.set({ course: 'S-LC', lessonPasses: {}, revision: 5 })
+			.where(eq(enrollmentsTable.id, 'req-1'));
+		const fresh = await teach('X-GC-2', grades({ 'p2-t1': point(3), 'p2-t2': point(3) }));
+
+		expect(await filing(TEACHER.cid, fresh, { next: 'plan-x-gc-3' })).toMatchObject({
+			status: 303
+		});
+
+		expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-2': fresh });
+		expect(await sheets()).toHaveLength(2);
+	});
+
 	it('takes no next when a pass leaves nothing to teach, and keeps none', async () => {
 		for (const [code, next] of [
 			['X-GC-1', 'plan-x-gc-2'],
