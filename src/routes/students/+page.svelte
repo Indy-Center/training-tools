@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { showListTop } from '$lib/show-list-top';
 	import {
 		Badge,
 		Credential,
@@ -72,8 +73,12 @@
 		goto(href(query, !data.open), { keepFocus: true });
 	}
 
-	function toPage(page: number) {
-		goto(href(data.query, data.open, page), { keepFocus: true, noScroll: true });
+	let list: HTMLElement | undefined = $state();
+
+	async function toPage(page: number) {
+		await goto(href(data.query, data.open, page), { keepFocus: true, noScroll: true });
+		await tick();
+		showListTop(list);
 	}
 
 	const name = (code: string) => findCredential(code)?.name ?? null;
@@ -166,46 +171,48 @@
 			so someone who has left the roster without one won&rsquo;t appear.
 		</EmptyState>
 	{:else}
-		<div class="hidden lg:block">
-			<Table hideCaption>
-				{#snippet caption()}Controllers{/snippet}
-				<thead>
-					<tr>
-						<Th scope="col">Controller</Th>
-						<Th scope="col">Rating</Th>
-						<Th scope="col">Membership</Th>
-						<Th scope="col">Holds</Th>
-						<Th scope="col">Training</Th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each data.students as student (student.cid)}
+		<div class="outline-none" tabindex="-1" bind:this={list}>
+			<div class="hidden lg:block">
+				<Table hideCaption>
+					{#snippet caption()}Controllers{/snippet}
+					<thead>
 						<tr>
-							<Th scope="row">
-								<Member name={student.name} cid={student.cid} href="/students/{student.cid}" />
-							</Th>
-							<td>{@render rating(student)}</td>
-							<td>{@render who(student)}</td>
-							<td>{@render holds(student)}</td>
-							<td>{@render training(student)}</td>
+							<Th scope="col">Controller</Th>
+							<Th scope="col">Rating</Th>
+							<Th scope="col">Membership</Th>
+							<Th scope="col">Holds</Th>
+							<Th scope="col">Training</Th>
 						</tr>
-					{/each}
-				</tbody>
-			</Table>
+					</thead>
+					<tbody>
+						{#each data.students as student (student.cid)}
+							<tr>
+								<Th scope="row">
+									<Member name={student.name} cid={student.cid} href="/students/{student.cid}" />
+								</Th>
+								<td>{@render rating(student)}</td>
+								<td>{@render who(student)}</td>
+								<td>{@render holds(student)}</td>
+								<td>{@render training(student)}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</Table>
+			</div>
+			<ul class="divide-y divide-border lg:hidden">
+				{#each data.students as student (student.cid)}
+					<li class="flex flex-col gap-2 px-4 py-3">
+						<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+							<Member name={student.name} cid={student.cid} href="/students/{student.cid}" />
+							{@render rating(student)}
+							<Text size="small" class="text-muted-foreground">{@render who(student)}</Text>
+						</div>
+						{@render holds(student)}
+						{@render training(student)}
+					</li>
+				{/each}
+			</ul>
 		</div>
-		<ul class="divide-y divide-border lg:hidden">
-			{#each data.students as student (student.cid)}
-				<li class="flex flex-col gap-2 px-4 py-3">
-					<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-						<Member name={student.name} cid={student.cid} href="/students/{student.cid}" />
-						{@render rating(student)}
-						<Text size="small" class="text-muted-foreground">{@render who(student)}</Text>
-					</div>
-					{@render holds(student)}
-					{@render training(student)}
-				</li>
-			{/each}
-		</ul>
 		<Pagination
 			page={data.page}
 			pageCount={data.pageCount}

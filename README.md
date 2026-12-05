@@ -584,7 +584,7 @@ src/
 │   │   ├── lessons/           TeacherNote: a note only teachers see (callers pass it only to them; empty draws nothing);
 │   │   │                      TaskRows: a lesson's tasks in areas that fold, with the page's controls under each task
 │   │   ├── reports/           Report: the gradesheet report's tables; Dumbbell: two values on one scale, first against latest
-│   │   ├── PagedList          a panel's list in pages under Centerline's Pagination, its tallest page's height throughout
+│   │   ├── PagedList          a panel's list in pages under Centerline's Pagination, its tallest page's height throughout; a page change scrolls the list's top into view when it is off screen and focuses the list (`$lib/show-list-top.ts`, shared with `/students`)
 │   │   ├── PersonHeader       a person's page header: name, CID, rating, what they are here
 │   │   ├── Timeline           a person's timeline on Centerline, five to a page
 │   │   └── TrainingRecords    the Training records panel: VATUSA's records and gradesheets, ten to a page
@@ -1450,7 +1450,12 @@ records that teacher has filed at Indy Center, all time. They come from the
 facility's one list (`readFacilityRecords`, `GET /v2/facility/ZID/training/records`,
 unpaged), through the same cache, so every viewer of every teacher's page shares
 one request per 15 minutes; a record filed or changed shows up to 15 minutes
-late. A former teacher's page has it too.
+late. A former teacher's page has it too. It also lists every gradesheet the
+teacher filed, on any request and whatever course it is on now, voided ones
+included (`teacherPanelGradesheets()`, `readTeacherRecordsPanel()`): the same
+rows as the request page, each linked only where `gradesheetReader()` lets the
+viewer read it. A gradesheet whose record VATUSA holds stands for that record.
+While VATUSA can't be read the gradesheets still list, under the line saying so.
 
 ### Lessons
 
