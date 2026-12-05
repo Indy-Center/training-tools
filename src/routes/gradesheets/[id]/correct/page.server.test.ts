@@ -4,7 +4,10 @@ import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { gradesheetsTable, type InsertGradesheet } from '$lib/db/schema/gradesheets';
+import { teacherQualificationsTable } from '$lib/db/schema/teachers';
 import { CORRECTION_CLOSED, CORRECTION_LATER_FILED } from '$lib/server/lessons/corrections';
+import { noLongerMet, type LessonNames } from '$lib/no-longer-met';
+import type { FiledLesson } from '$lib/passing';
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
 import { testSession } from '$lib/testing/identity';
@@ -175,6 +178,16 @@ describe('/gradesheets/[id]/correct load', () => {
 		expect(await open(ADMIN, ['training:admin'], 'no-such-sheet')).toMatchObject({ status: 404 });
 	});
 
+	it('is a 404 for its teacher once their qualification has ended, to an admin still open', async () => {
+		await sheetOne();
+		await db
+			.update(teacherQualificationsTable)
+			.set({ endedAt: new Date('2026-11-12T12:00:00Z') })
+			.where(eq(teacherQualificationsTable.cid, TEACHER.cid));
+		expect(await open(TEACHER.cid)).toMatchObject({ status: 404 });
+		expect(await open(ADMIN, ['training:admin'])).toMatchObject({ sheet: { id: 'sheet-1' } });
+	});
+
 	it('lets its teacher in when the later gradesheet is voided, and not while it stands', async () => {
 		await sheetOne();
 		await sheetOne({
@@ -239,6 +252,34 @@ describe('/gradesheets/[id]/correct save', () => {
 		});
 		expect((await stored()).lines[0]).toMatchObject({ taskId: 't1', comment: 'Fine.' });
 		expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
+	});
+
+	it('corrects a gradesheet of a course the request has left alone: no pass, revision or other lesson changes', async () => {
+		await sheetOne();
+		await sheetOne({
+			id: 'sheet-2',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z'),
+			result: 'neutral'
+		});
+		// Changed to another course: the passes were cleared, and the gradesheets stay as records.
+		await db
+			.update(enrollmentsTable)
+			.set({ course: 'S-LC', lessonPasses: { 'plan-new': 'sheet-new' }, revision: 4 });
+
+		const result = await save(
+			ADMIN,
+			{ ...FIELDS, 'mark-t1': '1', 'reason-t1': 'skill', 'comment-t1': 'Missed.' },
+			['training:admin']
+		);
+
+		expect(result).toMatchObject({ status: 303, location: '/gradesheets/sheet-1?corrected' });
+		expect(await stored()).toMatchObject({ revision: 1, result: 'not-passed' });
+		expect((await stored('sheet-2')).result).toBe('neutral');
+		expect(await request()).toMatchObject({
+			lessonPasses: { 'plan-new': 'sheet-new' },
+			revision: 4
+		});
 	});
 
 	it('loses a pass that only this gradesheet earned, and leaves next and the card alone', async () => {
@@ -434,6 +475,83 @@ describe('/gradesheets/[id]/correct save', () => {
 			expect((await request()).lessonPasses).toEqual({});
 		});
 
+		describe('once the repeat has earned the pass', () => {
+			// The first lesson met task 2 and not task 1; the repeat left task 2 to it and passed.
+			beforeEach(async () => {
+				await sheetOne({
+					result: 'not-passed',
+					lines: [{ ...line(1, 1), reason: 'skill', comment: 'Missed.' }, line(2, 3)]
+				});
+				await repeat({ vatusaRecordId: 70_002 });
+				await db.update(enrollmentsTable).set({ lessonPasses: { 'plan-x-gc-1': 'sheet-2' } });
+			});
+			const FIRST = { ...FIELDS, 'mark-t1': '1', 'reason-t1': 'skill', 'comment-t1': 'Missed.' };
+
+			it('keeps the pass when the first lesson is corrected to no longer meet the task: the repeat turns incomplete and its VATUSA record is behind', async () => {
+				live();
+				const result = await save(
+					ADMIN,
+					{ ...FIRST, 'mark-t2': '1', 'reason-t2': 'skill', 'comment-t2': 'Missed.' },
+					['training:admin']
+				);
+
+				expect(result).toMatchObject({ status: 303, location: '/gradesheets/sheet-1?corrected' });
+				expect(await stored('sheet-2')).toMatchObject({
+					result: 'incomplete',
+					revision: 0,
+					vatusaUpdateSince: NOW
+				});
+				expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-2' });
+			});
+
+			it('keeps a pass the rules alone would no longer give through a correction of a comment', async () => {
+				// As a filing with an earlier start left it: the task the repeat stood on, graded lower since.
+				await sheetOne({
+					id: 'sheet-3',
+					result: 'not-passed',
+					startedAt: new Date('2026-11-10T20:00:00Z'),
+					filedAt: new Date('2026-11-12T09:00:00Z'),
+					lines: [line(1, 3), { ...line(2, 1), reason: 'skill', comment: 'Missed.' }]
+				});
+				await db
+					.update(gradesheetsTable)
+					.set({ result: 'incomplete' })
+					.where(eq(gradesheetsTable.id, 'sheet-2'));
+
+				const result = await save(
+					ADMIN,
+					{
+						...FIELDS,
+						start: '2026-11-10T20:00:00.000Z',
+						'mark-t2': '1',
+						'reason-t2': 'skill',
+						'comment-t2': 'Missed the made-up readback.',
+						generalComments: 'Reworded.'
+					},
+					['training:admin'],
+					'sheet-3'
+				);
+
+				expect(result).toMatchObject({ status: 303, location: '/gradesheets/sheet-3?corrected' });
+				expect((await stored('sheet-3')).generalComments).toBe('Reworded.');
+				expect((await stored('sheet-2')).result).toBe('incomplete');
+				expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-2' });
+			});
+
+			it('loses the pass when the repeat itself is corrected below the minimum', async () => {
+				const fields: Record<string, string> = {
+					...FIRST,
+					start: '2026-11-11T15:00:00.000Z'
+				};
+				delete fields['mark-t2'];
+				const result = await save(ADMIN, fields, ['training:admin'], 'sheet-2');
+
+				expect(result).toMatchObject({ status: 303 });
+				expect((await stored('sheet-2')).result).toBe('not-passed');
+				expect((await request()).lessonPasses).toEqual({});
+			});
+		});
+
 		it('passes the repeat again when the task is met again', async () => {
 			await sheetOne({
 				result: 'not-passed',
@@ -447,6 +565,108 @@ describe('/gradesheets/[id]/correct save', () => {
 			expect((await stored()).result).toBe('passed');
 			expect((await stored('sheet-2')).result).toBe('passed');
 			expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
+		});
+
+		describe('once its task is met nowhere', () => {
+			const LOWER = { ...FIELDS, 'mark-t2': '1', 'reason-t2': 'skill', 'comment-t2': 'Missed.' };
+			const notObserved = {
+				taskId: 't2',
+				number: '1.2',
+				name: 'Made-up task 2',
+				required: true,
+				mark: 'not-observed',
+				reason: null,
+				comment: ''
+			};
+
+			it('makes the repeat’s hidden line a not observed one, in its place, and puts its VATUSA record behind', async () => {
+				live();
+				await sheetOne();
+				await repeat({ vatusaRecordId: 70_002 });
+
+				await save(ADMIN, LOWER, ['training:admin']);
+
+				expect(await stored('sheet-2')).toMatchObject({
+					result: 'incomplete',
+					lines: [line(1, 3), notObserved],
+					revision: 0,
+					vatusaUpdateSince: NOW
+				});
+			});
+
+			it('lists the task on the repeat’s Correct, and grading it at the minimum turns Incomplete into Passed', async () => {
+				await sheetOne();
+				await repeat();
+				await save(ADMIN, LOWER, ['training:admin']);
+
+				const data = (await open(ADMIN, ['training:admin'], 'sheet-2')) as {
+					sheet: { lines: { taskId: string; mark: unknown }[]; result: string };
+					grades: { marks: Record<string, unknown> };
+				};
+				expect(data.sheet.result).toBe('incomplete');
+				expect(data.sheet.lines.map((l) => [l.taskId, l.mark])).toEqual([
+					['t1', point(3)],
+					['t2', 'not-observed']
+				]);
+				expect(data.grades.marks).toEqual({ t1: point(3), t2: 'not-observed' });
+
+				const result = await save(
+					ADMIN,
+					{ ...FIELDS, start: '2026-11-11T15:00:00.000Z', revision: '0' },
+					['training:admin'],
+					'sheet-2'
+				);
+
+				expect(result).toMatchObject({ status: 303, location: '/gradesheets/sheet-2?corrected' });
+				expect(await stored('sheet-2')).toMatchObject({
+					result: 'passed',
+					lines: [line(1, 3), line(2, 3)]
+				});
+				expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-2' });
+			});
+
+			it('makes it one when the repeat itself is corrected to a start before the lesson that met it', async () => {
+				await sheetOne();
+				await repeat();
+				const fields: Record<string, string> = { ...FIELDS, start: '2026-11-09T15:00:00.000Z' };
+				delete fields['mark-t2'];
+
+				await save(ADMIN, fields, ['training:admin'], 'sheet-2');
+
+				expect(await stored('sheet-2')).toMatchObject({
+					result: 'incomplete',
+					lines: [line(1, 3), notObserved]
+				});
+			});
+
+			it('sends the page what its warning needs: the request’s passes and the tasks that can be left unmet', async () => {
+				await sheetOne();
+				await repeat();
+				const data = (await open(ADMIN, ['training:admin'])) as {
+					filed: FiledLesson[];
+					passes: Record<string, string>;
+					names: Record<string, LessonNames>;
+				};
+				expect(data.passes).toEqual({ 'plan-x-gc-1': 'sheet-1' });
+				expect(data.names['sheet-2']).toEqual({
+					planCode: 'X-GC-1',
+					tasks: { t2: '1.2 Made-up task 2' }
+				});
+				// What the page works out as the admin lowers task 2.
+				const lowered = data.filed.find((l) => l.id === 'sheet-1')!;
+				const corrected = {
+					...lowered,
+					lines: lowered.lines.map((l) => (l.taskId === 't2' ? { ...l, mark: point(1) } : l))
+				};
+				expect(noLongerMet(data.filed, { corrected }, data.passes, data.names)).toEqual([
+					{
+						id: 'sheet-2',
+						planCode: 'X-GC-1',
+						startedAt: new Date('2026-11-11T15:00:00Z'),
+						task: '1.2 Made-up task 2'
+					}
+				]);
+			});
 		});
 
 		it('keeps the hidden line when the repeat itself is corrected, and its result', async () => {
@@ -546,6 +766,20 @@ describe('/gradesheets/[id]/correct save', () => {
 		const result = await save(TEACHER.cid, { ...FIELDS, revision: '0', generalComments: 'Mine.' });
 
 		expect(result).toMatchObject({ status: 409, error: STALE });
+		expect((await stored()).generalComments).toBe('');
+	});
+
+	it('is a 404 for its teacher once their qualification has ended, and saves nothing', async () => {
+		await sheetOne();
+		await db
+			.update(teacherQualificationsTable)
+			.set({ endedAt: new Date('2026-11-12T12:00:00Z') })
+			.where(eq(teacherQualificationsTable.cid, TEACHER.cid));
+		expect(
+			await save(TEACHER.cid, { ...FIELDS, revision: '0', generalComments: 'Mine.' })
+		).toMatchObject({
+			status: 404
+		});
 		expect((await stored()).generalComments).toBe('');
 	});
 

@@ -357,6 +357,17 @@
 				: ''}
 			and {data.student.name} and {data.teacher} are told.
 		</p>
+		<!-- What the void leaves met nowhere: said before the admin confirms; the void still goes through. -->
+		{#if data.noLongerMet.length > 0}
+			<Alert level="caution">
+				{#each data.noLongerMet as line (`${line.id}:${line.task}`)}
+					<p>
+						Voiding this makes {line.planCode}, <Time value={line.startedAt} show="date" /> Incomplete:
+						{line.task} will no longer be met.
+					</p>
+				{/each}
+			</Alert>
+		{/if}
 		{#if refused}<Alert level="danger">{refused}</Alert>{/if}
 		<Fieldset legend="What was wrong" required error={errors.what}>
 			<Radio

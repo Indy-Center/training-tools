@@ -80,7 +80,7 @@ export function linesOf(tasks: readonly Task[], grades: Grades): FiledLine[] {
 }
 
 /** Lessons by start, earliest first; those with the same start stay in the order given. */
-function byStart(lessons: readonly FiledLesson[]): FiledLesson[] {
+function byStart<L extends Pick<FiledLesson, 'startedAt'>>(lessons: readonly L[]): L[] {
 	return lessons
 		.map((lesson, place) => ({ lesson, place }))
 		.sort(
@@ -95,28 +95,42 @@ export type Standing = {
 	results: Record<string, LessonResult>;
 	/** The lesson plans passed, by plan id: each with the id of the lesson that first earned it. */
 	passedBy: Record<string, string>;
+	/**
+	 * Each lesson's required tasks met nowhere, by its id (`unmetOn()`); a
+	 * lesson with none is not here.
+	 */
+	unmet: Record<string, string[]>;
 };
+
+/**
+ * A lesson's required tasks with no grade on it (blank, a hidden line, or not
+ * observed) that no earlier lesson meets: those whose latest earlier grade,
+ * `latest`, on its plan doesn't reach its minimum. The one test of whether an
+ * earlier lesson meets a task: what makes a lesson incomplete, and what a
+ * repeat's hidden line shows for once it is met nowhere.
+ */
+function unmetOn(lesson: FiledLesson, latest: ReadonlyMap<string, Grade>): string[] {
+	return lesson.lines
+		.filter(
+			(line) =>
+				line.required &&
+				!isGrade(line.mark) &&
+				!reachesMinimum(latest.get(line.taskId), lesson.minimumPosition)
+		)
+		.map((line) => line.taskId);
+}
 
 /**
  * What a lesson's own lines make it, before a pass already earned is counted
  * (`standing()`): not passed with any grade below its minimum, which wins;
- * incomplete with a required task that has no grade and isn't met by
- * `latest`, the latest earlier grade on each task of its plan; else passed.
+ * incomplete with a required task met nowhere (`unmet`, `unmetOn()`'s); else
+ * passed.
  */
-function judged(
-	lesson: FiledLesson,
-	latest: ReadonlyMap<string, Grade>
-): Exclude<LessonResult, 'neutral'> {
+function judged(lesson: FiledLesson, unmet: readonly string[]): Exclude<LessonResult, 'neutral'> {
 	if (lesson.lines.some((line) => isBelowMinimum(line.mark ?? undefined, lesson.minimumPosition))) {
 		return 'not-passed';
 	}
-	const unmet = lesson.lines.some(
-		(line) =>
-			line.required &&
-			!isGrade(line.mark) &&
-			!reachesMinimum(latest.get(line.taskId), lesson.minimumPosition)
-	);
-	return unmet ? 'incomplete' : 'passed';
+	return unmet.length > 0 ? 'incomplete' : 'passed';
 }
 
 /**
@@ -125,10 +139,22 @@ function judged(
  * settles two with the same start). The one place the rule is run: what a
  * filing, a correction, a void or a start typed in earlier changes shows
  * here, so record what this says.
+ *
+ * `kept` is the passes the request keeps whatever the rule says now
+ * (`rejudged()`), by plan id, each naming the lesson that earned it. A lesson
+ * after that one which falls short of the plan is a neutral repeat, as after
+ * any pass (decisions/0047); the earning lesson itself, and any before it,
+ * get what the rule gives them. `passedBy` is the rule's alone, without them.
  */
-export function standing(lessons: readonly FiledLesson[]): Standing {
+export function standing(
+	lessons: readonly FiledLesson[],
+	kept: Readonly<Record<string, string>> = {}
+): Standing {
 	const results: Record<string, LessonResult> = {};
 	const passedBy: Record<string, string> = {};
+	const unmetBy: Record<string, string[]> = {};
+	/** The plans whose kept pass was earned by a lesson already gone by. */
+	const held = new Set<string>();
 	/** Each plan's latest grades so far, by task. */
 	const latestOn = new Map<string, Map<string, Grade>>();
 
@@ -136,34 +162,41 @@ export function standing(lessons: readonly FiledLesson[]): Standing {
 		const latest = latestOn.get(lesson.planId) ?? new Map<string, Grade>();
 		latestOn.set(lesson.planId, latest);
 
-		const own = judged(lesson, latest);
+		const unmet = unmetOn(lesson, latest);
+		if (unmet.length > 0) unmetBy[lesson.id] = unmet;
+		const own = judged(lesson, unmet);
 		if (own === 'passed') {
 			results[lesson.id] = 'passed';
 			passedBy[lesson.planId] ??= lesson.id;
 		} else {
-			results[lesson.id] = lesson.planId in passedBy ? 'neutral' : own;
+			const passed = lesson.planId in passedBy || held.has(lesson.planId);
+			results[lesson.id] = passed ? 'neutral' : own;
 		}
+		if (kept[lesson.planId] === lesson.id) held.add(lesson.planId);
 
 		for (const line of lesson.lines) {
 			if (isGrade(line.mark)) latest.set(line.taskId, line.mark);
 		}
 	}
-	return { results, passedBy };
+	return { results, passedBy, unmet: unmetBy };
 }
 
 /**
- * The result of one lesson among the others filed for its request: the
- * lesson being finished, or a correction, which stands in for the lesson
- * with its id.
+ * The result of one lesson among the others filed for its request, by the
+ * rule alone: the lesson being finished, or a correction, which stands in for
+ * the lesson with its id.
  */
 export function lessonResult(lesson: FiledLesson, filed: readonly FiledLesson[]): LessonResult {
 	return standing([...filed.filter((other) => other.id !== lesson.id), lesson]).results[lesson.id];
 }
 
-/** What is done to a filed gradesheet: a correction, standing in for the lesson with its id, or a void. */
-export type Rejudging = { corrected: FiledLesson } | { voided: string };
+/**
+ * What is done to a request's gradesheets: a lesson filed, joining the
+ * others; a correction, standing in for the lesson with its id; or a void.
+ */
+export type Rejudging = { filed: FiledLesson } | { corrected: FiledLesson } | { voided: string };
 
-/** What a correction or a void leaves a request with. */
+/** What a filing, a correction or a void leaves a request with. */
 export type Rejudged = {
 	/** Each remaining lesson's result, by its id; a voided lesson has none. */
 	results: Record<string, LessonResult>;
@@ -176,30 +209,48 @@ export type Rejudged = {
 };
 
 /**
- * A request judged again after a correction or a void: the one place either
- * re-runs the rule (`standing()`), so anything that follows a lesson moving
- * between passed, not passed and incomplete, or a pass being lost, reads it
- * here. `filed` holds the request's lessons not yet voided, the one changed
- * among them as it was; `passes` is what the request has passed now.
+ * A request's lessons once a filing, a correction or a void is made, from
+ * those not yet voided as they were (`filed`): the filed one added, the
+ * corrected one in place of what it was, the voided one left out.
+ */
+export function changedLessons(filed: readonly FiledLesson[], change: Rejudging): FiledLesson[] {
+	if ('filed' in change) {
+		return [...filed.filter((lesson) => lesson.id !== change.filed.id), change.filed];
+	}
+	if ('voided' in change) return filed.filter((lesson) => lesson.id !== change.voided);
+	return filed.map((lesson) => (lesson.id === change.corrected.id ? change.corrected : lesson));
+}
+
+/**
+ * A request judged again after a filing, a correction or a void: the one
+ * place any of them re-runs the rule (`standing()`), so anything that follows
+ * a lesson moving between passed, not passed, incomplete and neutral, or a
+ * pass being lost, reads it here. `filed` holds the request's lessons not yet
+ * voided, as they were (a corrected or voided one among them; one being filed
+ * not yet); `passes` is what the request has passed now.
  *
- * A pass only the changed lesson earned is lost, unless another lesson earns
- * it; a repeat that stood on a task the changed lesson met is judged without
- * it; a repeat of a plan still passed stays neutral. An entry of the passes
- * that no gradesheet of the request earned stays.
+ * Each lesson's result is the rule's, worked out afresh, but that a lesson
+ * falling short after the one that earned a kept pass is a neutral repeat,
+ * though the rule alone would no longer give the plan that pass. **A pass stays**:
+ * a plan once passed is taken away only by a correction or a void of the
+ * lesson that earned it, and then only when no lesson earns it any more. A
+ * filing never takes one, and neither does a correction or a void of another
+ * lesson, even one the earning lesson stood on; the pass keeps naming the
+ * lesson that earned it. An entry of the passes that no gradesheet of the
+ * request earned stays too.
  */
 export function rejudged(
 	filed: readonly FiledLesson[],
 	change: Rejudging,
 	passes: Readonly<Record<string, string>>
 ): Rejudged {
-	const lessons =
-		'voided' in change
-			? filed.filter((lesson) => lesson.id !== change.voided)
-			: filed.map((lesson) => (lesson.id === change.corrected.id ? change.corrected : lesson));
-	const { results, passedBy } = standing(lessons);
-	const ids = new Set(filed.map((lesson) => lesson.id));
-	const kept = Object.fromEntries(Object.entries(passes).filter(([, by]) => !ids.has(by)));
-	const now = { ...kept, ...passedBy };
+	const lessons = changedLessons(filed, change);
+	const changed =
+		'voided' in change ? change.voided : 'corrected' in change ? change.corrected.id : null;
+	// Every pass stays but one the changed lesson earned, which the rule decides again.
+	const kept = Object.fromEntries(Object.entries(passes).filter(([, by]) => by !== changed));
+	const { results, passedBy } = standing(lessons, kept);
+	const now = { ...passedBy, ...kept };
 	return {
 		results,
 		passes: now,
@@ -209,15 +260,44 @@ export function rejudged(
 }
 
 /**
+ * The lessons a filing, a correction or a void would make Incomplete for a
+ * task it leaves met nowhere: each other lesson whose result is then
+ * incomplete (`rejudged()`, with the request's `passes`), with the required
+ * tasks met nowhere then that some earlier lesson met before. Earliest first.
+ * What the void dialog and Correct warn of before they are confirmed.
+ */
+export function madeIncomplete(
+	filed: readonly FiledLesson[],
+	change: Rejudging,
+	passes: Readonly<Record<string, string>>
+): { id: string; startedAt: Date; taskIds: string[] }[] {
+	const own =
+		'filed' in change ? change.filed.id : 'voided' in change ? change.voided : change.corrected.id;
+	const lessons = changedLessons(filed, change);
+	const before = standing(filed).unmet;
+	const after = standing(lessons).unmet;
+	const { results } = rejudged(filed, change, passes);
+	return byStart(lessons).flatMap((lesson) => {
+		if (lesson.id === own || results[lesson.id] !== 'incomplete') return [];
+		const was = new Set(before[lesson.id] ?? []);
+		const taskIds = (after[lesson.id] ?? []).filter((taskId) => !was.has(taskId));
+		return taskIds.length > 0 ? [{ id: lesson.id, startedAt: lesson.startedAt, taskIds }] : [];
+	});
+}
+
+/**
  * What a correction does to whether the student has the corrected lesson's
  * plan passed: lost or gained across all the request's lessons, or null when
- * it stays as it was (another lesson may still pass the plan).
+ * it stays as it was (another lesson may still pass the plan). `passes` is
+ * the request's (`lessonPasses`), so a pass kept though the rule alone
+ * wouldn't give it is lost here exactly when the save loses it.
  */
 export function passChange(
 	filed: readonly FiledLesson[],
-	corrected: FiledLesson
+	corrected: FiledLesson,
+	passes: Readonly<Record<string, string>>
 ): 'lost' | 'gained' | null {
-	const { lost, gained } = rejudged(filed, { corrected }, standing(filed).passedBy);
+	const { lost, gained } = rejudged(filed, { corrected }, passes);
 	if (lost.includes(corrected.planId)) return 'lost';
 	if (gained.includes(corrected.planId)) return 'gained';
 	return null;
@@ -384,22 +464,30 @@ export function stillToPass(outstanding: readonly { code: string }[]): string | 
 export type PlanStanding = LessonResult | 'credited' | 'not-started';
 
 /**
+ * A filed lesson as a page reads it: its plan, its start and the result its
+ * gradesheet stores (`gradesheets.result`, the one source of a result).
+ */
+export type StoredLesson = Pick<FiledLesson, 'id' | 'planId' | 'startedAt'> & {
+	result: LessonResult;
+};
+
+/**
  * Each lesson plan of the edition that is not an exam, in the course's order,
  * with how many lessons were filed on it and where the student stands on it:
  * credited when the latest placing credited it, though a lesson was filed on
  * it too; passed when a counting pass is `passed` (`countingPasses()`);
  * otherwise the result of its latest lesson by start, otherwise not started.
- * `lessons` are the request's, voided ones left out.
+ * `lessons` are the request's, voided ones left out, each with its result as
+ * its gradesheet stores it: nothing is judged again here.
  */
 export function planStandings<P extends Plan>(
 	plans: readonly P[],
-	lessons: readonly FiledLesson[],
+	lessons: readonly StoredLesson[],
 	passed: Iterable<string>,
 	credited: Iterable<string> = []
 ): { plan: P; lessons: number; standing: PlanStanding }[] {
 	const counted = countingPasses(plans, passed);
 	const credit = new Set(credited);
-	const { results } = standing(lessons);
 	const ordered = byStart(lessons);
 	return plans
 		.filter((plan) => !plan.isExam)
@@ -414,7 +502,7 @@ export function planStandings<P extends Plan>(
 					: counted.has(plan.id)
 						? 'passed'
 						: latest
-							? results[latest.id]
+							? latest.result
 							: 'not-started'
 			};
 		});

@@ -3,8 +3,12 @@ import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
-import { gradesheetsTable, type InsertGradesheet } from '$lib/db/schema/gradesheets';
-import { gradesheetLink } from '$lib/gradesheet-ctrs';
+import {
+	gradesheetsTable,
+	type InsertGradesheet,
+	type MetEarlierLine
+} from '$lib/db/schema/gradesheets';
+import { gradesheetLink, gradesheetRecord } from '$lib/gradesheet-ctrs';
 import { CORRECTION_STALE } from '$lib/server/lessons/corrections';
 import { VOID_NOT_ADMIN } from '$lib/server/lessons/voiding';
 import { routeFetch } from '$lib/testing/fetch';
@@ -188,6 +192,37 @@ describe('the void action', () => {
 		expect(vatusa.sent('delete')).toEqual([]);
 	});
 
+	it('voids a gradesheet of a course the request has left alone: passes, revision and other lessons stay', async () => {
+		await sheetOne();
+		await sheetOne({
+			id: 'sheet-2',
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z'),
+			result: 'neutral',
+			vatusaRecordId: null
+		});
+		await db
+			.update(enrollmentsTable)
+			.set({ course: 'S-LC', lessonPasses: { 'plan-new': 'sheet-new' }, revision: 4 });
+
+		const result = await voidAs(ADMIN);
+
+		expect(result).toMatchObject({
+			voided: { planCode: 'X-GC-1', noLongerPassed: false, cardStopped: false }
+		});
+		expect(await stored()).toMatchObject({ revision: 1, voidReason: REASON });
+		expect((await stored()).voidedAt).not.toBeNull();
+		expect(await stored('sheet-2')).toMatchObject({
+			result: 'neutral',
+			revision: 0,
+			voidedAt: null
+		});
+		expect(await request()).toMatchObject({
+			lessonPasses: { 'plan-new': 'sheet-new' },
+			revision: 4
+		});
+	});
+
 	it('is a 404 for a gradesheet that doesn’t exist', async () => {
 		expect(await voidAs(ADMIN, ['training:admin'], FORM, 'nope')).toMatchObject({ status: 404 });
 	});
@@ -282,6 +317,158 @@ describe('the void action', () => {
 
 		expect((await stored('sheet-2')).result).toBe('incomplete');
 		expect((await request()).lessonPasses).toEqual({});
+	});
+
+	it('keeps a pass another lesson earned: the repeat turns incomplete, its VATUSA record is behind, the plan stays passed', async () => {
+		live();
+		// The first lesson met task 2 and not task 1; the repeat left task 2 to it and passed.
+		await sheetOne({
+			lines: [
+				{ ...line(1), reason: 'skill', comment: 'A made-up slip.' },
+				{ ...line(3), taskId: 't2', number: '1.2' }
+			],
+			result: 'not-passed'
+		});
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			scale,
+			lines: [
+				line(3),
+				{
+					taskId: 't2',
+					number: '1.2',
+					name: 'Made-up task',
+					required: true,
+					mark: null,
+					metBy: 'sheet-1'
+				}
+			],
+			result: 'passed',
+			vatusaRecordId: 70_002,
+			startedAt: new Date('2026-11-11T15:00:00Z'),
+			filedAt: new Date('2026-11-11T15:00:00Z')
+		});
+		await db.update(enrollmentsTable).set({ lessonPasses: { 'plan-x-gc-1': 'sheet-2' } });
+
+		expect(await voidAs(ADMIN)).toEqual({
+			voided: { planCode: 'X-GC-1', noLongerPassed: false, cardStopped: false }
+		});
+
+		expect(await stored('sheet-2')).toMatchObject({
+			result: 'incomplete',
+			vatusaUpdateSince: NOW,
+			revision: 0
+		});
+		expect((await request()).lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-2' });
+	});
+
+	describe('a repeat whose hidden line’s task the void leaves met nowhere', () => {
+		const second = {
+			taskId: 't2',
+			number: '1.2',
+			name: 'Made-up second task',
+			required: true,
+			reason: null,
+			comment: ''
+		};
+		const hiddenSecond: MetEarlierLine = {
+			taskId: 't2',
+			number: '1.2',
+			name: 'Made-up second task',
+			required: true,
+			mark: null,
+			metBy: 'sheet-1'
+		};
+		const repeatAt = new Date('2026-11-11T15:00:00Z');
+		/** The first lesson meets both tasks; the repeat grades task 1 and leaves task 2 to it. */
+		async function seedRepeat(over: Partial<InsertGradesheet> = {}) {
+			await sheetOne({ lines: [line(3), { ...second, mark: point(3) }] });
+			await seedGradesheet(db, {
+				id: 'sheet-2',
+				scale,
+				lines: [hiddenSecond, line(3)],
+				result: 'passed',
+				vatusaRecordId: 70_002,
+				startedAt: repeatAt,
+				filedAt: repeatAt,
+				...over
+			});
+		}
+
+		it('shows the task on the repeat as not observed, in its place, and its VATUSA notes list it', async () => {
+			await seedRepeat();
+			const before = await loadAs(STUDENT.cid, [], 'sheet-2');
+			expect(before.sheet.lines.map((l: { number: string }) => l.number)).toEqual(['1.1']);
+
+			await voidAs(ADMIN);
+
+			const after = await loadAs(STUDENT.cid, [], 'sheet-2');
+			expect(after.sheet.result).toBe('incomplete');
+			const shown = { required: true, reason: null, comment: '' };
+			expect(after.sheet.lines).toEqual([
+				{ ...shown, number: '1.2', name: 'Made-up second task', mark: 'not-observed' },
+				{ ...shown, number: '1.1', name: 'Made-up task', mark: point(3) }
+			]);
+			expect(gradesheetRecord(await stored('sheet-2')).record.notes).toContain(
+				'<p><b>Not observed</b></p><ul><li>1.2 Made-up second task</li></ul>'
+			);
+		});
+
+		it('marks its VATUSA record for an update even where its result doesn’t change', async () => {
+			live();
+			// Not passed already, on task 1: it stays not passed.
+			await seedRepeat({
+				lines: [hiddenSecond, { ...line(1), reason: 'skill', comment: 'A made-up slip.' }],
+				result: 'not-passed'
+			});
+
+			await voidAs(ADMIN);
+
+			expect(await stored('sheet-2')).toMatchObject({
+				result: 'not-passed',
+				lines: [{ ...second, mark: 'not-observed' }, expect.objectContaining({ taskId: 't1' })],
+				vatusaUpdateSince: NOW,
+				revision: 0
+			});
+		});
+
+		it('leaves the line hidden while another earlier lesson still meets its task', async () => {
+			await seedRepeat();
+			await seedGradesheet(db, {
+				id: 'sheet-0',
+				scale,
+				lines: [line(1), { ...second, mark: point(3) }],
+				result: 'not-passed',
+				startedAt: new Date('2026-11-09T15:00:00Z'),
+				filedAt: new Date('2026-11-09T15:00:00Z')
+			});
+
+			expect((await loadAs(ADMIN, ['training:admin'])).noLongerMet).toEqual([]);
+			await voidAs(ADMIN);
+
+			expect((await stored('sheet-2')).lines).toEqual([hiddenSecond, line(3)]);
+			expect((await stored('sheet-2')).result).toBe('passed');
+		});
+
+		it('warns the admin in the dialog, one line per lesson and task, and nobody else is sent it', async () => {
+			await seedRepeat();
+			expect((await loadAs(ADMIN, ['training:admin'])).noLongerMet).toEqual([
+				{ id: 'sheet-2', planCode: 'X-GC-1', startedAt: repeatAt, task: '1.2 Made-up second task' }
+			]);
+			expect((await loadAs(TEACHER.cid)).noLongerMet).toEqual([]);
+			// The repeat's own page warns of nothing: no lesson stands on it.
+			expect((await loadAs(ADMIN, ['training:admin'], 'sheet-2')).noLongerMet).toEqual([]);
+		});
+
+		it('words the warning before the dialog’s fields, outside its checks', () => {
+			const dialog = page.slice(page.indexOf('<Modal bind:open={voiding}'));
+			const warning = dialog.indexOf('Voiding this makes {line.planCode}, <Time');
+			expect(warning).toBeGreaterThan(-1);
+			expect(dialog.slice(warning)).toMatch(
+				/^Voiding this makes \{line\.planCode\}, <Time value=\{line\.startedAt\} show="date" \/> Incomplete:\s+\{line\.task\} will no longer be met\./
+			);
+			expect(warning).toBeLessThan(dialog.indexOf('<Fieldset legend="What was wrong"'));
+		});
 	});
 
 	it('turns a repeat that was neutral into a not-passed one, the pass gone', async () => {

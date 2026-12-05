@@ -3,10 +3,11 @@
  * holds, at once when it is saved and again from the 10-minute job while it
  * fails. Writes a gradesheet's `vatusaUpdate…`, `vatusaMissingAt`,
  * `vatusaStill` and (for why a try failed) `vatusaMessage` columns; the step
- * that marks a record behind is `./corrections`'s.
+ * that marks a record behind is `./corrections`'s, and `./rejudging`'s for a
+ * lesson whose result another lesson's filing, correction or void changed.
  *
- * The record is **behind** from a correction until VATUSA takes it
- * (`vatusaUpdateSince`). Each try lists the student's records to find it:
+ * The record is **behind** from a correction, or from such a change of its
+ * result, until VATUSA takes it (`vatusaUpdateSince`). Each try lists the student's records to find it:
  * missing there, the training admins are told once and nothing is filed
  * again; found, the whole record is sent (`updateTrainingRecord`). What VATUSA
  * can't take (back to the classroom, a cleared score) is saved here, and
@@ -82,8 +83,12 @@ export async function sendCorrection(
 		eq(gradesheetsTable.id, sheet.id),
 		eq(gradesheetsTable.revision, sheet.revision)
 	)!;
-	const keep = (values: Partial<Gradesheet>) =>
-		db.update(gradesheetsTable).set(values).where(thisRevision);
+	const keep = (values: Partial<Gradesheet>, while_ = thisRevision) =>
+		db.update(gradesheetsTable).set(values).where(while_);
+	// What was sent is what the gradesheet still says: another lesson's filing,
+	// correction or void changes its result without moving its revision, and
+	// that result is then owed as well.
+	const asSent = and(thisRevision, eq(gradesheetsTable.result, sheet.result))!;
 	const waiting = async (message: string): Promise<UpdateOutcome> => {
 		await db
 			.update(gradesheetsTable)
@@ -122,11 +127,14 @@ export async function sendCorrection(
 			if (answer.unsupported.includes('score') && held.score !== null) {
 				still.push({ field: 'score', shows: held.score });
 			}
-			await keep({
-				vatusaUpdateSince: null,
-				vatusaMessage: null,
-				vatusaStill: still.length > 0 ? still : null
-			});
+			await keep(
+				{
+					vatusaUpdateSince: null,
+					vatusaMessage: null,
+					vatusaStill: still.length > 0 ? still : null
+				},
+				asSent
+			);
 			return { outcome: 'updated', still };
 		}
 		case 'refused':

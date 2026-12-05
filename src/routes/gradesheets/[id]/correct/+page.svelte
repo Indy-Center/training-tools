@@ -14,11 +14,13 @@
 		PageHeader,
 		Panel,
 		Radio,
-		Textarea
+		Textarea,
+		Time
 	} from '@indy-center/centerline-svelte';
 	import { REASONS, REASON_LABELS, isBelowMinimum, type Grades } from '$lib/grading';
 	import { checkCorrection, gradesFromForm } from '$lib/gradesheet-correction';
 	import { shownLines } from '$lib/db/schema/gradesheets';
+	import { noLongerMet } from '$lib/no-longer-met';
 	import { passChange } from '$lib/passing';
 	import type { ToFix } from '$lib/lesson-finish';
 	import { RESULT_LABELS, RESULT_WORDS } from '$lib/lesson-result';
@@ -54,6 +56,7 @@
 		checkCorrection({
 			sheet,
 			others: data.filed,
+			passes: data.passes,
 			grades,
 			fields: {
 				start: start ?? '',
@@ -67,7 +70,11 @@
 	);
 
 	// What the request has passed before the correction and after it.
-	const passChanged = $derived(passChange(data.filed, check.lesson));
+	const passChanged = $derived(passChange(data.filed, check.lesson, data.passes));
+	// Each later lesson the correction would make Incomplete, and the task it would leave met nowhere.
+	const unmet = $derived(
+		noLongerMet(data.filed, { corrected: check.lesson }, data.passes, data.names)
+	);
 
 	const toFix = $derived<ToFix[]>(check.toFix);
 	const shown = 12;
@@ -264,6 +271,16 @@
 				</Alert>
 			{:else if passChanged === 'gained'}
 				<Alert level="info">{data.student.name} will have {sheet.planCode} passed.</Alert>
+			{/if}
+			{#if unmet.length > 0}
+				<Alert level="caution">
+					{#each unmet as line (`${line.id}:${line.task}`)}
+						<p>
+							Correcting this makes {line.planCode}, <Time value={line.startedAt} show="date" />
+							Incomplete: {line.task} will no longer be met.
+						</p>
+					{/each}
+				</Alert>
 			{/if}
 			<p class="text-sm text-muted-foreground">
 				{data.student.name}’s next lesson doesn’t change here.

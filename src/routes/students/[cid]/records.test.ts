@@ -136,6 +136,18 @@ describe('/students/[cid] training records', () => {
 		]);
 	});
 
+	it('shows each gradesheet’s result as stored, judging nothing again from its lines', async () => {
+		const { db } = await setUp();
+		// Its one line is at the minimum, which alone would pass.
+		await seedGradesheet(db, { result: 'incomplete' });
+
+		const data = await run(db, { cid: VIEWER, roles: ADMIN });
+		expect(data.records.map(row)[0]).toEqual([
+			'gradesheet:sheet-1',
+			{ result: 'Incomplete', filed: false, linked: true }
+		]);
+	});
+
 	it('lists the gradesheets under the unreadable line when VATUSA is down', async () => {
 		const { db, ctrs } = await setUp();
 		await seedSecondRequest(db);

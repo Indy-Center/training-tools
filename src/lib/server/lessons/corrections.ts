@@ -11,13 +11,15 @@
  * touched.
  */
 import { and, eq, isNull, sql } from 'drizzle-orm';
-import { CLOSED_ENROLLMENT_STATUSES, enrollmentsTable } from '$lib/db/schema/enrollments';
-import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
+import { CLOSED_ENROLLMENT_STATUSES } from '$lib/db/schema/enrollments';
+import { gradesheetsTable, type Gradesheet, type StoredLine } from '$lib/db/schema/gradesheets';
 import type { LessonResult } from '$lib/passing';
 import type { Database } from '$lib/server/db';
 import { getEnrollment } from '$lib/server/enrollments';
 import { getActiveTeacher } from '$lib/server/teachers';
 import { isTrainingAdmin } from '$lib/utils/permissions';
+import { gradesheetReader } from './gradesheets';
+import { saveRejudged } from './rejudging';
 import { voidAccess } from './voiding';
 
 export const CORRECTION_STALE =
@@ -31,7 +33,17 @@ export const CORRECTION_VOIDED = "A voided gradesheet can't be corrected.";
 
 type Session = NonNullable<App.Locals['session']>;
 
-type Corrected = Pick<Gradesheet, 'id' | 'enrollmentId' | 'teacherCid' | 'filedAt' | 'voidedAt'>;
+type Corrected = Pick<
+	Gradesheet,
+	| 'id'
+	| 'enrollmentId'
+	| 'teacherCid'
+	| 'filedAt'
+	| 'voidedAt'
+	| 'cid'
+	| 'course'
+	| 'voidWrongStudent'
+>;
 
 /**
  * Whether the signed-in member may correct a gradesheet: a training admin
@@ -52,6 +64,9 @@ export async function correctionAccess(
 	if (isTrainingAdmin(session.roles)) return sheet.voidedAt ? voided : { ok: true };
 	if (sheet.teacherCid !== session.user.cid) return { ok: false, status: 404 };
 	if (!(await getActiveTeacher(db, session.user.cid))) return { ok: false, status: 404 };
+	// The filing teacher is no exception to who may read it (0056): without the
+	// course's qualification the gradesheet is a 404, and so is correcting it.
+	if (!(await gradesheetReader(db, session, sheet))) return { ok: false, status: 404 };
 	if (sheet.voidedAt) return voided;
 
 	const request = await getEnrollment(db, sheet.enrollmentId);
@@ -107,12 +122,14 @@ export type CorrectedValues = Pick<
 /**
  * Save a correction made from `revision`: the gradesheet's fields, who
  * corrected and when, the request's passes and the other lessons' results,
- * all in one step (a batch, which D1 runs as one transaction), each only
- * while the gradesheet is still at that revision. A gradesheet saved since
- * (`saved: false`) is left as it is, with nothing written.
+ * all in one step, by the guarded write a void shares (`saveRejudged()` in
+ * `./rejudging`): each only while the gradesheet is still at that revision
+ * and the request at the revision its passes were read at. A gradesheet or a
+ * request written since (`saved: false`) is left as it is, with nothing
+ * written.
  *
  * `vatusaOwed` marks its VATUSA record as behind, from now unless it already
- * was.
+ * was; `vatusaLive` lets another lesson whose result changes be marked too.
  */
 export async function saveCorrection(
 	db: Database,
@@ -122,58 +139,24 @@ export async function saveCorrection(
 		byCid: string;
 		values: CorrectedValues;
 		/** The passes to keep, and the request's revision when they were worked out from it. */
-		enrollment: { lessonPasses: Record<string, string>; revision: number };
+		enrollment: { lessonPasses: Record<string, string>; revision: number } | null;
 		/** The other lessons' results where they changed, by gradesheet id. */
 		results: Record<string, LessonResult>;
+		/** The other lessons' lines where a hidden one is shown (`rejudgeRequest()`'s `shown`). */
+		shown?: Record<string, StoredLine[]>;
 		vatusaOwed: boolean;
+		/** Whether VATUSA is being sent to: another lesson's changed result then puts its record behind. */
+		vatusaLive: boolean;
 	},
 	now: Date
 ): Promise<{ saved: boolean }> {
-	const atRevision = and(
-		eq(gradesheetsTable.id, input.id),
-		eq(gradesheetsTable.revision, input.revision)
-	)!;
-	const sheetOf = (id: string) =>
-		db.query.gradesheetsTable.findFirst({
-			columns: { enrollmentId: true },
-			where: eq(gradesheetsTable.id, id)
-		});
-	const owner = await sheetOf(input.id);
-	if (!owner) return { saved: false };
-	// The request is still as its passes were read: a filing or a void that
-	// landed since is not written over.
-	const requestAtRevision = and(
-		eq(enrollmentsTable.id, owner.enrollmentId),
-		eq(enrollmentsTable.revision, input.enrollment.revision)
-	)!;
-	const stillAtRevision = sql`exists (select 1 from ${gradesheetsTable} where ${atRevision})`;
-	// The request's write below went in: it is a revision on, with these passes.
-	const requestWritten = sql`exists (select 1 from ${enrollmentsTable} where ${and(
-		eq(enrollmentsTable.id, owner.enrollmentId),
-		eq(enrollmentsTable.revision, input.enrollment.revision + 1),
-		eq(enrollmentsTable.lessonPasses, input.enrollment.lessonPasses)
-	)})`;
-
-	const [, ...rest] = (await db.batch([
-		db
-			.update(enrollmentsTable)
-			.set({
-				lessonPasses: input.enrollment.lessonPasses,
-				revision: sql`${enrollmentsTable.revision} + 1`,
-				updatedAt: now
-			})
-			.where(and(requestAtRevision, stillAtRevision)),
-		...Object.entries(input.results).map(([id, result]) =>
-			db
-				.update(gradesheetsTable)
-				.set({ result })
-				.where(and(eq(gradesheetsTable.id, id), stillAtRevision, requestWritten))
-		),
-		db
-			.update(gradesheetsTable)
-			.set({
+	return saveRejudged(
+		db,
+		{
+			id: input.id,
+			revision: input.revision,
+			set: {
 				...input.values,
-				revision: sql`${gradesheetsTable.revision} + 1`,
 				correctedByCid: input.byCid,
 				correctedAt: now,
 				...(input.vatusaOwed
@@ -181,10 +164,12 @@ export async function saveCorrection(
 							vatusaUpdateSince: sql`coalesce(${gradesheetsTable.vatusaUpdateSince}, ${now.getTime()})`
 						}
 					: {})
-			})
-			.where(and(atRevision, requestWritten))
-			.returning({ id: gradesheetsTable.id })
-	] as unknown as Parameters<Database['batch']>[0])) as readonly unknown[];
-	const saved = rest[rest.length - 1] as { id: string }[];
-	return { saved: saved.length > 0 };
+			},
+			enrollment: input.enrollment,
+			results: input.results,
+			shown: input.shown,
+			vatusaLive: input.vatusaLive
+		},
+		now
+	);
 }

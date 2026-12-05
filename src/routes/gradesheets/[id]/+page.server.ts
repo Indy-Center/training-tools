@@ -4,19 +4,20 @@ import { getEnrollment } from '$lib/server/enrollments';
 import { requireSession } from '$lib/server/guards';
 import { movesWaitingOn, stopCardMoves } from '$lib/server/lessons/card-moves';
 import { CORRECTION_STALE, gradesheetActions } from '$lib/server/lessons/corrections';
-import {
-	filedLessons,
-	getGradesheet,
-	gradesheetReader,
-	storedResults
-} from '$lib/server/lessons/gradesheets';
+import { filedLessons, getGradesheet, gradesheetReader } from '$lib/server/lessons/gradesheets';
 import { tellGradesheetVoided } from '$lib/server/lessons/told';
 import { deleteVoidedRecord, vatusaDeleteState } from '$lib/server/lessons/vatusa-delete';
 import { vatusaStanding } from '$lib/server/lessons/vatusa-filing';
 import { vatusaCorrectionState } from '$lib/server/lessons/vatusa-update';
 import { checkVoid, saveVoid, voidAccess } from '$lib/server/lessons/voiding';
 import { gradesheetTrail } from '$lib/server/lessons/gradesheet-trail';
-import { rejudged } from '$lib/passing';
+import {
+	leftCourse,
+	noLongerMetBy,
+	rejudgedNothing,
+	rejudgeRequest
+} from '$lib/server/lessons/rejudging';
+import { recordsSettings } from '$lib/server/vatusa-records';
 import { getPeople } from '$lib/server/roster';
 import { mayOpenStudentPage } from '$lib/server/student-page';
 import { mayOpenRequestPage } from '$lib/server/enrollments/student-actions';
@@ -65,6 +66,15 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		actions,
 		/** The revision a void is made from; only an admin who may void is sent it. */
 		revision: actions.void ? sheet.revision : null,
+		/**
+		 * What the void dialog warns of: each later lesson voiding this would make
+		 * Incomplete, and the task it would leave met nowhere. Only an admin who
+		 * may void is sent it.
+		 */
+		noLongerMet:
+			actions.void && request && !leftCourse(sheet, request)
+				? await noLongerMetBy(db, request, { voided: sheet.id }, filed)
+				: [],
 		/**
 		 * Voided: staff are told who, when, what was wrong and why; anyone else
 		 * only that it doesn't count. Null when it isn't voided.
@@ -186,13 +196,11 @@ export const actions: Actions = {
 		if (!checked.ok) return fail(400, { errors: checked.errors, values: answers });
 
 		const now = new Date();
-		const passes = enrollment.lessonPasses ?? {};
-		const filed = await filedLessons(db, sheet.enrollmentId);
-		const next = rejudged(filed, { voided: sheet.id }, passes);
-		const stored = await storedResults(db, sheet.enrollmentId);
-		const results = Object.fromEntries(
-			Object.entries(next.results).filter(([id, result]) => stored.get(id) !== result)
-		);
+		// A gradesheet of a course the request has left is voided alone: nothing is judged again.
+		const left = leftCourse(sheet, enrollment);
+		const next = left
+			? rejudgedNothing(enrollment)
+			: await rejudgeRequest(db, enrollment, { voided: sheet.id });
 
 		// A card move waiting on a pass this void takes away is dropped.
 		const stopping = await movesWaitingOn(db, sheet.enrollmentId, next.lost);
@@ -205,8 +213,10 @@ export const actions: Actions = {
 				wrongStudent: checked.wrongStudent,
 				reason: checked.reason,
 				lessonPasses: next.passes,
-				enrollmentRevision: enrollment.revision,
-				results
+				enrollmentRevision: left ? null : enrollment.revision,
+				results: next.changed,
+				shown: next.shown,
+				vatusaLive: recordsSettings(platform?.env).mode === 'live'
 			},
 			now
 		);

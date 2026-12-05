@@ -224,7 +224,13 @@
 								<Heading level={4}>Resources</Heading>
 								<ul class="mt-1 flex flex-col gap-1 text-sm">
 									{#each next.resources as resource (resource.url)}
-										<li><Link href={resource.url}>{resource.title}</Link></li>
+										<li>
+											{#if resource.linked}
+												<Link href={resource.url}>{resource.title}</Link>
+											{:else}
+												{resource.title}
+											{/if}
+										</li>
 									{/each}
 								</ul>
 							</div>

@@ -15,14 +15,15 @@ import {
 	type Grades
 } from '$lib/grading';
 import { hm } from '$lib/lesson-draft';
+import { RESULT_LABELS, RESULT_WORDS } from '$lib/lesson-result';
 import {
 	earlierOn,
-	lessonResult,
 	linesOf,
 	mayBeNext,
 	metEarlierBy,
 	nextPreset,
 	plansOutstanding,
+	rejudged,
 	type FiledLesson,
 	type LessonResult
 } from '$lib/passing';
@@ -35,6 +36,44 @@ export const START_UNREADABLE = 'Enter when the lesson started.';
 export const DURATION_FORMAT = 'Write it as hours and minutes, such as 1:30.';
 export const DURATION_RANGE = 'A lesson lasts more than 0 minutes and under 24 hours.';
 export const NEXT_UNKNOWN = 'Choose a lesson.';
+/** What leads the lessons a start typed in earlier changes (`FinishCheck.changes`). */
+export const EARLIER_START_CHANGES =
+	'Filing this with a start before a lesson already filed changes:';
+/** The question File asks before it changes them, and its confirm button. */
+export const EARLIER_START_QUESTION = 'File with an earlier start?';
+export const EARLIER_START_CONFIRM = 'File';
+
+/**
+ * A lesson already filed whose result filing this one changes: one on the
+ * same lesson plan that started after the Start typed in.
+ */
+export type StartChange = {
+	/** Its gradesheet's id. */
+	id: string;
+	planCode: string;
+	startedAt: Date;
+	/** The result its gradesheet stores now. */
+	from: LessonResult;
+	/** The result filing this lesson gives it. */
+	to: LessonResult;
+};
+
+/** How a change is said after the lesson's plan code and date: "Not passed becomes already passed". */
+export function becomes(change: Pick<StartChange, 'from' | 'to'>): string {
+	return `${RESULT_LABELS[change.from]} becomes ${RESULT_WORDS[change.to]}`;
+}
+
+/**
+ * The changes a teacher confirmed, as File sends them (`confirmed`) and
+ * checks them: empty when there are none, and different whenever what would
+ * change is not what the teacher was shown.
+ */
+export function changesKey(changes: readonly Pick<StartChange, 'id' | 'to'>[]): string {
+	return changes
+		.map((change) => `${change.id}:${change.to}`)
+		.sort()
+		.join(',');
+}
 
 /**
  * The ends of a course Next offers, as Next's value: the course's place after
@@ -250,6 +289,14 @@ export type FinishInput = {
 	grades: Grades;
 	/** The lessons already filed for the request. */
 	filed: readonly FiledLesson[];
+	/**
+	 * What each of those lessons' gradesheets reads now, by its id: the plan's
+	 * code and the stored result, for saying what a start typed in earlier
+	 * changes. A lesson not here is never listed.
+	 */
+	stored?: readonly { id: string; planCode: string; result: LessonResult }[];
+	/** The request's passes (`lessonPasses`): each plan passed, with the gradesheet that earned it. */
+	passes: Readonly<Record<string, string>>;
 	/** The edition's lesson plans, in the course's order. */
 	plans: readonly { id: string; isExam: boolean }[];
 	/** The plans passed or credited before this lesson. */
@@ -273,7 +320,16 @@ export type FinishCheck = {
 	problems: FinishProblems;
 	/** Said, without stopping the filing. */
 	warning: string | null;
+	/** This lesson's result among the request's lessons, judged again with it (`rejudged()`). */
 	result: LessonResult;
+	/**
+	 * The lessons already filed that filing this one changes, earliest first:
+	 * those that started after the Start typed in and whose stored result is no
+	 * longer theirs. File asks before it changes any (`changesKey()`).
+	 */
+	changes: StartChange[];
+	/** Whether the plan taught is passed or credited once this lesson is filed, by any lesson. */
+	planPassed: boolean;
 	/** How many outstanding items the lesson leaves on its plan. */
 	outstanding: number;
 	/**
@@ -282,7 +338,11 @@ export type FinishCheck = {
 	 * the course ends one way; null when there is none to offer.
 	 */
 	preset: string | null;
-	/** Whether, with this lesson, every lesson plan that isn't an exam is passed or credited. */
+	/**
+	 * Whether, with this lesson filed, every lesson plan that isn't an exam is
+	 * passed or credited: by this lesson, or by one already filed that passes
+	 * once this one is.
+	 */
 	allPassed: boolean;
 	/** The ends of the course Next offers (`input.endings`, once `allPassed`). */
 	endings: AfterTraining[];
@@ -303,6 +363,12 @@ export type FinishCheck = {
  * Finish, checked: everything to fix, each field's refusal, the warning, and
  * the lesson's result and next as they stand. Earlier lessons are those that
  * started before the Start field.
+ *
+ * The result, whether everything is passed, the endings and the plan offered
+ * first all come from the request's lessons judged again with this one among
+ * them (`rejudged()`, as File stores them): a start typed in before a lesson
+ * already filed can pass that lesson, and so the plan, though this one falls
+ * short.
  */
 export function checkFinish(input: FinishInput): FinishCheck {
 	const { plan, grades, fields, minimumPosition } = input;
@@ -371,17 +437,34 @@ export function checkFinish(input: FinishInput): FinishCheck {
 		minimumPosition,
 		lines: linesOf(plan.tasks, grades)
 	};
-	const result = lessonResult(lesson, input.filed);
-	const settled = [...input.settled, ...(result === 'passed' ? [plan.id] : [])];
+	const judged = rejudged(input.filed, { filed: lesson }, input.passes);
+	const result = judged.results[lesson.id];
+	const storedBy = new Map((input.stored ?? []).map((sheet) => [sheet.id, sheet]));
+	const changes = input.filed
+		.filter((other) => other.id !== lesson.id && other.startedAt.getTime() > start.getTime())
+		.flatMap((other): StartChange[] => {
+			const sheet = storedBy.get(other.id);
+			const to = judged.results[other.id];
+			if (!sheet || sheet.result === to) return [];
+			const { id, startedAt } = other;
+			return [{ id, planCode: sheet.planCode, startedAt, from: sheet.result, to }];
+		})
+		.sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime());
+
+	// The plans passed once this is filed: by this lesson, or by another that now passes.
+	const settled = [...input.settled, ...judged.gained];
+	const planPassed = settled.includes(plan.id);
 	const allPassed = plansOutstanding(input.plans, settled).length === 0;
 	const endings = allPassed ? [...(input.endings ?? [])] : [];
 	const chosen = endingOf(fields.next);
 	const ending = chosen !== null && endings.includes(chosen) ? chosen : null;
-	// Preset once this lesson made everything passed, where the course ends one way.
+	// The course moves on when this lesson passes, or its filing passes the plan by another.
+	const moved = result === 'passed' || judged.gained.includes(plan.id);
+	// Preset once this filing made everything passed, where the course ends one way.
 	const preset =
-		result === 'passed' && endings.length === 1
+		moved && endings.length === 1
 			? ENDING_VALUES[endings[0]]
-			: (nextPreset(input.plans, plan.id, result, input.settled)?.id ?? null);
+			: (nextPreset(input.plans, plan.id, moved ? 'passed' : result, settled)?.id ?? null);
 	// With nothing to offer first, none may be chosen.
 	const noNext = fields.next === '' && preset === null;
 	if (!noNext && ending === null && !mayBeNext(input.plans, fields.next)) {
@@ -394,6 +477,8 @@ export function checkFinish(input: FinishInput): FinishCheck {
 		problems,
 		warning,
 		result,
+		changes,
+		planPassed,
 		outstanding: outstandingItems(plan.tasks, grades, earlier, minimumPosition).length,
 		preset,
 		allPassed,

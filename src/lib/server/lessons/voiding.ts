@@ -9,12 +9,11 @@
  * each lesson's result follow; its next lesson plan and the card are not
  * touched, and it can't be undone.
  */
-import { and, eq, isNull, sql } from 'drizzle-orm';
-import { enrollmentsTable } from '$lib/db/schema/enrollments';
-import { gradesheetsTable } from '$lib/db/schema/gradesheets';
+import type { StoredLine } from '$lib/db/schema/gradesheets';
 import type { LessonResult } from '$lib/passing';
 import type { Database } from '$lib/server/db';
 import { isTrainingAdmin } from '$lib/utils/permissions';
+import { saveRejudged } from './rejudging';
 
 type Session = NonNullable<App.Locals['session']>;
 
@@ -48,11 +47,12 @@ export function checkVoid(answers: VoidAnswers): VoidChecked {
 
 /**
  * Save a void made from `revision`: the gradesheet marked, the request's
- * passes and the other lessons' results, all in one step (a batch, which D1
- * runs as one transaction), each only while the gradesheet is still at that
- * revision and not voided. A gradesheet changed since (`saved: false`) is
- * left as it is, with nothing written. The revision goes up, so a correction
- * opened before is refused.
+ * passes and the other lessons' results, all in one step, by the guarded
+ * write a correction shares (`saveRejudged()` in `./rejudging`): each only
+ * while the gradesheet is still at that revision and not voided, and the
+ * request at the revision its passes were read at. A gradesheet or a request
+ * written since (`saved: false`) is left as it is, with nothing written. The
+ * revision goes up, so a correction opened before is refused.
  */
 export async function saveVoid(
 	db: Database,
@@ -63,66 +63,42 @@ export async function saveVoid(
 		wrongStudent: boolean;
 		reason: string;
 		lessonPasses: Record<string, string>;
-		/** The request's revision when its passes were read; the write is refused if it has moved. */
-		enrollmentRevision: number;
+		/**
+		 * The request's revision when its passes were read; the write is refused if
+		 * it has moved. Null for a gradesheet of a course the request has left: the
+		 * request is neither guarded nor written.
+		 */
+		enrollmentRevision: number | null;
 		/** The other lessons' results where they changed, by gradesheet id. */
 		results: Record<string, LessonResult>;
+		/** The other lessons' lines where a hidden one is shown (`rejudgeRequest()`'s `shown`). */
+		shown?: Record<string, StoredLine[]>;
+		/** Whether VATUSA is being sent to: another lesson's changed result then puts its record behind. */
+		vatusaLive: boolean;
 	},
 	now: Date
 ): Promise<{ saved: boolean }> {
-	const open = and(
-		eq(gradesheetsTable.id, input.id),
-		eq(gradesheetsTable.revision, input.revision),
-		isNull(gradesheetsTable.voidedAt)
-	)!;
-	const owner = await db.query.gradesheetsTable.findFirst({
-		columns: { enrollmentId: true },
-		where: eq(gradesheetsTable.id, input.id)
-	});
-	if (!owner) return { saved: false };
-	// The request is still as its passes were read: a filing or a correction
-	// that landed since is not written over.
-	const requestAtRevision = and(
-		eq(enrollmentsTable.id, owner.enrollmentId),
-		eq(enrollmentsTable.revision, input.enrollmentRevision)
-	)!;
-	const stillOpen = sql`exists (select 1 from ${gradesheetsTable} where ${open})`;
-	// The request's write below went in: it is a revision on, with these passes.
-	const requestWritten = sql`exists (select 1 from ${enrollmentsTable} where ${and(
-		eq(enrollmentsTable.id, owner.enrollmentId),
-		eq(enrollmentsTable.revision, input.enrollmentRevision + 1),
-		eq(enrollmentsTable.lessonPasses, input.lessonPasses)
-	)})`;
-
-	const [, ...rest] = (await db.batch([
-		db
-			.update(enrollmentsTable)
-			.set({
-				lessonPasses: input.lessonPasses,
-				revision: sql`${enrollmentsTable.revision} + 1`,
-				updatedAt: now
-			})
-			.where(and(requestAtRevision, stillOpen)),
-		...Object.entries(input.results).map(([id, result]) =>
-			db
-				.update(gradesheetsTable)
-				.set({ result })
-				.where(and(eq(gradesheetsTable.id, id), stillOpen, requestWritten))
-		),
-		db
-			.update(gradesheetsTable)
-			.set({
+	return saveRejudged(
+		db,
+		{
+			id: input.id,
+			revision: input.revision,
+			set: {
 				voidedAt: now,
 				voidedByCid: input.byCid,
 				voidWrongStudent: input.wrongStudent,
 				voidReason: input.reason,
-				revision: sql`${gradesheetsTable.revision} + 1`,
 				// A correction VATUSA was behind on is owed no longer: its record goes.
 				vatusaUpdateSince: null
-			})
-			.where(and(open, requestWritten))
-			.returning({ id: gradesheetsTable.id })
-	] as unknown as Parameters<Database['batch']>[0])) as readonly unknown[];
-	const saved = rest[rest.length - 1] as { id: string }[];
-	return { saved: saved.length > 0 };
+			},
+			enrollment:
+				input.enrollmentRevision === null
+					? null
+					: { revision: input.enrollmentRevision, lessonPasses: input.lessonPasses },
+			results: input.results,
+			shown: input.shown,
+			vatusaLive: input.vatusaLive
+		},
+		now
+	);
 }

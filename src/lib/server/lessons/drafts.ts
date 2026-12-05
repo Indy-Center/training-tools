@@ -16,12 +16,18 @@ import {
 	type SQL
 } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
-import { gradesheetsTable, type InsertGradesheet } from '$lib/db/schema/gradesheets';
+import {
+	gradesheetsTable,
+	type InsertGradesheet,
+	type StoredLine
+} from '$lib/db/schema/gradesheets';
 import { lessonDraftsTable, type LessonDraft } from '$lib/db/schema/lessons';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import type { Setup } from '$lib/lesson-setup';
 import type { DraftContent, PlanAsStarted } from '$lib/lesson-draft';
+import type { LessonResult } from '$lib/passing';
+import { resultWrites } from './rejudging';
 
 /**
  * Delete the drafts of requests closed for good: completed, withdrawn, or
@@ -185,7 +191,9 @@ export type FileResult = { filed: true; saved: boolean } | { filed: false; stale
 
 /**
  * File a teacher's draft, made from `revision`: its gradesheet is saved, the
- * request's passes and next lesson plan are kept, and the draft is deleted,
+ * request's other lessons whose result it changes are given their new one
+ * (`resultWrites()` in `./rejudging`), the request's passes and next lesson
+ * plan are kept, and the draft is deleted,
  * all in one step (a batch, which D1 runs as one transaction), and each only
  * while the draft is still at that revision and the request is still at the
  * revision its passes were read at (each filing, void and correction moves
@@ -212,6 +220,12 @@ export async function fileDraft(
 			lessonPasses: Record<string, string>;
 			nextLessonPlanId: string | null;
 		};
+		/** The request's other lessons whose result this filing changes (`rejudgeRequest()`'s `changed`). */
+		results: Readonly<Record<string, LessonResult>>;
+		/** The other lessons' lines where a hidden one is shown (`rejudgeRequest()`'s `shown`). */
+		shown?: Readonly<Record<string, StoredLine[]>>;
+		/** Whether VATUSA is being sent to: a changed result then puts its record behind. */
+		vatusaLive: boolean;
 	},
 	now: Date
 ): Promise<FileResult> {
@@ -239,11 +253,25 @@ export async function fileDraft(
 		sql`, `
 	);
 
-	const [, , deleted] = await db.batch([
+	// Under the gradesheet's own guard, and before the request and the draft
+	// are written, so each goes in exactly when the gradesheet does.
+	const others = resultWrites(
+		db,
+		{
+			enrollmentId: input.enrollment.id,
+			changed: input.results,
+			shown: input.shown,
+			guard: sql`${stillAtRevision}`,
+			vatusaLive: input.vatusaLive
+		},
+		now
+	);
+	const answers = (await db.batch([
 		db
 			.insert(gradesheetsTable)
 			.select(sql`select ${values} where ${stillAtRevision}`)
 			.onConflictDoNothing(),
+		...others,
 		db
 			.update(enrollmentsTable)
 			.set({
@@ -258,7 +286,8 @@ export async function fileDraft(
 			.delete(lessonDraftsTable)
 			.where(and(atRevision, gradesheetSaved))
 			.returning({ id: lessonDraftsTable.id })
-	]);
+	] as unknown as Parameters<Database['batch']>[0])) as readonly unknown[];
+	const deleted = answers[answers.length - 1] as { id: string }[];
 
 	const filed = await db.query.gradesheetsTable.findFirst({
 		columns: { teacherCid: true },

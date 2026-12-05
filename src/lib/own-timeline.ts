@@ -8,7 +8,12 @@ import { FACILITY_ID } from '$lib/config';
 import { afterTraining } from '$lib/course-completion';
 import { examResultOf, type OtsStatus } from '$lib/ctrs';
 import { RESULT_WORDS } from '$lib/lesson-result';
-import { countingPasses, plansOutstanding, standing, type FiledLesson } from '$lib/passing';
+import {
+	countingPasses,
+	plansOutstanding,
+	type FiledLesson,
+	type LessonResult
+} from '$lib/passing';
 import { academyExamFor } from '$lib/vatusa-academy';
 
 export type TimelineState =
@@ -33,6 +38,8 @@ export type TimelineLesson = FiledLesson & {
 	/** The plan's code and title as the gradesheet filed them. */
 	code: string;
 	title: string;
+	/** Its result as the gradesheet stores it: what its line shows. */
+	result: LessonResult;
 	/** The lesson's facility day. */
 	day: string;
 	/** VATUSA's id for its record, once filed there. */
@@ -75,6 +82,8 @@ export type TimelineInput = {
 	plans: readonly TimelinePlan[] | null;
 	/** Every gradesheet filed for the request, voided ones too. */
 	lessons: readonly TimelineLesson[];
+	/** Plans the request has passed, by id (`lessonPasses`). */
+	passed: readonly string[];
 	/** Plans credited by the latest placing, by id (`creditedPlanIds`). */
 	credited: readonly string[];
 	/** The next lesson plan, by id, while one is shown. */
@@ -214,11 +223,11 @@ export function ownTimeline(input: TimelineInput): TimelineStep[] {
 
 /**
  * The training part, for a course with lesson plans: a line per lesson by
- * its start, then the next plan, then the plans still to pass.
+ * its start, then the next plan, then the plans still to pass. Each lesson
+ * shows its stored result, and the plans passed are the request's: nothing
+ * is judged again here.
  */
 function lessonSteps(input: TimelineInput, plans: readonly TimelinePlan[]): TimelineStep[] {
-	const counted = input.lessons.filter((lesson) => lesson.voided === null);
-	const { results, passedBy } = standing(counted);
 	const credited = new Set(input.credited);
 
 	const lessons = input.lessons
@@ -237,7 +246,7 @@ function lessonSteps(input: TimelineInput, plans: readonly TimelinePlan[]): Time
 					})
 				};
 			}
-			const result = results[lesson.id];
+			const result = lesson.result;
 			const state: TimelineState =
 				result === 'passed'
 					? 'done'
@@ -289,7 +298,7 @@ function lessonSteps(input: TimelineInput, plans: readonly TimelinePlan[]): Time
 
 	const label = (plan: TimelinePlan) => `${plan.code} ${plan.title}`;
 	const next = plans.find((plan) => plan.id === input.nextPlanId) ?? null;
-	const settled = [...countingPasses(plans, Object.keys(passedBy)), ...credited];
+	const settled = [...countingPasses(plans, input.passed), ...credited];
 	const toCome = plansOutstanding(plans, settled).filter((plan) => plan !== next);
 
 	return [

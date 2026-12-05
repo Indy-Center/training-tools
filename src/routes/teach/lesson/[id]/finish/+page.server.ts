@@ -7,6 +7,7 @@ import { gradesheetRecord, tooLongMessage } from '$lib/gradesheet-ctrs';
 import type { LessonDraft } from '$lib/db/schema/lessons';
 import { LESSON_UNREADABLE, STALE_DRAFT, hm, requestMoved } from '$lib/lesson-draft';
 import {
+	changesKey,
 	checkFinish,
 	gradesheetLines,
 	outlineTitles,
@@ -15,11 +16,13 @@ import {
 	type FinishTask
 } from '$lib/lesson-finish';
 import { setupPlans } from '$lib/lesson-setup';
-import { settledPlans, standing } from '$lib/passing';
+import { settledPlans, type FiledLesson } from '$lib/passing';
 import { requireSession } from '$lib/server/guards';
 import { fileDraft } from '$lib/server/lessons/drafts';
-import { filedLessons, getGradesheet } from '$lib/server/lessons/gradesheets';
+import { getGradesheet, namedLessons } from '$lib/server/lessons/gradesheets';
 import { openDraft, readLesson } from '$lib/server/lessons/open';
+import { rejudgeRequest } from '$lib/server/lessons/rejudging';
+import { recordsSettings } from '$lib/server/vatusa-records';
 import { tellGradesheetSaved } from '$lib/server/lessons/told';
 import { sendGradesheet } from '$lib/server/lessons/vatusa-filing';
 import { moveCardForGradesheet } from '$lib/server/lessons/card-moves';
@@ -62,10 +65,19 @@ async function finishing(
 	request: Enrollment,
 	now: Date
 ) {
-	const [lesson, filed] = await Promise.all([
+	const [lesson, named] = await Promise.all([
 		readLesson(event, draft, request, now),
-		filedLessons(event.locals.db, request.id)
+		namedLessons(event.locals.db, request.id)
 	]);
+	// A voided gradesheet counts towards nothing.
+	const standing = named.filter((sheet) => sheet.voided === null);
+	const filed = standing.map(({ id, planId, startedAt, minimumPosition, lines }): FiledLesson => ({
+		id,
+		planId,
+		startedAt,
+		minimumPosition,
+		lines
+	}));
 	const { edition, catalogue, plan, scale, minimum, scenario, content } = lesson;
 	if (!edition || !catalogue || !plan) return null;
 
@@ -87,6 +99,9 @@ async function finishing(
 		scenario,
 		grades: content.grades,
 		filed,
+		// What each of them reads now, for saying what a start typed in earlier changes.
+		stored: standing.map(({ id, planCode, result }) => ({ id, planCode, result })),
+		passes: request.lessonPasses ?? {},
 		plans,
 		// The plans passed, and those placing credited.
 		settled: [...settledPlans(plans, request)],
@@ -152,6 +167,8 @@ export const load: PageServerLoad = async (event) => {
 	});
 	return {
 		draft: { id: draft.id, revision: draft.revision, startedAt: draft.startedAt },
+		/** The request's status now: File refuses if it is another when it runs. */
+		status: request.status,
 		student: {
 			cid: request.cid,
 			name: people.get(request.cid)?.name ?? request.submittedName
@@ -166,6 +183,8 @@ export const load: PageServerLoad = async (event) => {
 		minimumPosition: finish.minimum?.position ?? null,
 		grades: finish.grades,
 		filed: finish.filed,
+		stored: finish.stored,
+		passes: finish.passes,
 		plans: finish.plans.map(({ id, code, title, isExam }) => ({ id, code, title, isExam })),
 		settled: finish.settled,
 		positions: finish.positions,
@@ -178,11 +197,17 @@ export const load: PageServerLoad = async (event) => {
 
 export const actions: Actions = {
 	/**
-	 * File the lesson, made from the revision Finish was opened at: a 400 with
+	 * File the lesson, made from the revision Finish was opened at: a 409 with
+	 * the moved message when the request is no longer at the status Finish was
+	 * opened at (checked before anything else), a 400 with
 	 * what is left to fix and each field's refusal, or with how far its notes are
 	 * over what VATUSA holds, a 409 with the stale message when the draft was
-	 * saved since, and otherwise the gradesheet saved, the
-	 * request's passes and next kept and the draft deleted, in one step. Filed a
+	 * saved since, a 409 naming the changes to confirm (`confirm`, as
+	 * `changesKey()` has them) when its start changes the result of a lesson
+	 * already filed and `confirmed` doesn't name exactly those, and otherwise
+	 * the gradesheet saved, the
+	 * request's other lessons given the result they now have, the request's
+	 * passes and next kept and the draft deleted, in one step. Filed a
 	 * second time, it goes to `/teach` as the first did.
 	 */
 	file: async (event) => {
@@ -198,6 +223,16 @@ export const actions: Actions = {
 			return typeof value === 'string' ? value : '';
 		};
 		if (Number(text('revision')) !== draft.revision) return fail(409, { error: STALE_DRAFT });
+		// A status change doesn't move the request's revision, so the request is
+		// compared with the status Finish was opened at (sent back as `status`).
+		// First, so a moved request wins over every refusal or confirm below. A
+		// change between this and `fileDraft`'s batch still files.
+		if (text('status') !== request.status) {
+			const people = await getPeople(db);
+			const name = people.get(request.cid)?.name ?? request.submittedName;
+			const status = STATUS_LABELS[request.status] ?? request.status;
+			return fail(409, { error: requestMoved(name, status) });
+		}
 
 		const now = new Date();
 		const finish = await finishing(event, draft, request, now);
@@ -220,6 +255,8 @@ export const actions: Actions = {
 			minimumPosition,
 			grades: finish.grades,
 			filed: finish.filed,
+			stored: finish.stored,
+			passes: finish.passes,
 			plans: finish.plans,
 			settled: finish.settled,
 			positions: finish.positions,
@@ -227,6 +264,10 @@ export const actions: Actions = {
 			fields,
 			now
 		});
+		// What File refuses before anything is filed starts here, each leaving the
+		// draft as it is: what is left to fix, then notes too long for VATUSA,
+		// then (last, `unconfirmed` below) a start that changes a lesson already
+		// filed and wasn't confirmed. A further refusal goes here, ahead of them.
 		if (!check.ok || !check.startedAt || check.durationMinutes === null) {
 			return fail(400, { toFix: check.toFix, problems: check.problems });
 		}
@@ -238,11 +279,10 @@ export const actions: Actions = {
 			label: p.label,
 			description: p.description
 		});
-		// A pass already kept is never taken away by a filing.
-		const passes = {
-			...standing([...finish.filed, check.lesson]).passedBy,
-			...request.lessonPasses
-		};
+		// The whole request judged again with this lesson among the others: a
+		// start typed in earlier can change a lesson already filed, and a pass
+		// already kept is never taken away by a filing.
+		const judged = await rejudgeRequest(db, request, { filed: check.lesson }, finish.filed);
 
 		const gradesheet = {
 			enrollmentId: request.id,
@@ -273,7 +313,7 @@ export const actions: Actions = {
 			startedAt: check.startedAt,
 			durationMinutes: check.durationMinutes,
 			generalComments: fields.generalComments,
-			result: check.result,
+			result: judged.results[draft.id] ?? check.result,
 			nextLessonPlanId: next?.id ?? null,
 			nextPlanCode: next?.code ?? null,
 			nextPlanTitle: next?.title ?? null,
@@ -283,6 +323,13 @@ export const actions: Actions = {
 		// VATUSA cuts notes that are too long without saying so: counted here, never trimmed.
 		const over = gradesheetRecord({ ...gradesheet, id: draft.id }).tooLongBy;
 		if (over > 0) return fail(400, { error: tooLongMessage(over) });
+		// A start typed in before a lesson already filed, changing its result,
+		// files only once the teacher has confirmed exactly those changes: the
+		// start itself is never refused.
+		const unconfirmed = changesKey(check.changes);
+		if (unconfirmed !== '' && text('confirmed') !== unconfirmed) {
+			return fail(409, { confirm: unconfirmed });
+		}
 
 		const result = await fileDraft(
 			db,
@@ -294,9 +341,12 @@ export const actions: Actions = {
 				enrollment: {
 					id: request.id,
 					revision: request.revision,
-					lessonPasses: passes,
+					lessonPasses: judged.passes,
 					nextLessonPlanId: next?.id ?? null
-				}
+				},
+				results: judged.changed,
+				shown: judged.shown,
+				vatusaLive: recordsSettings(event.platform?.env).mode === 'live'
 			},
 			now
 		);

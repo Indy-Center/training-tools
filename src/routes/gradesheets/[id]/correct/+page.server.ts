@@ -13,14 +13,15 @@ import { CmsError } from '$lib/server/cms';
 import { getCatalogue } from '$lib/server/cms/courseware';
 import { getEnrollment } from '$lib/server/enrollments';
 import { requireSession } from '$lib/server/guards';
-import { rejudged } from '$lib/passing';
 import {
 	CORRECTION_STALE,
 	correctionAccess,
 	saveCorrection
 } from '$lib/server/lessons/corrections';
 import { movesWaitingOn, stopCardMoves } from '$lib/server/lessons/card-moves';
-import { filedLessons, getGradesheet, storedResults } from '$lib/server/lessons/gradesheets';
+import { lessonNames } from '$lib/no-longer-met';
+import { filedLessons, getGradesheet, storedGradesheets } from '$lib/server/lessons/gradesheets';
+import { leftCourse, rejudgedNothing, rejudgeRequest } from '$lib/server/lessons/rejudging';
 import { tellGradesheetCorrected } from '$lib/server/lessons/told';
 import { sendCorrection } from '$lib/server/lessons/vatusa-update';
 import { gradesheetTrail } from '$lib/server/lessons/gradesheet-trail';
@@ -77,12 +78,15 @@ export const load: PageServerLoad = async (event) => {
 		redirect(303, `/gradesheets/${sheet.id}`);
 	}
 	const { db } = event.locals;
-	const [people, filed, positions] = await Promise.all([
+	const request = await getEnrollment(db, sheet.enrollmentId);
+	// A course the request has left: corrected alone, so no other lesson to preview against.
+	const left = request ? leftCourse(sheet, request) : false;
+	const [people, filed, stored, positions] = await Promise.all([
 		getPeople(db),
-		filedLessons(db, sheet.enrollmentId),
+		left ? [] : filedLessons(db, sheet.enrollmentId),
+		storedGradesheets(db, sheet.enrollmentId),
 		positionsFor(event, sheet, new Date())
 	]);
-	const request = await getEnrollment(db, sheet.enrollmentId);
 	const grades = correctionGrades(sheet.lines);
 
 	return {
@@ -104,6 +108,10 @@ export const load: PageServerLoad = async (event) => {
 		},
 		grades,
 		filed,
+		/** The request's passes, so the preview judges the lessons as saving does. */
+		passes: left ? {} : (request?.lessonPasses ?? {}),
+		/** What the warning names the other lessons and their tasks by (`noLongerMet()`). */
+		names: lessonNames(stored),
 		positions,
 		student: {
 			cid: sheet.cid,
@@ -137,11 +145,15 @@ export const actions: Actions = {
 		const request = await getEnrollment(db, sheet.enrollmentId);
 		if (!request) error(404, 'Not found');
 		const now = new Date();
-		const filed = await filedLessons(db, sheet.enrollmentId);
+		// A gradesheet of a course the request has left is corrected alone: its result
+		// is worked from its own lines, and no other lesson or pass is judged again.
+		const left = leftCourse(sheet, request);
+		const filed = left ? [] : await filedLessons(db, sheet.enrollmentId);
 		const grades = gradesFromForm(sheet, form);
 		const check = checkCorrection({
 			sheet,
 			others: filed,
+			passes: left ? {} : (request.lessonPasses ?? {}),
 			grades,
 			fields: {
 				start: text('start'),
@@ -157,7 +169,9 @@ export const actions: Actions = {
 		}
 
 		// The whole request judged again: this lesson's result and every other's.
-		const next = rejudged(filed, { corrected: check.lesson }, request.lessonPasses ?? {});
+		const next = left
+			? rejudgedNothing(request)
+			: await rejudgeRequest(db, request, { corrected: check.lesson }, filed);
 		const values = {
 			lines: correctedLines(sheet, grades, check.earlier, check.metBy),
 			startedAt: check.startedAt,
@@ -170,17 +184,10 @@ export const actions: Actions = {
 		const over = gradesheetRecord({ ...sheet, ...values }).tooLongBy;
 		if (over > 0) return fail(400, { error: tooLongMessage(over) });
 
-		const stored = await storedResults(db, sheet.enrollmentId);
-		const results = Object.fromEntries(
-			Object.entries(next.results).filter(
-				([id, result]) => id !== sheet.id && stored.get(id) !== result
-			)
-		);
 		// Behind only where VATUSA holds the record and is being sent to.
+		const vatusaLive = recordsSettings(event.platform?.env).mode === 'live';
 		const vatusaOwed =
-			sheet.vatusaRecordId !== null &&
-			sheet.vatusaMissingAt === null &&
-			recordsSettings(event.platform?.env).mode === 'live';
+			sheet.vatusaRecordId !== null && sheet.vatusaMissingAt === null && vatusaLive;
 
 		// A card move waiting on a pass this correction takes away is dropped.
 		const stopping = await movesWaitingOn(db, sheet.enrollmentId, next.lost);
@@ -191,9 +198,11 @@ export const actions: Actions = {
 				revision: sheet.revision,
 				byCid: session.user.cid,
 				values,
-				enrollment: { lessonPasses: next.passes, revision: request.revision },
-				results,
-				vatusaOwed
+				enrollment: left ? null : { lessonPasses: next.passes, revision: request.revision },
+				results: next.changed,
+				shown: next.shown,
+				vatusaOwed,
+				vatusaLive
 			},
 			now
 		);

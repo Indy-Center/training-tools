@@ -9,9 +9,10 @@ import { TEACHER_FIELD, type JiraStatusIssue } from '$lib/server/jira/status';
 import { applyIssueMove } from '$lib/server/enrollments/status-sync';
 import { withdrawEnrollment } from '$lib/server/enrollments';
 import { closeRequestForGood } from '$lib/server/enrollments/roster-admin';
-import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
-import { gradesheetsTable } from '$lib/db/schema/gradesheets';
+import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { gradesheetsTable, type StoredLine } from '$lib/db/schema/gradesheets';
 import { deleteClosedDrafts, fileDraft, startDraft, teacherDrafts } from './drafts';
+import { rejudgeRequest } from './rejudging';
 
 /**
  * A draft goes when its request closes for good (completed, withdrawn, removed
@@ -216,7 +217,16 @@ describe('fileDraft', () => {
 		nextPlanTitle: 'Made-up lesson X-GC-2',
 		filedAt: NOW
 	});
-	const file = async (revision: number, teacherCid = TEACHER.cid, requestRevision = 0) => {
+	const file = async (
+		revision: number,
+		teacherCid = TEACHER.cid,
+		requestRevision = 0,
+		others: {
+			results?: Record<string, 'passed' | 'neutral'>;
+			shown?: Record<string, StoredLine[]>;
+			vatusaLive?: boolean;
+		} = {}
+	) => {
 		const { draft } = await start('req-1');
 		const result = await fileDraft(
 			db,
@@ -230,12 +240,139 @@ describe('fileDraft', () => {
 					revision: requestRevision,
 					lessonPasses: { 'plan-x-gc-1': draft.id },
 					nextLessonPlanId: 'plan-x-gc-2'
-				}
+				},
+				results: others.results ?? {},
+				shown: others.shown,
+				vatusaLive: others.vatusaLive ?? false
 			},
 			NOW
 		);
 		return { id: draft.id, result };
 	};
+	const stored = async (id: string) => {
+		const [row] = await db.select().from(gradesheetsTable).where(eq(gradesheetsTable.id, id));
+		return { result: row.result, vatusaUpdateSince: row.vatusaUpdateSince };
+	};
+
+	it('writes the other lessons’ changed results with the gradesheet, and puts their VATUSA records behind', async () => {
+		await seedGradesheet(db, {
+			id: 'sheet-on-vatusa',
+			result: 'not-passed',
+			vatusaRecordId: 70_001
+		});
+		await seedGradesheet(db, { id: 'sheet-unfiled', result: 'not-passed' });
+		await seedGradesheet(db, { id: 'sheet-same', result: 'not-passed', vatusaRecordId: 70_003 });
+
+		const { result } = await file(0, TEACHER.cid, 0, {
+			results: { 'sheet-on-vatusa': 'neutral', 'sheet-unfiled': 'neutral' },
+			vatusaLive: true
+		});
+
+		expect(result).toEqual({ filed: true, saved: true });
+		expect(await stored('sheet-on-vatusa')).toEqual({ result: 'neutral', vatusaUpdateSince: NOW });
+		expect(await stored('sheet-unfiled')).toEqual({ result: 'neutral', vatusaUpdateSince: null });
+		expect(await stored('sheet-same')).toEqual({ result: 'not-passed', vatusaUpdateSince: null });
+	});
+
+	describe('a repeat whose hidden line’s task a backdated filing leaves met nowhere', () => {
+		const point = (position: number) => ({ position, number: position, label: `P${position}` });
+		const task = (n: number) => ({ taskId: `t${n}`, number: `1.${n}`, name: `Made-up task ${n}` });
+		const at = (day: number) => new Date(Date.UTC(2026, 10, day, 15));
+		const filedLine = (n: number, position: number) => ({
+			...task(n),
+			required: true,
+			mark: point(position),
+			reason: null,
+			comment: ''
+		});
+		const hiddenLine = { ...task(2), required: true as const, mark: null, metBy: 'sheet-first' };
+
+		beforeEach(async () => {
+			await seedGradesheet(db, {
+				id: 'sheet-first',
+				lines: [filedLine(1, 3), filedLine(2, 3)],
+				startedAt: at(1),
+				filedAt: at(1)
+			});
+			await seedGradesheet(db, {
+				id: 'sheet-repeat',
+				lines: [filedLine(1, 3), hiddenLine],
+				vatusaRecordId: 70_002,
+				startedAt: at(3),
+				filedAt: at(3)
+			});
+		});
+
+		it('is shown by the re-judging: the line becomes not observed in its place', async () => {
+			// Started between the two, task 2 below the minimum.
+			const between = {
+				id: 'sheet-between',
+				planId: 'plan-x-gc-1',
+				startedAt: at(2),
+				minimumPosition: 3,
+				lines: [
+					{ taskId: 't1', required: true, mark: point(3) },
+					{ taskId: 't2', required: true, mark: point(1) }
+				]
+			};
+			const request = (await db.select().from(enrollmentsTable))[0];
+			const judged = await rejudgeRequest(db, request, { filed: between });
+			// The first lesson passed the plan, so the repeat that falls short is neutral.
+			expect(judged.changed).toEqual({ 'sheet-repeat': 'neutral' });
+			expect(judged.shown).toEqual({
+				'sheet-repeat': [
+					filedLine(1, 3),
+					{ ...task(2), required: true, mark: 'not-observed', reason: null, comment: '' }
+				]
+			});
+		});
+
+		it('writes the lines shown with the gradesheet and puts the VATUSA record behind', async () => {
+			const lines = [filedLine(1, 3), { ...filedLine(2, 3), mark: 'not-observed' as const }];
+			await file(0, TEACHER.cid, 0, { shown: { 'sheet-repeat': lines }, vatusaLive: true });
+
+			const [row] = await db
+				.select()
+				.from(gradesheetsTable)
+				.where(eq(gradesheetsTable.id, 'sheet-repeat'));
+			expect(row).toMatchObject({ lines, result: 'passed', vatusaUpdateSince: NOW });
+		});
+	});
+
+	it('marks no VATUSA record in test mode', async () => {
+		await seedGradesheet(db, {
+			id: 'sheet-on-vatusa',
+			result: 'not-passed',
+			vatusaRecordId: 70_001
+		});
+		await file(0, TEACHER.cid, 0, { results: { 'sheet-on-vatusa': 'neutral' } });
+		expect(await stored('sheet-on-vatusa')).toEqual({ result: 'neutral', vatusaUpdateSince: null });
+	});
+
+	it('writes no other lesson’s result when the filing is refused', async () => {
+		await seedGradesheet(db, {
+			id: 'sheet-on-vatusa',
+			result: 'not-passed',
+			vatusaRecordId: 70_001
+		});
+		const results = { 'sheet-on-vatusa': 'neutral' } as const;
+		await db.update(enrollmentsTable).set({ revision: 1 }).where(eq(enrollmentsTable.id, 'req-1'));
+
+		// The request moved on since it was read; then a draft saved since.
+		expect((await file(0, TEACHER.cid, 0, { results, vatusaLive: true })).result).toEqual({
+			filed: false,
+			stale: true
+		});
+		expect((await file(3, TEACHER.cid, 1, { results, vatusaLive: true })).result).toEqual({
+			filed: false,
+			stale: true
+		});
+
+		expect(await stored('sheet-on-vatusa')).toEqual({
+			result: 'not-passed',
+			vatusaUpdateSince: null
+		});
+	});
 	const kept = async () => {
 		const [row] = await db.select().from(enrollmentsTable).where(eq(enrollmentsTable.id, 'req-1'));
 		return { lessonPasses: row.lessonPasses, nextLessonPlanId: row.nextLessonPlanId };
@@ -320,7 +457,9 @@ describe('fileDraft', () => {
 				teacherCid: TEACHER.cid,
 				revision: 0,
 				gradesheet: { ...sheet('req-1'), position: 'ZID_TWR' },
-				enrollment: { id: 'req-1', revision: 0, lessonPasses: {}, nextLessonPlanId: null }
+				enrollment: { id: 'req-1', revision: 0, lessonPasses: {}, nextLessonPlanId: null },
+				results: {},
+				vatusaLive: false
 			},
 			NOW
 		);

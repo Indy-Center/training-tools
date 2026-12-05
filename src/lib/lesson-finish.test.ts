@@ -3,6 +3,8 @@ import type { Grades } from './grading';
 import type { FiledLesson } from './passing';
 import { RESULT_LABELS } from './lesson-result';
 import {
+	becomes,
+	changesKey,
 	checkFinish,
 	endedAroundLesson,
 	gradesheetLines,
@@ -60,6 +62,7 @@ function input(over: Partial<FinishInput> = {}, fields: Partial<FinishFields> = 
 		minimumPosition: 3,
 		grades: GOOD,
 		filed: [],
+		passes: {},
 		plans: PLANS,
 		settled: [],
 		positions: ['XXX_GND', 'ZID_GND'],
@@ -369,6 +372,7 @@ describe('checkFinish', () => {
 		const check = checkFinish(
 			input({
 				filed: [passed],
+				passes: { p1: passed.id },
 				settled: ['p1'],
 				grades: {
 					marks: { t2: point(1) },
@@ -380,6 +384,119 @@ describe('checkFinish', () => {
 		expect(check.result).toBe('neutral');
 		expect(check.preset).toBe('p1');
 		expect(check.ok).toBe(true);
+	});
+
+	describe('with a start typed in before a lesson already filed', () => {
+		const LATER_START = new Date('2026-11-18T16:00:00Z');
+		const BEFORE_IT = '2026-11-12T16:00:00.000Z';
+		/** A lesson on p1 filed already, started on the 18th. */
+		const later = (t1: number, t2: number | 'not-observed'): FiledLesson => ({
+			id: 'sheet-2',
+			planId: 'p1',
+			startedAt: LATER_START,
+			minimumPosition: 3,
+			lines: [
+				{ taskId: 't1', required: true, mark: point(t1) },
+				{ taskId: 't2', required: true, mark: t2 === 'not-observed' ? t2 : point(t2) }
+			]
+		});
+		const stored = (result: 'passed' | 'not-passed' | 'incomplete') => [
+			{ id: 'sheet-2', planCode: 'X-MADE-1', result }
+		];
+		/** t1 below the minimum and t2 met: not passed, whatever came before. */
+		const SHORT: Grades = {
+			marks: { t1: point(1), t2: point(3) },
+			reasons: { t1: 'knowledge' },
+			comments: { t1: 'Forgot the route.' }
+		};
+
+		it('names a not-passed lesson that becomes a neutral repeat once this one passes before it', () => {
+			const check = checkFinish(
+				input({ filed: [later(3, 1)], stored: stored('not-passed') }, { start: BEFORE_IT })
+			);
+			expect(check.result).toBe('passed');
+			expect(check.changes).toEqual([
+				{
+					id: 'sheet-2',
+					planCode: 'X-MADE-1',
+					startedAt: LATER_START,
+					from: 'not-passed',
+					to: 'neutral'
+				}
+			]);
+			expect(becomes(check.changes[0])).toBe('Not passed becomes already passed');
+			expect(changesKey(check.changes)).toBe('sheet-2:neutral');
+			// Nothing stops the filing: the start is never refused.
+			expect(check.ok).toBe(true);
+			expect(check.problems).toEqual({});
+		});
+
+		it('works out next from the plan a lesson already filed now passes, though this one falls short', () => {
+			const check = checkFinish(
+				input(
+					{ filed: [later(3, 'not-observed')], stored: stored('incomplete'), grades: SHORT },
+					{ start: BEFORE_IT, next: '' }
+				)
+			);
+			expect(check.result).toBe('not-passed');
+			expect(check.changes).toMatchObject([{ id: 'sheet-2', from: 'incomplete', to: 'passed' }]);
+			expect(becomes(check.changes[0])).toBe('Incomplete becomes passed');
+			expect(check.planPassed).toBe(true);
+			expect(check.allPassed).toBe(false);
+			expect(check.preset).toBe('p2');
+		});
+
+		it('offers the ending once the last plan is passed by the lesson already filed, and presets it', () => {
+			const check = checkFinish(
+				input(
+					{
+						plan: { id: 'p2', time: 60, tasks: TASKS },
+						filed: [{ ...later(3, 'not-observed'), planId: 'p2' }],
+						stored: stored('incomplete'),
+						passes: { p1: 'sheet-0' },
+						settled: ['p1'],
+						endings: ['rating-exam'],
+						grades: SHORT
+					},
+					{ start: BEFORE_IT, next: 'end:rating-exam' }
+				)
+			);
+			expect(check.result).toBe('not-passed');
+			expect(check.allPassed).toBe(true);
+			expect(check.endings).toEqual(['rating-exam']);
+			expect(check.preset).toBe('end:rating-exam');
+			expect(check.ending).toBe('rating-exam');
+			expect(check.ok).toBe(true);
+		});
+
+		it('names nothing when no other lesson’s result changes', () => {
+			const passed = checkFinish(
+				input(
+					{ filed: [later(3, 3)], stored: stored('passed'), passes: { p1: 'sheet-2' } },
+					{ start: BEFORE_IT }
+				)
+			);
+			expect(passed.result).toBe('passed');
+			expect(passed.changes).toEqual([]);
+			expect(changesKey(passed.changes)).toBe('');
+
+			// This one falls short too: the later lesson stays not passed.
+			const short = checkFinish(
+				input(
+					{ filed: [later(3, 1)], stored: stored('not-passed'), grades: SHORT },
+					{ start: BEFORE_IT }
+				)
+			);
+			expect(short.changes).toEqual([]);
+			expect(short.planPassed).toBe(false);
+			expect(short.preset).toBe('p1');
+		});
+
+		it('names nothing for a start after the lessons already filed', () => {
+			const check = checkFinish(input({ filed: [later(3, 1)], stored: stored('not-passed') }));
+			expect(check.result).toBe('passed');
+			expect(check.changes).toEqual([]);
+		});
 	});
 
 	describe('ending the course', () => {
@@ -444,6 +561,7 @@ describe('checkFinish', () => {
 				{
 					endings: ['rating-exam'],
 					filed: [passed],
+					passes: { p2: passed.id },
 					settled: ['p1', 'p2'],
 					grades: {
 						marks: { t2: point(1) },

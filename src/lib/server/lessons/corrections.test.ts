@@ -4,6 +4,7 @@ import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { gradesheetsTable } from '$lib/db/schema/gradesheets';
+import { teacherQualificationsTable } from '$lib/db/schema/teachers';
 import { testSession } from '$lib/testing/identity';
 import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import {
@@ -73,6 +74,20 @@ describe('correctionAccess', () => {
 		expect(await correctionAccess(db, asAdmin(), await load())).toEqual({ ok: true });
 	});
 
+	it('is a 404 for its teacher once their qualification on the course has ended', async () => {
+		await seedGradesheet(db);
+		expect(await correctionAccess(db, asTeacher(), await load())).toEqual({ ok: true });
+		await db
+			.update(teacherQualificationsTable)
+			.set({ endedAt: NOW })
+			.where(eq(teacherQualificationsTable.cid, TEACHER.cid));
+		expect(await correctionAccess(db, asTeacher(), await load())).toEqual({
+			ok: false,
+			status: 404
+		});
+		expect(await correctionAccess(db, asAdmin(), await load())).toEqual({ ok: true });
+	});
+
 	it('tells its teacher, but not an admin, that a later gradesheet is filed', async () => {
 		await seedGradesheet(db);
 		await seedGradesheet(db, {
@@ -135,6 +150,7 @@ describe('saveCorrection', () => {
 		enrollment: { lessonPasses: {} as Record<string, string>, revision: 0 },
 		results: {} as Record<string, 'passed' | 'not-passed' | 'neutral'>,
 		vatusaOwed: false,
+		vatusaLive: false,
 		...over
 	});
 
@@ -225,6 +241,61 @@ describe('saveCorrection', () => {
 		const request = await db.query.enrollmentsTable.findFirst();
 		expect(request?.lessonPasses).toEqual({ 'plan-x-gc-1': 'sheet-1' });
 		expect(request?.revision).toBe(1);
+	});
+
+	it('refuses, and writes no other lesson’s result, when a filing landed since with the same passes', async () => {
+		await seedGradesheet(db);
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			result: 'passed',
+			filedAt: new Date('2026-11-11T15:00:00Z')
+		});
+		// The filing moved the request on a revision and left its passes as the correction has them.
+		await db.update(enrollmentsTable).set({ lessonPasses: {}, revision: 1 });
+
+		const result = await saveCorrection(db, change({ results: { 'sheet-2': 'neutral' } }), NOW);
+
+		expect(result).toEqual({ saved: false });
+		expect(await load()).toMatchObject({ revision: 0, correctedByCid: null, result: 'passed' });
+		expect((await load('sheet-2')).result).toBe('passed');
+		expect((await db.query.enrollmentsTable.findFirst())?.revision).toBe(1);
+	});
+
+	it('marks VATUSA as behind on another lesson whose result changes, where VATUSA holds its record', async () => {
+		await seedGradesheet(db);
+		const later = (id: string, hour: number, over = {}) =>
+			seedGradesheet(db, {
+				id,
+				result: 'passed',
+				filedAt: new Date(`2026-11-11T${hour}:00:00Z`),
+				...over
+			});
+		await later('sheet-2', 15, { vatusaRecordId: 70_002 });
+		await later('sheet-3', 16);
+		await later('sheet-4', 17, { vatusaRecordId: 70_004, vatusaMissingAt: NOW });
+		await later('sheet-5', 18, { vatusaRecordId: 70_005 });
+		const results = { 'sheet-2': 'neutral', 'sheet-3': 'neutral', 'sheet-4': 'neutral' } as const;
+
+		await saveCorrection(db, change({ results, vatusaLive: true }), NOW);
+
+		expect(await load('sheet-2')).toMatchObject({ result: 'neutral', vatusaUpdateSince: NOW });
+		// Not filed yet: the filing job sends it as it now is. Gone from VATUSA: never sent again.
+		expect(await load('sheet-3')).toMatchObject({ result: 'neutral', vatusaUpdateSince: null });
+		expect(await load('sheet-4')).toMatchObject({ result: 'neutral', vatusaUpdateSince: null });
+		// Its result didn't change.
+		expect(await load('sheet-5')).toMatchObject({ result: 'passed', vatusaUpdateSince: null });
+	});
+
+	it('marks no other lesson’s record in test mode, where a change is ours only', async () => {
+		await seedGradesheet(db);
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			result: 'passed',
+			filedAt: new Date('2026-11-11T15:00:00Z'),
+			vatusaRecordId: 70_002
+		});
+		await saveCorrection(db, change({ results: { 'sheet-2': 'neutral' } }), NOW);
+		expect(await load('sheet-2')).toMatchObject({ result: 'neutral', vatusaUpdateSince: null });
 	});
 
 	it('moves the request’s revision on with the passes it saves', async () => {
