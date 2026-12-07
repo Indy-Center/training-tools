@@ -191,8 +191,9 @@ teacher on their Indy Center profile, not here. `/teach` is where a teacher
 does that: its "Availability and slots" panel has an Edit dialog (slots,
 availability, message to students) that saves through the same
 `saveTeacherProfile()` as `/teachers/{cid}`, and under their students it shows
-the training records they filed and their own Log, as that page does. No link
-leads a teacher to their own `/teachers/{cid}`; it still opens for them.
+the training records they filed, as that page does. No link leads a teacher to
+their own `/teachers/{cid}`; it still opens for them. **A person's Log is for
+training admins, about them:** neither page shows a teacher their own.
 Granting the role
 needs no identity code change — it is one row in identity's `user_roles`. Its
 `user_id` is identity's own `users.id`, not the CID, and `granted_at` is in

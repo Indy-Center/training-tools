@@ -217,7 +217,6 @@ describe('/teach: their own details', () => {
 			studentMessage: string | null;
 		};
 		records: unknown[];
-		timeline: { title: string }[];
 	};
 
 	const own = async (cid = TEACHER.cid) =>
@@ -240,7 +239,7 @@ describe('/teach: their own details', () => {
 		return { result, toasts: jar.set.map((cookie) => decodeURIComponent(cookie.value)) };
 	}
 
-	it('saves their slots, availability and message, and shows them and the change in their Log', async () => {
+	it('saves their slots, availability and message, and shows them, with their records and no Log', async () => {
 		const { result, toasts } = await save({
 			studentSlots: '3',
 			availability: 'Weeknights',
@@ -255,8 +254,9 @@ describe('/teach: their own details', () => {
 			availability: 'Weeknights',
 			studentMessage: 'Book with me.'
 		});
-		expect(page.timeline.map((entry) => entry.title)).toContain('Availability changed');
 		expect(page.records).toEqual([]);
+		// Their Log is for training admins, about them: never on their own page.
+		expect(page).not.toHaveProperty('timeline');
 	});
 
 	it('returns a refused field’s error, with no toast', async () => {

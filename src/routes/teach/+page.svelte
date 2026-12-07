@@ -18,7 +18,6 @@
 		Textarea,
 		Time
 	} from '@indy-center/centerline-svelte';
-	import Timeline from '$lib/components/Timeline.svelte';
 	import TrainingRecords from '$lib/components/TrainingRecords.svelte';
 	import { AVAILABILITY_MAX_LENGTH } from '$lib/enrollment';
 	import StudentControls from '$lib/components/teachers/StudentControls.svelte';
@@ -312,14 +311,13 @@
 			</Panel>
 		{/if}
 
-		<!-- What `/teachers/[cid]` shows them of their own: the records they filed, and their Log. -->
+		<!-- The records they filed. Never their Log: that is for training admins, about them. -->
 		<TrainingRecords
 			records={data.records}
 			readable={data.vatusaReadable}
 			person="student"
 			empty="No training records filed on VATUSA."
 		/>
-		<Timeline entries={data.timeline} names={data.names} />
 	</div>
 
 	<div class="flex min-w-0 flex-col gap-6">

@@ -1,8 +1,7 @@
 import { redirect } from '@sveltejs/kit';
 import { canManageTeachers } from '$lib/utils/permissions';
 import { requireSession } from '$lib/server/guards';
-import { getPeople, getRosterDiscordIds, getRosterEmails, namesFor } from '$lib/server/roster';
-import { getTimeline } from '$lib/server/timeline';
+import { getPeople, getRosterDiscordIds, getRosterEmails } from '$lib/server/roster';
 import { readTeacherRecordsPanel, teacherPanelGradesheets } from '$lib/server/training-records';
 import { saveTeacherProfile } from '$lib/server/teachers/save-profile';
 import { getTeacherResources } from '$lib/server/cms/teacher-resources';
@@ -65,7 +64,7 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 		return [];
 	});
 
-	const [enrollments, people, qualifications, emails, discordIds, drafts, sharesOf, timeline, own] =
+	const [enrollments, people, qualifications, emails, discordIds, drafts, sharesOf, own] =
 		await Promise.all([
 			getAssignedEnrollments(locals.db),
 			getPeople(locals.db),
@@ -75,9 +74,6 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 			teacherDrafts(locals.db, teacher.cid),
 			// The 40% rule, as the CTRS read-back last saved it.
 			listedShares(locals.db),
-			// Their own Log, as `/teachers/[cid]` shows it to them: no comments,
-			// which are about the person and never theirs to read.
-			getTimeline(locals.db, teacher.cid, { comments: false, examiner: true }),
 			// The training records they filed; their gradesheets alone when VATUSA
 			// can't be read (`vatusaReadable` below).
 			teacherPanelGradesheets(locals.db, session, teacher.cid).then((gradesheets) =>
@@ -183,11 +179,6 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 		},
 		records: own.records,
 		vatusaReadable: own.readable,
-		timeline,
-		names: namesFor(
-			timeline.map((entry) => entry.actor),
-			people
-		),
 		slots: slotSummary({
 			status: teacher.status,
 			studentSlots: teacher.studentSlots,

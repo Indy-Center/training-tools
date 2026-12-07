@@ -105,7 +105,9 @@ export const load: PageServerLoad = async (event) => {
 		getPeople(locals.db),
 		getCurrentQualifications(locals.db, teacher.cid),
 		getAssignedEnrollments(locals.db),
-		getTimeline(locals.db, teacher.cid, { comments, examiner: true }),
+		// The Log is for training admins, about the teacher: a teacher on their
+		// own page gets none.
+		manager ? getTimeline(locals.db, teacher.cid, { comments, examiner: true }) : null,
 		// Every gradesheet they filed is listed, alone when VATUSA can't be read
 		// (`vatusaReadable` below); the rest of the page loads either way.
 		teacherPanelGradesheets(locals.db, session, teacher.cid).then((gradesheets) =>
@@ -168,7 +170,7 @@ export const load: PageServerLoad = async (event) => {
 		// Whether the timeline takes comments; the entries are already in it.
 		comments,
 		names: namesFor(
-			timeline.map((entry) => entry.actor),
+			(timeline ?? []).map((entry) => entry.actor),
 			people
 		)
 	};

@@ -295,14 +295,16 @@
 			class="order-5 lg:order-none"
 		/>
 
-		<!-- The student page's Timeline, the same log. Comments are about the person, so they never see them here either. -->
-		<Timeline
-			entries={data.timeline}
-			names={data.names}
-			commentAction={data.comments ? '?/comment' : undefined}
-			commentError={form?.commentError}
-			class="order-6 lg:order-none"
-		/>
+		<!-- The student page's Log, the same log: for training admins, so the teacher never sees their own. -->
+		{#if data.timeline}
+			<Timeline
+				entries={data.timeline}
+				names={data.names}
+				commentAction={data.comments ? '?/comment' : undefined}
+				commentError={form?.commentError}
+				class="order-6 lg:order-none"
+			/>
+		{/if}
 	</div>
 
 	<div class="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-6">

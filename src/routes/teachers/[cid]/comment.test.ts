@@ -160,10 +160,10 @@ describe('/teachers/{cid} load, comments', () => {
 		expect(data.names[ADMIN]).toBe('Ada Mins');
 	});
 
-	it('gives the teacher on their own page no comments', async () => {
+	it('gives the teacher on their own page no comments, and no Log at all', async () => {
 		const data = await read(self);
 
 		expect(data.comments).toBe(false);
-		expect(data.timeline.some((entry: { kind: string }) => entry.kind === 'comment')).toBe(false);
+		expect(data.timeline).toBeNull();
 	});
 });
