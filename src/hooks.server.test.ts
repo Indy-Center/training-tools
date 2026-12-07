@@ -252,37 +252,40 @@ describe('handle, on a public path', () => {
 	});
 });
 
-describe('handle, on the course pages', () => {
+describe('handle, on the admin and course pages', () => {
 	const staffOnly = {
 		...noEmail,
 		roles: ['training:students:manage', 'training:teachers:manage', 'training:certifications:edit']
 	};
+	const ADMIN_ONLY = [
+		'/admin',
+		'/admin?/retry',
+		'/admin/audit',
+		'/admin/cards/TRK-1',
+		'/stats/courses',
+		'/stats/courses/S-GC',
+		'/stats/courses/S-GC?/switch'
+	];
 
-	it.each(['/stats/courses', '/stats/courses/S-GC', '/stats/courses/S-GC?/switch'])(
-		'lets a training admin reach %s',
-		async (path) => {
-			const { event } = requestTo(path, { cookies: signedIn, identity: { userinfo: noEmail } });
-			const resolve = ok();
+	it.each(ADMIN_ONLY)('lets a training admin reach %s', async (path) => {
+		const { event } = requestTo(path, { cookies: signedIn, identity: { userinfo: noEmail } });
+		const resolve = ok();
 
-			await handle({ event, resolve });
+		await handle({ event, resolve });
 
-			expect(resolve).toHaveBeenCalled();
-		}
-	);
+		expect(resolve).toHaveBeenCalled();
+	});
 
-	it.each(['/stats/courses', '/stats/courses/S-GC', '/stats/courses/S-GC?/switch'])(
-		'sends staff without training:admin home from %s',
-		async (path) => {
-			const { event } = requestTo(path, { cookies: signedIn, identity: { userinfo: staffOnly } });
-			const resolve = ok();
+	it.each(ADMIN_ONLY)('sends staff without training:admin home from %s', async (path) => {
+		const { event } = requestTo(path, { cookies: signedIn, identity: { userinfo: staffOnly } });
+		const resolve = ok();
 
-			await expect(handle({ event, resolve })).rejects.toMatchObject({
-				status: 303,
-				location: '/'
-			});
-			expect(resolve).not.toHaveBeenCalled();
-		}
-	);
+		await expect(handle({ event, resolve })).rejects.toMatchObject({
+			status: 303,
+			location: '/'
+		});
+		expect(resolve).not.toHaveBeenCalled();
+	});
 
 	it('sends a visitor with no session to sign in, not home', async () => {
 		const { event } = requestTo('/stats/courses/S-GC');
@@ -294,7 +297,7 @@ describe('handle, on the course pages', () => {
 		});
 	});
 
-	it.each(['/stats', '/stats/coursesx'])('leaves %s to any member', async (path) => {
+	it.each(['/stats', '/stats/coursesx', '/adminx'])('leaves %s to any member', async (path) => {
 		const { event } = requestTo(path, { cookies: signedIn, identity: { userinfo: staffOnly } });
 		const resolve = ok();
 

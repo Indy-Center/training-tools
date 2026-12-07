@@ -36,11 +36,12 @@ const SIGN_IN_PATHS = ['/login', '/login/callback', '/logout'];
 const PUBLIC_PATHS = ['/', '/api/jira/webhook', ...SIGN_IN_PATHS];
 
 /**
- * Paths for training admins (`training:admin`) only: the course list and each
- * course's page. Anyone else signed in is sent home, as the admin pages' own
- * checks send them.
+ * Paths for training admins (`training:admin`) only: everything under `/admin`,
+ * the course list and each course's page. Anyone else signed in is sent home,
+ * as the pages' own checks send them. A `+server.ts` added under either is
+ * covered here, where no load runs.
  */
-const ADMIN_PATHS = ['/stats/courses'];
+const ADMIN_PATHS = ['/admin', '/stats/courses'];
 
 function isUnder(paths: string[], pathname: string): boolean {
 	return paths.some((p) => pathname === p || (p !== '/' && pathname.startsWith(p + '/')));

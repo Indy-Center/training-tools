@@ -155,9 +155,9 @@ the load **and** in every action that needs it — `hooks.server.ts` only checks
 for a session, and a form action runs before any load. `?/withdraw` is only
 scoped to the caller's own request. Because `/` is public, its two actions
 check for a session themselves; no other route has to. The exception is
-everything under `/stats/courses`, which `hooks.server.ts` itself keeps to
-training admins (`ADMIN_PATHS`), sending anyone else signed in to `/`; the
-course page's load and action check again all the same.
+everything under `/admin` and `/stats/courses`, which `hooks.server.ts` itself
+keeps to training admins (`ADMIN_PATHS`), sending anyone else signed in to `/`;
+those pages' loads and actions check again all the same.
 
 `training:admin` implies every other `training:*` role, so a training admin
 reaches `/students` without holding `training:certifications:edit` itself.
