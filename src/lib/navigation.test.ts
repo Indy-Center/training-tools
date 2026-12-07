@@ -21,7 +21,8 @@ const user: User = {
 	rating: 'S1',
 	division: 'USA',
 	email: null,
-	operatingInitials: null
+	operatingInitials: null,
+	discordId: null
 };
 
 const student = { user, roles: [], isTeacher: false, landsOnTeach: false, hasRecords: true };

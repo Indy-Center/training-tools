@@ -102,7 +102,8 @@ describe('handle, on a gated page', () => {
 				rating: 'S2',
 				division: 'USA',
 				email: 'jo@example.com',
-				operatingInitials: 'JR'
+				operatingInitials: 'JR',
+				discordId: null
 			},
 			roles: ['training:admin']
 		});
@@ -132,7 +133,8 @@ describe('handle, on a gated page', () => {
 				rating: null,
 				division: null,
 				email: null,
-				operatingInitials: null
+				operatingInitials: null,
+				discordId: null
 			},
 			roles: []
 		});
