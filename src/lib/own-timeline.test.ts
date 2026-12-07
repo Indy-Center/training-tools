@@ -285,6 +285,53 @@ describe('ownTimeline, the request’s own steps', () => {
 		});
 	});
 
+	it('at Completed every step is done, the course complete on the day it closed', () => {
+		const steps = ownTimeline({
+			...base,
+			status: 'completed',
+			reFailedOn: '2026-11-18',
+			closedOn: '2026-12-01'
+		});
+		expect(steps.map((s) => `${s.key}:${s.state}`)).toEqual([
+			'waitlist:done',
+			'teacher:done',
+			'training:done',
+			'exam-failed:unmet',
+			'catp:done',
+			'exam:done',
+			'complete:done'
+		]);
+		expect(steps.at(-1)).toMatchObject({ label: 'Course complete', date: '2026-12-01' });
+	});
+
+	it('withdrawn or removed: what happened, then how it ended, and no step still to come', () => {
+		const waiting = ownTimeline({
+			...base,
+			status: 'withdrawn',
+			teacherAssignedOn: null,
+			closedOn: '2026-10-05'
+		});
+		expect(waiting.map((s) => `${s.key}:${s.state}`)).toEqual([
+			'waitlist:done',
+			'closed:cancelled'
+		]);
+		expect(waiting[1]).toMatchObject({ label: 'Withdrawn', said: 'withdrawn', date: '2026-10-05' });
+
+		const afterAnExam = ownTimeline({
+			...base,
+			status: 'removed',
+			reFailedOn: '2026-11-18',
+			closedOn: '2026-11-30'
+		});
+		expect(afterAnExam.map((s) => `${s.key}:${s.state}`)).toEqual([
+			'waitlist:done',
+			'teacher:done',
+			'exam-failed:unmet',
+			'closed:cancelled'
+		]);
+		expect(afterAnExam[3]).toMatchObject({ label: 'Removed', said: 'removed' });
+	});
+
 	it('has no failed exam line without a fail date', () => {
 		for (const status of ['needs-catp', 'rating-exam', 'audit', 'completed']) {
 			expect(shape({ status, reFailedOn: null }), status).not.toContain('exam-failed:unmet');

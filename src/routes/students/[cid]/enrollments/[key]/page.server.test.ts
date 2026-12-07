@@ -252,6 +252,38 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 		expect(data.request).toMatchObject({ closed: true, availability: null, contact: null });
 	});
 
+	it('gives the request’s timeline at Completed, the rating exam not passed on its day', async () => {
+		const { db } = await setUp({
+			status: 'completed',
+			reFailedOn: '2026-10-10',
+			statusSince: new Date('2026-10-18T12:00:00Z')
+		});
+		const { timeline } = await run(db);
+
+		const keys = timeline.map(
+			(step: { key: string; state: string }) => `${step.key}:${step.state}`
+		);
+		expect(keys.slice(-4)).toEqual([
+			'exam-failed:unmet',
+			'catp:done',
+			'exam:done',
+			'complete:done'
+		]);
+		expect(timeline.find((step: { key: string }) => step.key === 'exam-failed')).toMatchObject({
+			label: 'Rating exam not passed',
+			date: '2026-10-10'
+		});
+		expect(timeline.at(-1)).toMatchObject({ label: 'Course complete', date: '2026-10-18' });
+	});
+
+	it('has no failed exam in the timeline of a request with no fail date', async () => {
+		const { db } = await setUp({ status: 'completed' });
+		const { timeline } = await run(db);
+
+		expect(timeline.map((step: { key: string }) => step.key)).not.toContain('exam-failed');
+		expect(timeline.at(-1)).toMatchObject({ key: 'complete', state: 'done' });
+	});
+
 	it('offers no actions at Audit', async () => {
 		const { db } = await setUp({ status: 'certification-update' });
 		const data = await run(db);

@@ -148,6 +148,21 @@ describe('who may open a request’s page, as a teacher', () => {
 		expect(data.place).toBeNull();
 	});
 
+	it('gives the request’s teacher its timeline, a failed exam on its day', async () => {
+		await setRequest({ reFailedOn: '2026-11-02' });
+		const { timeline } = await run();
+
+		expect(timeline.find((step: { key: string }) => step.key === 'exam-failed')).toMatchObject({
+			label: 'Rating exam not passed',
+			state: 'unmet',
+			date: '2026-11-02'
+		});
+		// A record's page is the student's own: no link to one here.
+		for (const step of timeline) {
+			if (step.link) expect(step.link.href).toMatch(/^\/gradesheets\//);
+		}
+	});
+
 	it('shows a teacher no one’s open lessons: those are a training admin’s to see', async () => {
 		await startDraft(
 			db,

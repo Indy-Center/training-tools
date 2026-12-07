@@ -10,7 +10,7 @@ import { outstandingOn, passedOf, planStandings } from '$lib/passing';
 import { teacherNamed } from '$lib/teachers';
 import { loadCardPage } from '$lib/server/enrollments/card-page';
 import { stageChoices } from '$lib/server/enrollments/edit-card';
-import { ownEdition, ownLessons } from '$lib/server/enrollments/own-request';
+import { ownEdition, ownLessons, ownTimelineSteps } from '$lib/server/enrollments/own-request';
 import { openLessons, staffLessons, staffPlacing } from '$lib/server/enrollments/student-actions';
 import { examinerChoices } from '$lib/server/enrollments/allow-examiner';
 import { staffOffers } from '$lib/staff-actions';
@@ -127,9 +127,35 @@ export async function readEnrollmentPage(
 	// Open lessons are a training admin's to see and discard.
 	const open = viewer === 'admin' ? await openLessons(db, enrollment, people, plans.codeOf) : [];
 	const narrowed = narrowToRequest(records.records, enrollment, now, otherFacilities);
+	const examiner = nameOf(enrollment.reInstructor, teacherNamed(enrollment, 'examiner', teachers));
+	// The request's steps as the student sees them on `/`, at every status. A gradesheet is linked
+	// when the viewer may read it; a record's page is the student's own, so none is linked.
+	const readable = new Set(gradesheets.filter((sheet) => sheet.linked).map((sheet) => sheet.id));
+	const timeline = (
+		await ownTimelineSteps(
+			env,
+			db,
+			enrollment,
+			await ownEdition(env, db, enrollment, now),
+			{ examiner, next: plans.next },
+			now
+		)
+	).map((step) => ({
+		...step,
+		link:
+			step.key.startsWith('lesson:') && readable.has(step.key.slice('lesson:'.length))
+				? step.link
+				: null
+	}));
 
 	return {
 		viewer,
+		/**
+		 * The request's timeline: its steps as the student's own page shows them
+		 * (`ownTimeline()`), a closed request's too, with "Rating exam not
+		 * passed" on the card's RE Failed day.
+		 */
+		timeline,
 		/** Identity couldn't be read: the page says names are shown as initials. */
 		identityDown,
 		person: {
@@ -145,7 +171,7 @@ export async function readEnrollmentPage(
 			status: enrollment.status,
 			closed,
 			teacher: nameOf(enrollment.teacher, teacherNamed(enrollment, 'teacher', teachers)),
-			examiner: nameOf(enrollment.reInstructor, teacherNamed(enrollment, 'examiner', teachers)),
+			examiner,
 			/** The kept edition, as "S-GC edition 2"; null without gradesheets or while it can't be read. */
 			edition: plans.edition,
 			requestedAt: enrollment.createdAt,

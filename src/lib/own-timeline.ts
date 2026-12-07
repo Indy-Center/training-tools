@@ -76,6 +76,11 @@ export type TimelineInput = {
 	teacherAssignedOn: string | null;
 	/** The card's RE Failed: the latest failed rating exam's day. */
 	reFailedOn: string | null;
+	/**
+	 * The facility day a closed request (Completed, Removed, Withdrawn) reached
+	 * that status. `/` shows only open requests and gives none.
+	 */
+	closedOn?: string | null;
 	/** Who examines them, by name, at the rating exam. */
 	examiner: string | null;
 	/** The edition's lesson plans; null for one Training step. */
@@ -147,10 +152,13 @@ export function stepWords(key: keyof typeof WORDS, state: TimelineState): string
  * Course complete.
  */
 export function ownTimeline(input: TimelineInput): TimelineStep[] {
-	// Needs CATP is further training: it sits on the training step.
-	const at = STAGES.indexOf(
-		(input.status === 'needs-catp' ? 'in-training' : input.status) as Stage
-	);
+	// A request that ended early keeps what happened and how it ended; how far it had got isn't kept.
+	const ended = input.status === 'removed' || input.status === 'withdrawn';
+	const completed = input.status === 'completed';
+	// Needs CATP is further training: it sits on the training step. Completed is past every stage.
+	const at = completed
+		? STAGES.length
+		: STAGES.indexOf((input.status === 'needs-catp' ? 'in-training' : input.status) as Stage);
 	const stage = (key: Stage): TimelineState => {
 		const difference = STAGES.indexOf(key) - at;
 		return difference < 0 ? 'done' : difference === 0 ? 'current' : 'upcoming';
@@ -183,8 +191,15 @@ export function ownTimeline(input: TimelineInput): TimelineStep[] {
 	}
 
 	// Waiting, a teacher is what they wait for, once any written course is passed.
-	const teacherState: TimelineState =
-		input.status !== 'waitlist' ? 'done' : written && !passed ? 'upcoming' : 'current';
+	const teacherState: TimelineState = ended
+		? input.teacherAssignedOn
+			? 'done'
+			: 'upcoming'
+		: input.status !== 'waitlist'
+			? 'done'
+			: written && !passed
+				? 'upcoming'
+				: 'current';
 	steps.push(
 		step('teacher', stepWords('teacher', teacherState), teacherState, {
 			date: input.teacherAssignedOn
@@ -208,7 +223,8 @@ export function ownTimeline(input: TimelineInput): TimelineStep[] {
 	// The plan is put together while Needs CATP. A failed exam goes there, so once they are
 	// recommended again the plan stays, done, between that exam and the next. The card keeps no
 	// day for it.
-	const recommendedAgain = input.reFailedOn !== null && !catp && input.status !== 'in-training';
+	const recommendedAgain =
+		input.reFailedOn !== null && !catp && !ended && input.status !== 'in-training';
 	if (catp || recommendedAgain) {
 		steps.push(step('catp', 'Corrective Action Training Plan', catp ? 'current' : 'done'));
 	}
@@ -228,6 +244,20 @@ export function ownTimeline(input: TimelineInput): TimelineStep[] {
 		);
 	}
 
+	if (ended) {
+		const how = input.status === 'removed' ? 'Removed' : 'Withdrawn';
+		return [
+			...steps.filter((s) => s.state !== 'current' && s.state !== 'upcoming'),
+			step('closed', how, 'cancelled', { said: how.toLowerCase(), date: input.closedOn ?? null })
+		];
+	}
+	if (completed) {
+		return [
+			// A plan left unpassed is not still to come.
+			...steps.filter((s) => s.state !== 'current' && s.state !== 'upcoming'),
+			step('complete', 'Course complete', 'done', { date: input.closedOn ?? null })
+		];
+	}
 	steps.push(step('complete', 'Course complete', stage('certification-update')));
 	return steps;
 }

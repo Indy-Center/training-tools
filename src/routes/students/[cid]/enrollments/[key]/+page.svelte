@@ -9,6 +9,7 @@
 		Link,
 		PageHeader,
 		Panel,
+		Steps,
 		Table,
 		Th,
 		Time,
@@ -16,6 +17,7 @@
 	} from '@indy-center/centerline-svelte';
 	import AvailabilityDialog from '$lib/components/AvailabilityDialog.svelte';
 	import { CARD_DATE_FIELDS } from '$lib/card-page';
+	import { formatCardDate } from '$lib/format';
 	import { mdiOpenInNew, mdiPencilOutline } from '@mdi/js';
 	import StudentControls from '$lib/components/teachers/StudentControls.svelte';
 	import TrainingRecords from '$lib/components/TrainingRecords.svelte';
@@ -46,6 +48,18 @@
 					{ href: `/students/${person.cid}`, label: person.name },
 					here
 				]
+	);
+
+	// The request's steps, as the student's own page draws them: each date a facility day, as text.
+	const steps = $derived(
+		data.timeline.map(({ label, state, said, date, detail, link }) => ({
+			label,
+			state,
+			said,
+			date: date ? formatCardDate(date, 'long') : null,
+			detail,
+			link
+		}))
 	);
 
 	/** A teacher's time as "3:05", hours and minutes, as drawn. */
@@ -180,6 +194,9 @@
 				{/if}
 			</Panel>
 		{/if}
+		<Panel title="Timeline" level={2}>
+			<Steps {steps} aria-label="The request’s timeline" />
+		</Panel>
 		<TrainingRecords
 			records={data.records}
 			readable={data.vatusaReadable}

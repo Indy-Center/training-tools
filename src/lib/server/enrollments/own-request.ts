@@ -190,6 +190,7 @@ export async function ownTimelineSteps(
 		| 'course'
 		| 'status'
 		| 'createdAt'
+		| 'statusSince'
 		| 'vatusaAssignedOn'
 		| 'vatusaCompletedOn'
 		| 'teacherAssignedOn'
@@ -223,6 +224,8 @@ export async function ownTimelineSteps(
 		vatusaCompletedOn: request.vatusaCompletedOn,
 		teacherAssignedOn: request.teacherAssignedOn,
 		reFailedOn: request.reFailedOn,
+		// The day a closed request closed; an open one's steps don't read it.
+		closedOn: request.statusSince ? toFacilityDate(request.statusSince) : null,
 		examiner: shown.examiner,
 		plans,
 		lessons: lessons.map((lesson) => ({
