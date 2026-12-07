@@ -187,12 +187,20 @@
 									{/if}
 								</dl>
 								{#if student.gradesheets}
-									<dl
-										class="grid min-w-0 grid-cols-[4.5rem_1fr] content-start gap-x-3 gap-y-1 sm:grid-cols-[2.75rem_1fr]"
-									>
+									<dl class="grid min-w-0 grid-cols-[4.5rem_1fr] content-start gap-x-3 gap-y-1">
+										{#if student.last}
+											<dt class="text-muted-foreground">Last</dt>
+											<dd>
+												{student.last.code}
+												<Time value={student.last.on} show="date" />, {RESULT_WORDS[
+													student.last.result
+												]}.
+											</dd>
+										{/if}
 										{#if student.offer.resume}
-											<dt class="text-muted-foreground">Open</dt>
-											<dd>{student.offer.resume.code ?? 'A lesson'}, not filed</dd>
+											<!-- A lesson they set up and haven't filed: Resume goes back to it. -->
+											<dt class="text-muted-foreground">Started</dt>
+											<dd>{student.offer.resume.code ?? 'A lesson'}, not filed yet</dd>
 										{:else if student.status === 'rating-exam'}
 											<dt class="text-muted-foreground">Next</dt>
 											<dd>Rating exam. Lessons may still be taught as practice.</dd>
@@ -208,25 +216,18 @@
 											<dt class="text-muted-foreground">Next</dt>
 											<dd>{CMS_UNREADABLE}</dd>
 										{/if}
-										{#if student.last}
-											<dt class="text-muted-foreground">Last</dt>
-											<dd>
-												{student.last.code}
-												<Time value={student.last.on} show="date" />, {RESULT_WORDS[
-													student.last.result
-												]}.
-												<Link href="/gradesheets/{student.last.id}">Gradesheet</Link>
-											</dd>
-										{/if}
 									</dl>
 								{/if}
 							</div>
-							<div class="mt-3">
+							<div class="mt-5">
 								<StudentControls
 									{student}
 									offer={student.offer}
 									choices={student.choices}
 									nextCode={student.next?.code ?? null}
+									links={student.last
+										? [{ label: 'View last gradesheet', href: `/gradesheets/${student.last.id}` }]
+										: []}
 								/>
 							</div>
 						</li>

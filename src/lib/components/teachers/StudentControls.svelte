@@ -32,6 +32,7 @@
 		offer,
 		choices = [],
 		nextCode = null,
+		links = [],
 		variant = 'primary'
 	}: {
 		student: { enrollmentId: string; cid: string; name: string; course: string };
@@ -54,6 +55,8 @@
 		choices?: { id: string; code: string; title: string }[];
 		/** The student's next lesson plan, by code: chosen first in Change next lesson. */
 		nextCode?: string | null;
+		/** Pages about this student to list behind the arrow, after the actions. */
+		links?: { label: string; href: string }[];
 		/** The main button and its arrow: secondary where they are not the page's main action. */
 		variant?: 'primary' | 'secondary';
 	} = $props();
@@ -87,7 +90,8 @@
 			? [{ label: 'File training report', href: `/teach/report/${student.enrollmentId}` }]
 			: []),
 		...(offer.completeTraining ? [{ label: 'Mark training complete', act: openComplete }] : []),
-		...(offer.release ? [{ label: 'Release this exam', act: () => (releasing = true) }] : [])
+		...(offer.release ? [{ label: 'Release this exam', act: () => (releasing = true) }] : []),
+		...links
 	]);
 
 	/** Teach or Resume; else, unless Claim or the result is beside it, the first of the rest. */
