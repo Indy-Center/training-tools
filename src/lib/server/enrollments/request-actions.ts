@@ -76,7 +76,7 @@ export async function actingOnSheet(
 }
 
 /** A refusal in the sheet's banner. */
-const refuse = (refused: { status: number; message: string }) =>
+export const refuse = (refused: { status: number; message: string }) =>
 	fail(refused.status, { sheetError: refused.message });
 
 /** A Left the roster action's answer, in the sheet's banners. */
@@ -86,7 +86,7 @@ export function answer(result: AdminActionResult) {
 		: fail(result.status, { sheetError: result.message });
 }
 
-const GONE = 'That request is no longer open. Reload the page.';
+export const GONE = 'That request is no longer open. Reload the page.';
 
 /**
  * True while identity can't be asked for some teacher's initials. Giving a

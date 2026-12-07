@@ -64,7 +64,7 @@ import {
 import { ownEdition, ownLessons } from './own-request';
 import { editionToPlaceOn, placeStudent } from './placing';
 import { isPlaceable } from '$lib/placing';
-import { actingOnSheet, requestActions } from './request-actions';
+import { actingOnSheet, GONE, refuse, requestActions } from './request-actions';
 import { staffOffers } from '$lib/staff-actions';
 import { AVAILABILITY_CLOSED, saveAvailability, type AvailabilityActor } from './availability';
 
@@ -568,7 +568,22 @@ async function acting(event: Event) {
 	return { actor, unavailable, enrollment, form };
 }
 
-const GONE = 'That request is no longer open. Reload the page.';
+/**
+ * Set the request's next lesson plan and log it. Returns the done line; the
+ * card is not touched and nobody is messaged.
+ */
+async function setNextLesson(
+	db: Database,
+	enrollment: Enrollment,
+	plan: { id: string; code: string; title: string }
+): Promise<string> {
+	await db
+		.update(enrollmentsTable)
+		.set({ nextLessonPlanId: plan.id })
+		.where(eq(enrollmentsTable.id, enrollment.id));
+	await logOnRequest(db, enrollment, 'request.next-lesson', { to: `${plan.code} ${plan.title}` });
+	return `${enrollment.submittedName}’s next lesson is ${plan.code} ${plan.title}. They see it on their page.`;
+}
 
 /**
  * Every action's first answer while any teacher's initials can't be read:
@@ -647,16 +662,7 @@ export const teacherActions = {
 		const plan = standing.choices.find((choice) => choice.id === form.get('plan'));
 		if (!plan) return fail(400, { flowError: NOT_YOURS });
 
-		await event.locals.db
-			.update(enrollmentsTable)
-			.set({ nextLessonPlanId: plan.id })
-			.where(eq(enrollmentsTable.id, enrollment.id));
-		await logOnRequest(event.locals.db, enrollment, 'request.next-lesson', {
-			to: `${plan.code} ${plan.title}`
-		});
-		return {
-			flowDone: `${enrollment.submittedName}’s next lesson is ${plan.code} ${plan.title}. They see it on their page.`
-		};
+		return { flowDone: await setNextLesson(event.locals.db, enrollment, plan) };
 	},
 
 	/** An evaluator on the course claims the exam: they go on the card. */
@@ -876,7 +882,7 @@ export const staffActions = {
 	 */
 	changeNextLesson: async (event: Event) => {
 		const acted = await actingOnSheet(event, 'changeNextLesson');
-		if (acted.refused) return fail(acted.refused.status, { sheetError: acted.refused.message });
+		if (acted.refused) return refuse(acted.refused);
 		const { form, enrollment } = acted;
 
 		const read = await ownEdition(event.platform?.env, event.locals.db, enrollment, new Date());
@@ -886,16 +892,7 @@ export const staffActions = {
 		const plan = planChoices(plans).find((choice) => choice.id === form.get('plan'));
 		if (!plan) return fail(400, { sheetError: 'Choose a lesson plan that is not the exam.' });
 
-		await event.locals.db
-			.update(enrollmentsTable)
-			.set({ nextLessonPlanId: plan.id })
-			.where(eq(enrollmentsTable.id, enrollment.id));
-		await logOnRequest(event.locals.db, enrollment, 'request.next-lesson', {
-			to: `${plan.code} ${plan.title}`
-		});
-		return {
-			sheetDone: `${enrollment.submittedName}’s next lesson is ${plan.code} ${plan.title}. They see it on their page.`
-		};
+		return { sheetDone: await setNextLesson(event.locals.db, enrollment, plan) };
 	},
 
 	/**
@@ -905,7 +902,7 @@ export const staffActions = {
 	 */
 	place: async (event: Event) => {
 		const acted = await actingOnSheet(event, 'place');
-		if (acted.refused) return fail(acted.refused.status, { sheetError: acted.refused.message });
+		if (acted.refused) return refuse(acted.refused);
 		const { by, byCid, form, enrollment } = acted;
 
 		const plan = form.get('plan');
@@ -935,7 +932,7 @@ export const staffActions = {
 			return fail(403, { sheetError: 'Only a training admin can allow an examiner.' });
 		}
 		const acted = await actingOnSheet(event, 'allowExaminer');
-		if (acted.refused) return fail(acted.refused.status, { sheetError: acted.refused.message });
+		if (acted.refused) return refuse(acted.refused);
 		const { by, byCid, form, enrollment } = acted;
 
 		const teacher = form.get('teacher');
@@ -967,7 +964,7 @@ export const staffActions = {
 	discardLesson: async (event: Event) => {
 		requireRole(event.locals, isTrainingAdmin);
 		const acted = await actingOnSheet(event, 'discardLesson');
-		if (acted.refused) return fail(acted.refused.status, { sheetError: acted.refused.message });
+		if (acted.refused) return refuse(acted.refused);
 		const { by, byCid, form, enrollment } = acted;
 
 		const lesson = form.get('lesson');
