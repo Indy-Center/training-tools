@@ -14,6 +14,10 @@ export type HealthCounts = {
 	stuck: number;
 	/** Gradesheets not on VATUSA that need a training admin: one line, whatever the count. */
 	unfiled: number;
+	/** Corrections VATUSA hasn't taken an hour on. */
+	corrections: number;
+	/** Voided gradesheets whose record VATUSA still holds an hour on. */
+	deletes: number;
 	/** Card moves Jira has refused for an hour: one line, whatever the count. */
 	cardMoves: number;
 	/** TRK's teacher dropdowns have lines to change: one thing, however many lines. */
@@ -29,6 +33,8 @@ export function healthSummary({
 	held,
 	stuck,
 	unfiled,
+	corrections,
+	deletes,
 	cardMoves,
 	dropdowns
 }: HealthCounts): SummaryLine[] {
@@ -49,6 +55,18 @@ export function healthSummary({
 		lines.push({
 			href: '#gradesheets',
 			text: `${unfiled} ${plural(unfiled, 'gradesheet is', 'gradesheets are')} not on VATUSA.`
+		});
+	}
+	if (corrections > 0) {
+		lines.push({
+			href: '#corrections',
+			text: `${corrections} ${plural(corrections, 'correction is', 'corrections are')} not on VATUSA.`
+		});
+	}
+	if (deletes > 0) {
+		lines.push({
+			href: '#deletes',
+			text: `${deletes} voided ${plural(deletes, 'gradesheet is', 'gradesheets are')} still on VATUSA.`
 		});
 	}
 	if (cardMoves > 0) {

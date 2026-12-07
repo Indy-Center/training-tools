@@ -124,6 +124,8 @@ describe('/admin requests not on the board', () => {
 			rosterHold: null,
 			stuck: [],
 			gradesheets: [],
+			corrections: [],
+			deletes: [],
 			cardMoves: [],
 			maxAttempts: 5,
 			dropdowns: null
@@ -187,6 +189,8 @@ describe('/admin requests not on the board', () => {
 			rosterHold: null,
 			stuck: [],
 			gradesheets: [],
+			corrections: [],
+			deletes: [],
 			cardMoves: [],
 			maxAttempts: 5,
 			dropdowns: null

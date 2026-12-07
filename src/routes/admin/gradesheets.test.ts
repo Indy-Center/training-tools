@@ -35,6 +35,71 @@ beforeEach(async () => {
 	await seedStudent(db);
 });
 
+describe('/admin corrections and deletes VATUSA is behind on', () => {
+	const LIVE = { VATUSA_API_KEY: 'made-up-key', CTRS_SUBMIT: 'live' };
+	const panels = async (env: Record<string, string> = LIVE) => {
+		const data = (await load(
+			loadEvent({ db, session: testSession({ cid: '9990001' }, [Role.ADMIN]), env })
+		)) as { corrections: unknown[]; deletes: unknown[] };
+		return { corrections: data.corrections, deletes: data.deletes };
+	};
+
+	it('lists a correction VATUSA has not taken an hour on, with what VATUSA said', async () => {
+		await seedGradesheet(db, {
+			vatusaRecordId: 70_123,
+			vatusaUpdateSince: SAVED,
+			vatusaMessage: 'Made-up refusal'
+		});
+
+		expect(await panels()).toEqual({
+			corrections: [
+				{
+					id: 'sheet-1',
+					student: { cid: STUDENT.cid, name: 'Jo Rivera' },
+					plan: 'X-GC-1',
+					since: SAVED,
+					message: 'Made-up refusal'
+				}
+			],
+			deletes: []
+		});
+	});
+
+	it('lists a voided gradesheet whose record VATUSA still holds an hour on', async () => {
+		await seedGradesheet(db, { vatusaRecordId: 70_123, voidedAt: SAVED });
+
+		expect(await panels()).toEqual({
+			corrections: [],
+			deletes: [
+				{
+					id: 'sheet-1',
+					student: { cid: STUDENT.cid, name: 'Jo Rivera' },
+					plan: 'X-GC-1',
+					since: SAVED,
+					message: null
+				}
+			]
+		});
+	});
+
+	it('leaves out one behind under an hour, one VATUSA has taken, and a delete in test mode', async () => {
+		const recent = new Date(NOW.getTime() - 60_000);
+		await seedGradesheet(db, { vatusaRecordId: 70_123, vatusaUpdateSince: recent });
+		await seedGradesheet(db, { id: 'sheet-2', vatusaRecordId: 70_124, voidedAt: recent });
+		await seedGradesheet(db, {
+			id: 'sheet-3',
+			vatusaRecordId: 70_125,
+			voidedAt: SAVED,
+			vatusaGoneAt: SAVED
+		});
+		expect(await panels()).toEqual({ corrections: [], deletes: [] });
+
+		await seedGradesheet(db, { id: 'sheet-4', vatusaRecordId: 70_126, voidedAt: SAVED });
+		expect((await panels({ CTRS_SUBMIT: 'test' })).deletes).toEqual([]);
+		expect((await panels()).deletes).toHaveLength(1);
+	});
+});
+
 describe('/admin gradesheets not on VATUSA', () => {
 	it('lists one unfiled an hour after it was saved, with what VATUSA said', async () => {
 		await seedGradesheet(db, { filedAt: SAVED, vatusaMessage: 'Made-up refusal' });

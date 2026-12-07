@@ -8,7 +8,10 @@ import {
 	retryFiling
 } from '$lib/server/enrollments';
 import { cardMovesRefused } from '$lib/server/lessons/card-moves';
+import type { Gradesheet } from '$lib/db/schema/gradesheets';
+import { deletesNotDone } from '$lib/server/lessons/vatusa-delete';
 import { gradesheetsNotOnVatusa, gradesheetStudentNames } from '$lib/server/lessons/vatusa-filing';
+import { updatesNotOnVatusa } from '$lib/server/lessons/vatusa-update';
 import {
 	clearRosterRelease,
 	getPeople,
@@ -33,6 +36,10 @@ import type { Actions, PageServerLoad } from './$types';
  * - **Gradesheets not on VATUSA.** Those the training admins are alerted to
  *   (`gradesheetsNotOnVatusa`): still unfiled an hour after it was saved, or
  *   too long to send. One goes when it is filed or marked as a test.
+ * - **Corrections not on VATUSA**, and **Voided gradesheets still on
+ *   VATUSA.** A correction VATUSA hasn't taken (`updatesNotOnVatusa`), or a
+ *   voided gradesheet's record it still holds (`deletesNotDone`), an hour on,
+ *   as the training admins are alerted. One goes when VATUSA takes it.
  * - **Card moves Jira refused.** A gradesheet's card move Jira has refused
  *   for an hour (`cardMovesRefused`), as the training admins are alerted. One
  *   goes when the card moves or is read as no longer In Training.
@@ -43,21 +50,33 @@ import type { Actions, PageServerLoad } from './$types';
  * Training admins only (`training:admin`), checked in the load **and** each
  * action — a form action runs before any load.
  */
-export const load: PageServerLoad = async ({ locals }) => {
+export const load: PageServerLoad = async ({ locals, platform }) => {
 	requireRole(locals, isTrainingAdmin);
 
 	const now = new Date();
-	const [unfiled, hold, storedDrift, notOnVatusa, refusedMoves] = await Promise.all([
-		getUnfiledEnrollments(locals.db),
-		readRosterHold(locals.db),
-		getStoredDropdownDrift(locals.db),
-		gradesheetsNotOnVatusa(locals.db, now),
-		cardMovesRefused(locals.db, now)
+	const [unfiled, hold, storedDrift, notOnVatusa, refusedMoves, behind, undeleted] =
+		await Promise.all([
+			getUnfiledEnrollments(locals.db),
+			readRosterHold(locals.db),
+			getStoredDropdownDrift(locals.db),
+			gradesheetsNotOnVatusa(locals.db, now),
+			cardMovesRefused(locals.db, now),
+			updatesNotOnVatusa(locals.db, now),
+			deletesNotDone(locals.db, platform?.env, now)
+		]);
+	const studentName = await gradesheetStudentNames(locals.db, [
+		...notOnVatusa.map(({ sheet }) => sheet),
+		...behind,
+		...undeleted
 	]);
-	const studentName = await gradesheetStudentNames(
-		locals.db,
-		notOnVatusa.map(({ sheet }) => sheet)
-	);
+	/** A gradesheet VATUSA is behind on, as its row shows it. */
+	const behindRow = (sheet: Gradesheet, since: Date) => ({
+		id: sheet.id,
+		student: { cid: sheet.cid, name: studentName(sheet) },
+		plan: sheet.planCode,
+		since,
+		message: sheet.vatusaMessage
+	});
 
 	// TRK's dropdowns, as the lines to change by hand; null when they match or
 	// have never been checked.
@@ -103,6 +122,10 @@ export const load: PageServerLoad = async ({ locals }) => {
 			startedAt: sheet.startedAt,
 			why
 		})),
+		// Corrected an hour ago, and VATUSA's record still holds the earlier text.
+		corrections: behind.map((sheet) => behindRow(sheet, sheet.vatusaUpdateSince!)),
+		// Voided an hour ago, and VATUSA still holds the record.
+		deletes: undeleted.map((sheet) => behindRow(sheet, sheet.voidedAt!)),
 		// Refused by Jira for an hour, and alerted to the training admins.
 		cardMoves: refusedMoves.map((move) => ({
 			id: move.sheet.id,

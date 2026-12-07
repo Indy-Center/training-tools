@@ -36,6 +36,8 @@
 			held: data.rosterHold?.members.length ?? 0,
 			stuck: data.stuck.length,
 			unfiled: data.gradesheets.length,
+			corrections: data.corrections.length,
+			deletes: data.deletes.length,
 			cardMoves: data.cardMoves.length,
 			dropdowns: data.dropdowns !== null
 		})
@@ -241,6 +243,49 @@
 				{/each}
 			</ul>
 		</Panel>
+	{/if}
+
+	{#snippet behindPanel(title: string, id: string, rows: typeof data.corrections, since: string)}
+		<Panel {title} level={2} flush {id}>
+			{#snippet icon()}<Icon path={mdiFileAlertOutline} />{/snippet}
+			<ul class="divide-y divide-border">
+				{#each rows as row (row.id)}
+					<li class="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+						<div class="min-w-0 flex-1">
+							<div class="flex flex-wrap items-center gap-2">
+								<Member
+									name={row.student.name}
+									cid={row.student.cid}
+									href="/students/{row.student.cid}"
+								/>
+								<Badge size="sm">{row.plan}</Badge>
+							</div>
+							<Text size="small" class="mt-1 text-muted-foreground">
+								{since}
+								<Time value={row.since} show="datetime" />; retried every {CRON_INTERVAL_MINUTES}
+								minutes
+							</Text>
+							{#if row.message}
+								<Text size="small" class="mt-1 font-mono break-words text-destructive">
+									{row.message}
+								</Text>
+							{/if}
+						</div>
+						<Button variant="secondary" size="sm" href="/gradesheets/{row.id}">
+							Open gradesheet
+						</Button>
+					</li>
+				{/each}
+			</ul>
+		</Panel>
+	{/snippet}
+
+	{#if data.corrections.length > 0}
+		{@render behindPanel('Corrections not on VATUSA', 'corrections', data.corrections, 'Corrected')}
+	{/if}
+
+	{#if data.deletes.length > 0}
+		{@render behindPanel('Voided gradesheets still on VATUSA', 'deletes', data.deletes, 'Voided')}
 	{/if}
 
 	{#if data.cardMoves.length > 0}
