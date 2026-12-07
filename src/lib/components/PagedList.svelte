@@ -28,7 +28,7 @@
 		items: T[];
 		perPage: number;
 		page?: number;
-		/** The pager's name for screen readers ("Timeline pages"). */
+		/** The pager's name for screen readers ("Log pages"). */
 		label: string;
 		/** One page's rows, as `<li>`s: drawn once for each page. */
 		children: Snippet<[rows: T[], page: number]>;

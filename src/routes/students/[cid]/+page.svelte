@@ -20,7 +20,6 @@
 	} from '@indy-center/centerline-svelte';
 	import { mdiCertificate, mdiOpenInNew, mdiSchool, mdiSeal } from '@mdi/js';
 	import PersonHeader from '$lib/components/PersonHeader.svelte';
-	import RequestTimeline from '$lib/components/RequestTimeline.svelte';
 	import Timeline from '$lib/components/Timeline.svelte';
 	import TrainingRecords from '$lib/components/TrainingRecords.svelte';
 	import { findCredential } from '$lib/certifications';
@@ -136,28 +135,6 @@
 			commentAction={data.comments ? '?/comment' : undefined}
 			commentError={form?.commentError}
 		/>
-
-		<!-- Each request they may open, as the student sees it on `/`: the same panel. -->
-		{#each data.requestTimelines as request (request.key)}
-			<RequestTimeline
-				title="Training request"
-				label="{request.course}, {request.key}"
-				course={request.course}
-				steps={request.steps}
-				records={{ href: request.records, text: 'Training records' }}
-			>
-				{#snippet beside()}
-					<Badge size="sm" pill variant={REQUEST_STATUS[request.status]?.[1] ?? 'gray'}>
-						{REQUEST_STATUS[request.status]?.[0] ?? request.status}
-					</Badge>
-					<Link href={request.href} class="text-sm"
-						><span class="font-mono">{request.key}</span><span class="sr-only"
-							>, the request’s page</span
-						></Link
-					>
-				{/snippet}
-			</RequestTimeline>
-		{/each}
 
 		<Panel title="Enrollments" level={2} flush>
 			{#snippet icon()}<Icon path={mdiSchool} />{/snippet}

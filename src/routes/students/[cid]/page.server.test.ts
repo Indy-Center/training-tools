@@ -127,29 +127,6 @@ describe('/students/[cid] load', () => {
 		]);
 	});
 
-	it('gives each request the viewer may open its timeline, with its page and its records page', async () => {
-		const db = testDb();
-		const { users } = await seed(db);
-
-		const data = await run(db, { cid: '2000001', roles: ADMIN }, STUDENT.cid, users);
-
-		// The newer request has no card yet, so no page to open.
-		expect(data.requestTimelines).toEqual([
-			expect.objectContaining({
-				key: 'TRK-1',
-				course: 'Simple Ground Control (S-GC)',
-				status: 'in-training',
-				href: `/students/${STUDENT.cid}/enrollments/TRK-1`,
-				records: `/students/${STUDENT.cid}/enrollments/TRK-1/records`
-			})
-		]);
-		expect(data.requestTimelines[0].steps[0]).toMatchObject({ key: 'waitlist', state: 'done' });
-
-		// Certification staff may open no request: no timeline of one.
-		const staff = await run(db, { cid: '2000001', roles: STAFF }, STUDENT.cid, users);
-		expect(staff.requestTimelines).toEqual([]);
-	});
-
 	it('gives a teacher qualified on the course the timeline, requests and holds, but no email or controls', async () => {
 		const db = testDb();
 		const { users } = await seed(db);

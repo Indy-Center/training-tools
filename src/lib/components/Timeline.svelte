@@ -26,8 +26,10 @@
 	import type { TimelineEntry } from '$lib/server/timeline';
 
 	/**
-	 * A person's timeline, one log per person: whatever page they are on, the
-	 * entries are `getTimeline(cid)`'s, newest first, five to a page.
+	 * A person's log, one per person, titled "Log": whatever page they are on,
+	 * the entries are `getTimeline(cid)`'s, newest first, five to a page. On a
+	 * page, "timeline" is a request's steps (`RequestTimeline.svelte`); this
+	 * component and its reader keep their older names.
 	 */
 	let {
 		entries,
@@ -62,7 +64,7 @@
 	} as const;
 </script>
 
-<Panel title="Timeline" level={2} flush class={cls}>
+<Panel title="Log" level={2} flush class={cls}>
 	{#snippet icon()}<Icon path={mdiTimelineClockOutline} />{/snippet}
 	{#if commentAction}
 		<form
@@ -98,7 +100,7 @@
 			Nothing has been recorded for this controller yet.
 		</EmptyState>
 	{:else}
-		<PagedList items={entries} perPage={PER_PAGE} bind:page label="Timeline pages">
+		<PagedList items={entries} perPage={PER_PAGE} bind:page label="Log pages">
 			{#snippet children(shown)}
 				{#each shown as entry, index (index)}
 					{@const credential = entry.tag ? findCredential(entry.tag) : undefined}

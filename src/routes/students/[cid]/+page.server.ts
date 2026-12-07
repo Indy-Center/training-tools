@@ -29,8 +29,7 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
 		locals.db,
 		requestReads({ locals, platform }),
 		session,
-		params.cid,
-		{ env: platform?.env }
+		params.cid
 	);
 	if (!data) error(404, 'Not found');
 
