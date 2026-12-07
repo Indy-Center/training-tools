@@ -134,10 +134,13 @@ describe('/teachers/{cid}: the initials shown', () => {
 		expect(await teacherOn(OLDER)).toMatchObject({ initials: 'JR', initialsNotice: null });
 	});
 
-	it('shows the notice to the teacher themselves, on their own page', async () => {
+	it('words the notice for a training admin on their own page as theirs', async () => {
 		identity(usersWithInitials({ [OLDER]: 'JR', [NEWER]: 'JR' }));
 
-		const own = await teacherOn(NEWER, testSession({ cid: NEWER, name: 'Kit Newer' }));
+		const own = await teacherOn(
+			NEWER,
+			testSession({ cid: NEWER, name: 'Kit Newer' }, [Role.ADMIN])
+		);
 		expect(own.initialsNotice?.lead).toBe(
 			'Shares initials JR with Jo Rivera. Choose another pair on your '
 		);
@@ -220,15 +223,16 @@ describe('/teachers/{cid}: who opens it', () => {
 		).toEqual(['claim', 'release']);
 	});
 
-	it('gives the teacher their own page, without comments', async () => {
+	it('sends the teacher who opens their own page to /teach', async () => {
 		identity(usersWithInitials({ [OLDER]: 'JR' }));
 
-		const data = (await load({
-			locals: { db, session: testSession({ cid: OLDER, name: 'Jo Rivera' }) },
-			params: { cid: OLDER },
-			platform: { env: IDENTITY_ENV }
-		} as unknown as LoadEvent)) as Exclude<Awaited<ReturnType<typeof load>>, void>;
-		expect(data).toMatchObject({ manager: false, self: true, comments: false });
+		await expect(
+			load({
+				locals: { db, session: testSession({ cid: OLDER, name: 'Jo Rivera' }) },
+				params: { cid: OLDER },
+				platform: { env: IDENTITY_ENV }
+			} as unknown as LoadEvent)
+		).rejects.toMatchObject({ status: 303, location: '/teach' });
 	});
 
 	it("sends another teacher home from someone else's page", async () => {
@@ -308,14 +312,24 @@ describe('/teachers/{cid}: what each save says', () => {
 		identity(usersWithInitials({ [OLDER]: 'JR' }));
 	});
 
-	it('says availability and slots were saved, for the teacher themselves too', async () => {
-		const { result, toasts } = await post(
-			'updateProfile',
-			{ studentSlots: '2', availability: 'Evenings', studentMessage: '' },
-			testSession({ cid: OLDER, name: 'Jo Rivera' })
-		);
+	it('says availability and slots were saved', async () => {
+		const { result, toasts } = await post('updateProfile', {
+			studentSlots: '2',
+			availability: 'Evenings',
+			studentMessage: ''
+		});
 		expect(result).toEqual({ profileSaved: true });
 		expect(toasts.join()).toContain('Availability and slots saved.');
+	});
+
+	it('sends the teacher who posts their own to /teach, saving nothing', async () => {
+		await expect(
+			post(
+				'updateProfile',
+				{ studentSlots: '2', availability: 'Evenings', studentMessage: '' },
+				testSession({ cid: OLDER, name: 'Jo Rivera' })
+			)
+		).rejects.toMatchObject({ status: 303, location: '/teach' });
 	});
 
 	it("returns the profile's errors by field, with no toast", async () => {

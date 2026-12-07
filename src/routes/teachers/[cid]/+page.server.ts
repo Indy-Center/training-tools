@@ -43,9 +43,8 @@ import type { Actions, PageServerLoad, RequestEvent } from './$types';
  * See decisions/0004-gate-in-handle-not-layout.md
  *
  * - Training admins (`training:teachers:manage`): everything.
- * - The teacher themselves: see their own page, and edit their availability
- *   and slots. Not their status or qualifications. Their initials are set on
- *   their Indy Center profile, by them, and only read here.
+ * - The teacher themselves: sent to `/teach`, which holds their own details,
+ *   the same save, and the records they filed.
  * - Anyone else: bounced home. The roster is for training admins.
  */
 function access(event: Pick<RequestEvent, 'locals' | 'params'>) {
@@ -53,7 +52,7 @@ function access(event: Pick<RequestEvent, 'locals' | 'params'>) {
 	const manager = canManageTeachers(session.roles);
 	const self = session.user.cid === event.params.cid;
 
-	if (!manager && !self) redirect(303, '/');
+	if (!manager) redirect(303, self ? '/teach' : '/');
 
 	return { session, manager, self };
 }
@@ -182,7 +181,7 @@ export const actions: Actions = {
 	 * the route (how `/enroll` broke in DEV-108). `actions.test.ts` pins this.
 	 */
 
-	/** Availability and slots: the teacher or a training admin. */
+	/** Availability and slots, by a training admin; the teacher saves theirs on `/teach`. */
 	updateProfile: async (event) => {
 		const { session } = access(event);
 		const { teacher } = await loadTeacher(event, canManageTeachers(session.roles));

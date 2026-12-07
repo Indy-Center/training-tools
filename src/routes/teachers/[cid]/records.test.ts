@@ -13,6 +13,7 @@ import {
 } from '$lib/testing/identity';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { Role } from '$lib/utils/permissions';
+import { teacherPanelGradesheets } from '$lib/server/training-records';
 import { load } from './+page.server';
 
 /**
@@ -105,12 +106,13 @@ describe('/teachers/{cid}: Training records', () => {
 		]);
 	});
 
-	it('shows them to the teacher on their own page', async () => {
-		vatusa(seeded);
+	it('sends the teacher who opens their own page to /teach, reading nothing from VATUSA', async () => {
+		const ctrs = vatusa(seeded);
 
-		const data = await open(TEACHER, testSession({ cid: TEACHER, name: 'Wren Quill' }));
-
-		expect(data.records?.map((r) => r.id)).toEqual([2, 1]);
+		await expect(
+			open(TEACHER, testSession({ cid: TEACHER, name: 'Wren Quill' }))
+		).rejects.toMatchObject({ status: 303, location: '/teach' });
+		expect(ctrs.calls).toEqual([]);
 	});
 
 	it('redirects another teacher, reading nothing from VATUSA', async () => {
@@ -194,19 +196,15 @@ describe('/teachers/{cid}: Training records', () => {
 			vatusa(seeded);
 			await fileSheets();
 
-			const own = await open(TEACHER, testSession({ cid: TEACHER, name: 'Wren Quill' }));
-			expect(
-				(own.records as unknown as Row[]).filter((r) => r.lesson).map((r) => r.lesson!.linked)
-			).toEqual([true, true]);
+			// As `/teach` lists them for the teacher: this page is for training admins.
+			const session = testSession({ cid: TEACHER, name: 'Wren Quill' });
+			const own = await teacherPanelGradesheets(db, session, TEACHER);
+			expect(own.map((sheet) => sheet.linked)).toEqual([true, true]);
 
 			// Qualified at none of the course's levels: listed, but not linked.
 			await db.delete(teacherQualificationsTable);
-			const unqualified = await open(TEACHER, testSession({ cid: TEACHER, name: 'Wren Quill' }));
-			expect(
-				(unqualified.records as unknown as Row[])
-					.filter((r) => r.lesson)
-					.map((r) => r.lesson!.linked)
-			).toEqual([false, false]);
+			const unqualified = await teacherPanelGradesheets(db, session, TEACHER);
+			expect(unqualified.map((sheet) => sheet.linked)).toEqual([false, false]);
 		});
 
 		it('lists a voided one, and one of a course the request has left, with the stored result', async () => {

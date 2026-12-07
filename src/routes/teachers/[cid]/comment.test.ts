@@ -160,10 +160,11 @@ describe('/teachers/{cid} load, comments', () => {
 		expect(data.names[ADMIN]).toBe('Ada Mins');
 	});
 
-	it('gives the teacher on their own page no comments, and no Log at all', async () => {
-		const data = await read(self);
-
-		expect(data.comments).toBe(false);
-		expect(data.timeline).toBeNull();
+	it('sends the teacher who opens their own page to /teach, and another teacher home', async () => {
+		await expect(read(self)).rejects.toMatchObject({ status: 303, location: '/teach' });
+		await expect(read(testSession({ cid: OTHER }))).rejects.toMatchObject({
+			status: 303,
+			location: '/'
+		});
 	});
 });
