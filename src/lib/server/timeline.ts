@@ -36,6 +36,8 @@ export type TimelineKind =
 
 export type TimelineEntry = {
 	at: Date;
+	/** `at` is a facility day with no time of day: drawn as a date. */
+	day?: true;
 	kind: TimelineKind;
 	title: string;
 	detail: string | null;
@@ -183,12 +185,35 @@ function fromComment(row: Comment): TimelineEntry {
 	};
 }
 
+/** A request's failed rating exam, as its card's RE Failed holds it. */
+export type ExamFail = { course: string; reFailedOn: string };
+
+/**
+ * A failed rating exam, from the request's stored day rather than a logged
+ * event: it follows the card's date, and has no actor. Noon UTC is that day
+ * in every zone the facility's members read it in.
+ */
+function fromExamFail(fail: ExamFail): TimelineEntry {
+	return {
+		at: new Date(`${fail.reFailedOn}T12:00:00Z`),
+		day: true,
+		kind: 'request',
+		title: 'Rating exam not passed',
+		detail: null,
+		actor: null,
+		tag: fail.course,
+		flag: null
+	};
+}
+
 /** Merge the sources, newest first. Pure. */
 export function buildTimeline(input: {
 	activity: readonly ActivityLogEntry[];
 	qualifications: readonly TeacherQualification[];
 	certifications: readonly Certification[];
 	comments?: readonly Comment[];
+	/** The student's requests that hold a failed rating exam's day. */
+	examFails?: readonly ExamFail[];
 	/** Show the reasons only training admins read (a placing's). */
 	reasons?: boolean;
 }): TimelineEntry[] {
@@ -199,7 +224,8 @@ export function buildTimeline(input: {
 			.map((row) => fromActivity(row, input.reasons ?? false)),
 		...fromQualifications(input.qualifications),
 		...fromCertifications(input.certifications),
-		...(input.comments ?? []).map(fromComment)
+		...(input.comments ?? []).map(fromComment),
+		...(input.examFails ?? []).map(fromExamFail)
 	].sort((a, b) => b.at.getTime() - a.at.getTime());
 }
 
@@ -211,18 +237,34 @@ export function buildTimeline(input: {
 export async function getTimeline(
 	db: Database,
 	cid: string,
-	options?: { comments?: false; reasons?: boolean; examiner?: boolean }
+	options?: {
+		comments?: false;
+		reasons?: boolean;
+		examiner?: boolean;
+		examFails?: readonly ExamFail[];
+	}
 ): Promise<(TimelineEntry & { kind: Exclude<TimelineKind, 'comment'> })[]>;
 export async function getTimeline(
 	db: Database,
 	cid: string,
-	options: { comments: boolean; reasons?: boolean; examiner?: boolean }
+	options: {
+		comments: boolean;
+		reasons?: boolean;
+		examiner?: boolean;
+		examFails?: readonly ExamFail[];
+	}
 ): Promise<TimelineEntry[]>;
 export async function getTimeline(
 	db: Database,
 	cid: string,
-	options: { comments?: boolean; reasons?: boolean; examiner?: boolean } = {}
+	options: {
+		comments?: boolean;
+		reasons?: boolean;
+		examiner?: boolean;
+		examFails?: readonly ExamFail[];
+	} = {}
 ): Promise<TimelineEntry[]> {
+	// `examFails`: the student's requests with a failed rating exam's day, for the student's page only.
 	// `examiner`: also the exams this person claimed or released, which are logged on their students.
 	const own = eq(activityLogTable.cid, cid);
 	const [activity, qualifications, certifications, comments] = await Promise.all([
@@ -250,6 +292,7 @@ export async function getTimeline(
 		qualifications,
 		certifications,
 		comments,
+		examFails: options.examFails,
 		reasons: options.reasons
 	});
 }

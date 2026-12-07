@@ -104,6 +104,29 @@ describe('/students/[cid] load', () => {
 		expect(data.teacherPage).toBe(true);
 	});
 
+	it('puts a request’s failed rating exam in the timeline, whatever its status', async () => {
+		const db = testDb();
+		const { users } = await seed(db, {
+			request: {
+				createdAt: new Date('2026-09-01T12:00:00Z'),
+				status: 'completed',
+				reFailedOn: '2026-10-10'
+			}
+		});
+
+		const data = await run(db, { cid: '2000001', roles: ADMIN }, STUDENT.cid, users);
+
+		expect(data.timeline).toEqual([
+			expect.objectContaining({
+				kind: 'request',
+				title: 'Rating exam not passed',
+				tag: 'S-GC',
+				day: true,
+				actor: null
+			})
+		]);
+	});
+
 	it('gives a teacher qualified on the course the timeline, requests and holds, but no email or controls', async () => {
 		const db = testDb();
 		const { users } = await seed(db);

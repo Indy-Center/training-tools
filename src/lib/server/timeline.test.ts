@@ -141,6 +141,30 @@ describe('buildTimeline', () => {
 		});
 	});
 
+	it('puts each request’s failed rating exam on its day, with the course and no time or actor', () => {
+		const entries = buildTimeline({
+			activity: [activity({ id: 'later', at: t('2026-11-20T00:00:00Z') })],
+			qualifications: [],
+			certifications: [],
+			examFails: [{ course: 'S-GC', reFailedOn: '2026-11-18' }]
+		});
+
+		expect(entries.map((e) => e.title)).toEqual([
+			'Joined the ZID roster',
+			'Rating exam not passed'
+		]);
+		expect(entries[1]).toEqual({
+			at: t('2026-11-18T12:00:00Z'),
+			day: true,
+			kind: 'request',
+			title: 'Rating exam not passed',
+			detail: null,
+			actor: null,
+			tag: 'S-GC',
+			flag: null
+		});
+	});
+
 	it('words the request events, and shows a placing’s reason only when asked', () => {
 		const rows = [
 			activity({

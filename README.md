@@ -895,7 +895,11 @@ A request's actions are logged on the **student's** CID through `logRequestEvent
 released (`exam.claimed`, `exam.released`), an examiner allowed over the 40% rule,
 a placing, a discarded lesson. They show on `/students/{cid}`; the exam two also
 show on the examiner's `/teachers/{cid}` (`getTimeline(…, { examiner: true })`).
-A placing's reason (`detail.reason`) is read by training admins only. The
+A placing's reason (`detail.reason`) is read by training admins only. A failed
+rating exam is not logged: `/students/{cid}` passes each request's `re_failed_on`
+(`getTimeline(…, { examFails })`) and the row "Rating exam not passed" is drawn
+from it, on that day with no time or actor and the course as its tag, so it
+follows the card's date; `/teachers/{cid}` has none. The
 student's own `/` never reads `activity_log`. A refused action logs nothing.
 
 **Comments** are notes staff and teachers leave about a controller (`comments`
@@ -1309,7 +1313,8 @@ webhook, the sweep, the read-back after a step here and the import all do it:
   first read at Needs CATP. For that request for good.
 - **RE Failed** (`re_failed_on`): the card's `RE Failed`, the latest failed
   rating exam's day, as each read has it (an imported card's at its first read
-  after the import); empty when the card's is. The student's timeline shows it at Needs CATP.
+  after the import); empty when the card's is. It shows as "Rating exam not passed" in the request's steps (the
+  student's `/` and the request page's Timeline) and on the student's page timeline.
 - **The edition** (`edition_id`, `edition_number`): the course's current
   edition, kept the first time the card is read as In Training with a teacher,
   when before that read the request was on the waitlist or had no teacher, and
@@ -2443,7 +2448,16 @@ Switching off is never refused and doesn't ask the CMS. Nothing checks what the
 switch was when the page was drawn: the last save wins, and a save asking for
 what the switch already is changes nothing.
 
-**A request's page**, `/students/{cid}/enrollments/{key}` (`TRK-14`), shows a
+**A request's page**, `/students/{cid}/enrollments/{key}` (`TRK-14`), has a
+**Timeline** panel for everyone who may open it: the request's steps as the
+student's own `/` draws them (`ownTimelineSteps()`, `ownTimeline()`), at every
+status. A gradesheet is linked when the viewer may read it, and no record is
+(a record's page is the student's own). At Completed every step is done and
+"Course complete" has the day it closed (`status_since`); a Removed or
+Withdrawn request keeps what happened (dated steps, lessons, a failed exam),
+drops what was still to come and ends with "Removed" or "Withdrawn" on that
+day. So "Rating exam not passed" stays visible to staff once a request closes.
+The page also shows a
 training admin the request's TRK card read live from Jira: its stage, RE
 Instructor, `Removal Reason` (set only with a move to Removed) and dates in
 Enrollment details, its `RE Attempts` in the Training panel, and what a held

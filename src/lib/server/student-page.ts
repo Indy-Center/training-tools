@@ -117,7 +117,14 @@ export async function readStudentPage(
 	const [held, timeline, people, teachers, teacherRow] = await Promise.all([
 		getHeldCredentials(db, cid),
 		// A placing's reason is a training admin's to read.
-		getTimeline(db, cid, { comments, reasons: isTrainingAdmin(session.roles) }),
+		getTimeline(db, cid, {
+			comments,
+			reasons: isTrainingAdmin(session.roles),
+			// A failed rating exam stays in their history once its request closes.
+			examFails: requests.flatMap(({ course, reFailedOn }) =>
+				reFailedOn ? [{ course, reFailedOn }] : []
+			)
+		}),
 		getPeople(db),
 		// Identity is asked only when a card names a teacher.
 		requests.some((request) => request.teacher)

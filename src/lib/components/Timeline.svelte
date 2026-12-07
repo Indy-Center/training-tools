@@ -132,7 +132,7 @@
 							<Text size="small" class="mt-1 text-muted-foreground">
 								<Time
 									value={entry.at}
-									show="datetime"
+									show={entry.day ? 'date' : 'datetime'}
 								/>{#if entry.actor && entry.kind !== 'comment'}{' '}·
 									{#if names[entry.actor]}{names[entry.actor]}{:else}<span class="font-mono"
 											>{entry.actor}</span
