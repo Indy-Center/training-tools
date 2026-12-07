@@ -235,11 +235,19 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 		}),
 		exams: studentRows(exams, people).map((row) => {
 			const enrollment = byId.get(row.enrollmentId)!;
+			const offer = offers.get(enrollment.id)!;
+			// How to reach them, for their examiner alone, who arranges the exam
+			// with them: nobody who could only claim it is given it.
+			const preference = offer.result ? enrollment.notificationPreference : null;
 			return {
 				...row,
 				taughtBy: enrollment.teacher,
 				examiner: enrollment.reInstructor,
-				offer: offers.get(enrollment.id)!
+				notificationPreference: preference,
+				contactEmail: preference === 'email' ? (emails.get(enrollment.cid) ?? null) : null,
+				contactDiscordId:
+					preference === 'discord' ? (discordIds.get(enrollment.cid) ?? null) : null,
+				offer
 			};
 		}),
 		// Whether to show the exams panel when it is empty: only to someone who examines.

@@ -21,7 +21,7 @@ import { describeNamedActions } from '$lib/testing/named-actions';
 import { fakeLarry } from '$lib/testing/larry';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { saveShares } from '$lib/server/enrollments/training-share';
-import { actions } from './+page.server';
+import { actions, load } from './+page.server';
 
 describeNamedActions('/teach', actions, [
 	'changeNext',
@@ -96,6 +96,37 @@ async function qualify(cids: string[], level: 'teacher' | 'evaluator' = 'evaluat
 			cids.map((cid) => ({ id: `q-${cid}`, cid, code: 'S-GC', level, basis: 'manual' }) as const)
 		);
 }
+
+describe('/teach load: how to reach a student at the rating exam', () => {
+	type Exam = { enrollmentId: string; notificationPreference: string | null };
+
+	async function examFor(cid: string): Promise<Exam | undefined> {
+		const data = (await load({
+			locals: { db, session: testSession({ cid }) },
+			platform: { env: ENV }
+		} as unknown as Parameters<typeof load>[0])) as unknown as { exams: Exam[] };
+		return data.exams.find((exam) => exam.enrollmentId === 'req-1');
+	}
+
+	beforeEach(async () => {
+		await qualify(['1000001', '1000002']);
+		await addRequest({
+			status: 'rating-exam',
+			teacher: 'XX',
+			reInstructor: 'OT',
+			notificationPreference: 'discord'
+		});
+	});
+
+	it('gives it to the examiner on the card', async () => {
+		expect(await examFor('1000002')).toMatchObject({ notificationPreference: 'discord' });
+	});
+
+	it('gives an evaluator who could claim it the row without it', async () => {
+		await db.update(enrollmentsTable).set({ reInstructor: null });
+		expect(await examFor('1000001')).toMatchObject({ notificationPreference: null });
+	});
+});
 
 describe('/teach ?/failExam keeps Training Completed', () => {
 	it('moves to Needs CATP and comments, writing no field to the card', async () => {

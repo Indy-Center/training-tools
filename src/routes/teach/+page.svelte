@@ -21,10 +21,11 @@
 	import TrainingRecords from '$lib/components/TrainingRecords.svelte';
 	import { AVAILABILITY_MAX_LENGTH } from '$lib/enrollment';
 	import StudentControls from '$lib/components/teachers/StudentControls.svelte';
+	import StudentRowFacts from '$lib/components/teachers/StudentRowFacts.svelte';
 	import TeacherResourceIcon from '$lib/components/teachers/TeacherResourceIcon.svelte';
 	import { studentLink } from '$lib/card-page';
 	import { vatusaEvaluationUrl } from '$lib/config';
-	import { notificationLabel, STATUS_COLORS, STATUS_LABELS } from '$lib/enrollment-status';
+	import { STATUS_COLORS, STATUS_LABELS } from '$lib/enrollment-status';
 	import { RESULT_WORDS } from '$lib/lesson-result';
 	import { CMS_UNREADABLE } from '$lib/gradesheets-switch';
 	import {
@@ -183,69 +184,42 @@
 									{STATUS_LABELS[student.status] ?? student.status}
 								</Badge>
 							</div>
-							<!--
-								When and how to reach them on the left and their lessons on the right,
-								as the same short lines; one under the other on a phone.
-							-->
-							<div class="mt-3 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
-								<dl class="grid min-w-0 grid-cols-[4.5rem_1fr] content-start gap-x-3 gap-y-1">
-									<dt class="text-muted-foreground">Available</dt>
-									<dd class="whitespace-pre-line">{student.availability ?? 'Not given'}</dd>
-									{#if student.notificationPreference}
-										<dt class="text-muted-foreground">Contact</dt>
-										<dd>
-											{#if student.contactDiscordId}
-												<Link
-													href="https://discord.com/users/{student.contactDiscordId}"
-													target="_blank"
-													rel="noopener noreferrer"
-													>{notificationLabel(student.notificationPreference)}<span class="sr-only">
-														(opens in a new tab)</span
-													></Link
-												>
-											{:else}
-												{notificationLabel(student.notificationPreference)}
-											{/if}
-											{#if student.contactEmail}
-												·
-												<Link href="mailto:{student.contactEmail}">{student.contactEmail}</Link>
-											{/if}
-										</dd>
-									{/if}
-								</dl>
-								{#if student.gradesheets}
-									<dl class="grid min-w-0 grid-cols-[4.5rem_1fr] content-start gap-x-3 gap-y-1">
-										{#if student.last}
-											<dt class="text-muted-foreground">Last</dt>
-											<dd>
-												{student.last.code}
-												<Time value={student.last.on} show="date" />, {RESULT_WORDS[
-													student.last.result
-												]}.
-											</dd>
-										{/if}
-										{#if student.offer.resume}
-											<!-- A lesson they set up and haven't filed: Resume goes back to it. -->
-											<dt class="text-muted-foreground">Started</dt>
-											<dd>{student.offer.resume.code ?? 'A lesson'}, not filed yet</dd>
-										{:else if student.status === 'rating-exam'}
-											<dt class="text-muted-foreground">Next</dt>
-											<dd>Rating exam. Lessons may still be taught as practice.</dd>
-										{:else if student.next}
-											<dt class="text-muted-foreground">Next</dt>
-											<dd>
-												{student.next.code}
-												{student.next.title}
-												{#if student.next.repeat}<Badge size="sm" variant="orange">Repeat</Badge
-													>{/if}
-											</dd>
-										{:else if student.unreadable}
-											<dt class="text-muted-foreground">Next</dt>
-											<dd>{CMS_UNREADABLE}</dd>
-										{/if}
-									</dl>
+							{#snippet lessons()}
+								{#if student.last}
+									<dt>Last</dt>
+									<dd>
+										{student.last.code}
+										<Time value={student.last.on} show="date" />, {RESULT_WORDS[
+											student.last.result
+										]}.
+									</dd>
 								{/if}
-							</div>
+								{#if student.offer.resume}
+									<!-- A lesson they set up and haven't filed: Resume goes back to it. -->
+									<dt>Started</dt>
+									<dd>{student.offer.resume.code ?? 'A lesson'}, not filed yet</dd>
+								{:else if student.status === 'rating-exam'}
+									<dt>Next</dt>
+									<dd>Rating exam. Lessons may still be taught as practice.</dd>
+								{:else if student.next}
+									<dt>Next</dt>
+									<dd>
+										{student.next.code}
+										{student.next.title}
+										{#if student.next.repeat}<Badge size="sm" variant="orange">Repeat</Badge>{/if}
+									</dd>
+								{:else if student.unreadable}
+									<dt>Next</dt>
+									<dd>{CMS_UNREADABLE}</dd>
+								{/if}
+							{/snippet}
+							<StudentRowFacts
+								availability={student.availability}
+								notificationPreference={student.notificationPreference}
+								contactEmail={student.contactEmail}
+								contactDiscordId={student.contactDiscordId}
+								lines={student.gradesheets ? lessons : undefined}
+							/>
 							<div class="mt-5">
 								<StudentControls
 									{student}
@@ -286,22 +260,18 @@
 									<Member name={exam.name} cid={exam.cid} href={studentLink(exam.cid, exam.key)} />
 									<Badge size="sm">{exam.course}</Badge>
 								</div>
-								<p class="mt-1 text-sm text-muted-foreground">
-									Taught by {exam.taughtBy ?? '—'}.
-									{#if exam.offer.result}
-										You are the examiner.
-									{:else if exam.examiner}
-										Examiner {exam.examiner}.
-									{:else}
-										No examiner yet.
-									{/if}
-								</p>
-								{#if exam.availability}
-									<p class="mt-1 text-sm whitespace-pre-line text-muted-foreground">
-										{exam.availability}
-									</p>
-								{/if}
-								<div class="mt-3">
+								{#snippet people()}
+									<dt>Teacher</dt>
+									<dd>{exam.taughtBy ?? 'None'}</dd>
+								{/snippet}
+								<StudentRowFacts
+									availability={exam.availability}
+									notificationPreference={exam.notificationPreference}
+									contactEmail={exam.contactEmail}
+									contactDiscordId={exam.contactDiscordId}
+									lines={people}
+								/>
+								<div class="mt-5">
 									<StudentControls student={exam} offer={exam.offer} />
 								</div>
 							</li>
