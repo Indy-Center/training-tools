@@ -149,10 +149,6 @@ export function findCredential(code: string): CredentialRecord | undefined {
 	return CREDENTIALS.find((credential) => credential.code === code);
 }
 
-export function isCredentialCode(value: unknown): value is CredentialCode {
-	return typeof value === 'string' && CREDENTIALS.some((credential) => credential.code === value);
-}
-
 export function isCertificationCode(value: unknown): value is CertificationCode {
 	return findCredential(value as string)?.kind === 'certification';
 }

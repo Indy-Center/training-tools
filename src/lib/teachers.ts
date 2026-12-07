@@ -266,15 +266,6 @@ export function slotsTone(
 	return slots.used > slots.total ? 'over' : 'room';
 }
 
-/**
- * Operating initials as stored: two letters, upper case. Returns null for
- * anything else rather than guessing at what was meant.
- */
-export function normalizeInitials(input: string | null | undefined): string | null {
-	const value = (input ?? '').trim().toUpperCase();
-	return /^[A-Z]{2}$/.test(value) ? value : null;
-}
-
 /** Where a controller sets their operating initials: their Indy Center profile. */
 export const INITIALS_PROFILE_URL = 'https://flyindycenter.com/profile?edit#controlling';
 

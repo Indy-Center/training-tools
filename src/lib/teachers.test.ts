@@ -11,7 +11,6 @@ import {
 	automaticLevel,
 	jiraOptionValue,
 	levelProblem,
-	normalizeInitials,
 	qualificationsExpired,
 	QUALIFICATION_CREDENTIALS,
 	slotSummary,
@@ -254,18 +253,6 @@ describe('slotsTone', () => {
 });
 
 describe('initials and Jira values', () => {
-	it('normalises two letters to upper case', () => {
-		expect(normalizeInitials(' sc ')).toBe('SC');
-	});
-
-	it('rejects anything that is not two letters', () => {
-		expect(normalizeInitials('S')).toBeNull();
-		expect(normalizeInitials('SCX')).toBeNull();
-		expect(normalizeInitials('S1')).toBeNull();
-		expect(normalizeInitials('')).toBeNull();
-		expect(normalizeInitials(null)).toBeNull();
-	});
-
 	it('uses initials in the dropdown, or the CID until there are some', () => {
 		expect(jiraOptionValue({ cid: '1530662', initials: 'SC' })).toBe('SC');
 		expect(jiraOptionValue({ cid: '1530662', initials: null })).toBe('1530662');
