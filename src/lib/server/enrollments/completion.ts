@@ -363,6 +363,11 @@ export async function completeTraining(
  * nobody is then checked against the whole rule, so our row's examiner still
  * refuses the claim.
  *
+ * Two claims that both read the card before either wrote to it are settled by
+ * our row: the examiner's CID is held (`./held-cids.ts`) in one guarded
+ * statement before the card is written, only while nobody's is, and the claim
+ * that finds one held is refused as `NOT_YOURS` with nothing written.
+ *
  * The 40% rule reads the student's shares live, once, before the card
  * (`readTrainingShares()`: the saved ones while VATUSA can't be read). Refused
  * by it, the claimer is told their share: "You gave 45% of their training, so
@@ -410,8 +415,31 @@ export async function claimExam(
 			};
 		}
 
-		await updateIssueFields(config, issueKey, { [RE_INSTRUCTOR_FIELD]: { id: option.id } });
-		await holdExaminerCid(db, enrollment.id, examiner.cid);
+		// Two claims can both read a card that names nobody. The held CID is
+		// the lock between them: one statement takes it only while nobody holds
+		// it, and the claim that finds it taken writes nothing to the card.
+		const held = await db
+			.update(enrollmentsTable)
+			.set({ reInstructorCid: examiner.cid })
+			.where(and(eq(enrollmentsTable.id, enrollment.id), isNull(enrollmentsTable.reInstructorCid)))
+			.returning({ id: enrollmentsTable.id });
+		if (held.length === 0) return refused();
+
+		try {
+			await updateIssueFields(config, issueKey, { [RE_INSTRUCTOR_FIELD]: { id: option.id } });
+		} catch (err) {
+			// Jira didn't take the name, so nobody is held: let go, if it is still ours.
+			await db
+				.update(enrollmentsTable)
+				.set({ reInstructorCid: null })
+				.where(
+					and(
+						eq(enrollmentsTable.id, enrollment.id),
+						eq(enrollmentsTable.reInstructorCid, examiner.cid)
+					)
+				);
+			throw err;
+		}
 		await note(config, issueKey, `Rating exam claimed by ${examiner.name}.`);
 		await logRequestEvent(db, {
 			cid: enrollment.cid,

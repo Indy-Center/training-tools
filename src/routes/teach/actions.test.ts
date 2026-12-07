@@ -632,6 +632,72 @@ describe('/teach ?/claimExam', () => {
 		expect(trk.calls).toEqual([]);
 	});
 
+	describe('two evaluators claiming at once', () => {
+		beforeEach(async () => {
+			// XX's student, so OT and ST may both examine.
+			await addRequest({ status: 'rating-exam', teacher: 'XX' });
+		});
+
+		/** TRK with a Discord beside it, and what the claims left behind. */
+		function racing(onCall?: NonNullable<Parameters<typeof fakeBoard>[1]>['onCall']) {
+			const trk = fakeBoard(
+				{ 'TRK-1': { status: 'Rating Exam' } },
+				{ options: { [RE_INSTRUCTOR_FIELD]: ['OT', 'ST', 'XX'] }, onCall }
+			);
+			vi.stubGlobal('fetch', identityBeside(routeFetch(trk), { users }).fetch);
+			const larry = fakeLarry();
+			const claim = (cid: string) => {
+				const event = post(cid, { id: 'req-1' });
+				const env = { ...TEST_ENV, LARRY: larry.binding } as unknown as Partial<Env>;
+				return actions.claimExam({ ...event, platform: { env } } as typeof event);
+			};
+			return { trk, larry, claim };
+		}
+
+		const REFUSED = { status: 403, data: { flowError: NOT_YOURS } };
+		const names = (trk: ReturnType<typeof fakeBoard>) =>
+			trk.writes('TRK-1').filter((fields) => RE_INSTRUCTOR_FIELD in fields);
+
+		it('refuses the claim whose read of the card went stale, and leaves the card to the other', async () => {
+			let second: Promise<unknown> | undefined;
+			// ST has read the card as unclaimed; OT claims it whole before ST writes.
+			const { trk, larry, claim } = racing(async (call) => {
+				if (second || call.rest !== '/editmeta') return;
+				second = Promise.resolve(claim('1000002'));
+				await second;
+			});
+
+			expect(await claim('1000001')).toMatchObject(REFUSED);
+
+			expect(await second).toEqual({ flowDone: 'Exam claimed for Jo Rivera.' });
+			expect(names(trk)).toEqual([{ [RE_INSTRUCTOR_FIELD]: { id: '100' } }]);
+			expect(trk.card('TRK-1')?.fields[RE_INSTRUCTOR_FIELD]).toMatchObject({ value: 'OT' });
+			expect(trk.comments()).toEqual([
+				'Rating exam claimed by Sam Teacher. (through training.flyindycenter.com)'
+			]);
+			expect(await logged()).toMatchObject([{ event: 'exam.claimed', actor: '1000002' }]);
+			expect(await held()).toBe('1000002');
+			// One exam post, edited once: it names the winner.
+			expect(larry.channel).toHaveLength(1);
+			expect(larry.edits).toHaveLength(1);
+			expect(JSON.stringify(larry.edits[0])).toContain('Claimed by OT');
+			expect(larry.direct).toEqual([]);
+		});
+
+		it('lets exactly one of two claims started together through', async () => {
+			const { trk, claim } = racing();
+
+			const answers = await Promise.all([claim('1000001'), claim('1000002')]);
+
+			const won = answers.filter((answer) => 'flowDone' in (answer as object));
+			expect(won).toEqual([{ flowDone: 'Exam claimed for Jo Rivera.' }]);
+			expect(answers.filter((answer) => answer !== won[0])).toMatchObject([REFUSED]);
+			expect(names(trk)).toHaveLength(1);
+			expect(trk.comments()).toHaveLength(1);
+			expect(await logged()).toHaveLength(1);
+		});
+	});
+
 	// As it always has: leave is not asked of a claim.
 	it('lets a teacher on leave who examines the course claim it', async () => {
 		await addRequest({ status: 'rating-exam' });
