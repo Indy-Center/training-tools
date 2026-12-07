@@ -911,7 +911,10 @@ course's dates (`request.vatusa-assigned`, `request.vatusa-completed`) and a
 failed exam (`request.exam-failed`). The rest is logged where it happens: a
 request made (`request.made`), a student's own withdrawal (a `request.status`),
 a changed course or next lesson, keep in line and its end, close for good, a
-lesson started, a session report filed.
+training admin's retry of a filing (`request.filing-retried`, with how it
+went), a lesson started, a session report filed. A member's `roster.left` is
+under the training admin when they let a held roster removal apply, and under
+nobody when the cron removed them.
 
 **Who did it is not passed down.** `locals.db` is made for each request, and
 `handle` names the signed-in member on it (`actingAs()`) for any request but a

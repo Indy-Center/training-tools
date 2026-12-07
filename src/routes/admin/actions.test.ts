@@ -10,6 +10,8 @@ import { testDb } from '$lib/server/test-db';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { syncStateTable } from '$lib/db/schema/sync-state';
+import { activityLogTable } from '$lib/db/schema/activity-log';
+import { actingAs } from '$lib/server/activity';
 import { syncRoster } from '$lib/server/roster';
 import { DROPDOWN_STATE_KEY } from '$lib/server/teachers/dropdowns';
 import { fetchRoster } from '$lib/server/vatusa';
@@ -221,6 +223,24 @@ describe('/admin requests not on the board', () => {
 		expect((await row('req-1'))?.jiraIssueKey).toBe('TRK-901');
 		expect(toasts(jar)).toEqual([{ level: 'success', message: 'Filed on the board.' }]);
 		expect(((await load(loadEvent())) as { stuck: unknown[] }).stuck).toEqual([]);
+	});
+
+	it('logs the retry on the student, under the admin, either way it went', async () => {
+		await unfiled(5);
+		actingAs(db, '9990001');
+
+		trkCreates({ refusal: 'Course is not valid.' });
+		await actions.retry(retryEvent('req-1'));
+		trkCreates({ key: 'TRK-901' });
+		await actions.retry(retryEvent('req-1'));
+
+		const logged = (await db.select().from(activityLogTable)).filter(
+			(entry) => entry.event === 'request.filing-retried'
+		);
+		expect(logged.map((entry) => [entry.cid, entry.actor, entry.detail?.note]).sort()).toEqual([
+			['1000100', '9990001', 'Filed on the board'],
+			['1000100', '9990001', 'Jira refused it again']
+		]);
 	});
 
 	it('says so in the panel when Jira refuses it again, and raises no toast', async () => {

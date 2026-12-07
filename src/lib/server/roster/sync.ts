@@ -8,7 +8,7 @@ import {
 	type RosterMembership
 } from '$lib/db/schema/roster';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
-import { activityInsert, runInBatches } from '$lib/server/activity';
+import { activityInsert, actorOf, runInBatches } from '$lib/server/activity';
 import { overLimitError } from '$lib/server/change-limit';
 import { syncMembers } from '$lib/server/discord/larry';
 
@@ -380,7 +380,10 @@ export async function syncRoster(
 			})
 		),
 		...restoredCids.map((cid) => activityInsert(db, { cid, event: 'roster.returned', at: now })),
-		...removedCids.map((cid) => activityInsert(db, { cid, event: 'roster.left', at: now }))
+		// Under the training admin who let a held removal apply; nobody for the cron.
+		...removedCids.map((cid) =>
+			activityInsert(db, { cid, event: 'roster.left', actor: actorOf(db), at: now })
+		)
 	]);
 
 	if (holdUntil) {

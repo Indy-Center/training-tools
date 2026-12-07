@@ -58,6 +58,8 @@ export const ACTIVITY_EVENTS = [
 	'request.kept-in-line',
 	'request.keep-ended',
 	'request.closed',
+	// A training admin's retry of a request Jira had refused: `note` is how it went.
+	'request.filing-retried',
 	'lesson.started',
 	'report.filed'
 ] as const;
@@ -97,6 +99,7 @@ export const REQUEST_EVENTS: readonly ActivityEvent[] = [
 	'request.kept-in-line',
 	'request.keep-ended',
 	'request.closed',
+	'request.filing-retried',
 	'lesson.started',
 	'report.filed'
 ];
@@ -138,6 +141,7 @@ export const ACTIVITY_LABELS: Record<ActivityEvent, string> = {
 	'request.kept-in-line': 'Kept in line while off the roster',
 	'request.keep-ended': 'No longer kept in line',
 	'request.closed': 'Request closed for good',
+	'request.filing-retried': 'Filing on the board retried',
 	'lesson.started': 'Lesson started',
 	'report.filed': 'Session report filed'
 };

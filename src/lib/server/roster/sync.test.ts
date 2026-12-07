@@ -7,6 +7,7 @@ import { rosterMembersTable } from '$lib/db/schema/roster';
 import { activityLogTable } from '$lib/db/schema/activity-log';
 import { fetchRoster } from '$lib/server/vatusa';
 import { syncStateTable } from '$lib/db/schema/sync-state';
+import { actingAs } from '$lib/server/activity';
 import {
 	parseFacilityJoin,
 	readRosterHold,
@@ -162,6 +163,31 @@ describe('syncRoster — removals', () => {
 		expect(result.removed).toBe(8);
 		expect(await active()).toEqual(cids(1, 152));
 		expect(await events('roster.left')).toEqual(cids(153, 160));
+	});
+
+	it('logs a removal under nobody for the cron, and under the admin who let a held one apply', async () => {
+		const actors = async () => [
+			...new Set(
+				(await db.select().from(activityLogTable))
+					.filter((row) => row.event === 'roster.left')
+					.map((row) => row.actor)
+			)
+		];
+
+		vatusaAnswers(cids(1, 158));
+		await syncRoster(db, at(0));
+		expect(await actors()).toEqual([null]);
+
+		vatusaAnswers(cids(1, 140));
+		await expect(syncRoster(db, at(1))).rejects.toThrow();
+		await writeRosterRelease(
+			db,
+			cids(141, 158).map((cid) => String(cid))
+		);
+		actingAs(db, '9990001');
+		vatusaAnswers(cids(1, 140));
+		await syncRoster(db, at(2));
+		expect(await actors()).toEqual([null, '9990001']);
 	});
 
 	it('removes nobody over the limit, but still adds those present, and throws', async () => {

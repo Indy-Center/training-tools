@@ -201,7 +201,11 @@ export async function retryFiling(
 
 	if (!enrollment) return 'not-unfiled';
 
-	return (await fileWithJira(db, env, enrollment)) ? 'filed' : 'failed';
+	const filed = await fileWithJira(db, env, enrollment);
+	await logOnRequest(db, enrollment, 'request.filing-retried', {
+		note: filed ? 'Filed on the board' : 'Jira refused it again'
+	});
+	return filed ? 'filed' : 'failed';
 }
 
 export type SubmitResult = {
