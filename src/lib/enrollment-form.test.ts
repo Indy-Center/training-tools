@@ -159,15 +159,23 @@ describe('the draft kept across an expired sign-in', () => {
 		expect(enrollDraftFrom(new FormData()).agreed).toBe(false);
 	});
 
+	// The form's page, with a query: the return URL is absolute and drops it.
+	const pageUrl = new URL('https://training.example/?course=S2');
+	const SIGN_IN = `/login?return_url=${encodeURIComponent('https://training.example/')}`;
+
 	it('on a 401 saves the answers and goes to sign in, back to /', () => {
 		const storage = memory();
 		const go: string[] = [];
-		const handled = keepDraftAndSignIn({ type: 'error', status: 401 }, answers, storage, (u) =>
-			go.push(u)
+		const handled = keepDraftAndSignIn(
+			{ type: 'error', status: 401 },
+			answers,
+			storage,
+			(u) => go.push(u),
+			pageUrl
 		);
 		expect(handled).toBe(true);
 		expect(JSON.parse(storage.items.get(ENROLL_DRAFT_KEY) ?? '')).toEqual(answers);
-		expect(go).toEqual(['/login?return_url=%2F']);
+		expect(go).toEqual([SIGN_IN]);
 	});
 
 	it('still goes to sign in when storage refuses the draft', () => {
@@ -178,8 +186,14 @@ describe('the draft kept across an expired sign-in', () => {
 				throw new Error('full');
 			}
 		};
-		keepDraftAndSignIn({ type: 'error', status: 401 }, answers, refusing, (u) => go.push(u));
-		expect(go).toEqual(['/login?return_url=%2F']);
+		keepDraftAndSignIn(
+			{ type: 'error', status: 401 },
+			answers,
+			refusing,
+			(u) => go.push(u),
+			pageUrl
+		);
+		expect(go).toEqual([SIGN_IN]);
 	});
 
 	it.each([
@@ -190,7 +204,7 @@ describe('the draft kept across an expired sign-in', () => {
 	])('leaves a $type result with status $status alone', (result) => {
 		const storage = memory();
 		const go: string[] = [];
-		expect(keepDraftAndSignIn(result, answers, storage, (u) => go.push(u))).toBe(false);
+		expect(keepDraftAndSignIn(result, answers, storage, (u) => go.push(u), pageUrl)).toBe(false);
 		expect(storage.items.size).toBe(0);
 		expect(go).toEqual([]);
 	});

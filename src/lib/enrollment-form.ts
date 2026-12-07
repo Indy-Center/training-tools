@@ -134,13 +134,15 @@ export function isExpiredSignIn(result: { type: string; status?: number }): bool
 /**
  * On an expired sign-in: keep the answers, then go to sign in and back to `/` by
  * a full page load. Any other result is left alone (returns false). Keeping
- * fails quietly: without storage they still get to sign in.
+ * fails quietly: without storage they still get to sign in. `pageUrl` is the
+ * page's own URL, as a return URL must be absolute.
  */
 export function keepDraftAndSignIn(
 	result: { type: string; status?: number },
 	answers: EnrollDraft,
 	storage: DraftStorage | null,
-	signIn: (url: string) => void
+	signIn: (url: string) => void,
+	pageUrl: URL
 ): boolean {
 	if (!isExpiredSignIn(result)) return false;
 	try {
@@ -148,7 +150,7 @@ export function keepDraftAndSignIn(
 	} catch {
 		// A convenience only.
 	}
-	signIn(loginUrl('/'));
+	signIn(loginUrl(new URL('/', pageUrl).href));
 	return true;
 }
 

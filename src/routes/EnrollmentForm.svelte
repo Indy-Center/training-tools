@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import {
 		Alert,
@@ -136,8 +137,12 @@
 		return async ({ result, update }) => {
 			// The sign-in expired under the form: keep the answers and sign in again.
 			if (
-				keepDraftAndSignIn(result, enrollDraftFrom(formData), browserDraftStorage(), (url) =>
-					window.location.assign(url)
+				keepDraftAndSignIn(
+					result,
+					enrollDraftFrom(formData),
+					browserDraftStorage(),
+					(url) => window.location.assign(url),
+					page.url
 				)
 			) {
 				return;
