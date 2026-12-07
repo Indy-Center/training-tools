@@ -102,8 +102,9 @@
 			<PagedList items={rows} perPage={PER_PAGE} label="Training record pages">
 				{#snippet children(shown)}
 					{#each shown as record (record.key)}
-						<li class="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 px-4 py-3">
-							<div class="flex min-w-0 flex-col gap-1">
+						<!-- The row never wraps: its button keeps the right edge, and the text beside it wraps. -->
+						<li class="flex items-start justify-between gap-x-4 px-4 py-3">
+							<div class="flex min-w-0 flex-1 flex-col gap-1">
 								<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
 									<span class="text-muted-foreground">{@render day(record)}</span>
 									{#if record.lesson}
@@ -138,21 +139,23 @@
 										.join(' · ')}
 								</Text>
 							</div>
-							{#if record.lesson}
-								{#if record.lesson.linked}
-									<Button size="sm" variant="secondary" href="/gradesheets/{record.lesson.id}">
-										Gradesheet<span class="sr-only"
-											>, {record.lesson.plan}, <Time value={record.day} show="date" /></span
+							<div class="shrink-0">
+								{#if record.lesson}
+									{#if record.lesson.linked}
+										<Button size="sm" variant="secondary" href="/gradesheets/{record.lesson.id}">
+											Gradesheet<span class="sr-only"
+												>, {record.lesson.plan}, <Time value={record.day} show="date" /></span
+											>
+										</Button>
+									{/if}
+								{:else}
+									<Button size="sm" variant="secondary" onclick={() => view(record)}>
+										View<span class="sr-only"
+											>, {record.position}, <Time value={record.day} show="date" /></span
 										>
 									</Button>
 								{/if}
-							{:else}
-								<Button size="sm" variant="secondary" onclick={() => view(record)}>
-									View<span class="sr-only"
-										>, {record.position}, <Time value={record.day} show="date" /></span
-									>
-								</Button>
-							{/if}
+							</div>
 						</li>
 					{/each}
 				{/snippet}
