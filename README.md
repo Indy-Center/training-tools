@@ -898,11 +898,23 @@ A request's actions are logged on the **student's** CID through `logRequestEvent
 released (`exam.claimed`, `exam.released`), an examiner allowed over the 40% rule,
 a placing, a discarded lesson. They show on `/students/{cid}`; the exam two also
 show on the examiner's `/teachers/{cid}` (`getTimeline(…, { examiner: true })`).
-A placing's reason (`detail.reason`) is read by training admins only. A failed
-rating exam is not logged: `/students/{cid}` passes each request's `re_failed_on`
-(`getTimeline(…, { examFails })`) and the row "Rating exam not passed" is drawn
-from it, on that day with no time or actor and the course as its tag, so it
-follows the card's date; `/teachers/{cid}` has none. The
+A placing's reason (`detail.reason`) is read by training admins only. A changed
+availability is logged too (`request.availability`, by `saveAvailability()`),
+under whoever changed it, with the course and never the text.
+
+**A student's training is drawn, not logged.** `/students/{cid}` passes their
+requests and gradesheets (`getTimeline(…, { student })`, `fromStudent()`), and
+each gives lines of the Log with the course as its tag: "Requested training"
+(and who enrolled them, when staff did), "VATUSA Academy course assigned" and
+"passed", "Teacher assigned", "Rating exam not passed" (the card's days, shown
+as a date with no time), each lesson under its teacher with its stored result,
+a lesson voided, and where the request stands or how it ended on
+`status_since` ("Recommended for the rating exam", "Moved to Needs CATP",
+"Moved to Audit", "Course completed", "Removed from training", "Withdrew from
+training"). So every student has them with no backfill and a line follows its
+date. A request keeps only where it stands now: stages it passed through
+before, and a change of teacher, have no line. `/teachers/{cid}` has none of
+these. On `/students/{cid}` the Log sits under Enrollments. The
 student's own `/` never reads `activity_log`. A refused action logs nothing.
 
 **Comments** are notes staff and teachers leave about a controller (`comments`

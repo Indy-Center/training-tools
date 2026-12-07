@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
+import { activityLogTable } from '$lib/db/schema/activity-log';
 import {
 	enrollmentsTable,
 	type Enrollment,
@@ -160,6 +161,28 @@ describe('saveAvailability: contact', () => {
 
 		expect(Object.keys(trk.writes('TRK-1')[0])).toEqual([JIRA_FIELDS.availability]);
 		expect((await row()).notificationPreference).toBe('discord');
+	});
+
+	it('logs a changed availability on the student, under who changed it, without the text', async () => {
+		const { env } = await setUp({ notificationPreference: 'discord' });
+
+		await save(env, 'Weeknights');
+		// Contact alone, and the same text again, log nothing.
+		await save(env, 'Weeknights', STUDENT_ACTOR, undefined, 'email');
+		await save(env, 'Weeknights');
+
+		const student = (await row()).cid;
+		const logged = await db
+			.select()
+			.from(activityLogTable)
+			.where(eq(activityLogTable.event, 'request.availability'));
+		expect(logged).toHaveLength(1);
+		expect(logged[0]).toMatchObject({
+			cid: student,
+			event: 'request.availability',
+			actor: student,
+			detail: { note: 'S-GC' }
+		});
 	});
 
 	it('changes nothing when both are as they were', async () => {

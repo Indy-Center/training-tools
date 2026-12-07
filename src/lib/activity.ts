@@ -38,7 +38,10 @@ export const ACTIVITY_EVENTS = [
 	'exam.released',
 	'exam.examiner-allowed',
 	'request.placed',
-	'lesson.discarded'
+	'lesson.discarded',
+	// When the student can train, changed by them or for them: `note` is the
+	// course, never the text.
+	'request.availability'
 ] as const;
 export type ActivityEvent = (typeof ACTIVITY_EVENTS)[number];
 
@@ -61,7 +64,8 @@ export const REQUEST_EVENTS: readonly ActivityEvent[] = [
 	'exam.released',
 	'exam.examiner-allowed',
 	'request.placed',
-	'lesson.discarded'
+	'lesson.discarded',
+	'request.availability'
 ];
 
 /** The exam events shown on the actor's `/teachers/[cid]` as well as the student's page. */
@@ -86,5 +90,6 @@ export const ACTIVITY_LABELS: Record<ActivityEvent, string> = {
 	'exam.released': 'Exam released',
 	'exam.examiner-allowed': 'Examiner allowed',
 	'request.placed': 'Placed at a lesson plan',
-	'lesson.discarded': 'Lesson discarded'
+	'lesson.discarded': 'Lesson discarded',
+	'request.availability': 'Training availability changed'
 };

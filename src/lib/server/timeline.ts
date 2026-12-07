@@ -3,6 +3,9 @@ import type { Database } from '$lib/server/db';
 import { activityLogTable, type ActivityLogEntry } from '$lib/db/schema/activity-log';
 import { certificationsTable, type Certification } from '$lib/db/schema/certifications';
 import type { Comment } from '$lib/db/schema/comments';
+import type { Enrollment } from '$lib/db/schema/enrollments';
+import type { Gradesheet } from '$lib/db/schema/gradesheets';
+import { RESULT_BADGE } from '$lib/lesson-result';
 import { getComments } from '$lib/server/comments';
 import { teacherQualificationsTable, type TeacherQualification } from '$lib/db/schema/teachers';
 import {
@@ -185,25 +188,109 @@ function fromComment(row: Comment): TimelineEntry {
 	};
 }
 
-/** A request's failed rating exam, as its card's RE Failed holds it. */
-export type ExamFail = { course: string; reFailedOn: string };
+/**
+ * A student's training as their log draws it: their requests and the lessons
+ * filed for them. Read from what each row holds now, not from logged events,
+ * so every student has it with no backfill and a line follows its date if the
+ * card's changes.
+ */
+export type StudentHistory = {
+	requests: readonly Pick<
+		Enrollment,
+		| 'id'
+		| 'course'
+		| 'status'
+		| 'createdAt'
+		| 'enrolledBy'
+		| 'vatusaAssignedOn'
+		| 'vatusaCompletedOn'
+		| 'teacherAssignedOn'
+		| 'reFailedOn'
+		| 'statusSince'
+		| 'withdrawnAt'
+	>[];
+	lessons: readonly Pick<
+		Gradesheet,
+		| 'enrollmentId'
+		| 'planCode'
+		| 'planTitle'
+		| 'teacherCid'
+		| 'startedAt'
+		| 'result'
+		| 'voidedAt'
+		| 'voidedByCid'
+	>[];
+};
+
+/** Where a request stands or how it ended, as the line dated `statusSince` says it. */
+const STANDING: Partial<Record<string, string>> = {
+	'rating-exam': 'Recommended for the rating exam',
+	'needs-catp': 'Moved to Needs CATP',
+	'certification-update': 'Moved to Audit',
+	completed: 'Course completed',
+	removed: 'Removed from training',
+	withdrawn: 'Withdrew from training'
+};
 
 /**
- * A failed rating exam, from the request's stored day rather than a logged
- * event: it follows the card's date, and has no actor. Noon UTC is that day
- * in every zone the facility's members read it in.
+ * The lines of a student's training. A card's date is a facility day with no
+ * time (`day`): noon UTC is that day in every zone the facility's members
+ * read it in. A request keeps only where it stands now, so one line says
+ * that; the stages it passed through before are not kept.
  */
-function fromExamFail(fail: ExamFail): TimelineEntry {
-	return {
-		at: new Date(`${fail.reFailedOn}T12:00:00Z`),
-		day: true,
-		kind: 'request',
-		title: 'Rating exam not passed',
-		detail: null,
-		actor: null,
-		tag: fail.course,
-		flag: null
+function fromStudent(history: StudentHistory): TimelineEntry[] {
+	const entries: TimelineEntry[] = [];
+	const line = (
+		tag: string,
+		title: string,
+		at: Date,
+		more: Partial<Pick<TimelineEntry, 'day' | 'detail' | 'actor'>> = {}
+	) =>
+		entries.push({
+			at,
+			kind: 'request',
+			title,
+			detail: null,
+			actor: null,
+			tag,
+			flag: null,
+			...more
+		});
+	const onDay = (tag: string, title: string, day: string | null) => {
+		if (day) line(tag, title, new Date(`${day}T12:00:00Z`), { day: true });
 	};
+
+	for (const request of history.requests) {
+		const { course } = request;
+		// Latest first, so lines on one day read newest first as the rest of the log does.
+		const standing = STANDING[request.status];
+		const since = request.status === 'withdrawn' ? request.withdrawnAt : request.statusSince;
+		if (standing && (since ?? request.statusSince)) {
+			line(course, standing, (since ?? request.statusSince)!);
+		}
+		onDay(course, 'Rating exam not passed', request.reFailedOn);
+		onDay(course, 'Teacher assigned', request.teacherAssignedOn);
+		onDay(course, 'VATUSA Academy course passed', request.vatusaCompletedOn);
+		onDay(course, 'VATUSA Academy course assigned', request.vatusaAssignedOn);
+		line(course, 'Requested training', request.createdAt, {
+			detail: request.enrolledBy ? `Enrolled by ${request.enrolledBy}` : null
+		});
+	}
+
+	const courseOf = new Map(history.requests.map((request) => [request.id, request.course]));
+	for (const lesson of history.lessons) {
+		const tag = courseOf.get(lesson.enrollmentId);
+		if (!tag) continue;
+		const plan = `${lesson.planCode} ${lesson.planTitle}`;
+		line(tag, `Lesson: ${plan}`, lesson.startedAt, {
+			detail: RESULT_BADGE[lesson.result].label,
+			actor: lesson.teacherCid
+		});
+		if (lesson.voidedAt) {
+			line(tag, `Lesson voided: ${plan}`, lesson.voidedAt, { actor: lesson.voidedByCid });
+		}
+	}
+	return entries;
 }
 
 /** Merge the sources, newest first. Pure. */
@@ -212,8 +299,8 @@ export function buildTimeline(input: {
 	qualifications: readonly TeacherQualification[];
 	certifications: readonly Certification[];
 	comments?: readonly Comment[];
-	/** The student's requests that hold a failed rating exam's day. */
-	examFails?: readonly ExamFail[];
+	/** Their requests and lessons, for the student's page. */
+	student?: StudentHistory;
 	/** Show the reasons only training admins read (a placing's). */
 	reasons?: boolean;
 }): TimelineEntry[] {
@@ -225,7 +312,7 @@ export function buildTimeline(input: {
 		...fromQualifications(input.qualifications),
 		...fromCertifications(input.certifications),
 		...(input.comments ?? []).map(fromComment),
-		...(input.examFails ?? []).map(fromExamFail)
+		...(input.student ? fromStudent(input.student) : [])
 	].sort((a, b) => b.at.getTime() - a.at.getTime());
 }
 
@@ -241,7 +328,7 @@ export async function getTimeline(
 		comments?: false;
 		reasons?: boolean;
 		examiner?: boolean;
-		examFails?: readonly ExamFail[];
+		student?: StudentHistory;
 	}
 ): Promise<(TimelineEntry & { kind: Exclude<TimelineKind, 'comment'> })[]>;
 export async function getTimeline(
@@ -251,7 +338,7 @@ export async function getTimeline(
 		comments: boolean;
 		reasons?: boolean;
 		examiner?: boolean;
-		examFails?: readonly ExamFail[];
+		student?: StudentHistory;
 	}
 ): Promise<TimelineEntry[]>;
 export async function getTimeline(
@@ -261,10 +348,10 @@ export async function getTimeline(
 		comments?: boolean;
 		reasons?: boolean;
 		examiner?: boolean;
-		examFails?: readonly ExamFail[];
+		student?: StudentHistory;
 	} = {}
 ): Promise<TimelineEntry[]> {
-	// `examFails`: the student's requests with a failed rating exam's day, for the student's page only.
+	// `student`: their requests and lessons, for the student's page only.
 	// `examiner`: also the exams this person claimed or released, which are logged on their students.
 	const own = eq(activityLogTable.cid, cid);
 	const [activity, qualifications, certifications, comments] = await Promise.all([
@@ -292,7 +379,7 @@ export async function getTimeline(
 		qualifications,
 		certifications,
 		comments,
-		examFails: options.examFails,
+		student: options.student,
 		reasons: options.reasons
 	});
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ActivityLogEntry } from '$lib/db/schema/activity-log';
 import type { Certification } from '$lib/db/schema/certifications';
 import type { TeacherQualification } from '$lib/db/schema/teachers';
-import { buildTimeline, describeActivity } from './timeline';
+import { buildTimeline, describeActivity, type StudentHistory } from './timeline';
 
 const t = (iso: string) => new Date(iso);
 
@@ -14,6 +14,26 @@ function activity(overrides: Partial<ActivityLogEntry>): ActivityLogEntry {
 		detail: null,
 		actor: null,
 		at: t('2026-01-01T00:00:00Z'),
+		...overrides
+	};
+}
+
+/** A student's request as the log reads it. */
+function request(
+	overrides: Partial<StudentHistory['requests'][number]>
+): StudentHistory['requests'][number] {
+	return {
+		id: 'req-1',
+		course: 'S-GC',
+		status: 'in-training',
+		createdAt: t('2026-09-01T12:00:00Z'),
+		enrolledBy: null,
+		vatusaAssignedOn: null,
+		vatusaCompletedOn: null,
+		teacherAssignedOn: null,
+		reFailedOn: null,
+		statusSince: null,
+		withdrawnAt: null,
 		...overrides
 	};
 }
@@ -146,12 +166,13 @@ describe('buildTimeline', () => {
 			activity: [activity({ id: 'later', at: t('2026-11-20T00:00:00Z') })],
 			qualifications: [],
 			certifications: [],
-			examFails: [{ course: 'S-GC', reFailedOn: '2026-11-18' }]
+			student: { requests: [request({ reFailedOn: '2026-11-18' })], lessons: [] }
 		});
 
 		expect(entries.map((e) => e.title)).toEqual([
 			'Joined the ZID roster',
-			'Rating exam not passed'
+			'Rating exam not passed',
+			'Requested training'
 		]);
 		expect(entries[1]).toEqual({
 			at: t('2026-11-18T12:00:00Z'),
@@ -163,6 +184,74 @@ describe('buildTimeline', () => {
 			tag: 'S-GC',
 			flag: null
 		});
+	});
+
+	it('draws a student’s training from their requests and lessons, newest first', () => {
+		const entries = buildTimeline({
+			activity: [],
+			qualifications: [],
+			certifications: [],
+			student: {
+				requests: [
+					request({
+						status: 'completed',
+						enrolledBy: 'Ada Admin',
+						vatusaAssignedOn: '2026-09-02',
+						vatusaCompletedOn: '2026-09-05',
+						teacherAssignedOn: '2026-09-10',
+						statusSince: t('2026-11-20T15:00:00Z')
+					})
+				],
+				lessons: [
+					{
+						enrollmentId: 'req-1',
+						planCode: 'X-GC-1',
+						planTitle: 'Finding your way around',
+						teacherCid: '9',
+						startedAt: t('2026-09-12T15:00:00Z'),
+						result: 'not-passed',
+						voidedAt: t('2026-09-13T15:00:00Z'),
+						voidedByCid: '8'
+					}
+				]
+			}
+		});
+
+		expect(entries.map((e) => [e.title, e.detail, e.actor, e.day ?? false])).toEqual([
+			['Course completed', null, null, false],
+			['Lesson voided: X-GC-1 Finding your way around', null, '8', false],
+			['Lesson: X-GC-1 Finding your way around', 'Not passed', '9', false],
+			['Teacher assigned', null, null, true],
+			['VATUSA Academy course passed', null, null, true],
+			['VATUSA Academy course assigned', null, null, true],
+			['Requested training', 'Enrolled by Ada Admin', null, false]
+		]);
+		expect(new Set(entries.map((e) => `${e.kind} ${e.tag}`))).toEqual(new Set(['request S-GC']));
+	});
+
+	it('says where an open request stands, and when a withdrawn one was withdrawn', () => {
+		const titles = (status: string, more = {}) =>
+			buildTimeline({
+				activity: [],
+				qualifications: [],
+				certifications: [],
+				student: {
+					requests: [
+						request({ status: status as never, statusSince: t('2026-10-01T00:00:00Z'), ...more })
+					],
+					lessons: []
+				}
+			}).map((e) => [e.title, e.at.toISOString().slice(0, 10)]);
+
+		expect(titles('waitlist')).toEqual([['Requested training', '2026-09-01']]);
+		expect(titles('in-training')).toEqual([['Requested training', '2026-09-01']]);
+		expect(titles('rating-exam')[0]).toEqual(['Recommended for the rating exam', '2026-10-01']);
+		expect(titles('needs-catp')[0][0]).toBe('Moved to Needs CATP');
+		expect(titles('removed')[0][0]).toBe('Removed from training');
+		expect(titles('withdrawn', { withdrawnAt: t('2026-10-03T00:00:00Z') })[0]).toEqual([
+			'Withdrew from training',
+			'2026-10-03'
+		]);
 	});
 
 	it('words the request events, and shows a placing’s reason only when asked', () => {

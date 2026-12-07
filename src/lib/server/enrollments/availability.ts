@@ -11,6 +11,7 @@ import { NOTIFICATION_LABELS } from '$lib/enrollment-status';
 import { isInRestoreWindow } from '$lib/roster-removal';
 import { teacherNamed } from '$lib/teachers';
 import { SITE_URL } from '$lib/config';
+import { logRequestEvent } from '$lib/server/activity';
 import { adf } from '$lib/server/jira/enrollment';
 import { JIRA_FIELDS, JIRA_NOTIFICATION_OPTIONS } from '$lib/server/jira/fields';
 import { updateIssueFields } from '$lib/server/jira/progress';
@@ -155,6 +156,17 @@ export async function saveAvailability(
 				...(contactChanged ? { notificationPreference: contact! } : {})
 			})
 			.where(and(eq(enrollmentsTable.id, enrollment.id), isNull(enrollmentsTable.withdrawnAt)));
+	}
+
+	// A line of the student's log: that it changed and who changed it, never the text.
+	const by = actor.kind === 'student' ? enrollment.cid : actor.cid;
+	if (availabilityChanged && by) {
+		await logRequestEvent(db, {
+			cid: enrollment.cid,
+			event: 'request.availability',
+			actor: by,
+			note: enrollment.course
+		});
 	}
 
 	return {

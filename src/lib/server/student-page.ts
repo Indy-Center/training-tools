@@ -1,6 +1,7 @@
 import { desc, eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
+import { gradesheetsTable } from '$lib/db/schema/gradesheets';
 import { teachersTable } from '$lib/db/schema/teachers';
 import { enrollmentPagePath } from '$lib/card-page';
 import { findCourse } from '$lib/courses';
@@ -114,16 +115,17 @@ export async function readStudentPage(
 	// The comments' own rule: not for the controller they are about.
 	const comments = maySeeComments(session.user.cid, cid);
 
+	// Every lesson filed for them, voided ones too: lines of their log.
+	const lessons = await db.select().from(gradesheetsTable).where(eq(gradesheetsTable.cid, cid));
+
 	const [held, timeline, people, teachers, teacherRow] = await Promise.all([
 		getHeldCredentials(db, cid),
 		// A placing's reason is a training admin's to read.
 		getTimeline(db, cid, {
 			comments,
 			reasons: isTrainingAdmin(session.roles),
-			// A failed rating exam stays in their history once its request closes.
-			examFails: requests.flatMap(({ course, reFailedOn }) =>
-				reFailedOn ? [{ course, reFailedOn }] : []
-			)
+			// Their training, from each request and lesson as it stands: it stays once a request closes.
+			student: { requests, lessons }
 		}),
 		getPeople(db),
 		// Identity is asked only when a card names a teacher.

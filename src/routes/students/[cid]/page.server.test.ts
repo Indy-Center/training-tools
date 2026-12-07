@@ -4,7 +4,7 @@ import { certificationsTable } from '$lib/db/schema/certifications';
 import { teachersTable } from '$lib/db/schema/teachers';
 import { testDb } from '$lib/server/test-db';
 import { IDENTITY_ENV, fakeIdentity, testSession } from '$lib/testing/identity';
-import { STUDENT, TEACHER, seedStudent } from '$lib/testing/seed';
+import { STUDENT, TEACHER, seedGradesheet, seedStudent } from '$lib/testing/seed';
 import { load } from './+page.server';
 import { load as redirectLoad } from '../../certifications/[cid]/+page.server';
 
@@ -104,7 +104,26 @@ describe('/students/[cid] load', () => {
 		expect(data.teacherPage).toBe(true);
 	});
 
-	it('puts a request’s failed rating exam in the timeline, whatever its status', async () => {
+	it('puts their requests and lessons in the log, a lesson under its teacher', async () => {
+		const db = testDb();
+		const { users } = await seed(db, {
+			request: { createdAt: new Date('2026-09-01T12:00:00Z'), teacherAssignedOn: '2026-09-10' }
+		});
+		await seedGradesheet(db, { startedAt: new Date('2026-09-12T15:00:00Z') });
+
+		const data = await run(db, { cid: '2000001', roles: ADMIN }, STUDENT.cid, users);
+
+		expect(data.timeline.map((e: any) => [e.tag, e.title, e.actor])).toEqual([
+			['A-GC', 'Requested training', null],
+			['S-GC', 'Lesson: X-GC-1 Made-up lesson X-GC-1', TEACHER.cid],
+			['S-GC', 'Teacher assigned', null],
+			['S-GC', 'Requested training', null]
+		]);
+		expect(data.timeline[1].detail).toBe('Passed');
+		expect(data.names[TEACHER.cid]).toBe('Sam Teacher');
+	});
+
+	it('puts a request’s failed rating exam in the log, whatever its status', async () => {
 		const db = testDb();
 		const { users } = await seed(db, {
 			request: {
@@ -116,7 +135,7 @@ describe('/students/[cid] load', () => {
 
 		const data = await run(db, { cid: '2000001', roles: ADMIN }, STUDENT.cid, users);
 
-		expect(data.timeline).toEqual([
+		expect(data.timeline).toContainEqual(
 			expect.objectContaining({
 				kind: 'request',
 				title: 'Rating exam not passed',
@@ -124,7 +143,7 @@ describe('/students/[cid] load', () => {
 				day: true,
 				actor: null
 			})
-		]);
+		);
 	});
 
 	it('gives a teacher qualified on the course the timeline, requests and holds, but no email or controls', async () => {
@@ -138,7 +157,10 @@ describe('/students/[cid] load', () => {
 		expect(data).not.toHaveProperty('certifications');
 		expect(data).not.toHaveProperty('endorsements');
 		expect(data.holds).toEqual({ certification: null, endorsements: [] });
-		expect(data.timeline).toEqual([]);
+		expect(data.timeline.map((e: any) => e.title)).toEqual([
+			'Requested training',
+			'Requested training'
+		]);
 		expect(data.enrollments.map((e: any) => e.href)).toEqual([
 			null,
 			`/students/${STUDENT.cid}/enrollments/TRK-1`
