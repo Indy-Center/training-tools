@@ -2643,7 +2643,8 @@ When you change `agreement.md` in a way that alters what a student agrees to,
 
 The Training Admin keeps a list of links for teachers in the CMS (payload's
 "Teacher resources", in its Training group). Every teacher sees them on
-`/teach`, last in the left column, in the CMS's order. A save in payload shows
+`/teach`, in the left column after Rating exams, two across on a wide screen,
+in the CMS's order. A save in payload shows
 within about five minutes. Each row is an icon, its title as a link, and an
 optional description beneath, drawn as plain text (never HTML).
 
