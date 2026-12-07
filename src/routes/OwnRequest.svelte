@@ -155,9 +155,7 @@
 		fields={{ id: request.id }}
 	/>
 	<!-- Where the request leads it takes the main column. On a phone what to know now stays first. -->
-	<div
-		class={['grid items-start gap-6 md:grid-cols-3', requestLeads && 'md:grid-rows-[auto_1fr]']}
-	>
+	<div class={['grid items-start gap-6 md:grid-cols-3', requestLeads && 'md:grid-rows-[auto_1fr]']}>
 		<div
 			class={[
 				'flex min-w-0 flex-col gap-6',
