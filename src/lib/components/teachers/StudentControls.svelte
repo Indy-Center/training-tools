@@ -15,7 +15,6 @@
 	} from '@indy-center/centerline-svelte';
 	import type { AfterTraining } from '$lib/course-completion';
 	import { vatusaEvaluationUrl } from '$lib/config';
-	import { examResultCopy } from '$lib/exam-result';
 	import { chosenStep, trainingCompleteCopy } from '$lib/mark-training-complete';
 	import ReleaseExamDialog from './ReleaseExamDialog.svelte';
 
@@ -23,8 +22,8 @@
 	 * What a teacher may do to one student, as the student-actions module
 	 * offers it (`teacherOffers()`): Teach or Resume as the main button, with
 	 * Change next lesson, File training report,
-	 * Mark training complete and Release this exam behind its arrow; Claim, VATUSA's
-	 * evaluation form, and Passed and Not passed, beside it. The page it sits on spreads `teacherActions` into its actions:
+	 * Mark training complete and Release this exam behind its arrow; Claim and VATUSA's
+	 * evaluation form beside it. The page it sits on spreads `teacherActions` into its actions:
 	 * each posts there, with the request's `id`.
 	 */
 	let {
@@ -97,7 +96,7 @@
 		...links
 	]);
 
-	/** Teach or Resume; else, unless Claim or the result is beside it, the first of the rest. */
+	/** Teach or Resume; else, unless Claim or the form is beside it, the first of the rest. */
 	const main = $derived<Item | null>(
 		offer.resume
 			? {
@@ -106,7 +105,7 @@
 				}
 			: offer.teach
 				? { label: 'Teach', href: `/teach/lesson/new?student=${student.cid}` }
-				: offer.claim || offer.result
+				: offer.claim || offer.evaluation
 					? null
 					: (more[0] ?? null)
 	);
@@ -137,19 +136,9 @@
 			confirmLabel: 'Claim this exam'
 		});
 	}
-
-	function result(outcome: 'passed' | 'not-passed') {
-		const copy = examResultCopy(outcome, student.name, student.course);
-		post(outcome === 'passed' ? 'completeExam' : 'failExam', {
-			title: copy.title,
-			message: `${copy.before}\n\n${copy.bold} ${copy.after}`,
-			confirmLabel: copy.confirmLabel,
-			danger: copy.tone === 'danger'
-		});
-	}
 </script>
 
-{#each ['claimExam', 'completeExam', 'failExam'] as action (action)}
+{#each ['claimExam'] as action (action)}
 	<form
 		method="POST"
 		action="?/{action}"
@@ -177,34 +166,11 @@
 	{#if offer.claim}
 		<Button {busy} onclick={claim}>Claim this exam</Button>
 	{/if}
-	<!--
-		The result is read from VATUSA by the `ctrs records` job once the form is
-		filed, so Passed and Not passed are the backup, behind the form's arrow.
-	-->
-	{#snippet results()}
-		<DropdownMenuItem onclick={() => result('passed')} disabled={busy}>Passed</DropdownMenuItem>
-		<DropdownMenuItem onclick={() => result('not-passed')} disabled={busy}
-			>Not passed</DropdownMenuItem
-		>
-	{/snippet}
+	<!-- The result is not recorded here: the `ctrs records` job reads it from VATUSA once filed. -->
 	{#if offer.evaluation}
-		<div class="flex">
-			<Button
-				class={offer.result ? 'rounded-r-none' : undefined}
-				href={vatusaEvaluationUrl(student.cid)}
-				target="_blank"
-				rel="noopener noreferrer">VATUSA evaluation form</Button
-			>
-			{#if offer.result}
-				<DropdownMenu label="Record {student.name}’s exam result here" attached>
-					{@render results()}
-				</DropdownMenu>
-			{/if}
-		</div>
-	{:else if offer.result}
-		<DropdownMenu label="Record {student.name}’s exam result" text="Record result">
-			{@render results()}
-		</DropdownMenu>
+		<Button href={vatusaEvaluationUrl(student.cid)} target="_blank" rel="noopener noreferrer"
+			>VATUSA evaluation form</Button
+		>
 	{/if}
 	{#if main}
 		<div class="flex">
