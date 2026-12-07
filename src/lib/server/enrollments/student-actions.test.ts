@@ -11,7 +11,7 @@ import {
 	teacherOffers,
 	teachesAnother,
 	type ActingTeacher,
-	type Standing,
+	type RequestStanding,
 	type StudentRequest
 } from './student-actions';
 import { CANT_TELL, type TrainingShares } from './training-share';
@@ -78,8 +78,8 @@ const nothing = {
 };
 
 /** Where the student stands: every lesson plan passed, or still one to go with TWR-2 next. */
-const done: Standing = { courseEnds: true, next: null };
-const midway: Standing = { courseEnds: false, next: 'TWR-2' };
+const done: RequestStanding = { courseEnds: true, next: null };
+const midway: RequestStanding = { courseEnds: false, next: 'TWR-2' };
 
 describe('teacherOffers', () => {
 	it('offers the assigned teacher Teach, Change next lesson and the report midway', async () => {

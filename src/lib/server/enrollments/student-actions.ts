@@ -127,7 +127,7 @@ export type OpenDraft = { id: string; planCode: string | null };
  * Where the student stands in their course, as `courseStanding()` reads it:
  * what Mark training complete and Change next lesson wait on.
  */
-export type Standing = {
+export type RequestStanding = {
 	/** The end of the course's rule is met: `courseEndRefusal()` has nothing to say. */
 	courseEnds: boolean;
 	/**
@@ -138,7 +138,7 @@ export type Standing = {
 };
 
 /** A standing not read: nothing that waits on it is offered. */
-export const UNREAD: Standing = { courseEnds: false, next: null };
+export const UNREAD: RequestStanding = { courseEnds: false, next: null };
 
 /** The actions a teacher is offered on one student's request. */
 export type TeacherOffers = {
@@ -175,7 +175,7 @@ export type TeacherOffers = {
 function mayChangeNext(
 	request: StudentRequest,
 	teacher: Parameters<typeof canCompleteTraining>[1],
-	standing: Standing
+	standing: RequestStanding
 ) {
 	return canCompleteTraining(request, teacher) && standing.next !== null;
 }
@@ -183,8 +183,8 @@ function mayChangeNext(
 /** A lesson plan Change next lesson offers. */
 export type PlanChoice = { id: string; code: string; title: string };
 
-/** `Standing`, with what a row shows of it. */
-export type CourseStanding = Standing & {
+/** `RequestStanding`, with what a row shows of it. */
+export type CourseStanding = RequestStanding & {
 	/** The last lesson filed and the next, as the student sees them (`ownLessons()`). */
 	lessons: OwnLessons;
 	/** Change next lesson's choices: every lesson plan of the kept edition that is not an exam. */
@@ -264,7 +264,7 @@ export async function teacherOffers(
 	levels: Levels,
 	shares: TrainingShares,
 	draft: OpenDraft | null = null,
-	standing: Standing = UNREAD,
+	standing: RequestStanding = UNREAD,
 	held: number | null = null
 ): Promise<TeacherOffers> {
 	const result = (await mayRecordExam(request, teacher, levels, shares)).ok;
