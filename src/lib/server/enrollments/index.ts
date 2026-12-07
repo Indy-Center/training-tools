@@ -2,6 +2,7 @@ import { and, asc, count, eq, isNull, lt, not, notInArray, sql } from 'drizzle-o
 import { isInRestoreWindow } from '$lib/roster-removal';
 import { isAtAudit, isOpenToStudent } from '$lib/own-standing';
 import type { Database } from '$lib/server/db';
+import { logOnRequest } from '$lib/server/activity';
 import {
 	CLOSED_ENROLLMENT_STATUSES,
 	enrollmentsTable,
@@ -400,6 +401,11 @@ export async function withdrawEnrollment(
 		.returning();
 
 	if (!withdrawn) return 'gone';
+	await logOnRequest(db, withdrawn, 'request.status', {
+		from: before.status,
+		to: 'withdrawn',
+		at: now
+	});
 
 	// Withdrawn is closed for good: its lesson drafts go with it, and the 40%
 	// rule's saved shares, if it was at Rating Exam.

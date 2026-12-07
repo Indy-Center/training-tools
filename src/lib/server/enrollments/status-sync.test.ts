@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
+import { actingAs } from '$lib/server/activity';
+import { loggedRequestEvents } from '$lib/testing/activity';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { teachersTable } from '$lib/db/schema/teachers';
 import { RE_INSTRUCTOR_FIELD, TEACHER_FIELD, type JiraStatusIssue } from '$lib/server/jira/status';
@@ -43,6 +45,31 @@ describe('applyIssueMove and status_since', () => {
 		const { outcome } = await applyIssueMove(db, issue('In Training', 'AB'), SEEN, NOW);
 		expect(outcome).toBe('updated');
 		expect(await since()).toEqual(SEEN);
+	});
+
+	it('logs what the card came to hold: the stage and the teacher, under nobody when Jira changed it', async () => {
+		await applyIssueMove(db, issue('In Training', 'AB'), SEEN, NOW);
+		// The same card again changes nothing, and logs nothing.
+		await applyIssueMove(db, issue('In Training', 'AB'), SEEN, NOW);
+
+		expect(await loggedRequestEvents(db)).toMatchObject([
+			{
+				cid: '1000001',
+				event: 'request.status',
+				actor: null,
+				detail: { course: 'S-LC', from: 'waitlist', to: 'in-training' }
+			},
+			{ event: 'request.teacher', actor: null, detail: { course: 'S-LC', from: null, to: 'AB' } }
+		]);
+	});
+
+	it('logs it under the member whose request is being served', async () => {
+		actingAs(db, '1000009');
+		await applyIssueMove(db, issue('Rating Exam'), SEEN, NOW);
+
+		expect(await loggedRequestEvents(db)).toMatchObject([
+			{ event: 'request.status', actor: '1000009', detail: { to: 'rating-exam' } }
+		]);
 	});
 
 	it('sets it to now when the move has no observedAt', async () => {

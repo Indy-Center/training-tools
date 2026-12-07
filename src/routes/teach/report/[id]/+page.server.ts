@@ -14,6 +14,7 @@ import {
 import { tellCoverReport } from '$lib/server/enrollments/cover-report';
 import { reportResult, reportRole } from '$lib/server/enrollments/student-actions';
 import { toFacilityDate } from '$lib/server/jira/progress';
+import { logOnRequest } from '$lib/server/activity';
 import { requireSession } from '$lib/server/guards';
 import { getPeople } from '$lib/server/roster';
 import {
@@ -179,6 +180,10 @@ export const actions: Actions = {
 				});
 		}
 		const recordId = filing.id;
+		await logOnRequest(event.locals.db, enrollment, 'report.filed', {
+			note: `${values.position}, VATUSA record ${recordId}`,
+			at: now
+		});
 
 		// A cover's report tells the student's assigned teacher: only once VATUSA
 		// has it (a test files nothing), and without waiting on what it settles.

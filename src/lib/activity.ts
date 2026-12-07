@@ -41,7 +41,25 @@ export const ACTIVITY_EVENTS = [
 	'lesson.discarded',
 	// When the student can train, changed by them or for them: `note` is the
 	// course, never the text.
-	'request.availability'
+	'request.availability',
+	// What a request's card came to hold, written where the card is read
+	// (`applyIssueMove()`): under whoever took the step here, or nobody when the
+	// card was changed in Jira. `course` is the request's; `from`/`to` the stage
+	// or the teacher.
+	'request.status',
+	'request.teacher',
+	'request.vatusa-assigned',
+	'request.vatusa-completed',
+	'request.exam-failed',
+	// A request's other actions, under whoever took them.
+	'request.made',
+	'request.course',
+	'request.next-lesson',
+	'request.kept-in-line',
+	'request.keep-ended',
+	'request.closed',
+	'lesson.started',
+	'report.filed'
 ] as const;
 export type ActivityEvent = (typeof ACTIVITY_EVENTS)[number];
 
@@ -54,6 +72,8 @@ export type ActivityDetail = {
 	to?: string | number | null;
 	role?: string;
 	note?: string;
+	/** The course of the request it happened on: the line's tag. */
+	course?: string;
 	/** Why, for a row whose reason only training admins read (a placing's). */
 	reason?: string;
 };
@@ -65,7 +85,20 @@ export const REQUEST_EVENTS: readonly ActivityEvent[] = [
 	'exam.examiner-allowed',
 	'request.placed',
 	'lesson.discarded',
-	'request.availability'
+	'request.availability',
+	'request.status',
+	'request.teacher',
+	'request.vatusa-assigned',
+	'request.vatusa-completed',
+	'request.exam-failed',
+	'request.made',
+	'request.course',
+	'request.next-lesson',
+	'request.kept-in-line',
+	'request.keep-ended',
+	'request.closed',
+	'lesson.started',
+	'report.filed'
 ];
 
 /** The exam events shown on the actor's `/teachers/[cid]` as well as the student's page. */
@@ -91,5 +124,49 @@ export const ACTIVITY_LABELS: Record<ActivityEvent, string> = {
 	'exam.examiner-allowed': 'Examiner allowed',
 	'request.placed': 'Placed at a lesson plan',
 	'lesson.discarded': 'Lesson discarded',
-	'request.availability': 'Training availability changed'
+	'request.availability': 'Training availability changed',
+	// Worded by where it moved to: `statusLine()`.
+	'request.status': 'Stage changed',
+	// "Teacher assigned" when there was none: `activityTitle()`.
+	'request.teacher': 'Teacher changed',
+	'request.vatusa-assigned': 'VATUSA Academy course assigned',
+	'request.vatusa-completed': 'VATUSA Academy course passed',
+	'request.exam-failed': 'Rating exam not passed',
+	'request.made': 'Requested training',
+	'request.course': 'Course changed',
+	'request.next-lesson': 'Next lesson changed',
+	'request.kept-in-line': 'Kept in line while off the roster',
+	'request.keep-ended': 'No longer kept in line',
+	'request.closed': 'Request closed for good',
+	'lesson.started': 'Lesson started',
+	'report.filed': 'Session report filed'
 };
+
+/** Where a request stands or how it ended, as its line in a log says it. */
+const STAGE_LINES: Record<string, string> = {
+	waitlist: 'Moved to the waitlist',
+	'in-training': 'Moved to In Training',
+	'rating-exam': 'Recommended for the rating exam',
+	'needs-catp': 'Moved to Needs CATP',
+	'certification-update': 'Moved to Audit',
+	completed: 'Course completed',
+	removed: 'Removed from training',
+	withdrawn: 'Withdrew from training'
+};
+
+/** The line for a request at `status`; null for one the log has no words for. */
+export function statusLine(status: string): string | null {
+	return STAGE_LINES[status] ?? null;
+}
+
+/** An event's title: its label, but for the two that say what they changed to. */
+export function activityTitle(event: ActivityEvent, detail: ActivityDetail | null): string {
+	if (event === 'request.status') {
+		return statusLine(String(detail?.to ?? '')) ?? ACTIVITY_LABELS[event];
+	}
+	if (event === 'request.teacher') {
+		if (!detail?.from) return 'Teacher assigned';
+		if (!detail?.to) return 'Teacher taken off';
+	}
+	return ACTIVITY_LABELS[event] ?? event;
+}

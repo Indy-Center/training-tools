@@ -498,7 +498,9 @@ describe('/teach ?/claimExam', () => {
 		]);
 	});
 
-	const logged = () => loggedRequestEvents(db);
+	// The exam's own rows: what else the read-back found on the made-up card is not these tests'.
+	const logged = async () =>
+		(await loggedRequestEvents(db)).filter((row) => row.event.startsWith('exam.'));
 
 	it('logs one row on the student, under the examiner, naming the course and card', async () => {
 		await addRequest({ status: 'rating-exam' });
@@ -686,7 +688,9 @@ describe('/teach ?/releaseExam', () => {
 		expect(await row()).toMatchObject({ reInstructor: 'OT', reInstructorCid: '1000002' });
 	});
 
-	const logged = () => loggedRequestEvents(db);
+	// The exam's own rows: what else the read-back found on the made-up card is not these tests'.
+	const logged = async () =>
+		(await loggedRequestEvents(db)).filter((row) => row.event.startsWith('exam.'));
 
 	it('logs one row on the student with the reason, the examiner as actor', async () => {
 		await addRequest({ status: 'rating-exam', reInstructor: 'OT' });

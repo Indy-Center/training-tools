@@ -3,6 +3,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 // @ts-expect-error SvelteKit ships no types for its internal server module.
 import { with_request_store } from '@sveltejs/kit/internal/server';
 import { handle as chainedHandle } from './hooks.server';
+import { actorOf } from '$lib/server/activity';
 import { CLAIMS, IDENTITY_ENV, cookieJar, fakeIdentity } from '$lib/testing/identity';
 
 afterEach(() => {
@@ -31,6 +32,7 @@ function requestTo(
 	opts: {
 		cookies?: Record<string, string>;
 		identity?: Parameters<typeof fakeIdentity>[0];
+		method?: string;
 	} = {}
 ) {
 	const identity = fakeIdentity(opts.identity);
@@ -39,6 +41,7 @@ function requestTo(
 	const waits: Promise<unknown>[] = [];
 	const event = {
 		url: new URL(path, TRAINING),
+		request: new Request(new URL(path, TRAINING), { method: opts.method ?? 'GET' }),
 		cookies: jar.cookies,
 		platform: {
 			env: IDENTITY_ENV,
@@ -59,6 +62,25 @@ const toSignIn = {
 	status: 302,
 	location: '/login?return_url=https%3A%2F%2Ftraining.flyindycenter.com%2Fstudents%3Fq%3Djo'
 };
+
+describe('handle, and who the log names', () => {
+	const actor = async (method: string, cookies?: Record<string, string>) => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { event, waits } = requestTo('/', { cookies, method });
+		await handle({ event, resolve: ok() });
+		await Promise.all(waits);
+		return actorOf(event.locals.db);
+	};
+
+	it('names the signed-in member on a request that changes something', async () => {
+		expect(await actor('POST', signedIn)).toBe('1000002');
+	});
+
+	it('names nobody on a page load, or for someone signed out', async () => {
+		expect(await actor('GET', signedIn)).toBeNull();
+		expect(await actor('POST')).toBeNull();
+	});
+});
 
 describe('handle, on a gated page', () => {
 	it('lets a signed-in member through, with the session mapped from their claims', async () => {

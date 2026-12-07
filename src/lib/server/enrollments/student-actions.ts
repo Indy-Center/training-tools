@@ -37,7 +37,7 @@ import {
 import { discardOpenDraft, openDraftsOf, teacherDrafts } from '$lib/server/lessons/drafts';
 import { tellLessonDiscarded } from '$lib/server/lessons/told';
 import { getPeople } from '$lib/server/roster';
-import { logRequestEvent } from '$lib/server/activity';
+import { logOnRequest, logRequestEvent } from '$lib/server/activity';
 import {
 	claimExam,
 	completeExam,
@@ -640,6 +640,9 @@ export const teacherActions = {
 			.update(enrollmentsTable)
 			.set({ nextLessonPlanId: plan.id })
 			.where(eq(enrollmentsTable.id, enrollment.id));
+		await logOnRequest(event.locals.db, enrollment, 'request.next-lesson', {
+			to: `${plan.code} ${plan.title}`
+		});
 		return {
 			flowDone: `${enrollment.submittedName}’s next lesson is ${plan.code} ${plan.title}. They see it on their page.`
 		};
@@ -876,6 +879,9 @@ export const staffActions = {
 			.update(enrollmentsTable)
 			.set({ nextLessonPlanId: plan.id })
 			.where(eq(enrollmentsTable.id, enrollment.id));
+		await logOnRequest(event.locals.db, enrollment, 'request.next-lesson', {
+			to: `${plan.code} ${plan.title}`
+		});
 		return {
 			sheetDone: `${enrollment.submittedName}’s next lesson is ${plan.code} ${plan.title}. They see it on their page.`
 		};

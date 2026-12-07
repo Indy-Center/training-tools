@@ -2,6 +2,7 @@ import type { Database } from '$lib/server/db';
 import type { Enrollment } from '$lib/db/schema/enrollments';
 import { findCourse } from '$lib/courses';
 import { SITE_URL } from '$lib/config';
+import { logOnRequest } from '$lib/server/activity';
 import { issueUrl } from '$lib/server/jira/client';
 import { notifyDirect, notifyInBackground } from '$lib/server/notify';
 import { getEnrollment, submitEnrollment, type NewEnrollment } from './index';
@@ -54,6 +55,7 @@ export async function enrol(
 
 	// Read back first, for the card's key if the filing went through.
 	const saved = (await getEnrollment(db, enrollment.id)) ?? enrollment;
+	await logOnRequest(db, saved, 'request.made');
 
 	// Someone who has already passed the VATUSA exam this course needs is marked
 	// as done with it now, rather than shown as waiting on it. Off the response

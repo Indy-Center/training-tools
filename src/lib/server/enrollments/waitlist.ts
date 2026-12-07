@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
+import { logOnRequest } from '$lib/server/activity';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { lessonDraftsTable } from '$lib/db/schema/lessons';
@@ -682,6 +683,11 @@ export async function changeCourse(
 		})
 		.where(eq(enrollmentsTable.id, enrollment.id));
 	await db.delete(lessonDraftsTable).where(eq(lessonDraftsTable.enrollmentId, enrollment.id));
+	await logOnRequest(db, { cid: enrollment.cid, course: target.code }, 'request.course', {
+		from: enrollment.course,
+		to: target.code,
+		at: now
+	});
 	return { ok: true };
 }
 

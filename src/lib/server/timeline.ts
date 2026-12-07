@@ -9,8 +9,11 @@ import { RESULT_BADGE } from '$lib/lesson-result';
 import type { ExamStatus, TrainingRecordRow } from '$lib/training-records';
 import { getComments } from '$lib/server/comments';
 import { teacherQualificationsTable, type TeacherQualification } from '$lib/db/schema/teachers';
+import { STATUS_LABELS } from '$lib/enrollment-status';
+import { toFacilityDate } from '$lib/server/jira/progress';
 import {
-	ACTIVITY_LABELS,
+	activityTitle,
+	statusLine,
 	EXAMINER_EVENTS,
 	REQUEST_EVENTS,
 	type ActivityDetail,
@@ -85,6 +88,15 @@ export function describeActivity(
 		} else if (event === 'teacher.availability' || event === 'teacher.message') {
 			// Free text can run to paragraphs; the new value is what matters.
 			parts.push(`Now: ${orNotSet(detail.to)}`);
+		} else if (event === 'request.status') {
+			// The title says where it moved to; this, where from.
+			parts.push(`From ${STATUS_LABELS[String(detail.from)] ?? orNotSet(detail.from)}`);
+		} else if (event === 'request.next-lesson') {
+			parts.push(String(detail.to));
+		} else if (event === 'request.teacher') {
+			parts.push(
+				detail.from ? `${orNotSet(detail.from)} → ${detail.to ?? 'nobody'}` : String(detail.to)
+			);
 		} else {
 			parts.push(`${orNotSet(detail.from)} → ${orNotSet(detail.to)}`);
 		}
@@ -103,10 +115,10 @@ function fromActivity(row: ActivityLogEntry, reasons: boolean): TimelineEntry {
 			: REQUEST_EVENTS.includes(row.event)
 				? 'request'
 				: 'teacher',
-		title: ACTIVITY_LABELS[row.event] ?? row.event,
+		title: activityTitle(row.event, row.detail ?? null),
 		detail: describeActivity(row.event, row.detail ?? null, { reasons }),
 		actor: row.actor,
-		tag: null,
+		tag: row.detail?.course ?? null,
 		flag: null
 	};
 }
@@ -220,24 +232,18 @@ export type StudentHistory = {
 		| 'result'
 		| 'voidedAt'
 		| 'voidedByCid'
+		| 'correctedAt'
+		| 'correctedByCid'
 	>[];
-};
-
-/** Where a request stands or how it ended, as the line dated `statusSince` says it. */
-const STANDING: Partial<Record<string, string>> = {
-	'rating-exam': 'Recommended for the rating exam',
-	'needs-catp': 'Moved to Needs CATP',
-	'certification-update': 'Moved to Audit',
-	completed: 'Course completed',
-	removed: 'Removed from training',
-	withdrawn: 'Withdrew from training'
 };
 
 /**
  * The lines of a student's training. A card's date is a facility day with no
  * time (`day`): noon UTC is that day in every zone the facility's members
  * read it in. A request keeps only where it stands now, so one line says
- * that; the stages it passed through before are not kept.
+ * that (`statusLine()`); the stages it passed through are in the log from
+ * when they began to be logged, and those lines stand in for these
+ * (`withoutLogged()`).
  */
 function fromStudent(history: StudentHistory): TimelineEntry[] {
 	const entries: TimelineEntry[] = [];
@@ -264,7 +270,7 @@ function fromStudent(history: StudentHistory): TimelineEntry[] {
 	for (const request of history.requests) {
 		const { course } = request;
 		// Latest first, so lines on one day read newest first as the rest of the log does.
-		const standing = STANDING[request.status];
+		const standing = request.status === 'waitlist' ? null : statusLine(request.status);
 		const since = request.status === 'withdrawn' ? request.withdrawnAt : request.statusSince;
 		if (standing && (since ?? request.statusSince)) {
 			line(course, standing, (since ?? request.statusSince)!);
@@ -287,11 +293,31 @@ function fromStudent(history: StudentHistory): TimelineEntry[] {
 			detail: RESULT_BADGE[lesson.result].label,
 			actor: lesson.teacherCid
 		});
+		if (lesson.correctedAt) {
+			line(tag, `Lesson corrected: ${plan}`, lesson.correctedAt, {
+				actor: lesson.correctedByCid
+			});
+		}
 		if (lesson.voidedAt) {
 			line(tag, `Lesson voided: ${plan}`, lesson.voidedAt, { actor: lesson.voidedByCid });
 		}
 	}
 	return entries;
+}
+
+/**
+ * The drawn lines the log doesn't already hold. Once an event is logged, its
+ * line (who did it, and when to the second) stands in for the one drawn from
+ * the request: the same words, on the same course, that facility day.
+ */
+function withoutLogged(
+	drawn: readonly TimelineEntry[],
+	logged: readonly TimelineEntry[]
+): TimelineEntry[] {
+	const key = (entry: TimelineEntry) =>
+		`${entry.title}|${entry.tag}|${entry.day ? entry.at.toISOString().slice(0, 10) : toFacilityDate(entry.at)}`;
+	const held = new Set(logged.map(key));
+	return drawn.filter((entry) => !held.has(key(entry)));
 }
 
 /** Merge the sources, newest first. Pure. */
@@ -305,15 +331,16 @@ export function buildTimeline(input: {
 	/** Show the reasons only training admins read (a placing's). */
 	reasons?: boolean;
 }): TimelineEntry[] {
+	// A course's switch is logged under the admin who changed it, and is not their history.
+	const logged = input.activity
+		.filter((row) => !row.event.startsWith('course.'))
+		.map((row) => fromActivity(row, input.reasons ?? false));
 	return [
-		// A course's switch is logged under the admin who changed it, and is not their history.
-		...input.activity
-			.filter((row) => !row.event.startsWith('course.'))
-			.map((row) => fromActivity(row, input.reasons ?? false)),
+		...logged,
 		...fromQualifications(input.qualifications),
 		...fromCertifications(input.certifications),
 		...(input.comments ?? []).map(fromComment),
-		...(input.student ? fromStudent(input.student) : [])
+		...(input.student ? withoutLogged(fromStudent(input.student), logged) : [])
 	].sort((a, b) => b.at.getTime() - a.at.getTime());
 }
 

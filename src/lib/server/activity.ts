@@ -65,6 +65,51 @@ export async function logRequestEvent(
 	}
 }
 
+/**
+ * Who is acting through a database handle. `locals.db` is made for each
+ * request, so `handle` names the signed-in member on it once, for a request
+ * that changes something (never a GET), and every audit line written while it
+ * is served is theirs with nothing passed down. A handle nobody was named on
+ * (the cron's, Jira's webhook's) has no actor: the card was changed in Jira,
+ * or a job ran.
+ */
+const acting = new WeakMap<object, string>();
+
+/** Name the member acting through `db`: `handle`'s, once a request. */
+export function actingAs(db: Database, cid: string): void {
+	acting.set(db, cid);
+}
+
+/** The member acting through `db`; null for a job or the webhook. */
+export function actorOf(db: Database): string | null {
+	return acting.get(db) ?? null;
+}
+
+/**
+ * Log something that happened on a request, for audit: on the student's CID,
+ * tagged with the request's course, under whoever is acting (`actorOf()`).
+ * Never throws, as `logRequestEvent()`.
+ */
+export async function logOnRequest(
+	db: Database,
+	request: { cid: string; course: string },
+	event: ActivityEvent,
+	more: Omit<ActivityDetail, 'course'> & { at?: Date } = {}
+): Promise<void> {
+	const { at, ...detail } = more;
+	try {
+		await activityInsert(db, {
+			cid: request.cid,
+			event,
+			actor: actorOf(db),
+			detail: { ...detail, course: request.course },
+			at
+		});
+	} catch (err) {
+		console.error(`[training-tools] could not log ${event} for ${request.cid}`, err);
+	}
+}
+
 /** One statement of any kind that `db.batch` accepts. */
 export type BatchStatement = Parameters<Database['batch']>[0][number];
 

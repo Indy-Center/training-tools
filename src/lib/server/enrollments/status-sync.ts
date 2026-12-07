@@ -2,6 +2,8 @@ import { and, eq, isNull } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { syncStateTable } from '$lib/db/schema/sync-state';
+import type { ActivityEvent } from '$lib/activity';
+import { logOnRequest } from '$lib/server/activity';
 import { syncMembers } from '$lib/server/discord/larry';
 import { resolveJiraConfig, type JiraConfig } from '$lib/server/jira/client';
 import { fetchEnrollmentIssue, searchEnrollmentIssues } from '$lib/server/jira/issues';
@@ -254,6 +256,21 @@ export async function applyIssueMove(
 			// A card read back as closed for good takes its lesson drafts with it;
 			// a roster removal in the making keeps them (see `deleteClosedDrafts()`).
 			if (row.status !== status) await deleteClosedDrafts(db, row.id);
+			// For audit, what the card came to hold: under whoever took the step
+			// here, or nobody when it was changed in Jira.
+			const log = (event: ActivityEvent, more: { from?: string | null; to?: string | null } = {}) =>
+				logOnRequest(db, row, event, { ...more, at: now });
+			if (row.status !== status) await log('request.status', { from: row.status, to: status });
+			if ((row.teacher ?? null) !== (teacher ?? null)) {
+				await log('request.teacher', { from: row.teacher ?? null, to: teacher ?? null });
+			}
+			if (vatusaAssignedOn && row.vatusaAssignedOn !== vatusaAssignedOn) {
+				await log('request.vatusa-assigned');
+			}
+			if (vatusaCompletedOn && row.vatusaCompletedOn !== vatusaCompletedOn) {
+				await log('request.vatusa-completed');
+			}
+			if (reFailedOn && row.reFailedOn !== reFailedOn) await log('request.exam-failed');
 			// The 40% rule's saved shares, and a training admin's allowed examiners, are
 			// for the exam: they go when the card leaves it.
 			if (row.status === 'rating-exam' && status !== 'rating-exam') {

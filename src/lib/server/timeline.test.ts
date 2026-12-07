@@ -211,7 +211,9 @@ describe('buildTimeline', () => {
 						startedAt: t('2026-09-12T15:00:00Z'),
 						result: 'not-passed',
 						voidedAt: t('2026-09-13T15:00:00Z'),
-						voidedByCid: '8'
+						voidedByCid: '8',
+						correctedAt: t('2026-09-12T18:00:00Z'),
+						correctedByCid: '9'
 					}
 				]
 			}
@@ -220,6 +222,7 @@ describe('buildTimeline', () => {
 		expect(entries.map((e) => [e.title, e.detail, e.actor, e.day ?? false])).toEqual([
 			['Course completed', null, null, false],
 			['Lesson voided: X-GC-1 Finding your way around', null, '8', false],
+			['Lesson corrected: X-GC-1 Finding your way around', null, '9', false],
 			['Lesson: X-GC-1 Finding your way around', 'Not passed', '9', false],
 			['Teacher assigned', null, null, true],
 			['VATUSA Academy course passed', null, null, true],
@@ -227,6 +230,45 @@ describe('buildTimeline', () => {
 			['Requested training', 'Enrolled by Ada Admin', null, false]
 		]);
 		expect(new Set(entries.map((e) => `${e.kind} ${e.tag}`))).toEqual(new Set(['request S-GC']));
+	});
+
+	it('words a logged request event by what it changed, tags its course, and drops the drawn line it replaces', () => {
+		const at = t('2026-09-10T15:00:00Z');
+		const logged = (event: ActivityLogEntry['event'], detail: object, actor: string | null) =>
+			activity({ id: event, event, detail: { course: 'S-GC', ...detail }, actor, at });
+		const entries = buildTimeline({
+			activity: [
+				logged('request.status', { from: 'waitlist', to: 'in-training' }, '7'),
+				logged('request.teacher', { from: null, to: 'KT' }, '7'),
+				logged('request.next-lesson', { to: 'X-GC-2 Issuing clearances' }, '9'),
+				logged('request.vatusa-assigned', {}, null)
+			],
+			qualifications: [],
+			certifications: [],
+			student: {
+				requests: [
+					request({
+						status: 'in-training',
+						statusSince: at,
+						teacherAssignedOn: '2026-09-10',
+						vatusaAssignedOn: '2026-09-10'
+					})
+				],
+				lessons: []
+			}
+		});
+
+		expect(
+			entries
+				.map((e) => [e.title, e.detail, e.actor, e.tag])
+				.sort((a, b) => (a[0]! < b[0]! ? -1 : 1))
+		).toEqual([
+			['Moved to In Training', 'From On the waitlist', '7', 'S-GC'],
+			['Next lesson changed', 'X-GC-2 Issuing clearances', '9', 'S-GC'],
+			['Requested training', null, null, 'S-GC'],
+			['Teacher assigned', 'KT', '7', 'S-GC'],
+			['VATUSA Academy course assigned', null, null, 'S-GC']
+		]);
 	});
 
 	it('says where an open request stands, and when a withdrawn one was withdrawn', () => {
@@ -244,7 +286,7 @@ describe('buildTimeline', () => {
 			}).map((e) => [e.title, e.at.toISOString().slice(0, 10)]);
 
 		expect(titles('waitlist')).toEqual([['Requested training', '2026-09-01']]);
-		expect(titles('in-training')).toEqual([['Requested training', '2026-09-01']]);
+		expect(titles('in-training')[0]).toEqual(['Moved to In Training', '2026-10-01']);
 		expect(titles('rating-exam')[0]).toEqual(['Recommended for the rating exam', '2026-10-01']);
 		expect(titles('needs-catp')[0][0]).toBe('Moved to Needs CATP');
 		expect(titles('removed')[0][0]).toBe('Removed from training');

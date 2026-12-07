@@ -16,6 +16,7 @@ import { filedLessons } from '$lib/server/lessons/gradesheets';
 import { CmsError } from '$lib/server/cms';
 import type { CourseEdition } from '$lib/server/cms/courseware';
 import { getKeptEdition } from '$lib/server/enrollments/edition';
+import { logOnRequest } from '$lib/server/activity';
 import { requireSession } from '$lib/server/guards';
 import { findOpenDraft, startDraft } from '$lib/server/lessons/drafts';
 import { getPeople } from '$lib/server/roster';
@@ -189,7 +190,7 @@ export const actions: Actions = {
 		const checked = checkSetup(form, setupPlans(edition));
 		if (!checked.ok) return fail(400, { problems: checked.problems });
 
-		const { draft } = await startDraft(
+		const { draft, started } = await startDraft(
 			event.locals.db,
 			{
 				enrollmentId: request.id,
@@ -200,6 +201,13 @@ export const actions: Actions = {
 			},
 			now
 		);
+		if (started) {
+			const plan = setupPlans(edition).find((choice) => choice.id === checked.setup.planId);
+			await logOnRequest(event.locals.db, request, 'lesson.started', {
+				note: plan ? `${plan.code} ${plan.title}` : undefined,
+				at: now
+			});
+		}
 		redirect(303, `/teach/lesson/${draft.id}`);
 	}
 };

@@ -1,6 +1,7 @@
 import { redirect, type Handle } from '@sveltejs/kit';
 import { sequence } from '@sveltejs/kit/hooks';
 import { colorSchemeHandle } from '@indy-center/centerline-svelte/hooks';
+import { actingAs } from '$lib/server/activity';
 import { drizzle } from '$lib/server/db';
 import { getSession } from '$lib/server/identity';
 import { loginUrl } from '$lib/identity-links';
@@ -73,6 +74,12 @@ const authHandle: Handle = async ({ event, resolve }) => {
 
 	if (isUnder(ADMIN_PATHS, pathname) && !isTrainingAdmin(event.locals.session?.roles)) {
 		redirect(303, '/');
+	}
+
+	// What this request changes is logged under them (`actorOf()`). Never a GET:
+	// a card read back while a page loads was not changed by whoever opened it.
+	if (event.locals.session && event.request.method !== 'GET') {
+		actingAs(event.locals.db, event.locals.session.user.cid);
 	}
 
 	return resolve(event);
