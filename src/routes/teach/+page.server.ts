@@ -1,18 +1,12 @@
-import { error, fail, redirect } from '@sveltejs/kit';
+import { redirect } from '@sveltejs/kit';
 import { canManageTeachers } from '$lib/utils/permissions';
 import { requireSession } from '$lib/server/guards';
-import { getPeople, getRosterEmails } from '$lib/server/roster';
+import { getPeople, getRosterDiscordIds, getRosterEmails } from '$lib/server/roster';
+import { readTeacherRecordsPanel, teacherPanelGradesheets } from '$lib/server/training-records';
+import { saveTeacherProfile } from '$lib/server/teachers/save-profile';
 import { getTeacherResources } from '$lib/server/cms/teacher-resources';
+import { getEnrollment } from '$lib/server/enrollments';
 import {
-	completeExam,
-	completeTraining,
-	failExam,
-	getEnrollment,
-	claimExam,
-	type FlowResult
-} from '$lib/server/enrollments';
-import {
-	INITIALS_UNAVAILABLE,
 	assignmentsFor,
 	getAssignedEnrollments,
 	getCurrentQualifications,
@@ -21,18 +15,20 @@ import {
 	studentRows
 } from '$lib/server/teachers';
 import {
-	afterTrainingOptions,
-	canCompleteExam,
-	canCompleteTraining,
-	canClaimExam,
-	evaluatesCourse
-} from '$lib/course-completion';
-import { examResultNote } from '$lib/exam-result';
-import { trainingCompleteNote } from '$lib/mark-training-complete';
-import { isAssignedTo, QUALIFICATION_CREDENTIALS, slotSummary } from '$lib/teachers';
-import { displayName } from '$lib/user';
-import type { Enrollment } from '$lib/db/schema/enrollments';
-import type { Actions, PageServerLoad, RequestEvent } from './$types';
+	courseStanding,
+	examListed,
+	isCover,
+	listedShares,
+	teacherActions,
+	teacherOffers
+} from '$lib/server/enrollments/student-actions';
+import { heldRatings } from '$lib/server/enrollments/held-rating';
+import { isGradesheetStudent } from '$lib/gradesheet-student';
+import { QUALIFICATION_CREDENTIALS, slotSummary } from '$lib/teachers';
+import { teacherDrafts } from '$lib/server/lessons/drafts';
+import { owesCardMove } from '$lib/server/lessons/card-moves';
+import { getGradesheet } from '$lib/server/lessons/gradesheets';
+import type { Actions, PageServerLoad } from './$types';
 
 /**
  * A teacher's own dashboard: the students assigned to them, their slots, and
@@ -48,7 +44,7 @@ import type { Actions, PageServerLoad, RequestEvent } from './$types';
  * Which cards are theirs goes by their initials, read from identity. While it
  * can't be asked they are shown without initials, and every action refuses.
  */
-export const load: PageServerLoad = async ({ locals, platform }) => {
+export const load: PageServerLoad = async ({ locals, platform, url }) => {
 	const session = requireSession(locals);
 	const { teacher } = await readActiveTeacher(
 		locals.db,
@@ -69,12 +65,45 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 		return [];
 	});
 
-	const [enrollments, people, qualifications, emails] = await Promise.all([
-		getAssignedEnrollments(locals.db),
-		getPeople(locals.db),
-		getCurrentQualifications(locals.db, teacher.cid),
-		getRosterEmails(locals.db)
-	]);
+	const [enrollments, people, qualifications, emails, discordIds, drafts, sharesOf, own] =
+		await Promise.all([
+			getAssignedEnrollments(locals.db),
+			getPeople(locals.db),
+			getCurrentQualifications(locals.db, teacher.cid),
+			getRosterEmails(locals.db),
+			getRosterDiscordIds(locals.db),
+			teacherDrafts(locals.db, teacher.cid),
+			// The 40% rule, as the CTRS read-back last saved it.
+			listedShares(locals.db),
+			// The training records they filed; their gradesheets alone when VATUSA
+			// can't be read (`vatusaReadable` below).
+			teacherPanelGradesheets(locals.db, session, teacher.cid).then((gradesheets) =>
+				readTeacherRecordsPanel(locals.db, platform?.env, teacher.cid, {
+					now: new Date(),
+					gradesheets
+				})
+			)
+		]);
+	const draftFor = new Map(drafts.map((draft) => [draft.enrollmentId, draft]));
+
+	// The gradesheet Finish has just filed (`?filed=`), for its own teacher only.
+	const filedId = url?.searchParams.get('filed');
+	const sheet = filedId ? await getGradesheet(locals.db, filedId) : null;
+	const filed =
+		sheet && sheet.teacherCid === teacher.cid
+			? {
+					id: sheet.id,
+					plan: sheet.planCode,
+					student:
+						people.get(sheet.cid)?.name ??
+						(await getEnrollment(locals.db, sheet.enrollmentId))?.submittedName ??
+						sheet.cid,
+					result: sheet.result,
+					next: sheet.nextPlanCode,
+					// The course it ended still owes the card its move (Jira refused it).
+					cardWaiting: owesCardMove(sheet)
+				}
+			: null;
 
 	const assignments = assignmentsFor(teacher, enrollments);
 	// Keyed by plain string: a request's course need not be a credential (Custom Training).
@@ -83,25 +112,78 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 	);
 	const byId = new Map(enrollments.map((enrollment) => [enrollment.id, enrollment]));
 
-	// The exams this teacher could claim or has claimed. Never their own
-	// students': another evaluator examines those, and they are still under
-	// "Your students".
-	const exams = enrollments.filter(
-		(enrollment) =>
-			enrollment.status === 'rating-exam' &&
-			enrollment.cid !== teacher.cid &&
-			!isAssignedTo(enrollment.teacher, teacher) &&
-			(evaluatesCourse(enrollment.course, levels) || isAssignedTo(enrollment.reInstructor, teacher))
+	// Where each of their own students stands: what Mark training complete and
+	// Change next lesson wait on, and the next and last lessons their row shows.
+	const now = new Date();
+	const standings = new Map(
+		await Promise.all(
+			assignments.students.map(
+				async (enrollment) =>
+					[enrollment.id, await courseStanding(platform?.env, locals.db, enrollment, now)] as const
+			)
+		)
 	);
 
+	// What each student holds: a holder of their course's rating skips its exam.
+	const ratings = await heldRatings(locals.db);
+
+	// What the student-actions module offers on each row.
+	const offers = new Map(
+		await Promise.all(
+			enrollments.map(
+				async (enrollment) =>
+					[
+						enrollment.id,
+						await teacherOffers(
+							enrollment,
+							teacher,
+							levels,
+							sharesOf(enrollment),
+							draftFor.get(enrollment.id) ?? null,
+							standings.get(enrollment.id),
+							ratings.get(enrollment.cid) ?? null
+						)
+					] as const
+			)
+		)
+	);
+
+	// The exams this teacher could claim or has claimed, or may not claim by the
+	// 40% rule alone (`examListed`).
+	const listed = await Promise.all(
+		enrollments.map((enrollment) => examListed(enrollment, teacher, levels, sharesOf(enrollment)))
+	);
+	const exams = enrollments.filter((_, index) => listed[index]);
+
+	// Lessons this teacher has open for students who aren't their own.
+	const covers = drafts.flatMap((draft) => {
+		const enrollment = byId.get(draft.enrollmentId);
+		if (!enrollment || !isCover(enrollment, teacher)) return [];
+		return [
+			{
+				draftId: draft.id,
+				plan: draft.planCode,
+				cid: enrollment.cid,
+				key: enrollment.jiraIssueKey,
+				name: people.get(enrollment.cid)?.name ?? enrollment.submittedName ?? enrollment.cid,
+				taughtBy: enrollment.teacher
+			}
+		];
+	});
+
 	return {
+		filed,
 		teacher: {
 			cid: teacher.cid,
 			status: teacher.status,
 			initials: teacher.initials,
 			availability: teacher.availability,
+			studentMessage: teacher.studentMessage,
+			studentSlots: teacher.studentSlots,
 			roles: teacher.roles
 		},
+		records: own.records,
+		vatusaReadable: own.readable,
 		slots: slotSummary({
 			status: teacher.status,
 			studentSlots: teacher.studentSlots,
@@ -109,8 +191,11 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 		}),
 		// Still listed at the exam stage: the teacher goes on filing reports for
 		// practice sessions until the exam is done.
+		covers,
 		students: studentRows(assignments.students, people).map((row) => {
 			const enrollment = byId.get(row.enrollmentId)!;
+			const offer = offers.get(enrollment.id)!;
+			const standing = standings.get(enrollment.id)!;
 			return {
 				...row,
 				notificationPreference: enrollment.notificationPreference,
@@ -121,19 +206,53 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 					enrollment.notificationPreference === 'email'
 						? (emails.get(enrollment.cid) ?? null)
 						: null,
-				canComplete: canCompleteTraining(enrollment, teacher),
-				// What "training complete" may lead to: one button each, saying so.
-				next: afterTrainingOptions(enrollment.course)
+				// The same for Discord: the id VATUSA holds, to open a message to them.
+				contactDiscordId:
+					enrollment.notificationPreference === 'discord'
+						? (discordIds.get(enrollment.cid) ?? null)
+						: null,
+				offer,
+				// A gradesheet student's lessons; a student without gradesheets has none.
+				gradesheets: isGradesheetStudent(enrollment),
+				next: standing.lessons.next
+					? {
+							code: standing.lessons.next.code,
+							title: standing.lessons.next.title,
+							repeat: standing.lessons.next.repeat,
+							// Its page in the library, to look over before teaching it.
+							libraryUrl: standing.lessons.next.libraryUrl
+						}
+					: null,
+				// At the rating exam: the exam's lesson plan in the library.
+				examUrl: standing.lessons.examUrl,
+				last: standing.lessons.last
+					? {
+							id: standing.lessons.last.id,
+							code: standing.lessons.last.code,
+							on: standing.lessons.last.on,
+							// As the gradesheet keeps it: `$lib/passing`'s, when it was filed.
+							result: standing.lessons.last.result
+						}
+					: null,
+				choices: standing.choices,
+				unreadable: standing.unreadable
 			};
 		}),
 		exams: studentRows(exams, people).map((row) => {
 			const enrollment = byId.get(row.enrollmentId)!;
+			const offer = offers.get(enrollment.id)!;
+			// How to reach them, for their examiner alone, who arranges the exam
+			// with them: nobody who could only claim it is given it.
+			const preference = offer.result ? enrollment.notificationPreference : null;
 			return {
 				...row,
 				taughtBy: enrollment.teacher,
 				examiner: enrollment.reInstructor,
-				canClaim: canClaimExam(enrollment, teacher, levels),
-				canComplete: canCompleteExam(enrollment, teacher)
+				notificationPreference: preference,
+				contactEmail: preference === 'email' ? (emails.get(enrollment.cid) ?? null) : null,
+				contactDiscordId:
+					preference === 'discord' ? (discordIds.get(enrollment.cid) ?? null) : null,
+				offer
 			};
 		}),
 		// Whether to show the exams panel when it is empty: only to someone who examines.
@@ -148,122 +267,26 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 	};
 };
 
-/**
- * Who is acting, and on which request. A form action runs before any load, so
- * being a teacher is checked again here; whether **this** teacher may take
- * **this** step is each action's own check, against `$lib/course-completion`.
- */
-async function acting(event: Pick<RequestEvent, 'locals' | 'request' | 'platform'>) {
-	const session = requireSession(event.locals);
-	const { teacher, unavailable } = await readActiveTeacher(
-		event.locals.db,
-		requestReads(event),
-		session.user.cid
-	);
-	if (!teacher) error(403, 'Only teachers can do this.');
-
-	const form = await event.request.formData();
-	const id = form.get('id');
-	const enrollment = typeof id === 'string' && id ? await getEnrollment(event.locals.db, id) : null;
-
-	return { session, teacher, unavailable, enrollment, form };
-}
-
-const GONE = 'That request is no longer open. Reload the page.';
-const NOT_YOURS = 'That is not yours to do, or it has already been done. Reload the page.';
-
-/**
- * Every action's first answer while any teacher's initials can't be read:
- * whose card it is goes by them, so nothing is checked or written until they can.
- */
-const unreadable = () => fail(503, { flowError: INITIALS_UNAVAILABLE });
-
-function finish(result: FlowResult, done: string, enrollment: Enrollment) {
-	if (!result.ok) return fail(502, { flowError: result.message });
-	return { flowDone: `${done} for ${enrollment.submittedName}.` };
-}
-
 export const actions: Actions = {
 	/**
 	 * Named, like every action in this app — a `default` beside a named action
 	 * breaks every POST to the route. `actions.test.ts` pins it.
+	 *
+	 * Each row's actions, from the student-actions module: Mark training
+	 * complete, Claim, Passed and Not passed.
 	 */
+	...teacherActions,
 
-	/** The assigned teacher: the card is dated, and moves on. */
-	completeTraining: async (event) => {
-		const { session, teacher, unavailable, enrollment, form } = await acting(event);
-		if (unavailable) return unreadable();
-		if (!enrollment) return fail(404, { flowError: GONE });
-		if (!canCompleteTraining(enrollment, teacher)) return fail(403, { flowError: NOT_YOURS });
-
-		// Only a course with a choice sends one; anything it does not allow is
-		// refused, so a standard course cannot be steered past its exam from here.
-		const next = form.get('next');
-		const options = afterTrainingOptions(enrollment.course);
-		const to = options.find((option) => option === next);
-		if (next !== null && !to) return fail(400, { flowError: NOT_YOURS });
-
-		const by = displayName(session.user);
-		const result = await completeTraining(
+	/** Their own availability, slots and message to students. */
+	updateProfile: async (event) => {
+		const session = requireSession(event.locals);
+		const { teacher } = await readActiveTeacher(
 			event.locals.db,
-			event.platform?.env,
-			enrollment,
-			by,
-			to,
-			{
-				// Not the report form's note: from here nothing was filed with VATUSA, so
-				// the TA checks a CTRS record exists at audit (0038).
-				comment: trainingCompleteNote(by)
-			}
+			requestReads(event),
+			session.user.cid
 		);
-		return finish(result, 'Training marked complete', enrollment);
-	},
-
-	/** An evaluator on the course claims the exam: they go on the card. */
-	claimExam: async (event) => {
-		const { session, teacher, unavailable, enrollment } = await acting(event);
-		if (unavailable) return unreadable();
-		if (!enrollment) return fail(404, { flowError: GONE });
-
-		const qualifications = await getCurrentQualifications(event.locals.db, teacher.cid);
-		const levels = new Map(qualifications.map((row) => [row.code, row.level]));
-		if (!canClaimExam(enrollment, teacher, levels)) {
-			return fail(403, { flowError: NOT_YOURS });
-		}
-
-		const result = await claimExam(event.locals.db, event.platform?.env, enrollment, {
-			cid: teacher.cid,
-			initials: teacher.initials,
-			name: displayName(session.user)
-		});
-		return finish(result, 'Exam claimed', enrollment);
-	},
-
-	/** The examiner on the card, after a pass: the exam is dated, and the card moves on. */
-	completeExam: async (event) => {
-		const { session, teacher, unavailable, enrollment } = await acting(event);
-		if (unavailable) return unreadable();
-		if (!enrollment) return fail(404, { flowError: GONE });
-		if (!canCompleteExam(enrollment, teacher)) return fail(403, { flowError: NOT_YOURS });
-
-		const by = displayName(session.user);
-		const result = await completeExam(event.locals.db, event.platform?.env, enrollment, by, {
-			comment: examResultNote('passed', by)
-		});
-		return finish(result, 'Rating exam marked complete', enrollment);
-	},
-
-	/** The examiner on the card, after a fail: the card goes to the TA as Needs CATP. */
-	failExam: async (event) => {
-		const { session, teacher, unavailable, enrollment } = await acting(event);
-		if (unavailable) return unreadable();
-		if (!enrollment) return fail(404, { flowError: GONE });
-		if (!canCompleteExam(enrollment, teacher)) return fail(403, { flowError: NOT_YOURS });
-
-		const by = displayName(session.user);
-		const result = await failExam(event.locals.db, event.platform?.env, enrollment, by, {
-			comment: examResultNote('not-passed', by)
-		});
-		return finish(result, 'Rating exam marked not passed', enrollment);
+		// Not on the teacher roster: `/teach` is not theirs, and nor is this.
+		if (!teacher) redirect(303, '/');
+		return saveTeacherProfile(event, teacher, session.user);
 	}
 };

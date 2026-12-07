@@ -9,9 +9,9 @@ import {
 	ASSIGNED_STATUSES,
 	QUALIFICATION_CREDENTIALS,
 	SLOT_STATUSES,
-	findTeacher,
-	isAssignedTo,
+	isTheirs,
 	levelProblem,
+	teacherNamed,
 	type QualificationLevel,
 	type TeacherFacts,
 	type TeacherStatus
@@ -51,42 +51,73 @@ export async function getActiveTeacher(db: Database, cid: string): Promise<Teach
 	return teacher ?? null;
 }
 
-export type Assignee = {
-	/** What the board holds: initials, a CID, or something that is not ours (`VATUSA`). */
-	value: string;
-	/** Their name, when the value stands for someone on our teacher roster. */
+/**
+ * A teacher or examiner as their student sees them: never their CID, and
+ * whatever is missing null. `name` is the roster's, else identity's preferred
+ * name; `initials` and `pronouns` are identity's, null while it can't be asked.
+ */
+export type TeacherForStudent = {
 	name: string | null;
+	initials: string | null;
+	pronouns: string | null;
 };
 
 /**
- * Who a TRK `Teacher` or `RE Instructor` value stands for, for showing a
- * student who they are working with.
- *
- * Matched the way `isAssignedTo` matches — initials or CID, case-insensitive —
- * and against former teachers too, since a request can outlast its teacher's
- * place on the roster. A value nobody here holds comes back with no name
- * rather than null: `VATUSA` on RE Instructor is a real answer.
+ * Who a TRK `Teacher` or `RE Instructor` value stands for, as their student is
+ * shown them. Matched the way `isAssignedTo` matches (initials or CID,
+ * case-insensitive), former teachers included: a request can outlast its
+ * teacher's place on the roster, and a former member still has a name. A
+ * value nobody here holds stands as it is: a pair as initials, anything else
+ * as a name (`VATUSA`), but never a CID, which a student is never shown: then
+ * null, as with no value.
  */
-export async function findAssignee(
+export async function findTeacherForStudent(
 	db: Database,
 	reads: IdentityReads,
-	value: string | null
-): Promise<Assignee | null> {
+	value: string | null,
+	held: string | null = null
+): Promise<TeacherForStudent | null> {
+	return (await findTeacherWithCid(db, reads, value, held))?.shown ?? null;
+}
+
+/**
+ * `findTeacherForStudent()`, and the CID of the teacher it matched (null for a
+ * value nobody holds). The CID is for server reads about them, such as their
+ * bio; it never goes in a page's data.
+ */
+export async function findTeacherWithCid(
+	db: Database,
+	reads: IdentityReads,
+	value: string | null,
+	held: string | null = null
+): Promise<{ shown: TeacherForStudent; cid: string | null } | null> {
 	const trimmed = value?.trim();
 	if (!trimmed) return null;
 
-	// For showing only: while identity can't be asked, the value stands as it is.
 	const { teachers } = await readTeachers(db, reads);
-	const teacher = findTeacher(trimmed, teachers);
-	if (!teacher) return { value: trimmed, name: null };
+	// The CID the request holds decides who it is; the value, where none is held.
+	const teacher = teacherNamed({ teacher: trimmed, teacherCid: held }, 'teacher', teachers);
+	if (!teacher) {
+		if (/^\d+$/.test(trimmed)) return null;
+		// A pair nobody holds, or nobody can be matched to while identity is down.
+		if (/^[a-z]{2}$/i.test(trimmed)) {
+			return { shown: { name: null, initials: trimmed.toUpperCase(), pronouns: null }, cid: null };
+		}
+		return { shown: { name: trimmed, initials: null, pronouns: null }, cid: null };
+	}
 
-	// Removed rows included: a former member still has a name.
 	const person = await db.query.rosterMembersTable.findFirst({
 		where: eq(rosterMembersTable.cid, teacher.cid)
 	});
 	const name = person ? `${person.firstName} ${person.lastName}`.trim() : '';
-
-	return { value: teacher.initials ?? trimmed, name: name || null };
+	return {
+		shown: {
+			name: name || teacher.preferredName,
+			initials: teacher.labelInitials,
+			pronouns: teacher.pronouns
+		},
+		cid: teacher.cid
+	};
 }
 
 /** The facts the qualification rules need, from a teacher row and the roster. */
@@ -124,11 +155,12 @@ export type Assignments = {
 	selfAssigned: Enrollment | null;
 };
 
+/** A teacher's students among `enrollments`: the requests that are theirs as teacher (`isTheirs()`). */
 export function assignmentsFor(
 	teacher: { cid: string; initials: string | null },
 	enrollments: readonly Enrollment[]
 ): Assignments {
-	const mine = enrollments.filter((enrollment) => isAssignedTo(enrollment.teacher, teacher));
+	const mine = enrollments.filter((enrollment) => isTheirs(enrollment, 'teacher', teacher));
 	const students = mine.filter((enrollment) => enrollment.cid !== teacher.cid);
 
 	return {
@@ -316,12 +348,14 @@ export type StudentRow = {
 	course: string;
 	status: string;
 	availability: string | null;
+	/** The card's key, for this app's own request page; null before it is filed. */
+	key: string | null;
 };
 
 /**
- * Enrollments as the teacher pages list them. Without the TRK card: teachers
- * have no access to the board. Only the waitlist sheet links to it, for
- * `training:students:manage`.
+ * Enrollments as the teacher pages list them. Without a link to the TRK card:
+ * teachers have no access to the board. Only the waitlist sheet links to it,
+ * for `training:students:manage`. The key opens the request's page here.
  */
 export function studentRows(
 	enrollments: readonly Enrollment[],
@@ -334,7 +368,8 @@ export function studentRows(
 			name: people.get(enrollment.cid)?.name ?? enrollment.submittedName,
 			course: enrollment.course,
 			status: enrollment.status,
-			availability: enrollment.availability
+			availability: enrollment.availability,
+			key: enrollment.jiraIssueKey
 		}))
 		.sort((a, b) => a.status.localeCompare(b.status) || a.name.localeCompare(b.name));
 }

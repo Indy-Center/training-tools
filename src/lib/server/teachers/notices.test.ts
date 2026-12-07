@@ -127,6 +127,16 @@ describe('dropdownNotice', () => {
 			{ label: 'RE Instructor dropdown', value: 'Rename: Sw → SW' }
 		]);
 	});
+
+	it('points to Health for the same list', () => {
+		const notice = dropdownNotice({
+			teacher: { add: ['SC'], remove: [], rename: [] },
+			reInstructor: empty
+		});
+		expect(notice?.summary).toBe(
+			"The teacher roster changed, and TRK's Teacher or RE Instructor dropdown no longer matches it. Jira can't be edited automatically for this project, so please make these changes by hand on the Student Enrollment issue type. Health shows the same list."
+		);
+	});
 });
 
 describe('leftRosterNotice', () => {

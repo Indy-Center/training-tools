@@ -12,8 +12,7 @@ import {
 	findCredential,
 	highestCertification,
 	holdsHighestCertification,
-	isCertificationCode,
-	isCredentialCode
+	isCertificationCode
 } from './certifications';
 import { findCourse } from './courses';
 
@@ -94,8 +93,6 @@ describe('credential catalogue', () => {
 	it('looks credentials up by code, and reports unknown ones', () => {
 		expect(findCredential('T-RC')?.name).toBe('Terminal Radar Control');
 		expect(findCredential('S-XX')).toBeUndefined();
-		expect(isCredentialCode('E-RC')).toBe(true);
-		expect(isCredentialCode('nonsense')).toBe(false);
 		expect(isCertificationCode('E-RC')).toBe(true);
 		expect(isCertificationCode('S-LC')).toBe(false);
 	});

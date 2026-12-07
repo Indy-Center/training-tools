@@ -3,16 +3,21 @@ import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import {
 	afterTrainingOptions,
+	canCompleteTraining,
 	credentialChangeFor,
 	formatHold,
 	holdLabels,
+	holdsExamRating,
 	missingEvidence,
+	NO_EXAM_FOR_A_HOLDER,
 	type AfterTraining,
 	type CompletionEvidence,
 	type CredentialChange
 } from '$lib/course-completion';
 import { findCourse } from '$lib/courses';
+import { heldBehind } from '$lib/teachers';
 import { getHeldCredentials, grantCredential, setCertification } from '$lib/server/certifications';
+import { logRequestEvent } from '$lib/server/activity';
 import { syncMembers } from '$lib/server/discord/larry';
 import { issueUrl, JiraError, resolveJiraConfig, type JiraConfig } from '$lib/server/jira/client';
 import { commentOnIssue, transitionIssueToStatus } from '$lib/server/jira/enrollment';
@@ -30,17 +35,43 @@ import {
 } from '$lib/server/jira/progress';
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import { syncEnrollmentIssue } from './status-sync';
+import { holdExaminerCid } from './held-cids';
+import { heldRating } from './held-rating';
 import { announceArrivals } from './announce';
 import { announcePairings } from './pairings';
 import { notify } from '$lib/server/notify';
 import { identityReads, type IdentityReads } from '$lib/server/teachers';
+import {
+	examRefusal,
+	mayClaimExam,
+	mayRecordExam,
+	mayReleaseExam,
+	type ExamStepAnswer,
+	type ReleaseAnswer
+} from './examiners';
+import {
+	RELEASE_NO_EXAMINER,
+	releaseClaimedBy,
+	releaseNote,
+	releaseReasonError
+} from '$lib/exam-release';
+import { CANT_TELL, readTrainingShares } from './training-share';
+import { getCurrentQualifications } from '$lib/server/teachers/qualifications';
 import { certificationHeldNotice } from './notices';
+import { getKeptEdition } from './edition';
+import { isGradesheetStudent } from '$lib/gradesheet-student';
+import { CMS_UNREADABLE } from '$lib/gradesheets-switch';
+import { plansOutstanding, settledPlans, stillToPass } from '$lib/passing';
+import { CmsError } from '$lib/server/cms';
+import type { CourseEdition } from '$lib/server/cms/courseware';
 
 /**
  * The end of a course of training, as writes.
  *
  * Who may do each step, and where it leads, is decided by the pure functions in
- * `$lib/course-completion.ts`; the routes check those before calling in here.
+ * `$lib/course-completion.ts`. The steps that end training or an exam ask those
+ * themselves of the teacher taking them (`Actor`), whichever route calls; the
+ * pages ask the same rules only to decide what to show.
  *
  * **Jira is still the authority on where a request is** (0014). So each step
  * writes to the card first — the date, then the move — and only then reads the
@@ -56,7 +87,23 @@ import { certificationHeldNotice } from './notices';
  * See decisions/0021-end-of-course-flows.md
  */
 
-export type FlowResult = { ok: true } | { ok: false; message: string };
+/**
+ * `refused`: the step wasn't the actor's to take, so nothing was tried.
+ * `status`: the answer a route gives, where the step says (a course that
+ * can't end yet, the CMS unreadable, Edit card's refusals). `detail`: what
+ * Jira said, when it refused a write; `message` is what a person is told.
+ * `field`: the form field the message belongs on, where it is one.
+ */
+export type FlowResult =
+	| { ok: true }
+	| {
+			ok: false;
+			message: string;
+			refused?: boolean;
+			status?: 400 | 409 | 502 | 503;
+			detail?: string;
+			field?: 'reason';
+	  };
 
 /**
  * How many one pass will attempt. A handful of courses finish in a week, so
@@ -109,7 +156,8 @@ export async function onCard(
 		console.error(`[training-tools] ${step} failed`, issueKey, detail);
 		return {
 			ok: false,
-			message: `Jira would not accept that for ${issueKey}, so nothing has changed. A training admin can see why on the card.`
+			message: `Jira would not accept that for ${issueKey}, so nothing has changed. A training admin can see why on the card.`,
+			detail
 		};
 	}
 
@@ -135,13 +183,121 @@ export async function note(config: JiraConfig, issueKey: string, text: string): 
 	);
 }
 
-/** What a step taken other than from the report form says, and dates, differently. */
+/**
+ * Who takes a step. A teacher is held to `$lib/course-completion`'s rules by
+ * the step itself, whoever calls it. A CTRS record found on VATUSA is not: the
+ * read-back has already decided it (`ctrs-decisions.ts`). Nor is a gradesheet
+ * that ended the course: its teacher was the assigned one when it was saved,
+ * and the move it owes is made whoever the card names by then
+ * (`$lib/server/lessons/card-moves.ts`); `name` is its teacher's.
+ */
+export type Actor =
+	TeacherActor | { kind: 'ctrs-record'; name: string } | { kind: 'gradesheet'; name: string };
+
+/** A teacher signed in here; `name` goes in the card's note. */
+export type TeacherActor = {
+	kind: 'teacher';
+	cid: string;
+	initials: string | null;
+	name: string;
+};
+
+export const NOT_YOURS = 'That is not yours to do, or it has already been done. Reload the page.';
+
+/** A step refused because it isn't the actor's to take; nothing was written. */
+const refused = (): FlowResult => ({ ok: false, message: NOT_YOURS, refused: true });
+
+/** A claim or result refused: by the 40% rule, saying their share (`examRefusal()`), or as not theirs. */
+const refusedFor = (answer: ExamStepAnswer): FlowResult => ({
+	ok: false,
+	message: examRefusal(answer) ?? NOT_YOURS,
+	refused: true
+});
+
+/**
+ * Whether a teacher may give this exam's result (`mayRecordExam()`), on their
+ * current qualifications and the request's shares read live
+ * (`readTrainingShares()`: the saved ones while VATUSA can't be read). An
+ * examiner who no longer evaluates the course, and wasn't allowed for this
+ * exam, is told what a claim refused as `not-qualified` is told: `NOT_YOURS`.
+ * Null when they may, or the actor isn't a teacher: a CTRS record's result was
+ * judged by the read-back (`ctrs-decisions.ts`), with the shares it read.
+ */
+async function resultRefusal(
+	db: Database,
+	env: Partial<Env> | undefined,
+	enrollment: Enrollment,
+	actor: Actor
+): Promise<FlowResult | null> {
+	if (actor.kind !== 'teacher') return null;
+	const qualifications = await getCurrentQualifications(db, actor.cid);
+	const levels = new Map(qualifications.map((row) => [row.code, row.level]));
+	// Not theirs at all, or not an evaluator (no share changes either), is refused before VATUSA is asked.
+	const step = await mayRecordExam(enrollment, actor, levels, CANT_TELL);
+	if (!step.ok && (step.reason === 'not-theirs' || step.reason === 'not-qualified')) {
+		return refused();
+	}
+	const { shares } = await readTrainingShares(db, env, enrollment);
+	const answer = await mayRecordExam(enrollment, actor, levels, shares);
+	return answer.ok ? null : refusedFor(answer);
+}
+
+/**
+ * Whether a gradesheet student's course may end (decisions/0049): every
+ * lesson plan of their kept edition, as it is now, that is not an exam is
+ * passed. Placing's credits join the passes once there are any.
+ *
+ * Null when it may end, or when the rule doesn't hold the request: not a
+ * gradesheet student, or one whose gradesheets ended (after Needs CATP).
+ * Otherwise the refusal: "Still to pass: <codes>." (400), or the CMS's line
+ * while the edition can't be read (503).
+ */
+export async function courseEndRefusal(
+	env: Partial<Env> | undefined,
+	db: Database,
+	enrollment: Enrollment,
+	now: Date
+): Promise<{ message: string; status: 400 | 503 } | null> {
+	const outstanding = await plansToPass(env, db, enrollment, now);
+	if (outstanding === null) return null;
+	if (outstanding === 'unreadable') return { message: CMS_UNREADABLE, status: 503 };
+	const message = stillToPass(outstanding);
+	return message ? { message, status: 400 } : null;
+}
+
+/**
+ * The lesson plans a gradesheet student still has to pass before their course
+ * may end, as `courseEndRefusal()` reads them: empty once every one is passed
+ * or credited by placing (`settledPlans()`).
+ * Null when the rule doesn't hold the request; `'unreadable'` while the
+ * edition can't be read.
+ */
+export async function plansToPass(
+	env: Partial<Env> | undefined,
+	db: Database,
+	enrollment: Enrollment,
+	now: Date
+): Promise<{ code: string }[] | 'unreadable' | null> {
+	if (!isGradesheetStudent(enrollment) || enrollment.gradesheetsEndedOn !== null) return null;
+
+	let edition: CourseEdition | null;
+	try {
+		edition = await getKeptEdition(env, db, enrollment, now);
+	} catch (err) {
+		if (!(err instanceof CmsError)) throw err;
+		console.error('[training-tools] the edition could not be read to end a course:', err.message);
+		edition = null;
+	}
+	if (!edition) return 'unreadable';
+
+	const plans = edition.modules.flatMap((module) => module.lessonPlans);
+	return plansOutstanding(plans, settledPlans(plans, enrollment));
+}
+
+/** What each step says on the card, and the passes that follow it. */
 export type StepOptions = {
 	/** Replaces the usual card note. */
 	comment?: string;
-	/** `YYYY-MM-DD`: replaces today as the date the step stamps on the card. */
-	completedOn?: string;
-	now?: Date;
 	/** The cron run's reads of identity, for the passes that follow the step: see `onCard()`. */
 	reads?: IdentityReads;
 };
@@ -149,37 +305,50 @@ export type StepOptions = {
 /**
  * The teacher marks the training complete.
  *
- * Stamps `Training Completed`, then moves the card: to Rating Exam when the
- * course ends in one, otherwise straight to Audit. Where a course allows either
- * (`afterTrainingOptions()`), `to` is the teacher's choice and is required.
+ * Stamps `Training Completed` with `on`, then moves the card: to Rating Exam
+ * when the course ends in one and the student doesn't already hold its rating
+ * (`heldRating()`, read now), otherwise straight to Audit. Where a course
+ * allows either (`afterTrainingOptions()`), `to` is the teacher's choice and is
+ * required. A rating exam asked for a student who holds the rating is refused.
  *
- * `step.comment` replaces the usual card note, for a step that has to say more
- * than who took it: `/teach`'s button says no training report was filed (0038).
- * `step.completedOn` replaces today as `Training Completed`, for a step taken
- * from a CTRS record filed on another day.
+ * `on` is a facility day, `YYYY-MM-DD`: a training report's session day,
+ * today for `/teach`'s button, a CTRS record's day for the read-back.
+ * `comment` replaces the usual card note, for a step that has to say more than
+ * who took it: `/teach`'s button says no training report was filed (0038).
+ *
+ * A gradesheet student's course ends only once `courseEndRefusal()` has
+ * nothing to say, whoever takes the step; who may act is asked first, so a
+ * teacher it isn't theirs to end is told that, not what is still to pass.
  */
 export async function completeTraining(
 	db: Database,
 	env: Partial<Env> | undefined,
 	enrollment: Enrollment,
-	by: string,
-	to?: AfterTraining,
-	{ comment, completedOn, now = new Date(), reads }: StepOptions = {}
+	actor: Actor,
+	{ to, on, now, comment, reads }: StepOptions & { to?: AfterTraining; on: string; now: Date }
 ): Promise<FlowResult> {
-	const options = afterTrainingOptions(enrollment.course);
+	if (actor.kind === 'teacher' && !canCompleteTraining(enrollment, actor)) return refused();
+
+	const notYet = await courseEndRefusal(env, db, enrollment, now);
+	if (notYet) return { ok: false, ...notYet };
+
+	const held = await heldRating(db, enrollment.cid);
+	const options = afterTrainingOptions(enrollment.course, held);
 	const chosen = to ?? (options.length === 1 ? options[0] : undefined);
 	if (!chosen || !options.includes(chosen)) {
-		return { ok: false, message: 'Choose whether this training ends in a rating exam.' };
+		const holder = to === 'rating-exam' && holdsExamRating(enrollment.course, held);
+		return {
+			ok: false,
+			message: holder ? NO_EXAM_FOR_A_HOLDER : 'Choose whether this training ends in a rating exam.'
+		};
 	}
 
 	const next = chosen === 'rating-exam' ? RATING_EXAM_STATUS : CERTIFICATION_UPDATE_STATUS;
 
 	const write: CardWrite = async (config, issueKey) => {
-		await updateIssueFields(config, issueKey, {
-			[JIRA_FIELDS.trainingCompleted]: completedOn ?? toFacilityDate(now)
-		});
+		await updateIssueFields(config, issueKey, { [JIRA_FIELDS.trainingCompleted]: on });
 		await transitionIssueToStatus(config, issueKey, next);
-		await note(config, issueKey, comment ?? `Training marked complete by ${by}.`);
+		await note(config, issueKey, comment ?? `Training marked complete by ${actor.name}.`);
 	};
 	return onCard(db, env, enrollment, 'complete training', write, reads);
 }
@@ -187,15 +356,42 @@ export async function completeTraining(
 /**
  * An evaluator claims a rating exam: they become the card's RE Instructor.
  *
- * The card is read first, so two evaluators pressing the button moments apart
- * do not silently overwrite each other — the second is told who has it.
+ * The claimer is checked against `mayClaimExam()` on their current
+ * qualifications, all but whether it is claimed already, before the card is
+ * read: so two evaluators pressing the button moments apart do not silently
+ * overwrite each other, and the second is told who has it. A card naming
+ * nobody is then checked against the whole rule, so our row's examiner still
+ * refuses the claim.
+ *
+ * Two claims that both read the card before either wrote to it are settled by
+ * our row: the examiner's CID is held (`./held-cids.ts`) in one guarded
+ * statement before the card is written, only while nobody's is, and the claim
+ * that finds one held is refused as `NOT_YOURS` with nothing written.
+ *
+ * The 40% rule reads the student's shares live, once, before the card
+ * (`readTrainingShares()`: the saved ones while VATUSA can't be read). Refused
+ * by it, the claimer is told their share: "You gave 45% of their training, so
+ * you can't examine."
  */
 export async function claimExam(
 	db: Database,
 	env: Partial<Env> | undefined,
 	enrollment: Enrollment,
-	examiner: { cid: string; initials: string | null; name: string }
+	examiner: TeacherActor
 ): Promise<FlowResult> {
+	const qualifications = await getCurrentQualifications(db, examiner.cid);
+	const levels = new Map(qualifications.map((row) => [row.code, row.level]));
+	const candidate = { cid: examiner.cid, initials: examiner.initials };
+	// Read live once, before the card: the claim and its check again share it.
+	const { shares } = await readTrainingShares(db, env, enrollment);
+	const first = await mayClaimExam(
+		{ ...enrollment, reInstructor: null, reInstructorCid: null },
+		candidate,
+		levels,
+		shares
+	);
+	if (!first.ok) return refusedFor(first);
+
 	return onCard(db, env, enrollment, 'claim exam', async (config, issueKey) => {
 		const live = await fetchEnrollmentIssue(config, issueKey);
 		const taken = live?.fields?.[RE_INSTRUCTOR_FIELD]?.value?.trim();
@@ -204,6 +400,9 @@ export async function claimExam(
 			await syncEnrollmentIssue(db, env, issueKey);
 			return { ok: false, message: `This exam has already been claimed by ${taken}.` };
 		}
+		// The card names nobody: the rule whole, our row's examiner included.
+		const whole = await mayClaimExam(enrollment, candidate, levels, shares);
+		if (!whole.ok) return refusedFor(whole);
 
 		const option = await findSelectOption(config, issueKey, RE_INSTRUCTOR_FIELD, [
 			examiner.initials,
@@ -216,34 +415,144 @@ export async function claimExam(
 			};
 		}
 
-		await updateIssueFields(config, issueKey, { [RE_INSTRUCTOR_FIELD]: { id: option.id } });
+		// Two claims can both read a card that names nobody. The held CID is
+		// the lock between them: one statement takes it only while nobody holds
+		// it, and the claim that finds it taken writes nothing to the card.
+		const held = await db
+			.update(enrollmentsTable)
+			.set({ reInstructorCid: examiner.cid })
+			.where(and(eq(enrollmentsTable.id, enrollment.id), isNull(enrollmentsTable.reInstructorCid)))
+			.returning({ id: enrollmentsTable.id });
+		if (held.length === 0) return refused();
+
+		try {
+			await updateIssueFields(config, issueKey, { [RE_INSTRUCTOR_FIELD]: { id: option.id } });
+		} catch (err) {
+			// Jira didn't take the name, so nobody is held: let go, if it is still ours.
+			await db
+				.update(enrollmentsTable)
+				.set({ reInstructorCid: null })
+				.where(
+					and(
+						eq(enrollmentsTable.id, enrollment.id),
+						eq(enrollmentsTable.reInstructorCid, examiner.cid)
+					)
+				);
+			throw err;
+		}
 		await note(config, issueKey, `Rating exam claimed by ${examiner.name}.`);
+		await logRequestEvent(db, {
+			cid: enrollment.cid,
+			event: 'exam.claimed',
+			actor: examiner.cid,
+			note: `${enrollment.course}, card ${issueKey}`
+		});
+	});
+}
+
+/**
+ * Who releases a claim: a teacher (their initials say whether the card is
+ * theirs; null when they aren't one, or weren't read), or a training admin.
+ * `name` goes in the card's note.
+ */
+export type ReleaseActor = {
+	cid: string;
+	initials: string | null;
+	name: string;
+	admin: boolean;
+};
+
+/** Release this exam's refusal for `answer` and `reason`, in `mayReleaseExam()`'s order, the reason last. */
+function releaseRefusal(answer: ReleaseAnswer, reason: string): FlowResult | null {
+	if (!answer.ok) {
+		if (answer.reason === 'not-theirs') return refused();
+		if (answer.reason === 'no-examiner') {
+			return { ok: false, message: RELEASE_NO_EXAMINER, status: 409 };
+		}
+		return { ok: false, message: releaseClaimedBy(answer.examiner), refused: true };
+	}
+	const wrong = releaseReasonError(reason);
+	return wrong ? { ok: false, message: wrong, status: 400, field: 'reason' } : null;
+}
+
+/**
+ * The examiner who holds the claim on a rating exam, or a training admin,
+ * releases it (decisions/0055): `RE Instructor` is cleared, and the card's
+ * note gives the reason. The student isn't told; their status stays.
+ *
+ * Asked of our row first (`mayReleaseExam()`, then the reason), and asked
+ * again of the card, read just before the write as the claim reads it: a
+ * card that names nobody now, or someone else, is refused, and read back so
+ * the page shows it as it is. Our row follows through the read-back
+ * (`onCard()`), which also brings the exam post into line.
+ */
+export async function releaseExam(
+	db: Database,
+	env: Partial<Env> | undefined,
+	enrollment: Enrollment,
+	actor: ReleaseActor,
+	reason: string
+): Promise<FlowResult> {
+	const who = { admin: actor.admin, teacher: { cid: actor.cid, initials: actor.initials } };
+	const text = reason.trim();
+	const first = releaseRefusal(mayReleaseExam(enrollment, who), text);
+	if (first) return first;
+
+	return onCard(db, env, enrollment, 'release exam', async (config, issueKey) => {
+		const live = await fetchEnrollmentIssue(config, issueKey);
+		const named = live?.fields?.[RE_INSTRUCTOR_FIELD]?.value?.trim() || null;
+		const refusal = releaseRefusal(
+			mayReleaseExam(
+				{
+					status: enrollment.status,
+					reInstructor: named,
+					reInstructorCid: heldBehind(named, enrollment.reInstructor, enrollment.reInstructorCid)
+				},
+				who
+			),
+			text
+		);
+		if (refusal) {
+			await syncEnrollmentIssue(db, env, issueKey);
+			return refusal;
+		}
+
+		await updateIssueFields(config, issueKey, { [RE_INSTRUCTOR_FIELD]: null });
+		await holdExaminerCid(db, enrollment.id, null);
+		await note(config, issueKey, releaseNote(actor.name, text));
+		await logRequestEvent(db, {
+			cid: enrollment.cid,
+			event: 'exam.released',
+			actor: actor.cid,
+			note: `${enrollment.course}, card ${issueKey}. Reason: ${text}`
+		});
 	});
 }
 
 /**
  * The examiner marks the rating exam passed.
  *
- * Stamps `RE Completed` and moves the card to Certification Update, where the
- * certification is applied. A failed exam is `failExam()`.
+ * Stamps `RE Completed` with `on` and moves the card to Certification Update,
+ * where the certification is applied. A failed exam is `failExam()`.
  *
- * `step.comment` replaces the usual card note, and `step.completedOn` replaces
- * today's date in `RE Completed`: the CTRS read-back dates the card from the
- * record's session, not the day it was found (0038).
+ * `on` is a facility day as for `completeTraining()`; the read-back's is the
+ * record's session, not the day it was found (0038). `comment` replaces the
+ * usual card note.
  */
 export async function completeExam(
 	db: Database,
 	env: Partial<Env> | undefined,
 	enrollment: Enrollment,
-	by: string,
-	{ comment, completedOn, now = new Date(), reads }: StepOptions = {}
+	actor: Actor,
+	{ on, comment, reads }: StepOptions & { on: string }
 ): Promise<FlowResult> {
+	const refusal = await resultRefusal(db, env, enrollment, actor);
+	if (refusal) return refusal;
+
 	const write: CardWrite = async (config, issueKey) => {
-		await updateIssueFields(config, issueKey, {
-			[JIRA_FIELDS.reCompleted]: completedOn ?? toFacilityDate(now)
-		});
+		await updateIssueFields(config, issueKey, { [JIRA_FIELDS.reCompleted]: on });
 		await transitionIssueToStatus(config, issueKey, CERTIFICATION_UPDATE_STATUS);
-		await note(config, issueKey, comment ?? `Rating exam marked complete by ${by}.`);
+		await note(config, issueKey, comment ?? `Rating exam marked complete by ${actor.name}.`);
 	};
 	return onCard(db, env, enrollment, 'complete exam', write, reads);
 }
@@ -261,24 +570,26 @@ export async function completeExam(
  * who examined. It comes off when the card goes back to training — see
  * `clearReturnedExaminers()` — so the retake is claimed afresh.
  *
- * `step.comment` replaces the usual card note, as for `completeExam()`.
- * `step.completedOn` is the exam's day, for a fail found in a CTRS record: it
- * is written as `RE Failed` before the move, and the move's stamp keeps it
- * (`fieldsForMove()`). Without it, the move stamps the day it is seen.
+ * `comment` replaces the usual card note, as for `completeExam()`. `on` is the
+ * exam's facility day, for a training report's session or a fail found in a
+ * CTRS record: it is written as `RE Failed` before the move, and the move's
+ * stamp keeps it (`fieldsForMove()`). Without it (`/teach`'s button), the move
+ * stamps the day it is seen.
  */
 export async function failExam(
 	db: Database,
 	env: Partial<Env> | undefined,
 	enrollment: Enrollment,
-	by: string,
-	{ comment, completedOn, reads }: Pick<StepOptions, 'comment' | 'completedOn' | 'reads'> = {}
+	actor: Actor,
+	{ on, comment, reads }: StepOptions & { on?: string } = {}
 ): Promise<FlowResult> {
+	const refusal = await resultRefusal(db, env, enrollment, actor);
+	if (refusal) return refusal;
+
 	const write: CardWrite = async (config, issueKey) => {
-		if (completedOn) {
-			await updateIssueFields(config, issueKey, { [JIRA_FIELDS.reFailed]: completedOn });
-		}
+		if (on) await updateIssueFields(config, issueKey, { [JIRA_FIELDS.reFailed]: on });
 		await transitionIssueToStatus(config, issueKey, NEEDS_CATP_STATUS);
-		await note(config, issueKey, comment ?? `Rating exam marked not passed by ${by}.`);
+		await note(config, issueKey, comment ?? `Rating exam marked not passed by ${actor.name}.`);
 	};
 	return onCard(db, env, enrollment, 'fail exam', write, reads);
 }
@@ -389,7 +700,12 @@ export async function applyCertificationUpdate(
 
 	// Throws when Jira cannot be reached: the pass logs it and tries again.
 	const evidence = await fetchCardEvidence(config, enrollment.jiraIssueKey);
-	const missing = missingEvidence(enrollment.course, evidence);
+	// A student who holds the rating sat no exam: the card owes no RE field.
+	const missing = missingEvidence(
+		enrollment.course,
+		evidence,
+		await heldRating(db, enrollment.cid)
+	);
 	if (missing.length > 0) {
 		await holdCertification(db, env, enrollment, missing);
 		return { change: null, stamped: false, missing };

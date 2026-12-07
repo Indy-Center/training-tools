@@ -1,8 +1,9 @@
 /**
  * How an enrollment's status is labelled, wherever one is listed.
  *
- * Shared by `/`, `/teach` and `/teachers/{cid}`, so no two pages name the same
- * status differently. Not under `$lib/server/` — pages render it. What each
+ * Used by `/waitlist`, `/teach` and the Discord notices, so they name a status
+ * the same way. `/students`, `/students/{cid}`, the request page and
+ * `/teachers/{cid}` use the shorter set in `routes/students/status.ts`. Not under `$lib/server/` — pages render it. What each
  * status *means* for the student is copy, in `$lib/content/training/`.
  *
  * Mirrors the TRK workflow, which a student sees in their own terms. See

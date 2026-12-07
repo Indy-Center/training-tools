@@ -2,8 +2,9 @@ import { and, asc, eq, isNotNull, isNull, ne, or } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { highestCertification } from '$lib/certifications';
-import { evaluatesCourse } from '$lib/course-completion';
-import { findTeacher, isAssignedTo } from '$lib/teachers';
+import { teacherNamed } from '$lib/teachers';
+import { mayExamine } from './examiners';
+import { readTrainingShares } from './training-share';
 import { getLiveCredentialsByCid } from '$lib/server/certifications';
 import { issueUrl } from '$lib/server/jira/client';
 import { notify, notifyDelete, notifyEdit, notifyTracked, type Notice } from '$lib/server/notify';
@@ -17,6 +18,7 @@ import {
 import {
 	announcementFor,
 	awaitingAuditNotice,
+	CLAIMED_BY,
 	EXAM_WAITING,
 	examReadyNotice,
 	examStatus,
@@ -55,14 +57,18 @@ const BATCH_SIZE = 25;
 type People = {
 	names: Map<string, string>;
 	/** CIDs of the evaluators who could claim a request's exam. */
-	evaluators: (course: string, request: Enrollment) => string[];
+	evaluators: (request: Enrollment) => Promise<string[]>;
 	holds: (cid: string) => string | null;
 	/** Who TRK's `RE Instructor` value names, by name when they are one of our teachers. */
-	examinerName: (value: string | null) => string | null;
+	examinerName: (request: Pick<Enrollment, 'reInstructor' | 'reInstructorCid'>) => string | null;
 };
 
 /** Throws while any teacher's initials can't be read: who a card names would be a guess. */
-async function loadPeople(db: Database, reads: IdentityReads): Promise<People> {
+async function loadPeople(
+	db: Database,
+	env: Partial<Env> | undefined,
+	reads: IdentityReads
+): Promise<People> {
 	// Whole tables, not `IN (...)` over the requests: D1's 100-parameter limit.
 	const [people, teachers, levels, credentials] = await Promise.all([
 		getPeople(db),
@@ -73,25 +79,26 @@ async function loadPeople(db: Database, reads: IdentityReads): Promise<People> {
 
 	return {
 		names: new Map([...people].map(([cid, person]) => [cid, person.name])),
-		// Evaluators who could claim it: on the teacher roster, not on LOA,
-		// evaluating this course — and not the student's own teacher, who may
-		// never examine them.
-		evaluators: (course, request) =>
-			teachers
-				.filter(
-					(teacher) =>
-						teacher.removedAt === null &&
-						teacher.status === 'active' &&
-						teacher.cid !== request.cid &&
-						evaluatesCourse(course, levels.get(teacher.cid) ?? new Map()) &&
-						!isAssignedTo(request.teacher, teacher)
+		// Whoever could be given the exam, by the request's shares read live: a
+		// read with no answer in ten seconds fails, and the saved ones stand in.
+		evaluators: async (request) => {
+			const { shares } = await readTrainingShares(db, env, request);
+			const answers = await Promise.all(
+				teachers.map((teacher) =>
+					mayExamine(
+						request,
+						{ part: 'candidate', teacher, levels: levels.get(teacher.cid) ?? new Map() },
+						shares
+					)
 				)
-				.map((teacher) => teacher.cid),
+			);
+			return teachers.filter((_, index) => answers[index].ok).map((teacher) => teacher.cid);
+		},
 		holds: (cid) => highestCertification(credentials.get(cid) ?? [])?.code ?? null,
-		examinerName: (value) => {
-			if (!value?.trim()) return null;
-			const teacher = findTeacher(value, teachers);
-			return (teacher && people.get(teacher.cid)?.name) || value.trim();
+		examinerName: (request) => {
+			if (!request.reInstructor?.trim()) return null;
+			const teacher = teacherNamed(request, 'examiner', teachers);
+			return (teacher && people.get(teacher.cid)?.name) || request.reInstructor.trim();
 		}
 	};
 }
@@ -113,20 +120,20 @@ function describe(
 }
 
 /** The notice for an arrival, or null when this status tells nobody. */
-function noticeFor(
+async function noticeFor(
 	enrollment: Enrollment,
 	people: People,
 	jiraBaseUrl: string | undefined,
 	/** The status it was last announced at: where the card has just come from. */
 	from: string | null
-): Notice | null {
+): Promise<Notice | null> {
 	const request = describe(enrollment, people, jiraBaseUrl);
 
 	switch (announcementFor(enrollment.status)) {
 		case 'exam-ready':
 			return examReadyNotice(
 				{ ...request, availability: enrollment.availability },
-				people.evaluators(enrollment.course, enrollment)
+				await people.evaluators(enrollment)
 			);
 		case 'needs-catp':
 			return needsCatpNotice(request, from === 'rating-exam');
@@ -192,14 +199,14 @@ export async function announceArrivals(
 
 		// Before the claim: this throws while identity can't be asked for
 		// teachers' initials, and an arrival claimed by then would never be told.
-		if (announces) people ??= await loadPeople(db, reads);
+		if (announces) people ??= await loadPeople(db, env, reads);
 
 		// Claim the arrival first, so a concurrent pass does not announce it too.
 		if (!(await mark(db, enrollment, previous, enrollment.status))) continue;
 
 		if (!announces || !people) continue;
 
-		const notice = noticeFor(enrollment, people, env?.JIRA_BASE_URL, previous);
+		const notice = await noticeFor(enrollment, people, env?.JIRA_BASE_URL, previous);
 		if (!notice) continue;
 
 		// The exam post is one this app goes on looking after, so it has to know
@@ -259,11 +266,11 @@ async function updateExamPosts(
 		const messageId = enrollment.examMessageId!;
 		const shown = enrollment.examMessageStatus;
 
-		people ??= await loadPeople(db, reads);
+		people ??= await loadPeople(db, env, reads);
 		const status = examStatus({
 			status: enrollment.status,
 			withdrawn: enrollment.withdrawnAt !== null,
-			examiner: people.examinerName(enrollment.reInstructor)
+			examiner: people.examinerName(enrollment)
 		});
 		if (status === shown) continue;
 
@@ -286,6 +293,38 @@ async function updateExamPosts(
 			)
 			.returning({ id: enrollmentsTable.id });
 		if (claimed.length === 0) continue;
+
+		// A claim released, here or on the board: the exam is open again, so it is
+		// posted afresh, pinging the evaluators, rather than edited back without a ping.
+		if (shown?.startsWith(CLAIMED_BY) && status === EXAM_WAITING) {
+			const notice = examReadyNotice(
+				{
+					...describe(enrollment, people, env?.JIRA_BASE_URL),
+					availability: enrollment.availability
+				},
+				await people.evaluators(enrollment)
+			);
+			const { outcome, messageId: posted } = await notifyTracked(env, notice);
+
+			if (outcome === 'failed') {
+				// The claimed post stays up until the new one is out.
+				await db
+					.update(enrollmentsTable)
+					.set({ examMessageId: messageId, examMessageStatus: shown })
+					.where(eq(enrollmentsTable.id, enrollment.id));
+			} else {
+				// Out, posted or queued (or skipped, with no larry): the claimed post goes,
+				// as `announceArrivals` replaces one. Queued rather than posted has no id,
+				// and so is never changed afterwards.
+				await notifyDelete(env, 'instructors', messageId);
+				await db
+					.update(enrollmentsTable)
+					.set({ examMessageId: posted, examMessageStatus: posted ? EXAM_WAITING : null })
+					.where(eq(enrollmentsTable.id, enrollment.id));
+				if (outcome === 'sent') changed.updated += 1;
+			}
+			continue;
+		}
 
 		const outcome =
 			status === null

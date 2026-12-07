@@ -1,24 +1,50 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import Panel from '$lib/components/ui/Panel.svelte';
-	import Alert from '$lib/components/ui/Alert.svelte';
-	import Badge from '$lib/components/ui/Badge.svelte';
-	import Button from '$lib/components/ui/Button.svelte';
-	import ChoiceCard from '$lib/components/ui/ChoiceCard.svelte';
-	import CopyPanel from '$lib/components/content/CopyPanel.svelte';
+	import { page } from '$app/state';
+	import { onMount } from 'svelte';
+	import {
+		Alert,
+		Button,
+		ChoiceCard,
+		Credential,
+		Field,
+		Fieldset,
+		Icon,
+		Link,
+		Member,
+		Panel,
+		Prose,
+		Radio,
+		Rating,
+		Text,
+		Textarea
+	} from '@indy-center/centerline-svelte';
+	import { mdiClipboardText, mdiInformationOutline } from '@mdi/js';
+	import CopyPanel from '$lib/components/CopyPanel.svelte';
+	import { findCredential } from '$lib/certifications';
 	import { formatWeeksRange, type Course } from '$lib/courses';
 	import { ENROLLMENT_COPY } from '$lib/content/enrollment';
 	import { SHARED_COPY, TRAINING_COPY } from '$lib/content/training';
-	import { academyExamFor } from '$lib/vatusa-academy';
 	import { NOTIFICATION_LABELS } from '$lib/enrollment-status';
 	import { NOTIFICATION_PREFERENCES } from '$lib/db/schema/enrollments';
-	import IconClipboard from '~icons/mdi/clipboard-text';
-	import IconAccount from '~icons/mdi/account-circle';
-	import IconClock from '~icons/mdi/clock-outline';
-	import IconBell from '~icons/mdi/bell-outline';
-	import IconInformation from '~icons/mdi/information-outline';
-	import IconSchool from '~icons/mdi/school';
-	import IconHandshake from '~icons/mdi/handshake-outline';
+	import {
+		AGREED_ID,
+		AVAILABILITY_ID,
+		REFUSAL_ID,
+		SIGNED_IN_AGAIN,
+		browserDraftStorage,
+		enrollDraftFrom,
+		keepDraftAndSignIn,
+		takeEnrollDraft,
+		type EnrollDraft,
+		answersToFix,
+		answersToFixTitle,
+		contactControlId,
+		courseControlId,
+		firstCourse,
+		focusTarget,
+		showsAcademyNote
+	} from '$lib/enrollment-form';
 	import type { ActionData } from './$types';
 
 	type Props = {
@@ -29,210 +55,241 @@
 		courses: Course[];
 		controller: { cid: string; name: string; rating: string | null };
 		credentials: { certification: string | null; endorsements: string[] };
+		/** Where each way of contacting them would reach: their own address, and whether Discord can. */
+		contact: { email: string | null; discordLinked: boolean };
 		form: ActionData;
 	};
 
-	let { courses, controller, credentials, form }: Props = $props();
+	let { courses, controller, credentials, contact, form }: Props = $props();
+
+	/** Where a member links their Discord account: their Indy Center profile. */
+	const PROFILE_URL = 'https://flyindycenter.com/profile';
 
 	let submitting = $state(false);
 
-	// The first course starts selected; what they chose comes back with a refused
-	// form. Assigned to as they pick between two.
-	let chosen = $derived(form?.values?.course || courses[0].code);
+	let codes = $derived(courses.map((course) => course.code));
+
+	// The first course starts chosen, or what a refused form sent back. Assigned
+	// to as they pick between two.
+	// Answers kept across an expired sign-in, read once when the form is shown.
+	let restored = $state<EnrollDraft | null>(null);
+	onMount(() => {
+		const draft = takeEnrollDraft(browserDraftStorage());
+		// An answer from the server is newer than a draft: the draft is only dropped.
+		if (!form) restored = draft;
+	});
+
+	// What the controls start from: the server's answer, else a restored draft.
+	let values = $derived(form?.values ?? restored ?? undefined);
+
+	let chosen = $derived(firstCourse(codes, { values }));
+
+	// The action's field errors, in page order, each linking to its control.
+	let toFix = $derived(answersToFix(form, codes));
+
+	// After a refused post, focus goes to the refusal or the first control to fix.
+	$effect(() => {
+		const id = focusTarget(form, codes);
+		if (id) document.getElementById(id)?.focus();
+	});
+
+	function jumpTo(event: MouseEvent, id: string) {
+		event.preventDefault();
+		const control = document.getElementById(id);
+		control?.scrollIntoView({ block: 'center' });
+		control?.focus({ preventScroll: true });
+	}
 </script>
 
-{#snippet courseSummary(course: Course)}
-	{@const courseLength = formatWeeksRange(course.estimatedWeeks)}
-	<span class="block text-sm font-medium text-white">{course.label}</span>
-	<span class="mt-0.5 block text-sm text-gray-400">{course.description}</span>
-	{#if courseLength}
-		<span class="mt-2 block text-sm text-gray-400">
-			Takes about <span class="text-gray-300">{courseLength}</span> once you start.
-		</span>
-	{/if}
-{/snippet}
+<!-- DEV-119: read before filling anything in, not after. The agreement stays
+     last, right before submit. -->
+<CopyPanel copy={TRAINING_COPY.enroll} path={mdiInformationOutline} />
 
-{#if form?.formError}
-	<Alert>{form.formError}</Alert>
+{#if restored && !form}
+	<Alert level="info">{SIGNED_IN_AGAIN}</Alert>
 {/if}
 
+{#if form?.formError}
+	<!-- A refusal of the whole form: the message alone, focused. -->
+	<Alert level="danger" id={REFUSAL_ID} tabindex={-1} class="outline-none">{form.formError}</Alert>
+{:else if toFix.length}
+	<Alert level="danger" title={answersToFixTitle(toFix.length)}>
+		<ul class="mt-1 list-disc pl-5">
+			{#each toFix as answer (answer.controlId)}
+				<li>
+					<Link href="#{answer.controlId}" onclick={(event) => jumpTo(event, answer.controlId)}
+						>{answer.message}</Link
+					>
+				</li>
+			{/each}
+		</ul>
+	</Alert>
+{/if}
+
+<!-- `novalidate`: the action's answers, not the browser's bubbles. Controls keep
+     `required` for "(required)" and screen readers. -->
 <form
 	method="POST"
 	action="?/enroll"
-	use:enhance={() => {
+	novalidate
+	use:enhance={({ formData }) => {
 		submitting = true;
-		return async ({ update }) => {
+		return async ({ result, update }) => {
+			// The sign-in expired under the form: keep the answers and sign in again.
+			if (
+				keepDraftAndSignIn(
+					result,
+					enrollDraftFrom(formData),
+					browserDraftStorage(),
+					(url) => window.location.assign(url),
+					page.url
+				)
+			) {
+				return;
+			}
 			await update();
 			submitting = false;
 		};
 	}}
-	class="space-y-6"
 >
-	<!-- DEV-119: read before filling anything in, not after. The agreement stays
-	     last, right before submit. -->
-	<CopyPanel copy={TRAINING_COPY.enroll} icon={IconInformation} />
-
-	<Panel title="Your details" icon={IconAccount}>
-		<div class="px-4 py-5">
-			<p class="text-sm text-gray-400">
-				Check this information is correct. If not, update your profile before submitting.
-			</p>
-			<dl class="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
-				<div>
-					<dt class="text-xs tracking-wide text-gray-400 uppercase">Name</dt>
-					<dd class="mt-1 text-white">{controller.name}</dd>
-				</div>
-				<div>
-					<dt class="text-xs tracking-wide text-gray-400 uppercase">CID</dt>
-					<dd class="mt-1 text-white">{controller.cid}</dd>
-				</div>
-				<div>
-					<dt class="text-xs tracking-wide text-gray-400 uppercase">Rating</dt>
-					<dd class="mt-1 text-white">{controller.rating ?? 'Unknown'}</dd>
-				</div>
-			</dl>
-		</div>
-	</Panel>
-
-	<Panel
-		title={courses.length > 1 ? 'Choose your next course' : 'Your next course'}
-		icon={IconClipboard}
-	>
-		<div class="px-4 py-5">
-			{#if credentials.certification || credentials.endorsements.length > 0}
-				<!-- The basis for the course below. Without it, "your next course is X"
-				     asks the student to trust a conclusion they can't check. -->
-				<div class="mb-4 flex flex-wrap items-center gap-2 text-sm text-gray-400">
-					<span>You currently hold</span>
-					{#if credentials.certification}
-						<Badge size="sm" color="sky" label={credentials.certification} />
-					{/if}
-					{#each credentials.endorsements as endorsement (endorsement)}
-						<Badge size="sm" color="purple" label={endorsement} />
-					{/each}
-				</div>
-			{/if}
-
-			{#if courses.length === 1}
-				<!-- One course, not a choice: the server accepts only what it offers,
-				     whatever this field says. -->
-				<input type="hidden" name="course" value={courses[0].code} />
-				<div class="rounded-lg border border-sky-500/50 bg-sky-500/10 px-4 py-3">
-					{@render courseSummary(courses[0])}
-				</div>
-			{:else}
-				<!-- Side by side, the first selected: the order is theirs to choose. -->
-				<p class="mb-3 text-sm text-gray-400">
-					You can take these in either order. Choose the one you want to start with.
+	<Panel title="Your training request" level={2}>
+		{#snippet icon()}<Icon path={mdiClipboardText} />{/snippet}
+		<div class="flex flex-col gap-6">
+			<div class="flex flex-col gap-3">
+				<Text size="small">
+					Check this information is correct. If not, update your profile before submitting.
+				</Text>
+				<p class="flex flex-wrap items-center gap-2">
+					<Member name={controller.name} cid={controller.cid} />
+					{#if controller.rating}<Rating rating={controller.rating} focusable />{/if}
 				</p>
-				<fieldset
-					class="grid gap-3 sm:grid-cols-2"
-					onchange={(event) => {
-						if (event.target instanceof HTMLInputElement) chosen = event.target.value;
-					}}
+			</div>
+
+			<div class="flex flex-col gap-3">
+				{#if credentials.certification || credentials.endorsements.length > 0}
+					<!-- The basis for the course below. Without it, "your next course is X"
+					     asks the student to trust a conclusion they can't check. -->
+					<p class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+						You currently hold
+						{#if credentials.certification}
+							<Credential
+								code={credentials.certification}
+								name={findCredential(credentials.certification)?.name}
+								kind="certification"
+							/>
+						{/if}
+						{#each credentials.endorsements as code (code)}
+							<Credential {code} name={findCredential(code)?.name} kind="endorsement" />
+						{/each}
+					</p>
+				{/if}
+
+				<!-- One course is still the group's one card, chosen: the server accepts
+				     only what it offers, whatever this field says. -->
+				<Fieldset
+					legend="Course"
+					hint={courses.length > 1
+						? 'You can take these in either order. Choose the one you want to start with.'
+						: undefined}
+					error={form?.errors?.course}
+					required
 				>
-					<legend class="sr-only">Your next course</legend>
-					{#each courses as course (course.code)}
-						<ChoiceCard
-							type="radio"
-							name="course"
-							value={course.code}
-							checked={chosen === course.code}
-							required
-							align="start"
-						>
-							<span class="min-w-0">{@render courseSummary(course)}</span>
-						</ChoiceCard>
-					{/each}
-				</fieldset>
+					<div class={['grid gap-3', courses.length > 1 && 'sm:grid-cols-2']}>
+						{#each courses as course (course.code)}
+							{@const courseLength = formatWeeksRange(course.estimatedWeeks)}
+							<ChoiceCard
+								type="radio"
+								name="course"
+								value={course.code}
+								label={course.label}
+								group={chosen}
+								onchange={() => (chosen = course.code)}
+								id={courseControlId(course.code)}
+							>
+								<span class="block">{course.description}</span>
+								{#if courseLength}
+									<span class="mt-2 block">
+										Takes about <strong class="font-semibold text-foreground-soft"
+											>{courseLength}</strong
+										> once you start.
+									</span>
+								{/if}
+							</ChoiceCard>
+						{/each}
+					</div>
+				</Fieldset>
+			</div>
+
+			{#if showsAcademyNote(chosen)}
+				<!-- Under the course it belongs to, so it follows the choice. -->
+				<Alert level="info" title={SHARED_COPY.academyCourse.title}>
+					<!-- {@html} is safe: compiled at build time from markdown in this repo. -->
+					<Prose as="div" class="max-w-none">{@html ENROLLMENT_COPY.writtenExam}</Prose>
+				</Alert>
 			{/if}
 
-			{#if form?.errors?.course}
-				<p class="mt-3 text-sm text-red-400">{form.errors.course}</p>
-			{/if}
-		</div>
-	</Panel>
-
-	{#if academyExamFor(chosen)}
-		<!-- Under the course it belongs to, so it follows the choice. -->
-		<CopyPanel copy={SHARED_COPY.academyCourse} icon={IconSchool} />
-	{/if}
-
-	<Panel title="Availability" icon={IconClock}>
-		<div class="px-4 py-5">
-			<label for="availability" class="block text-sm text-gray-400">
-				Roughly when can you train? Days of the week and times work best — include your time zone.
-			</label>
-
-			{#if form?.errors?.availability}
-				<p class="mt-2 text-sm text-red-400">{form.errors.availability}</p>
-			{/if}
-
-			<textarea
-				id="availability"
-				name="availability"
-				rows="4"
+			<Field
+				label="Availability"
+				hint="Roughly when can you train? Days of the week and times work best — include your time zone."
+				error={form?.errors?.availability}
 				required
-				maxlength="1000"
-				placeholder="e.g. Weeknights after 7pm eastern, and most of Sunday afternoon."
-				class="mt-3 block w-full rounded-lg border-slate-700/60 bg-slate-900/60 text-sm text-white placeholder:text-gray-500 focus:border-sky-500 focus:ring-sky-500/50"
-				>{form?.values?.availability ?? ''}</textarea
+				id={AVAILABILITY_ID}
 			>
-		</div>
-	</Panel>
+				{#snippet children(control)}
+					<Textarea
+						{...control}
+						name="availability"
+						rows={4}
+						maxlength={1000}
+						placeholder="e.g. Weeknights after 7pm eastern, and most of Sunday afternoon."
+						value={values?.availability ?? ''}
+					/>
+				{/snippet}
+			</Field>
 
-	<Panel title="How should we reach you?" icon={IconBell}>
-		<div class="px-4 py-5">
-			{#if form?.errors?.notificationPreference}
-				<p class="mb-3 text-sm text-red-400">{form.errors.notificationPreference}</p>
-			{/if}
-
-			<div class="space-y-2">
-				{#each NOTIFICATION_PREFERENCES.map( (value) => ({ value, label: NOTIFICATION_LABELS[value] }) ) as option (option.value)}
-					<ChoiceCard
-						type="radio"
+			<Fieldset legend="Contact by" error={form?.errors?.notificationPreference} required>
+				{#each NOTIFICATION_PREFERENCES as value (value)}
+					<Radio
+						label={value === 'email' && contact.email
+							? `${NOTIFICATION_LABELS[value]} (${contact.email})`
+							: NOTIFICATION_LABELS[value]}
 						name="notificationPreference"
-						value={option.value}
-						checked={form?.values?.notificationPreference === option.value}
-						required
+						{value}
+						group={values?.notificationPreference}
+						id={contactControlId(value)}
+						disabled={value === 'discord' && !contact.discordLinked}
 					>
-						<span class="text-sm text-white">{option.label}</span>
-					</ChoiceCard>
+						<!-- Not theirs to choose until identity holds an account; the action refuses it too. -->
+						{#if value === 'discord' && !contact.discordLinked}
+							<Link href={PROFILE_URL}>Link Discord on your profile</Link> to choose this.
+						{/if}
+					</Radio>
 				{/each}
+			</Fieldset>
+
+			<!-- Last before submit, so what they are agreeing to is what they just
+			     read. The version they saw is recorded on the enrollment. -->
+			<div class="flex flex-col gap-4 border-t border-border pt-6">
+				<!-- {@html} is safe: compiled at build time from markdown in this repo. -->
+				<Prose as="div" class="max-w-none">{@html ENROLLMENT_COPY.agreement}</Prose>
+				<Fieldset legend="Agreement" error={form?.agreedError} required>
+					<ChoiceCard
+						type="checkbox"
+						name="agreed"
+						label="I've read what's asked of me."
+						checked={values?.agreed ?? false}
+						id={AGREED_ID}
+					/>
+				</Fieldset>
+			</div>
+
+			<div class="flex flex-wrap items-center gap-4">
+				<Button type="submit" size="lg" busy={submitting} busyLabel="Submitting">
+					<Icon path={mdiClipboardText} class="mr-2" />
+					Submit training request
+				</Button>
+				<Text size="small">You can withdraw this at any time.</Text>
 			</div>
 		</div>
 	</Panel>
-
-	<!-- Last before submit, so what they are agreeing to is what they just
-	     read. The version they saw is recorded on the enrollment. -->
-	<Panel title="Our agreement" icon={IconHandshake}>
-		<div class="px-4 py-5">
-			<div class="prose prose-sm max-w-none prose-invert prose-a:text-sky-400">
-				{@html ENROLLMENT_COPY.agreement}
-			</div>
-
-			{#if form?.agreedError}
-				<p class="mt-4 text-sm text-red-400">{form.agreedError}</p>
-			{/if}
-
-			<ChoiceCard
-				type="checkbox"
-				name="agreed"
-				checked={form?.values?.agreed ?? false}
-				required
-				align="start"
-				class="mt-5"
-			>
-				<span class="text-sm text-white"> I've read what's asked of me. </span>
-			</ChoiceCard>
-		</div>
-	</Panel>
-
-	<div class="flex items-center gap-4">
-		<Button type="submit" size="lg" disabled={submitting}>
-			<IconClipboard class="h-5 w-5" />
-			{submitting ? 'Submitting…' : 'Submit training request'}
-		</Button>
-		<p class="text-sm text-gray-400">You can withdraw this at any time.</p>
-	</div>
 </form>

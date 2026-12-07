@@ -1,9 +1,9 @@
 <script lang="ts">
-	import Panel from '$lib/components/ui/Panel.svelte';
+	import { Icon, Panel } from '@indy-center/centerline-svelte';
+	import { mdiAccountClock } from '@mdi/js';
 	import { findCourse, formatWeeksRange } from '$lib/courses';
 	import { NOTIFICATION_LABELS } from '$lib/enrollment-status';
 	import type { NotificationPreference } from '$lib/db/schema/enrollments';
-	import IconAccountClock from '~icons/mdi/account-clock';
 
 	/**
 	 * The viewer's own place in their course's queue. Always the first thing on
@@ -25,24 +25,24 @@
 </script>
 
 {#if myCourse}
-	<Panel title="Your place" icon={IconAccountClock}>
-		<div class="px-4 py-5 text-sm text-gray-300">
-			<p>
-				You're
-				<span class="font-medium text-white">#{mine.ahead + 1}</span>
-				of {mine.waiting} waiting for {myCourse.label}.
-				{#if myCourse.estimatedWeeks}
-					Once you start, the course takes about
-					<span class="font-medium text-white">{formatWeeksRange(myCourse.estimatedWeeks)}</span>.
-				{/if}
-			</p>
-			<p class="mt-2 text-gray-400">
-				Training staff will reach out when a teacher is assigned.
-				{#if mine.notification}
-					You will be contacted by
-					<span class="text-gray-300">{NOTIFICATION_LABELS[mine.notification]}</span>.
-				{/if}
-			</p>
-		</div>
+	<Panel title="Your place" level={2}>
+		{#snippet icon()}<Icon path={mdiAccountClock} />{/snippet}
+		<p>
+			You're
+			<span class="font-medium text-foreground">#{mine.ahead + 1}</span>
+			of {mine.waiting} waiting for {myCourse.label}.
+			{#if myCourse.estimatedWeeks}
+				Once you start, the course takes about
+				<span class="font-medium text-foreground">{formatWeeksRange(myCourse.estimatedWeeks)}</span
+				>.
+			{/if}
+		</p>
+		<p class="mt-2 text-muted-foreground">
+			Training staff will reach out when a teacher is assigned.
+			{#if mine.notification}
+				You will be contacted by
+				<span class="text-foreground">{NOTIFICATION_LABELS[mine.notification]}</span>.
+			{/if}
+		</p>
 	</Panel>
 {/if}

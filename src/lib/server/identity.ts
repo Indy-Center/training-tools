@@ -167,7 +167,8 @@ function toSession(claims: Record<string, unknown>): Session {
 			rating: text(claims.rating),
 			division: text(claims.division),
 			email: text(claims.email),
-			operatingInitials: text(claims.operating_initials)
+			operatingInitials: text(claims.operating_initials),
+			discordId: text(claims.discord_id)
 		},
 		roles
 	};

@@ -6,3 +6,8 @@ export * from './teachers';
 export * from './activity-log';
 export * from './job-health';
 export * from './cms-copies';
+export * from './comments';
+export * from './courses';
+export * from './lessons';
+export * from './gradesheets';
+export * from './examiner-shares';

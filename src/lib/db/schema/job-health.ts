@@ -7,8 +7,8 @@ export type JobHealth = InferSelectModel<typeof jobHealthTable>;
  * How each background job last went, one row per job.
  *
  * The cron's jobs and the Jira webhook each write their row as they finish, so
- * `/admin` can answer "is it running, and did it work" without anyone tailing
- * the Worker's logs. Before this the only trace of a failed job was a log line.
+ * the tech team's alerts can say when one starts failing or recovers without
+ * anyone tailing the Worker's logs. Before this the only trace of a failed job was a log line.
  *
  * **Latest state, not a history.** Seven jobs run every ten minutes; a row
  * per run would be several hundred a day for a question that is only ever

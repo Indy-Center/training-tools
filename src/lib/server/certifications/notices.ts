@@ -23,7 +23,7 @@ export function reviewNeededNotice(grants: readonly ReviewGrant[]): Notice | nul
 		summary: one
 			? 'Granted on arrival from an inferred rating. Check it is right.'
 			: 'Granted on arrival from inferred ratings. Check they are right.',
-		link: one ? `${SITE_URL}/certifications/${grants[0].cid}` : `${SITE_URL}/certifications`,
+		link: one ? `${SITE_URL}/students/${grants[0].cid}` : `${SITE_URL}/students`,
 		fields: grants.map((grant) => ({
 			label: `${grant.name} (${grant.cid})`,
 			value: `${grant.code}. ${grant.note}`

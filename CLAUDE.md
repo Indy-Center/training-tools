@@ -57,11 +57,12 @@ the cron in `src/worker.ts`.
 
 - **Svelte 5 runes** (`$props`, `$state`, `$derived`, snippets). No stores;
   `$app/state`, not `$app/stores`.
-- **Tailwind v4** — there is no `tailwind.config.js` and no `@theme` block. The
-  theme is convention: dark, stock palette, **sky** accent. Match the classes
-  already in use rather than inventing tokens.
-  (`decisions/0003`)
-- **Icons** are `unplugin-icons` from `~icons/mdi/*`, aliased `IconFoo`. Not lucide.
+- **Tailwind v4 with Centerline** — there is no `tailwind.config.js`.
+  `src/app.css` imports `@indy-center/centerline-tokens`, whose `@theme` brings
+  the colour roles, light and dark. The member picks the scheme in the header's
+  user menu; dark is the default. The header and footer are Centerline's
+  (`@indy-center/centerline-svelte`).
+- **Icons**: `@mdi/js` paths, drawn with Centerline's `Icon`. Not lucide.
 - **Prettier only, no ESLint.** Tabs, single quotes, no trailing comma, 100 cols.
 - **Server-only code lives under `$lib/server/`.** Anything a component imports
   must not be in there — that's why the login/logout URL builders sit in

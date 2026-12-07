@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { certificationsTable } from '$lib/db/schema/certifications';
 import { teachersTable } from '$lib/db/schema/teachers';
@@ -7,7 +7,7 @@ import { FACILITY_ID } from '$lib/config';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { IDENTITY_ENV, fakeIdentity, type Reply } from '$lib/testing/identity';
-import { getGroupsPanel, readGroups } from './groups';
+import { readGroups } from './groups';
 
 // Made-up people; nothing here is a real controller.
 const JOINED = new Date('2026-01-01T00:00:00Z');
@@ -62,11 +62,6 @@ const TEACHERS: Record<string, Reply> = {
 
 beforeEach(() => {
 	identity(TEACHERS);
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 describe('readGroups', () => {
@@ -149,16 +144,23 @@ describe('readGroups', () => {
 		]);
 	});
 
+	it('serves a student once beside a request of theirs at Audit, as before', async () => {
+		await db.insert(enrollmentsTable).values({
+			...enrollment('1000201', 'in-training', 'SW'),
+			course: 'S-LC',
+			status: 'certification-update'
+		});
+
+		const { groups } = await readGroups(db, env);
+		const members = (key: string) => groups.find((group) => group.key === key)?.members;
+
+		expect(members('teacher:1000100')).toEqual(['1000100', '1000201']);
+		expect(members('teacher:1000101')).toEqual(['1000101', '1000203', '1000204']);
+		expect(members('credential:A-GC')).toEqual(['1000201']);
+	});
+
 	const teacherGroup = async (cid: string) =>
 		(await readGroups(db, env)).groups.find((group) => group.key === `teacher:${cid}`);
-
-	/** Why each teacher's group is held, as `/admin` is told: null for one that isn't. */
-	const heldWhy = async () =>
-		Object.fromEntries(
-			(await getGroupsPanel(db, env))
-				.filter((group) => group.key.startsWith('teacher:'))
-				.map((group) => [group.key.slice('teacher:'.length), group.held])
-		);
 
 	it("names each room's group from identity's initials, not anything kept here", async () => {
 		identity({
@@ -182,8 +184,6 @@ describe('readGroups', () => {
 
 		expect(await teacherGroup('1000100')).toMatchObject({ name: '1000100', hold: true });
 		expect(await teacherGroup('1000101')).not.toHaveProperty('hold');
-		// They have a name for a room (the roster's), so it is the initials that hold them.
-		expect(await heldWhy()).toEqual({ '1000100': 'no-initials', '1000101': null });
 	});
 
 	/** A second teacher on the roster since June, with a name for a room. */
@@ -212,11 +212,6 @@ describe('readGroups', () => {
 			room: { name: 'Kit Newer', fallbackName: 'Kit 1000103' },
 			hold: true
 		});
-		expect(await heldWhy()).toEqual({
-			'1000100': null,
-			'1000101': null,
-			'1000103': 'shared-initials'
-		});
 	});
 
 	it('holds neither once the newer holder has a pair of their own', async () => {
@@ -232,7 +227,6 @@ describe('readGroups', () => {
 	});
 
 	it('holds every teacher group when one lookup failed, and serves credential groups as usual', async () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		// A removed teacher's lookup: any teacher's failure holds them all.
 		identity({ ...TEACHERS, '1000102': 500 });
 		const { groups } = await readGroups(db, env);
@@ -249,7 +243,6 @@ describe('readGroups', () => {
 	});
 
 	it("holds the newer holder's group while the older holder's lookup is failing", async () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		await addNewerTeacher();
 		identity({
 			...TEACHERS,
@@ -267,10 +260,5 @@ describe('readGroups', () => {
 			hold: true
 		});
 		expect(await teacherGroup('1000100')).toMatchObject({ hold: true });
-		expect(await heldWhy()).toEqual({
-			'1000100': 'name-uncertain',
-			'1000101': 'name-uncertain',
-			'1000103': 'name-uncertain'
-		});
 	});
 });

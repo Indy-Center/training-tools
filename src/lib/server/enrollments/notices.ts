@@ -1,4 +1,4 @@
-import { cardPagePath } from '$lib/card-page';
+import { enrollmentPagePath } from '$lib/card-page';
 import { SITE_URL } from '$lib/config';
 import { findCourse } from '$lib/courses';
 import type { ExamResult } from '$lib/ctrs';
@@ -6,6 +6,7 @@ import { NOTIFICATION_LABELS, STATUS_LABELS } from '$lib/enrollment-status';
 import { formatCardDate } from '$lib/format';
 import type { DirectNotice, Notice } from '$lib/server/notify';
 import { academyDeadline, ACADEMY_COURSE_DAYS, type AcademyReminder } from '$lib/vatusa-reminders';
+import { MOST_PERCENT, shareText } from './training-share';
 
 /**
  * What the end of a course tells people, and when. Pure, so who is told what is
@@ -56,12 +57,31 @@ function student(request: Pick<NoticeRequest, 'name' | 'cid'>): string {
 }
 
 /**
- * The training admins' card page for the request (`/admin/cards/{key}`),
- * absolute, or null when it has no card. For a notice whose next step is an
- * admin's on the card; the card on Jira stays in the `TRK card` field.
+ * A student's name for a message to a teacher: linked, in Discord's markdown,
+ * to the request's page, or plain when the request has no card. Brackets in
+ * the name are escaped so they can't end the link early.
  */
-function cardPage(request: Pick<NoticeRequest, 'issueKey'>): string | null {
-	return request.issueKey ? `${SITE_URL}${cardPagePath(request.issueKey)}` : null;
+export function teacherLinkedName(name: string, cid: string, issueKey: string | null): string {
+	if (!issueKey) return name;
+	const text = name.replace(/[[\]\\]/g, (char) => `\\${char}`);
+	return `[${text}](${SITE_URL}${enrollmentPagePath(cid, issueKey)})`;
+}
+
+/** The `Student` field of a message to teachers: the linked name, then the CID. */
+export function teacherStudentField(name: string, cid: string, issueKey: string | null): string {
+	return `${teacherLinkedName(name, cid, issueKey)} (${cid})`;
+}
+
+/**
+ * The request's page (`/students/{cid}/enrollments/{key}`), where a training
+ * admin edits its card, absolute, or null when it has no card. For a notice
+ * whose next step is an admin's on the card; the card on Jira stays in the
+ * `TRK card` field.
+ */
+function cardPage(request: Pick<NoticeRequest, 'cid' | 'issueKey'>): string | null {
+	return request.issueKey
+		? `${SITE_URL}${enrollmentPagePath(request.cid, request.issueKey)}`
+		: null;
 }
 
 function card(request: NoticeRequest): NonNullable<Notice['fields']> {
@@ -101,6 +121,9 @@ export function withdrawnNotice(request: NoticeRequest & { was: string }): Notic
 /** What the exam post says while nobody has claimed it. */
 export const EXAM_WAITING = 'Waiting for an examiner';
 
+/** How the exam post's status begins once someone has claimed it. */
+export const CLAIMED_BY = 'Claimed by ';
+
 /**
  * Where a rating exam stands, for its post in the instructors' channel: the
  * line it shows while the exam is open, or null once it is over — passed, not
@@ -114,7 +137,7 @@ export function examStatus(request: {
 	examiner: string | null;
 }): string | null {
 	if (request.withdrawn || request.status !== 'rating-exam') return null;
-	return request.examiner?.trim() ? `Claimed by ${request.examiner.trim()}` : EXAM_WAITING;
+	return request.examiner?.trim() ? `${CLAIMED_BY}${request.examiner.trim()}` : EXAM_WAITING;
 }
 
 /**
@@ -136,7 +159,7 @@ export function examReadyNotice(
 		buttons: [{ label: 'Open Teach', url: `${SITE_URL}/teach` }],
 		fields: [
 			{ label: 'Status', value: status },
-			{ label: 'Student', value: student(request) },
+			{ label: 'Student', value: teacherStudentField(request.name, request.cid, request.issueKey) },
 			{ label: 'Taught by', value: request.teacher ?? 'not set' },
 			...(request.availability ? [{ label: 'Availability', value: request.availability }] : [])
 			// No TRK card: the people this goes to have no access to the board.
@@ -268,6 +291,22 @@ export function ctrsTeacherRecordNotice(
 }
 
 /**
+ * A pass or fail at Rating Exam filed by someone who gave more than 40% of the
+ * student's training (decisions/0049): the card stays where it is.
+ */
+export function ctrsOverShareNotice(
+	request: NoticeRequest,
+	/** `filedBy`: the examiner's name, or their CID when nobody here has it; `percent`, their share. */
+	record: CtrsRecordNotice & { filedBy: string; percent: number }
+): Notice {
+	return ctrsNotice(
+		request,
+		record,
+		`${recordLine(request, record)}, filed by ${record.filedBy}, who gave ${shareText(record.percent)} of their training. The card was not moved: a teacher who gave more than ${MOST_PERCENT}% of the training can't examine. ${CHECK_BY_HAND}`
+	);
+}
+
+/**
  * A Recommend for a card In Training filed by someone who isn't the card's
  * teacher, or for a card that has none.
  */
@@ -280,6 +319,29 @@ export function ctrsRecommendNotice(
 		request,
 		record,
 		`${recordLine(request, record)}, filed by ${record.filedBy}, who isn't their teacher on the card (${teacherOnCard(request)}). The card was not moved. Ask the teacher to mark the training complete on /teach, or move the card by hand.`
+	);
+}
+
+/**
+ * A Recommend for a gradesheet student, whoever filed it (decisions/0049):
+ * their course ends only once every lesson plan is passed, and only their
+ * teacher ends it here. `stillToPass` is the plans' codes; empty once every one
+ * is passed.
+ */
+export function ctrsGradesheetRecommendNotice(
+	request: NoticeRequest,
+	/** `filedBy`: the filer's name, their CID when nobody here has it, or null when VATUSA names nobody. */
+	record: CtrsRecordNotice & { filedBy: string | null; stillToPass: readonly string[] }
+): Notice {
+	const filed = record.filedBy ? `, filed by ${record.filedBy}` : '';
+	const standing =
+		record.stillToPass.length > 0
+			? `${request.name} still has gradesheets to pass: ${record.stillToPass.join(', ')}.`
+			: `${request.name} has passed every lesson plan: their teacher can mark training complete on /teach.`;
+	return ctrsNotice(
+		request,
+		record,
+		`${recordLine(request, record)}${filed}. ${standing} The card was not moved.`
 	);
 }
 
@@ -324,7 +386,7 @@ export function stuckRequestNotice(
 		audience: 'tech-team',
 		tone: 'warning',
 		title: `Training enrollment not on the board: ${request.name}`,
-		summary: `Filing it failed ${attempts} times, so it is no longer retried. Fix the cause, then retry it from the Admin page.`,
+		summary: `Filing it failed ${attempts} times, so it is no longer retried. Fix the cause, then retry it from Health.`,
 		link: `${SITE_URL}/admin`,
 		fields: [
 			{ label: 'Student', value: student(request) },
@@ -346,6 +408,8 @@ export function newEnrollmentNotice(
 		rating: string | null;
 		availability: string | null;
 		notificationPreference: string | null;
+		/** Who enrolled them, when staff did it for them. */
+		enrolledBy?: string | null;
 	}
 ): Notice {
 	const contact = request.notificationPreference
@@ -356,10 +420,13 @@ export function newEnrollmentNotice(
 	return {
 		audience: 'training-admins',
 		title: `New enrollment: ${request.name}`,
-		summary: `${request.name} has enrolled in ${course(request.course)} and is on the waitlist.`,
+		summary: request.enrolledBy
+			? `${request.enrolledBy} enrolled ${request.name} in ${course(request.course)}, and they are on the waitlist.`
+			: `${request.name} has enrolled in ${course(request.course)} and is on the waitlist.`,
 		link: request.issueUrl ?? undefined,
 		fields: [
 			{ label: 'Student', value: student(request) },
+			...(request.enrolledBy ? [{ label: 'Enrolled by', value: request.enrolledBy }] : []),
 			{ label: 'Course', value: course(request.course) },
 			...(request.rating ? [{ label: 'Rating', value: request.rating }] : []),
 			...(contact ? [{ label: 'Contact by', value: contact }] : []),
@@ -639,23 +706,29 @@ export function rosterRestoreStudentMessage(request: {
 /** What the teacher a request was restored to is told, privately. */
 export function rosterRestoreTeacherMessage(request: {
 	name: string;
+	cid: string;
 	course: string;
+	issueKey: string | null;
 }): DirectNotice {
+	const linked = teacherLinkedName(request.name, request.cid, request.issueKey);
 	return {
 		title: `${request.name} is back in training with you`,
-		summary: `${request.name}'s ${course(request.course)} training has been restored, so they are your student again and take one of your slots.`
+		summary: `${linked}'s ${course(request.course)} training has been restored, so they are your student again and take one of your slots.`
 	};
 }
 
 /** What the examiner still named on a restored card is told, privately. */
 export function rosterRestoreExaminerMessage(request: {
 	name: string;
+	cid: string;
 	course: string;
+	issueKey: string | null;
 	stage: string;
 }): DirectNotice {
+	const linked = teacherLinkedName(request.name, request.cid, request.issueKey);
 	return {
 		title: `${request.name}'s request is back`,
-		summary: `${request.name}'s ${course(request.course)} request has been restored to ${request.stage}, and you are still named on it as examiner.`
+		summary: `${linked}'s ${course(request.course)} request has been restored to ${request.stage}, and you are still named on it as examiner.`
 	};
 }
 

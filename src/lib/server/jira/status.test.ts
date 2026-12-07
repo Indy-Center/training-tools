@@ -10,6 +10,7 @@ import {
 	TEACHER_FIELD
 } from './status';
 import { ENROLLMENT_STATUSES } from '$lib/db/schema/enrollments';
+import { JIRA_FIELDS, JIRA_NOTIFICATION_OPTIONS } from './fields';
 
 describe('mapJiraStatus', () => {
 	it('maps every TRK status by name', () => {
@@ -69,8 +70,11 @@ describe('resolveStatusUpdate', () => {
 				teacher: 'CT',
 				reInstructor: null,
 				availability: null,
+				notificationPreference: null,
 				vatusaAssignedOn: null,
-				vatusaCompletedOn: null
+				vatusaCompletedOn: null,
+				teacherAssignedOn: null,
+				reFailedOn: null
 			}
 		});
 	});
@@ -88,8 +92,11 @@ describe('resolveStatusUpdate', () => {
 				teacher: null,
 				reInstructor: null,
 				availability: null,
+				notificationPreference: null,
 				vatusaAssignedOn: null,
-				vatusaCompletedOn: null
+				vatusaCompletedOn: null,
+				teacherAssignedOn: null,
+				reFailedOn: null
 			}
 		});
 	});
@@ -112,10 +119,30 @@ describe('resolveStatusUpdate', () => {
 				teacher: 'CT',
 				reInstructor: 'VATUSA',
 				availability: null,
+				notificationPreference: null,
 				vatusaAssignedOn: null,
-				vatusaCompletedOn: null
+				vatusaCompletedOn: null,
+				teacherAssignedOn: null,
+				reFailedOn: null
 			}
 		});
+	});
+
+	it('reads the contact option, and nothing for an option it does not know', () => {
+		const read = (id?: string) => {
+			const result = resolveStatusUpdate({
+				key: 'TRK-12',
+				fields: {
+					status: { name: 'Waitlist' },
+					...(id ? { [JIRA_FIELDS.notificationPreference]: { id } } : {})
+				}
+			});
+			return result.action === 'update' ? result.update.notificationPreference : 'unknown-status';
+		};
+		expect(read(JIRA_NOTIFICATION_OPTIONS.email)).toBe('email');
+		expect(read(JIRA_NOTIFICATION_OPTIONS.discord)).toBe('discord');
+		expect(read('99999')).toBeNull();
+		expect(read()).toBeNull();
 	});
 
 	it('reports an unknown status rather than guessing', () => {
@@ -354,6 +381,26 @@ describe('resolveStatusUpdate, VATUSA course dates', () => {
 		});
 		expect(resolveStatusUpdate(issue('yesterday', '2026-10-05T10:00:00Z'))).toMatchObject({
 			update: { vatusaAssignedOn: null, vatusaCompletedOn: null }
+		});
+	});
+});
+
+describe('resolveStatusUpdate, RE Failed', () => {
+	const issue = (failed: unknown) => ({
+		key: 'TRK-1',
+		fields: { status: { name: 'Needs CATP' }, customfield_10324: failed as string | null }
+	});
+
+	it('reads the day of the latest failed rating exam off the card', () => {
+		expect(resolveStatusUpdate(issue('2026-11-18'))).toMatchObject({
+			update: { reFailedOn: '2026-11-18' }
+		});
+	});
+
+	it('treats a missing or malformed date as not set', () => {
+		expect(resolveStatusUpdate(issue(null))).toMatchObject({ update: { reFailedOn: null } });
+		expect(resolveStatusUpdate(issue('last week'))).toMatchObject({
+			update: { reFailedOn: null }
 		});
 	});
 });

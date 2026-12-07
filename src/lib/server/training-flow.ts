@@ -5,8 +5,7 @@ import type { CourseCode } from '$lib/courses';
 import { resolvePlacement } from '$lib/course-placement';
 import { isInRestoreWindow } from '$lib/roster-removal';
 import { getRosterMember } from '$lib/server/roster';
-import { getOwnOpenEnrollment } from '$lib/server/enrollments';
-import { getHeldCredentials } from '$lib/server/certifications';
+import { getOwnStanding } from '$lib/server/enrollments/own-standing';
 import { getConsolidation } from '$lib/server/consolidation';
 import { requireSession } from '$lib/server/guards';
 import { resolveTrainingFlow, type TrainingFlow } from '$lib/training-flow';
@@ -15,9 +14,23 @@ import { atcRating, atcRatingId, isVatusaMember } from '$lib/user';
 export type TrainingContext = {
 	flow: TrainingFlow;
 	rosterMember: RosterMemberRow | null;
+	/** The request open to them (`ownStanding()`): never one at Audit. */
 	openEnrollment: Enrollment | null;
-	/** Credential codes held unrevoked. Empty for anyone not on the roster. */
+	/**
+	 * Credential codes held unrevoked: the only ones shown to them. Empty for
+	 * anyone not on the roster.
+	 */
 	held: string[];
+	/**
+	 * What counts as held for the next course, Tier 2 and whether training is
+	 * finished: `held` and the course at Audit (`ownStanding()`).
+	 */
+	heldForNext: string[];
+	/**
+	 * The course just finished, at Audit, for the line of congratulations above
+	 * the next course's view; null with a request open, or off the roster.
+	 */
+	finished: string | null;
 	/** Only looked up when it decides the branch; null otherwise. */
 	consolidation: Consolidation | null;
 	/**
@@ -57,11 +70,14 @@ export async function loadTrainingContext(locals: App.Locals): Promise<TrainingC
 	const rosterMember = await getRosterMember(locals.db, cid);
 	const membership = rosterMember?.membership ?? null;
 
-	const [openEnrollment, heldRows] = await Promise.all([
-		getOwnOpenEnrollment(locals),
-		membership ? getHeldCredentials(locals.db, cid) : Promise.resolve([])
-	]);
-	const held = heldRows.map((row) => row.code);
+	// The one place that decides their open request and what counts as held: at
+	// Audit the request is closed to them, and its course counts as held for
+	// what comes next (decisions/0050).
+	const standing = await getOwnStanding(locals);
+	const openEnrollment = standing.open;
+	// Credentials count only for someone on the roster.
+	const held = membership ? standing.held : [];
+	const heldForNext = membership ? standing.heldForNext : [];
 
 	// Prefer VATUSA's rating for rostered members (it is the facility's own
 	// record); fall back to what identity captured from VATSIM Connect.
@@ -74,10 +90,12 @@ export async function loadTrainingContext(locals: App.Locals): Promise<TrainingC
 		inVatusa: isVatusaMember(session.user),
 		openStatus: openEnrollment?.status ?? null,
 		inRestoreWindow: openEnrollment ? isInRestoreWindow(openEnrollment) : false,
-		held
+		held: heldForNext
 	};
 
-	const { suggested: nextCourse, options: courseOptions } = resolvePlacement({ held });
+	const { suggested: nextCourse, options: courseOptions } = resolvePlacement({
+		held: heldForNext
+	});
 
 	let flow = resolveTrainingFlow(input);
 	let consolidation: Consolidation | null = null;
@@ -92,6 +110,8 @@ export async function loadTrainingContext(locals: App.Locals): Promise<TrainingC
 		rosterMember,
 		openEnrollment,
 		held,
+		heldForNext,
+		finished: membership ? (standing.finished?.course ?? null) : null,
 		consolidation,
 		nextCourse,
 		courseOptions,

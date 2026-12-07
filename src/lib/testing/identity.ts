@@ -48,6 +48,7 @@ export function testSession(
 			division: null,
 			email: null,
 			operatingInitials: null,
+			discordId: null,
 			...user
 		},
 		roles
@@ -139,6 +140,11 @@ export function cookieJar(sent: Record<string, string> = {}) {
 	return {
 		set,
 		deleted,
+		/** The toasts an action raised, as `<Toaster>` reads them from its cookie. */
+		toasts(): { level?: string; message?: string; [key: string]: unknown }[] {
+			const last = set.filter((cookie) => cookie.name === 'centerline-toasts').at(-1);
+			return last ? JSON.parse(last.value) : [];
+		},
 		cookies: {
 			get: (name: string) => jar.get(name),
 			set(name: string, value: string, options: Record<string, unknown>) {

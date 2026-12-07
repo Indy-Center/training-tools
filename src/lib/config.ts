@@ -10,6 +10,13 @@ export const FACILITY_TIME_ZONE = 'America/Indiana/Indianapolis';
 /** The community website: where the header logo and the "how to join us" links go. */
 export const COMMUNITY_URL = 'https://flyindycenter.com';
 
+/**
+ * The library (indy-library), where students read a course and its lesson
+ * plans: `/courses/:code` and `/courses/:code/lesson-plans/:id` (courseware
+ * decision 0075).
+ */
+export const LIBRARY_URL = 'https://library.flyindycenter.com';
+
 /** VATSIM's id for the VATUSA division, as identity's `division` claim carries it. */
 export const VATUSA_DIVISION_ID = 'USA';
 
@@ -18,7 +25,7 @@ export const VATUSA_DIVISION_ID = 'USA';
  * evaluations to itself, so the examiner fills the form in there.
  */
 export function vatusaEvaluationUrl(cid: string): string {
-	return `https://www.vatusa.net/legacy/mgt/controller/${cid}/eval`;
+	return `https://www.vatusa.net/legacy/mgt/controller/${cid}/promote`;
 }
 
 /** VATSIM rating ids. Anything below S1 cannot control. */

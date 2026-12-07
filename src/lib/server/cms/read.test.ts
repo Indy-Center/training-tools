@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CmsError } from './index';
 import { readThroughCopy, type CmsCopies, type CmsCopy } from './read';
 
@@ -38,10 +38,6 @@ const answers = (body: unknown) => () => Promise.resolve(body);
 const fails = () => Promise.reject(new CmsError('CMS /api/training/resources answered 502', 502));
 
 describe('readThroughCopy', () => {
-	// The reader logs each read that falls back to a copy; these tests cause them on purpose.
-	beforeEach(() => void vi.spyOn(console, 'error').mockImplementation(() => {}));
-	afterEach(() => vi.restoreAllMocks());
-
 	it('with no copy, asks the CMS and keeps what it answers', async () => {
 		const cms = fakeCms(answers({ version: 1 }));
 		const { copies, rows } = memoryCopies();

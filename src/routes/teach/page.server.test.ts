@@ -22,9 +22,28 @@ vi.mock('$lib/server/teachers', async (importOriginal) => ({
 	getCurrentQualifications: vi.fn(async () => [{ code: 'S1', level: 'instructor' }])
 }));
 
+// Teach and Resume have their own tests, on a real database, in `lessons.test.ts`.
+vi.mock('$lib/server/lessons/drafts', () => ({ teacherDrafts: vi.fn(async () => []) }));
+
 vi.mock('$lib/server/roster', () => ({
 	getPeople: vi.fn(async () => new Map()),
-	getRosterEmails: vi.fn(async () => new Map())
+	getRosterEmails: vi.fn(async () => new Map()),
+	getRosterDiscordIds: vi.fn(async () => new Map())
+}));
+
+// The records they filed have their tests on a real database (`lessons.test.ts`).
+vi.mock('$lib/server/training-records', () => ({
+	teacherPanelGradesheets: vi.fn(async () => []),
+	readTeacherRecordsPanel: vi.fn(async () => ({ records: [], readable: true }))
+}));
+
+// The shares the CTRS read-back saved, by request id: none unless a test sets them.
+const saved = vi.hoisted(() => ({
+	shares: new Map<string, { known: true; totalSeconds: number; byTeacher: Map<string, number> }>()
+}));
+vi.mock('$lib/server/enrollments/training-share', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$lib/server/enrollments/training-share')>()),
+	readAllSavedShares: vi.fn(async () => saved.shares)
 }));
 
 // No copy is kept unless a test sets one, so most loads ask the faked CMS. The
@@ -59,12 +78,6 @@ beforeEach(() => {
 	cms.mockReset();
 	copies.kept = null;
 	vi.stubGlobal('fetch', cms);
-	// The load logs each failed read; these tests cause them on purpose.
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-});
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 describe('/teach load: teacher resources', () => {
@@ -231,5 +244,230 @@ describe('/teach load: teacher resources', () => {
 		expect(data.resources).toEqual([
 			{ title: 'T', description: 'D', url: 'https://example.com', newTab: false, icon: 'map' }
 		]);
+	});
+});
+
+describe('/teach load: exams', () => {
+	const waiting = {
+		id: 'e1',
+		cid: '1000900',
+		course: 'S-GC',
+		status: 'rating-exam',
+		teacher: 'ZZ',
+		reInstructor: null,
+		submittedName: 'Made Up',
+		availability: null,
+		jiraIssueKey: 'TRK-9',
+		notificationPreference: 'discord'
+	};
+
+	// An evaluator on leave still sees an unclaimed exam and can claim it.
+	it('lists an unclaimed exam for a teacher on leave who evaluates the course, claimable', async () => {
+		const teachers = await import('$lib/server/teachers');
+		vi.mocked(teachers.readActiveTeacher).mockResolvedValueOnce({
+			teacher: {
+				cid: '1000001',
+				initials: 'TT',
+				status: 'loa',
+				availability: null,
+				roles: [],
+				studentSlots: 2
+			},
+			unavailable: false
+		} as never);
+		vi.mocked(teachers.getAssignedEnrollments).mockResolvedValueOnce([waiting] as never);
+		vi.mocked(teachers.getCurrentQualifications).mockResolvedValueOnce([
+			{ code: 'S-GC', level: 'evaluator' }
+		] as never);
+
+		const data = (await loaded(event())) as unknown as { exams: Record<string, unknown>[] };
+
+		expect(data.exams).toHaveLength(1);
+		expect(data.exams[0]).toMatchObject({
+			enrollmentId: 'e1',
+			offer: { claim: true, result: false, evaluation: false }
+		});
+	});
+
+	it('offers Release this exam on a claimed exam to its examiner, and on no other', async () => {
+		const teachers = await import('$lib/server/teachers');
+		vi.mocked(teachers.getAssignedEnrollments).mockResolvedValueOnce([
+			{ ...waiting, reInstructor: 'TT' },
+			{ ...waiting, id: 'e2', jiraIssueKey: 'TRK-8' }
+		] as never);
+		vi.mocked(teachers.getCurrentQualifications).mockResolvedValueOnce([
+			{ code: 'S-GC', level: 'evaluator' }
+		] as never);
+
+		const data = (await loaded(event())) as unknown as { exams: Record<string, unknown>[] };
+
+		expect(data.exams).toEqual([
+			expect.objectContaining({
+				enrollmentId: 'e1',
+				offer: expect.objectContaining({ release: true })
+			}),
+			expect.objectContaining({
+				enrollmentId: 'e2',
+				offer: expect.objectContaining({ release: false })
+			})
+		]);
+	});
+
+	describe('by the saved shares (the 40% rule)', () => {
+		beforeEach(async () => {
+			const teachers = await import('$lib/server/teachers');
+			vi.mocked(teachers.getAssignedEnrollments).mockResolvedValueOnce([waiting] as never);
+			vi.mocked(teachers.getCurrentQualifications).mockResolvedValueOnce([
+				{ code: 'S-GC', level: 'evaluator' }
+			] as never);
+		});
+		afterEach(() => {
+			saved.shares = new Map();
+		});
+
+		it('lists an unclaimed exam for an evaluator who gave more than 40%, saying why they can’t claim', async () => {
+			saved.shares = new Map([
+				[
+					'e1',
+					{
+						known: true,
+						totalSeconds: 10_000,
+						byTeacher: new Map([
+							['1000001', 4_500],
+							['1000777', 5_500]
+						])
+					}
+				]
+			]);
+
+			const data = (await loaded(event())) as unknown as { exams: Record<string, unknown>[] };
+
+			expect(data.exams).toHaveLength(1);
+			expect(data.exams[0]).toMatchObject({
+				enrollmentId: 'e1',
+				offer: {
+					claim: false,
+					claimRefused: "You gave 45% of their training, so you can't examine."
+				}
+			});
+		});
+
+		it('offers the claim over 40% once a training admin allowed them, with nothing to explain', async () => {
+			const teachers = await import('$lib/server/teachers');
+			vi.mocked(teachers.getAssignedEnrollments).mockReset();
+			vi.mocked(teachers.getAssignedEnrollments).mockResolvedValueOnce([
+				{
+					...waiting,
+					allowedExaminers: [{ cid: '1000001', by: '3000001', at: 1_760_000_000_000 }]
+				}
+			] as never);
+			saved.shares = new Map([
+				[
+					'e1',
+					{
+						known: true,
+						totalSeconds: 10_000,
+						byTeacher: new Map([
+							['1000001', 4_500],
+							['1000777', 5_500]
+						])
+					}
+				]
+			]);
+
+			const data = (await loaded(event())) as unknown as { exams: Record<string, unknown>[] };
+
+			expect(data.exams[0]).toMatchObject({ offer: { claim: true, claimRefused: null } });
+		});
+
+		it('offers the claim to an evaluator who gave 40%', async () => {
+			saved.shares = new Map([
+				[
+					'e1',
+					{
+						known: true,
+						totalSeconds: 10_000,
+						byTeacher: new Map([
+							['1000001', 4_000],
+							['1000777', 6_000]
+						])
+					}
+				]
+			]);
+
+			const data = (await loaded(event())) as unknown as { exams: Record<string, unknown>[] };
+
+			expect(data.exams[0]).toMatchObject({ offer: { claim: true, claimRefused: null } });
+		});
+	});
+
+	// Judged as anyone is: their own student's exam is listed when they may examine.
+	it('lists the assigned teacher’s own student’s exam when they gave 40% or less', async () => {
+		const teachers = await import('$lib/server/teachers');
+		vi.mocked(teachers.getAssignedEnrollments).mockResolvedValueOnce([
+			// Without gradesheets, so their row reads nothing from the CMS.
+			{ ...waiting, teacher: 'TT', editionId: null }
+		] as never);
+		vi.mocked(teachers.getCurrentQualifications).mockResolvedValueOnce([
+			{ code: 'S-GC', level: 'evaluator' }
+		] as never);
+		saved.shares = new Map([
+			[
+				'e1',
+				{
+					known: true,
+					totalSeconds: 10_000,
+					byTeacher: new Map([
+						['1000001', 4_000],
+						['1000777', 6_000]
+					])
+				}
+			]
+		]);
+
+		const data = (await loaded(event())) as unknown as { exams: Record<string, unknown>[] };
+		saved.shares = new Map();
+
+		expect(data.exams).toHaveLength(1);
+		expect(data.exams[0]).toMatchObject({
+			enrollmentId: 'e1',
+			offer: { claim: true, claimRefused: null }
+		});
+	});
+
+	it('tells the assigned teacher who gave more than 40% why, on their row and in the exams', async () => {
+		const teachers = await import('$lib/server/teachers');
+		vi.mocked(teachers.getAssignedEnrollments).mockResolvedValueOnce([
+			{ ...waiting, teacher: 'TT', editionId: null }
+		] as never);
+		vi.mocked(teachers.getCurrentQualifications).mockResolvedValueOnce([
+			{ code: 'S-GC', level: 'evaluator' }
+		] as never);
+		saved.shares = new Map([
+			[
+				'e1',
+				{
+					known: true,
+					totalSeconds: 10_000,
+					byTeacher: new Map([
+						['1000001', 6_000],
+						['1000777', 4_000]
+					])
+				}
+			]
+		]);
+
+		const data = (await loaded(event())) as unknown as {
+			students: Record<string, unknown>[];
+			exams: Record<string, unknown>[];
+		};
+		saved.shares = new Map();
+
+		const refused = {
+			claim: false,
+			claimRefused: "You gave 60% of their training, so you can't examine."
+		};
+		expect(data.students[0]).toMatchObject({ enrollmentId: 'e1', offer: refused });
+		expect(data.exams[0]).toMatchObject({ enrollmentId: 'e1', offer: refused });
 	});
 });

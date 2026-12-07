@@ -15,6 +15,10 @@ function record(overrides: Partial<CtrsRecord> = {}): CtrsRecord {
 		facility: 'ZID',
 		position: 'IND_TWR',
 		otsStatus: 1,
+		duration: null,
+		notes: null,
+		score: null,
+		location: null,
 		...overrides
 	};
 }
@@ -26,7 +30,7 @@ const query = {
 };
 
 describe('parseCtrsRecords', () => {
-	it('keeps the seven fields, for all four statuses, and drops the rest', () => {
+	it('keeps the eleven fields, for all four statuses, and drops the rest', () => {
 		const rows = [0, 1, 2, 3].map((ots, i) => ({
 			id: i + 1,
 			student_id: 1000001,
@@ -35,7 +39,11 @@ describe('parseCtrsRecords', () => {
 			facility_id: 'ZID',
 			position: 'IND_TWR',
 			ots_status: ots,
-			notes: 'dropped',
+			duration: '01:30:00',
+			notes: '<p>Kept.</p>',
+			score: 4,
+			location: 2,
+			movements: 12,
 			facility: { id: 'ZID' }
 		}));
 		const parsed = parseCtrsRecords({ data: rows });
@@ -47,7 +55,11 @@ describe('parseCtrsRecords', () => {
 			sessionDate: '2026-06-10 15:00:00',
 			facility: 'ZID',
 			position: 'IND_TWR',
-			otsStatus: 1
+			otsStatus: 1,
+			duration: '01:30:00',
+			notes: '<p>Kept.</p>',
+			score: 4,
+			location: 2
 		});
 	});
 
@@ -65,6 +77,7 @@ describe('parseCtrsRecords', () => {
 		});
 		expect(parsed.otsStatus).toBe(0);
 		expect(parsed.instructorId).toBeNull();
+		expect(parsed).toMatchObject({ duration: null, notes: null, score: null, location: null });
 	});
 
 	it('is empty for no records', () => {

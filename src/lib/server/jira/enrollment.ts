@@ -22,6 +22,8 @@ export type EnrollmentIssueInput = {
 	 * adding a field to TRK is the training team's call rather than ours.
 	 */
 	suggestedCourse?: CourseCode | null;
+	/** Who enrolled the student, when staff did it for them. */
+	enrolledBy?: string | null;
 };
 
 /**
@@ -29,7 +31,7 @@ export type EnrollmentIssueInput = {
  * `description` and for textarea custom fields. Plain text in, one paragraph per
  * line out.
  */
-function adf(text: string) {
+export function adf(text: string) {
 	const paragraphs = text
 		.split('\n')
 		.map((line) => line.trim())
@@ -76,6 +78,9 @@ export function buildEnrollmentIssuePayload(
 		`Submitted through training.flyindycenter.com by ${enrollment.submittedName} (CID ${enrollment.cid}).`,
 		`VATSIM rating at time of enrollment: ${rating}.`
 	];
+	if (enrollment.enrolledBy) {
+		descriptionLines.push(`Enrolled by ${enrollment.enrolledBy} on their behalf.`);
+	}
 
 	// Flagged, not blocked. The app's picture of someone's training is inferred
 	// from the certifications it holds, and the student may simply be right — so

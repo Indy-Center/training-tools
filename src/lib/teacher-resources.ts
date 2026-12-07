@@ -1,7 +1,7 @@
 /**
  * The icons a teacher resource can carry: the closed list payload offers the
  * Training Admin as a select (decisions/0036). Not under `$lib/server/`: the
- * `/teach` panel maps each name to a static `~icons/mdi/*` import, which is
+ * `/teach` panel maps each name to an `@mdi/js` path, which is
  * why the list is closed — an icon named at runtime cannot be drawn.
  *
  * Adding one is a change here, in the panel's map, and in payload's options.

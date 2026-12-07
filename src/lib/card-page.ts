@@ -1,13 +1,27 @@
 /**
- * The training admins' card page, `/admin/cards/{key}`, as the rest of the app
- * refers to it. Client-safe: pages link to it, and it lists the card's dates.
+ * A request's page, `/students/{cid}/enrollments/{key}`, where a training admin
+ * sees and edits its TRK card, as the rest of the app refers to it. Client-safe:
+ * pages link to it, and it lists the card's dates.
  *
  * See decisions/0040-admins-act-in-the-app-the-board-stays.md
  */
 
-/** The card page's path, for a TRK key (`TRK-14`). Notices prefix `SITE_URL`. */
-export function cardPagePath(issueKey: string): string {
-	return `/admin/cards/${encodeURIComponent(issueKey)}`;
+/** A request's page, for its student's CID and its TRK key (`TRK-14`). Notices prefix `SITE_URL`. */
+export function enrollmentPagePath(cid: string, issueKey: string): string {
+	return `/students/${encodeURIComponent(cid)}/enrollments/${encodeURIComponent(issueKey)}`;
+}
+
+/** The request's training records page, under its own. */
+export function requestRecordsPath(cid: string, issueKey: string): string {
+	return `${enrollmentPagePath(cid, issueKey)}/records`;
+}
+
+/**
+ * Where a student's name leads a teacher: the request's page, or the
+ * controller's page (`/students/{cid}`) for a request with no card yet.
+ */
+export function studentLink(cid: string, issueKey: string | null): string {
+	return issueKey ? enrollmentPagePath(cid, issueKey) : `/students/${encodeURIComponent(cid)}`;
 }
 
 /**

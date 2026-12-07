@@ -1,14 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { RequestEvent } from '@sveltejs/kit';
 // @ts-expect-error SvelteKit ships no types for its internal server module.
 import { with_request_store } from '@sveltejs/kit/internal/server';
 import { handle as chainedHandle } from './hooks.server';
+import { actorOf } from '$lib/server/activity';
 import { CLAIMS, IDENTITY_ENV, cookieJar, fakeIdentity } from '$lib/testing/identity';
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
 
 /**
  * `handle` is a `sequence`, which SvelteKit runs inside a request store; run it
@@ -31,6 +27,7 @@ function requestTo(
 	opts: {
 		cookies?: Record<string, string>;
 		identity?: Parameters<typeof fakeIdentity>[0];
+		method?: string;
 	} = {}
 ) {
 	const identity = fakeIdentity(opts.identity);
@@ -39,6 +36,7 @@ function requestTo(
 	const waits: Promise<unknown>[] = [];
 	const event = {
 		url: new URL(path, TRAINING),
+		request: new Request(new URL(path, TRAINING), { method: opts.method ?? 'GET' }),
 		cookies: jar.cookies,
 		platform: {
 			env: IDENTITY_ENV,
@@ -54,15 +52,32 @@ const ok = () => vi.fn(async () => new Response('ok'));
 /** No roster to write the email to: keep the request quiet about it. */
 const noEmail = { ...CLAIMS, email: null };
 
-const GATED = '/certifications?q=jo';
+const GATED = '/students?q=jo';
 const toSignIn = {
 	status: 302,
-	location: '/login?return_url=https%3A%2F%2Ftraining.flyindycenter.com%2Fcertifications%3Fq%3Djo'
+	location: '/login?return_url=https%3A%2F%2Ftraining.flyindycenter.com%2Fstudents%3Fq%3Djo'
 };
+
+describe('handle, and who the log names', () => {
+	const actor = async (method: string, cookies?: Record<string, string>) => {
+		const { event, waits } = requestTo('/', { cookies, method });
+		await handle({ event, resolve: ok() });
+		await Promise.all(waits);
+		return actorOf(event.locals.db);
+	};
+
+	it('names the signed-in member on a request that changes something', async () => {
+		expect(await actor('POST', signedIn)).toBe('1000002');
+	});
+
+	it('names nobody on a page load, or for someone signed out', async () => {
+		expect(await actor('GET', signedIn)).toBeNull();
+		expect(await actor('POST')).toBeNull();
+	});
+});
 
 describe('handle, on a gated page', () => {
 	it('lets a signed-in member through, with the session mapped from their claims', async () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const { event, identity, waits } = requestTo(GATED, { cookies: signedIn });
 		const resolve = ok();
 
@@ -80,7 +95,8 @@ describe('handle, on a gated page', () => {
 				rating: 'S2',
 				division: 'USA',
 				email: 'jo@example.com',
-				operatingInitials: 'JR'
+				operatingInitials: 'JR',
+				discordId: null
 			},
 			roles: ['training:admin']
 		});
@@ -110,7 +126,8 @@ describe('handle, on a gated page', () => {
 				rating: null,
 				division: null,
 				email: null,
-				operatingInitials: null
+				operatingInitials: null,
+				discordId: null
 			},
 			roles: []
 		});
@@ -158,7 +175,7 @@ describe('handle, on a gated page', () => {
 		['answers with a server error', 503],
 		['answers without a CID', { name: 'Nobody', roles: [] }]
 	])('signs the request out but keeps the cookie when identity %s', async (_, userinfo) => {
-		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const logged = vi.spyOn(console, 'error');
 		const { event, jar } = requestTo(GATED, { cookies: signedIn, identity: { userinfo } });
 
 		await expect(handle({ event, resolve: ok() })).rejects.toMatchObject(toSignIn);
@@ -207,7 +224,6 @@ describe('handle, on a public path', () => {
 	});
 
 	it('shows / signed out, keeping the cookie, while identity is down', async () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const { event, jar } = requestTo('/', {
 			cookies: signedIn,
 			identity: { userinfo: 'down' }
@@ -225,5 +241,88 @@ describe('handle, on a public path', () => {
 		const { event } = requestTo(path);
 
 		await expect(handle({ event, resolve: ok() })).rejects.toMatchObject({ status: 302 });
+	});
+});
+
+describe('handle, on the admin and course pages', () => {
+	const staffOnly = {
+		...noEmail,
+		roles: ['training:students:manage', 'training:teachers:manage', 'training:certifications:edit']
+	};
+	const ADMIN_ONLY = [
+		'/admin',
+		'/admin?/retry',
+		'/admin/audit',
+		'/admin/cards/TRK-1',
+		'/stats/courses',
+		'/stats/courses/S-GC',
+		'/stats/courses/S-GC?/switch'
+	];
+
+	it.each(ADMIN_ONLY)('lets a training admin reach %s', async (path) => {
+		const { event } = requestTo(path, { cookies: signedIn, identity: { userinfo: noEmail } });
+		const resolve = ok();
+
+		await handle({ event, resolve });
+
+		expect(resolve).toHaveBeenCalled();
+	});
+
+	it.each(ADMIN_ONLY)('sends staff without training:admin home from %s', async (path) => {
+		const { event } = requestTo(path, { cookies: signedIn, identity: { userinfo: staffOnly } });
+		const resolve = ok();
+
+		await expect(handle({ event, resolve })).rejects.toMatchObject({
+			status: 303,
+			location: '/'
+		});
+		expect(resolve).not.toHaveBeenCalled();
+	});
+
+	it('sends a visitor with no session to sign in, not home', async () => {
+		const { event } = requestTo('/stats/courses/S-GC');
+
+		await expect(handle({ event, resolve: ok() })).rejects.toMatchObject({
+			status: 302,
+			location:
+				'/login?return_url=https%3A%2F%2Ftraining.flyindycenter.com%2Fstats%2Fcourses%2FS-GC'
+		});
+	});
+
+	it.each(['/stats', '/stats/coursesx', '/adminx'])('leaves %s to any member', async (path) => {
+		const { event } = requestTo(path, { cookies: signedIn, identity: { userinfo: staffOnly } });
+		const resolve = ok();
+
+		await handle({ event, resolve });
+
+		expect(resolve).toHaveBeenCalled();
+	});
+});
+
+describe('handle, on the colour scheme', () => {
+	const TEMPLATE =
+		'<!doctype html><html lang="en"><head>' +
+		'<script>/* @indy-center/centerline-svelte color scheme */</script>' +
+		'</head><body></body></html>';
+
+	/** Renders the page through whatever `transformPageChunk` the chain asks for. */
+	async function render(cookies: Record<string, string>) {
+		const { event } = requestTo('/', { cookies });
+		const response = await handle({
+			event,
+			resolve: async (_event, opts) =>
+				new Response((await opts?.transformPageChunk?.({ html: TEMPLATE, done: true })) ?? TEMPLATE)
+		});
+		return response.text();
+	}
+
+	it('serves dark to a visitor with no cookie', async () => {
+		expect(await render({})).toContain('<html data-theme="dark" lang="en">');
+	});
+
+	it('serves light to a visitor whose cookie chose it', async () => {
+		expect(await render({ 'indy-color-scheme': 'light' })).toContain(
+			'<html data-theme="light" lang="en">'
+		);
 	});
 });

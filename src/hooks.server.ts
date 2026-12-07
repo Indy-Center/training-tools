@@ -1,10 +1,13 @@
 import { redirect, type Handle } from '@sveltejs/kit';
 import { sequence } from '@sveltejs/kit/hooks';
+import { colorSchemeHandle } from '@indy-center/centerline-svelte/hooks';
+import { actingAs } from '$lib/server/activity';
 import { drizzle } from '$lib/server/db';
 import { getSession } from '$lib/server/identity';
 import { loginUrl } from '$lib/identity-links';
 import { recordRosterEmail } from '$lib/server/roster';
 import { email } from '$lib/user';
+import { isTrainingAdmin } from '$lib/utils/permissions';
 
 /**
  * Signing in and out. No session is read for these: they need none, and signing
@@ -31,6 +34,14 @@ const SIGN_IN_PATHS = ['/login', '/login/callback', '/logout'];
  * check the same way.
  */
 const PUBLIC_PATHS = ['/', '/api/jira/webhook', ...SIGN_IN_PATHS];
+
+/**
+ * Paths for training admins (`training:admin`) only: everything under `/admin`,
+ * the course list and each course's page. Anyone else signed in is sent home,
+ * as the pages' own checks send them. A `+server.ts` added under either is
+ * covered here, where no load runs.
+ */
+const ADMIN_PATHS = ['/admin', '/stats/courses'];
 
 function isUnder(paths: string[], pathname: string): boolean {
 	return paths.some((p) => pathname === p || (p !== '/' && pathname.startsWith(p + '/')));
@@ -62,6 +73,16 @@ const authHandle: Handle = async ({ event, resolve }) => {
 		redirect(302, loginUrl(event.url.href));
 	}
 
+	if (isUnder(ADMIN_PATHS, pathname) && !isTrainingAdmin(event.locals.session?.roles)) {
+		redirect(303, '/');
+	}
+
+	// What this request changes is logged under them (`actorOf()`). Never a GET:
+	// a card read back while a page loads was not changed by whoever opened it.
+	if (event.locals.session && event.request.method !== 'GET') {
+		actingAs(event.locals.db, event.locals.session.user.cid);
+	}
+
 	return resolve(event);
 };
 
@@ -86,4 +107,16 @@ const emailHandle: Handle = async ({ event, resolve }) => {
 	return resolve(event);
 };
 
-export const handle = sequence(dbHandle, authHandle, emailHandle);
+/**
+ * Writes `data-theme` onto `<html>` from the shared `indy-color-scheme` cookie,
+ * dark when the member hasn't chosen. The root layout's `setColorScheme` takes
+ * the same fallback.
+ *
+ * Centerline 0.4.0 types `resolve` as always returning a promise, which Kit 2's
+ * may not, so it gets one that does.
+ */
+const colorScheme = colorSchemeHandle({ fallback: 'dark' });
+const themeHandle: Handle = ({ event, resolve }) =>
+	colorScheme({ event, resolve: async (event, opts) => resolve(event, opts) });
+
+export const handle = sequence(themeHandle, dbHandle, authHandle, emailHandle);

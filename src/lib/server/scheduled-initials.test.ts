@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { teachersTable } from '$lib/db/schema/teachers';
@@ -14,6 +14,7 @@ import {
 	usersWithInitials,
 	type Reply
 } from '$lib/testing/identity';
+import { fakeLarry } from '$lib/testing/larry';
 import { runScheduledJobs, scheduledJobs } from './scheduled';
 
 /**
@@ -58,9 +59,6 @@ const person = (cid: string, roles: string[] = [], extra = {}) => ({
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'log').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'error').mockImplementation(() => {});
 
 	// Migration 0010 seeds the real teacher roster; start from ours instead.
 	await db.delete(teachersTable);
@@ -110,39 +108,17 @@ beforeEach(async () => {
 	]);
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
-function fakeLarry() {
-	const posts: string[] = [];
-	const env = {
-		...IDENTITY_ENV,
-		LARRY: {
-			enqueue: async () => {},
-			enqueueDirect: async () => 'queued',
-			enqueueEdit: async () => {},
-			enqueueDelete: async () => {},
-			send: async () => ({ messageId: 'm1' }),
-			syncMembers: async () => [],
-			postToGroup: async (post: { key: string }) => {
-				posts.push(post.key);
-				return 'posted';
-			}
-		}
-	} as unknown as Env;
-	return { env, posts };
-}
-
 /** Run every job but the roster sync; how each went, by name. */
 async function run(users: Record<string, Reply>) {
 	const identity = fakeIdentity({ users });
 	vi.stubGlobal('fetch', identity.fetch);
-	const { env, posts } = fakeLarry();
+	const larry = fakeLarry();
+	const env = { ...IDENTITY_ENV, LARRY: larry.binding } as unknown as Env;
 
 	const runs: JobRun[] = [];
-	const jobs = scheduledJobs(db, env).filter((job) => job.name !== 'roster sync');
+	const jobs = scheduledJobs(db, env).filter(
+		(job) => job.name !== 'roster sync' && job.name !== 'settings'
+	);
 	const outcome = await runScheduledJobs(jobs, async (job) => void runs.push(job)).then(
 		() => null,
 		(err: unknown) => err
@@ -152,6 +128,7 @@ async function run(users: Record<string, Reply>) {
 		.map((request) => request.url)
 		.filter((url) => url.startsWith(`${IDENTITY_URL}/api/users/`))
 		.map((url) => url.slice(`${IDENTITY_URL}/api/users/`.length));
+	const posts = larry.groups.map((post) => post.key);
 	return { runs, outcome, asked, posts, jobs: jobs.map((job) => job.name) };
 }
 

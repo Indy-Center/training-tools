@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { JiraConfig } from './client';
-import { distinctTransitions, fetchCard, fetchLatestComments, fetchTransitions } from './card';
+import { distinctTransitions, fetchCard, fetchTransitions } from './card';
 import { JIRA_FIELDS } from './fields';
 import { RE_INSTRUCTOR_FIELD, TEACHER_FIELD } from './status';
 
@@ -21,10 +21,6 @@ function stubJira(body: unknown, status = 200) {
 	vi.stubGlobal('fetch', fetch);
 	return fetch;
 }
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-});
 
 const transition = (id: string, name: string, to: string) => ({
 	id,
@@ -88,78 +84,6 @@ describe('fetchTransitions', () => {
 	it('throws when Jira fails', async () => {
 		stubJira(null, 500);
 		await expect(fetchTransitions(config, 'TRK-9001')).rejects.toThrow(/returned 500/);
-	});
-});
-
-const adf = (...paragraphs: string[]) => ({
-	type: 'doc',
-	version: 1,
-	content: paragraphs.map((text) => ({ type: 'paragraph', content: [{ type: 'text', text }] }))
-});
-
-describe('fetchLatestComments', () => {
-	it('reads the five newest, newest first, as plain text', async () => {
-		const fetch = stubJira({
-			comments: [
-				{
-					id: '100',
-					author: { displayName: 'Training Bot' },
-					created: '2026-10-01T10:00:00.000-0400',
-					body: adf('Older note.')
-				},
-				{
-					id: '101',
-					author: { displayName: 'Sam Weller' },
-					created: '2026-10-02T10:00:00.000-0400',
-					body: adf('First line.', 'Second line.')
-				}
-			]
-		});
-
-		expect(await fetchLatestComments(config, 'TRK-9001')).toEqual([
-			{
-				id: '101',
-				author: 'Sam Weller',
-				created: '2026-10-02T10:00:00.000-0400',
-				text: 'First line.\nSecond line.'
-			},
-			{
-				id: '100',
-				author: 'Training Bot',
-				created: '2026-10-01T10:00:00.000-0400',
-				text: 'Older note.'
-			}
-		]);
-
-		const url = new URL(fetch.mock.calls[0][0]);
-		expect(url.pathname).toBe('/rest/api/3/issue/TRK-9001/comment');
-		expect(url.searchParams.get('orderBy')).toBe('-created');
-		expect(url.searchParams.get('maxResults')).toBe('5');
-	});
-
-	it('keeps no more than five, whatever Jira sends', async () => {
-		stubJira({
-			comments: Array.from({ length: 7 }, (_, i) => ({
-				id: String(i),
-				created: `2026-10-0${i + 1}T10:00:00.000-0400`,
-				body: adf(`Note ${i}`)
-			}))
-		});
-
-		const comments = await fetchLatestComments(config, 'TRK-9001');
-		expect(comments.map((c) => c.text)).toEqual(['Note 6', 'Note 5', 'Note 4', 'Note 3', 'Note 2']);
-	});
-
-	it('reads a comment with no author or body as empty, not as an error', async () => {
-		stubJira({ comments: [{ id: '7' }] });
-		expect(await fetchLatestComments(config, 'TRK-9001')).toEqual([
-			{ id: '7', author: null, created: null, text: '' }
-		]);
-	});
-
-	it('is empty for a card with no comments', async () => {
-		stubJira({});
-		expect(await fetchLatestComments(config, 'TRK-9001')).toEqual([]);
 	});
 });
 

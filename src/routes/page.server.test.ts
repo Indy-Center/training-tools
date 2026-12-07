@@ -1,9 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getWaitlistPosition } from '$lib/server/enrollments';
+import { addComment } from '$lib/server/comments';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
+import { formEvent, loadEvent } from '$lib/testing/event';
 import { testSession } from '$lib/testing/identity';
+import { seedGradesheet } from '$lib/testing/seed';
+import { activityLogTable } from '$lib/db/schema/activity-log';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { rosterMembersTable, type InsertRosterMember } from '$lib/db/schema/roster';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
@@ -46,28 +50,15 @@ async function member(overrides: Partial<InsertRosterMember>) {
 	});
 }
 
-function locals() {
-	return {
-		db,
-		session: testSession({ cid: CID, name: 'Jo Rivera', rating: 'S2', division: 'USA' })
-	} as unknown as App.Locals;
-}
+const session = () => testSession({ cid: CID, name: 'Jo Rivera', rating: 'S2', division: 'USA' });
 
-type LoadEvent = Parameters<typeof load>[0];
-type EnrollEvent = Parameters<typeof actions.enroll>[0];
+// No settings: nothing beyond the database is reached.
+const visit = () => load(loadEvent({ db, session: session(), env: {} }));
 
-const visit = () =>
-	load({ locals: locals(), url: new URL('https://training.test/') } as unknown as LoadEvent);
-
-const enroll = () =>
-	actions.enroll({
-		locals: locals(),
-		request: new Request('https://training.test/?/enroll', {
-			method: 'POST',
-			body: new FormData()
-		}),
-		platform: undefined
-	} as unknown as EnrollEvent);
+const enroll = (form: Record<string, string> | FormData = {}) =>
+	actions.enroll(
+		formEvent(form, { db, session: session(), env: {}, url: 'https://training.test/?/enroll' })
+	);
 
 describe('/ as a student whose request is paused by a roster removal', () => {
 	for (const [where, row] of [
@@ -96,6 +87,49 @@ describe('/ as a student whose request is paused by a roster removal', () => {
 	}
 });
 
+describe('/ as a student with request events in the activity log', () => {
+	// `/` never reads `activity_log` (`$lib/own-timeline.ts` builds from the request,
+	// its lessons and VATUSA's records); the staff's `getTimeline()` is the only reader.
+	it('shows none of them: not the claims, releases, allowances, placings or discards', async () => {
+		await member({ leftHomeAt: LEFT, removedAt: LEFT });
+		const events = [
+			'exam.claimed',
+			'exam.released',
+			'exam.examiner-allowed',
+			'request.placed',
+			'lesson.discarded'
+		] as const;
+		await db.insert(activityLogTable).values(
+			events.map((event) => ({
+				id: event,
+				cid: CID,
+				event,
+				actor: '3000001',
+				detail: { note: `note-${event}`, reason: `why-${event}` },
+				at: new Date('2026-11-01T10:00:00Z')
+			}))
+		);
+
+		const data = await visit();
+		const shown = JSON.stringify(data);
+
+		for (const event of events) {
+			expect(shown).not.toContain(event);
+			expect(shown).not.toContain(`note-${event}`);
+			expect(shown).not.toContain(`why-${event}`);
+		}
+		for (const label of [
+			'Exam claimed',
+			'Exam released',
+			'Examiner allowed',
+			'Placed at',
+			'discarded'
+		]) {
+			expect(shown).not.toContain(label);
+		}
+	});
+});
+
 describe('/ once the restore window has expired', () => {
 	it('no longer shows the paused request, and ?/enroll no longer refuses for it', async () => {
 		await member({ leftHomeAt: LEFT, membership: 'visit' });
@@ -113,10 +147,6 @@ describe('/ once the restore window has expired', () => {
 });
 
 describe('/ as a home controller whose restore window expired', () => {
-	afterEach(() => {
-		vi.unstubAllGlobals();
-	});
-
 	it('offers enrolling, and files the new request behind everyone already waiting', async () => {
 		// VATSIM's session history, empty: nothing for the consolidation check to count.
 		vi.stubGlobal(
@@ -149,13 +179,19 @@ describe('/ as a home controller whose restore window expired', () => {
 		form.set('notificationPreference', 'discord');
 		form.set('availability', 'Evenings');
 		form.set('agreed', 'on');
-		await expect(
-			actions.enroll({
-				locals: locals(),
-				request: new Request('https://training.test/?/enroll', { method: 'POST', body: form }),
-				platform: undefined
-			} as unknown as EnrollEvent)
-		).rejects.toMatchObject({ status: 303 });
+		// No Discord account linked in identity: refused, naming the field.
+		expect(await enroll(form)).toMatchObject({
+			status: 400,
+			data: {
+				errors: {
+					notificationPreference:
+						'Link a Discord account on your Indy Center profile first, or choose Email.'
+				}
+			}
+		});
+
+		form.set('notificationPreference', 'email');
+		await expect(enroll(form)).rejects.toMatchObject({ status: 303 });
 
 		const filed = await db.query.enrollmentsTable.findMany({
 			where: eq(enrollmentsTable.cid, CID)
@@ -185,5 +221,72 @@ describe('/ as a returning student whose request is being restored', () => {
 			status: 409,
 			data: { formError: 'You already have an open training request.' }
 		});
+	});
+});
+
+describe('/ says whether there are records to link to', () => {
+	it('is false with no gradesheet and no open request', async () => {
+		await member({ membership: 'visit', facility: 'ZXX' });
+		await db.delete(enrollmentsTable);
+
+		const data = (await visit()) as Exclude<Awaited<ReturnType<typeof visit>>, void>;
+		expect(data.hasRecords).toBe(false);
+	});
+
+	it('is true with past gradesheets and no open request', async () => {
+		await member({ membership: 'visit', facility: 'ZXX' });
+		await db.delete(enrollmentsTable);
+		await db.insert(enrollmentsTable).values({
+			id: 'done',
+			cid: CID,
+			course: 'S-GC',
+			status: 'completed',
+			submittedName: 'Jo Rivera'
+		});
+		await seedGradesheet(db, { id: 'past', enrollmentId: 'done', cid: CID });
+
+		const data = (await visit()) as Exclude<Awaited<ReturnType<typeof visit>>, void>;
+		expect(data.request).toBeNull();
+		expect(data.hasRecords).toBe(true);
+	});
+});
+
+describe('/ extra courses', () => {
+	it('lists none yet for a member on the roster, and serves only their membership', async () => {
+		await member({ membership: 'visit', facility: 'ZXX' });
+		await db.delete(enrollmentsTable);
+
+		const data = (await visit()) as Exclude<Awaited<ReturnType<typeof visit>>, void>;
+
+		expect(data.flow).toBe('visiting-controller');
+		expect(data.extraCourses).toEqual([]);
+		expect(data.rosterMember).toEqual({ membership: 'visit' });
+	});
+
+	it('lists none signed out', async () => {
+		const data = (await load(loadEvent({ db, env: {} }))) as Exclude<
+			Awaited<ReturnType<typeof visit>>,
+			void
+		>;
+
+		expect(data.flow).toBeNull();
+		expect(data.extraCourses).toEqual([]);
+	});
+});
+
+describe('/ never carries comments about the student', () => {
+	it("leaves a comment on the student out of the student's own page", async () => {
+		await member({});
+		await addComment(db, {
+			cid: CID,
+			authorCid: '1000002',
+			text: 'Keep an eye on phraseology.',
+			now: new Date('2026-10-22T15:00:00Z')
+		});
+
+		const data = (await visit()) as Exclude<Awaited<ReturnType<typeof visit>>, void>;
+
+		expect(Object.keys(data)).not.toContain('comments');
+		expect(JSON.stringify(data)).not.toContain('phraseology');
 	});
 });

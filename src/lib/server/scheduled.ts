@@ -15,13 +15,17 @@ import {
 	applyPendingCertificationUpdates,
 	checkCtrsRecords,
 	clearReturnedExaminers,
+	fillOwedEditions,
 	importBoardIssues,
 	processRosterRemovals,
 	reconcileEnrollments,
 	sendVatusaReminders,
 	sweepEnrollmentStatuses
 } from '$lib/server/enrollments';
+import { deleteClosedDrafts } from '$lib/server/lessons/drafts';
+import { runGradesheetFiling } from '$lib/server/lessons/vatusa-filing';
 import type { JobRun } from '$lib/server/job-health';
+import { checkSettings } from '$lib/server/settings-check';
 
 /**
  * What the 10-minute cron does, in order.
@@ -32,7 +36,7 @@ import type { JobRun } from '$lib/server/job-health';
 export type ScheduledJob = {
 	/** Appears in every log line the job produces, and keys its row in `job_health`. */
 	name: string;
-	/** One line on what it does, for `/admin`. */
+	/** One line on what it does, for whoever reads the list. */
 	description: string;
 	/**
 	 * Do the work and return what is worth logging, or null to stay quiet —
@@ -50,7 +54,7 @@ export type ScheduledJob = {
  * refreshing, and VATSIM being down must not stop either. They share a
  * schedule, not a fate.
  *
- * Order matters in eleven places, each noted below.
+ * Order matters in twelve places, each noted below.
  *
  * The jobs that match or write teachers by their initials share one set of
  * reads of identity, `reads`, so each teacher is asked about once in a run. A
@@ -64,6 +68,13 @@ export function scheduledJobs(
 	reads: IdentityReads = identityReads(env)
 ): ScheduledJob[] {
 	return [
+		{
+			// First, and never a reason for the rest not to run: a missing setting
+			// is reported by failing here, while every job after it is still tried.
+			name: 'settings',
+			description: 'Checks the settings the app needs are set.',
+			run: async () => checkSettings(env)
+		},
 		{
 			name: 'roster sync',
 			description:
@@ -153,6 +164,14 @@ export function scheduledJobs(
 			}
 		},
 		{
+			// The retry for the reads above (the import, the sweep) and the webhook,
+			// each of which keeps an edition itself when the CMS can be read.
+			name: 'owed editions',
+			description:
+				"Keeps the course's current edition for students owed one since the CMS could not be read.",
+			run: async () => fillOwedEditions(db, env, new Date())
+		},
+		{
 			// After the sweep, so each card is judged at where it is now, and before
 			// the announcements, so a restore is finished before they look: a
 			// restored request is not announced as an arrival.
@@ -171,6 +190,24 @@ export function scheduledJobs(
 					result.keptInLineCleared;
 				return acted > 0 ? result : null;
 			}
+		},
+		{
+			// After the roster removals, so a restore window that has just run out
+			// takes its drafts in the same run, and one just opened keeps them.
+			name: 'lesson drafts',
+			description: 'Deletes the lesson drafts of requests closed for good.',
+			run: async () => {
+				const deleted = await deleteClosedDrafts(db);
+				return deleted > 0 ? { deleted } : null;
+			}
+		},
+		{
+			// Waits on no other job. A gradesheet VATUSA keeps refusing, or whose
+			// card move Jira refuses, is a count here, never a failed job.
+			name: 'gradesheet filing',
+			description:
+				'Sends the gradesheets not on VATUSA yet, oldest first, ten a run, after looking for each there, alerts the training admins to one unfiled after an hour or too long, and retries the card moves gradesheets owe.',
+			run: async () => runGradesheetFiling(db, env, new Date())
 		},
 		{
 			// After the sweep, which is what notices a card that was moved to
@@ -268,7 +305,7 @@ export function scheduledJobs(
  * first failure is rethrown so the invocation shows as failed in Workers
  * observability — a silent success would hide it.
  *
- * `record` is told how each job went, which is what `/admin` reads back. It is
+ * `record` is told how each job went, which is what the job alerts read back. It is
  * bookkeeping: if it throws, that is logged and nothing else changes — it must
  * never be why a job counts as failed, or why the next one does not run.
  */

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
@@ -11,7 +11,10 @@ import {
 	usersWithInitials,
 	type Reply
 } from '$lib/testing/identity';
+import { formEvent } from '$lib/testing/event';
+import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
 import { describeNamedActions } from '$lib/testing/named-actions';
+import { ADMIN } from '$lib/testing/seed';
 import { actions } from './+page.server';
 
 describeNamedActions('/waitlist', actions, [
@@ -19,8 +22,14 @@ describeNamedActions('/waitlist', actions, [
 	'completeVatusa',
 	'assignTeacher',
 	'changeTeacher',
+	'changeNextLesson',
+	'place',
+	'allowExaminer',
+	'discardLesson',
+	'changeCourse',
 	'removeStudent',
 	'withdrawStudent',
+	'editAvailability',
 	'restoreNow',
 	'closeForGood',
 	'keepInLine',
@@ -34,21 +43,11 @@ describeNamedActions('/waitlist', actions, [
  */
 describe('/waitlist ?/removeStudent', () => {
 	const REMOVAL_REASON = 'customfield_10323';
-	const env = {
-		JIRA_BASE_URL: 'https://jira.test',
-		JIRA_PROJECT_KEY: 'TRK',
-		JIRA_USER_EMAIL: 'bot@example.com',
-		JIRA_API_TOKEN: 'token'
-	} as unknown as Env;
-
 	let db: Database;
-	let calls: { method: string; path: string; body: any }[];
+	let trk: ReturnType<typeof fakeBoard>;
 
 	beforeEach(async () => {
 		db = testDb();
-		calls = [];
-		vi.spyOn(console, 'log').mockImplementation(() => {});
-		vi.spyOn(console, 'warn').mockImplementation(() => {});
 		await db.insert(enrollmentsTable).values({
 			id: 'req-1',
 			cid: '1000001',
@@ -61,60 +60,34 @@ describe('/waitlist ?/removeStudent', () => {
 			announcedStatus: 'waitlist'
 		});
 
-		let status = 'Waitlist';
-		vi.stubGlobal(
-			'fetch',
-			vi.fn(async (url: string, init: { method: string; body?: string }) => {
-				const path = new URL(url).pathname.replace('/rest/api/3', '');
-				const body = init.body ? JSON.parse(init.body) : undefined;
-				calls.push({ method: init.method, path, body });
-				if (path.endsWith('/comment')) return Response.json({}, { status: 201 });
-				if (path.endsWith('/transitions') && init.method === 'GET') {
-					return Response.json({
-						transitions: [{ id: '13', name: 'Remove', to: { id: '6', name: 'Removed' } }]
-					});
-				}
-				if (path.endsWith('/transitions')) {
-					status = 'Removed';
-					return new Response(null, { status: 204 });
-				}
-				if (init.method === 'PUT') return new Response(null, { status: 204 });
-				return Response.json({
-					key: 'TRK-9001',
-					fields: { status: { name: status }, updated: '2026-11-08T10:00:00.000Z' }
-				});
-			})
+		trk = fakeBoard(
+			{ 'TRK-9001': { status: 'Waitlist' } },
+			{ transitions: [{ id: '13', name: 'Remove', to: { id: '6', name: 'Removed' } }] }
 		);
-	});
-
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
+		vi.stubGlobal('fetch', trk.fetch);
 	});
 
 	async function post(fields: Record<string, string>): Promise<any> {
-		const body = new FormData();
-		for (const [name, value] of Object.entries(fields)) body.set(name, value);
-		return actions.removeStudent!({
-			locals: {
+		return actions.removeStudent!(
+			formEvent(fields, {
 				db,
-				session: testSession({ cid: '3000001', name: 'Pat Admin' }, ['training:students:manage'])
-			},
-			platform: { env },
-			request: new Request('http://localhost/waitlist?/removeStudent', { method: 'POST', body })
-		} as unknown as Parameters<NonNullable<typeof actions.removeStudent>>[0]);
+				session: testSession(ADMIN, ['training:students:manage']),
+				env: JIRA_ENV,
+				url: 'http://localhost/waitlist?/removeStudent'
+			})
+		);
 	}
 
 	/** The writes, in order: field writes, moves and comments. Reads left out. */
 	const writes = () =>
-		calls
+		trk.calls
 			.filter((call) => call.method !== 'GET')
 			.map((call) =>
-				call.path.endsWith('/comment')
+				call.rest === '/comment'
 					? {
 							comment: call.body.body.content.map((p: any) => p.content[0].text).join('\n')
 						}
-					: call.path.endsWith('/transitions')
+					: call.rest === '/transitions'
 						? { move: call.body.transition.id }
 						: { fields: call.body.fields }
 			);
@@ -136,7 +109,7 @@ describe('/waitlist ?/removeStudent', () => {
 
 		expect(result.status).toBe(400);
 		expect(result.data).toEqual({ sheetError: 'Pick a reason for removing Jo Rivera.' });
-		expect(calls).toEqual([]);
+		expect(trk.calls).toEqual([]);
 	});
 
 	it('refuses Roster removal posted by hand, asking Jira nothing', async () => {
@@ -144,7 +117,7 @@ describe('/waitlist ?/removeStudent', () => {
 
 		expect(result.status).toBe(400);
 		expect(result.data).toEqual({ sheetError: 'Pick a reason for removing Jo Rivera.' });
-		expect(calls).toEqual([]);
+		expect(trk.calls).toEqual([]);
 	});
 });
 
@@ -153,13 +126,7 @@ describe('/waitlist ?/removeStudent', () => {
  * and those are identity's. Identity and TRK are both faked at `fetch`.
  */
 describe('/waitlist ?/assignTeacher and ?/changeTeacher', () => {
-	const env = {
-		JIRA_BASE_URL: 'https://jira.test',
-		JIRA_PROJECT_KEY: 'TRK',
-		JIRA_USER_EMAIL: 'bot@example.com',
-		JIRA_API_TOKEN: 'token',
-		...IDENTITY_ENV
-	} as unknown as Env;
+	const env = { ...JIRA_ENV, ...IDENTITY_ENV };
 	const UNREADABLE = "Couldn't read initials from Indy Center sign-in. Try again in a few minutes.";
 
 	let db: Database;
@@ -168,9 +135,6 @@ describe('/waitlist ?/assignTeacher and ?/changeTeacher', () => {
 	beforeEach(async () => {
 		db = testDb();
 		calls = [];
-		vi.spyOn(console, 'log').mockImplementation(() => {});
-		vi.spyOn(console, 'warn').mockImplementation(() => {});
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		await db.delete(teachersTable);
 		await db.insert(teachersTable).values([
 			{ cid: '2000001', roles: ['INS'], joinedAt: new Date('2026-01-01T00:00:00Z') },
@@ -188,11 +152,6 @@ describe('/waitlist ?/assignTeacher and ?/changeTeacher', () => {
 			jiraIssueKey: 'TRK-9001',
 			announcedStatus: 'waitlist'
 		});
-	});
-
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
 	});
 
 	/** TRK's Teacher list offers both pairs and both CIDs; every write is accepted. */
@@ -237,17 +196,17 @@ describe('/waitlist ?/assignTeacher and ?/changeTeacher', () => {
 	}
 
 	async function post(action: 'assignTeacher' | 'changeTeacher', teacher: string): Promise<any> {
-		const body = new FormData();
-		body.set('id', 'req-1');
-		body.set('teacher', teacher);
-		return actions[action]!({
-			locals: {
-				db,
-				session: testSession({ cid: '3000001', name: 'Pat Admin' }, ['training:students:manage'])
-			},
-			platform: { env },
-			request: new Request(`http://localhost/waitlist?/${action}`, { method: 'POST', body })
-		} as unknown as Parameters<NonNullable<typeof actions.assignTeacher>>[0]);
+		return actions[action]!(
+			formEvent(
+				{ id: 'req-1', teacher },
+				{
+					db,
+					session: testSession(ADMIN, ['training:students:manage']),
+					env,
+					url: `http://localhost/waitlist?/${action}`
+				}
+			)
+		);
 	}
 
 	const teacherWrites = () =>
@@ -281,11 +240,59 @@ describe('/waitlist ?/assignTeacher and ?/changeTeacher', () => {
 		expect(teacherWrites()).toEqual([{ id: '304' }]);
 	});
 
+	const held = async () => (await db.select().from(enrollmentsTable))[0].teacherCid;
+
+	it('holds the CID of the teacher it assigns, whatever the card names them by', async () => {
+		fake(usersWithInitials({ '2000001': 'QX', '2000002': 'QX' }));
+
+		await post('assignTeacher', '2000002');
+
+		expect(await held()).toBe('2000002');
+	});
+
+	it('holds the new teacher’s CID after a change of teacher', async () => {
+		fake(usersWithInitials({ '2000001': 'QX', '2000002': 'QZ' }));
+		await db
+			.update(enrollmentsTable)
+			.set({ status: 'in-training', teacher: 'QX', teacherCid: '2000001' });
+
+		expect(await post('changeTeacher', '2000002')).toEqual({
+			sheetDone: 'Teacher changed for Jo Rivera.'
+		});
+		expect(teacherWrites()).toEqual([{ id: '302' }]);
+		expect(await held()).toBe('2000002');
+	});
+
+	it.each([
+		['assignTeacher', null],
+		['changeTeacher', '2000001']
+	] as const)('%s holds what it held when Jira refuses the teacher', async (action, before) => {
+		fake(usersWithInitials({ '2000001': 'QX', '2000002': 'QZ' }));
+		const accepted = globalThis.fetch;
+		vi.stubGlobal('fetch', async (input: string, init: { method: string }) =>
+			init?.method === 'PUT' && String(input).startsWith('https://jira.test')
+				? Response.json({ errors: { x: 'no' } }, { status: 400 })
+				: accepted(input, init as RequestInit)
+		);
+		if (action === 'changeTeacher') {
+			await db
+				.update(enrollmentsTable)
+				.set({ status: 'in-training', teacher: 'QX', teacherCid: '2000001' });
+		}
+
+		expect((await post(action, '2000002')).status).toBe(502);
+		expect(await held()).toBe(before);
+	});
+
 	it.each(['assignTeacher', 'changeTeacher'] as const)(
 		"%s refuses with a 503 while any teacher's lookup is failing: no Jira call, no write",
 		async (action) => {
 			// The teacher being assigned is readable; another one is not.
 			fake({ ...usersWithInitials({ '2000002': 'QZ' }), '2000001': 500 });
+			// Each at a stage it is for: the stage is asked first.
+			if (action === 'changeTeacher') {
+				await db.update(enrollmentsTable).set({ status: 'in-training', teacher: 'QX' });
+			}
 			const before = await db.select().from(enrollmentsTable);
 
 			const result = await post(action, '2000002');

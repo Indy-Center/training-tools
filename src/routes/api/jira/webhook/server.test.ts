@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { jobHealthTable } from '$lib/db/schema/job-health';
 import { rosterMembersTable } from '$lib/db/schema/roster';
@@ -26,9 +26,6 @@ let db: Database;
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'log').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'error').mockImplementation(() => {});
 
 	// Migration 0010 seeds the real teacher roster; start from ours instead.
 	await db.delete(teachersTable);
@@ -54,11 +51,6 @@ beforeEach(async () => {
 		jiraIssueKey: 'TRK-9001',
 		announcedStatus: 'waitlist'
 	});
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 /** The webhook, with what it told the tech team and a way to send it a delivery. */

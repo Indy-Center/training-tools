@@ -1,0 +1,352 @@
+<script lang="ts">
+	import {
+		Alert,
+		Badge,
+		Breadcrumbs,
+		Button,
+		DescriptionList,
+		Icon,
+		Link,
+		PageHeader,
+		Panel,
+		Table,
+		Th,
+		Time,
+		toast
+	} from '@indy-center/centerline-svelte';
+	import AvailabilityDialog from '$lib/components/AvailabilityDialog.svelte';
+	import { CARD_DATE_FIELDS, requestRecordsPath } from '$lib/card-page';
+	import { mdiOpenInNew, mdiPencilOutline } from '@mdi/js';
+	import StudentControls from '$lib/components/teachers/StudentControls.svelte';
+	import RequestTimeline from '$lib/components/RequestTimeline.svelte';
+	import { findCourse } from '$lib/courses';
+	import { REASON_LABELS } from '$lib/grading';
+	import { REQUEST_STATUS } from '../../../status';
+	import EnrollmentDetails from './EnrollmentDetails.svelte';
+	import RequestActions from './RequestActions.svelte';
+
+	let { data, form } = $props();
+
+	let editingAvailability = $state(false);
+
+	const person = $derived(data.person);
+	const request = $derived(data.request);
+	const status = $derived(REQUEST_STATUS[request.status] ?? [request.status, 'gray' as const]);
+	const admin = $derived(data.viewer === 'admin');
+	/** `training:students:manage` without admin: `/students` and the controller's page are closed to them. */
+	const staff = $derived(data.viewer === 'staff');
+	const here = $derived({
+		href: `/students/${person.cid}/enrollments/${request.key}`,
+		label: `${request.course}, ${request.key}`
+	});
+	const crumbs = $derived(
+		staff
+			? [{ href: '/waitlist', label: 'Waitlist' }, here]
+			: [
+					admin ? { href: '/students', label: 'Students' } : { href: '/teach', label: 'Teach' },
+					{ href: `/students/${person.cid}`, label: person.name },
+					here
+				]
+	);
+
+	/** A teacher's time as "3:05", hours and minutes, as drawn. */
+	function hoursAndMinutes(seconds: number) {
+		const minutes = Math.round(seconds / 60);
+		return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
+	}
+</script>
+
+<svelte:head>
+	<title>{request.courseName}, {person.name} | Training | Indy Center</title>
+</svelte:head>
+
+<Breadcrumbs items={crumbs} class="mb-4" />
+<PageHeader title={request.courseName} class="mb-6">
+	<span class="flex flex-wrap items-center gap-x-2 gap-y-1">
+		{#if staff}<span>{person.name}</span>{:else}<Link href="/students/{person.cid}"
+				>{person.name}</Link
+			>{/if}<span aria-hidden="true">·</span>
+		{#if person.pronouns}<span>{person.pronouns}</span><span aria-hidden="true">·</span>{/if}
+		<Badge size="sm">{request.course}</Badge>
+		<Badge size="sm" pill variant={status[1]}>{status[0]}</Badge>
+		{#if data.jiraUrl}
+			<span aria-hidden="true">·</span>
+			<Link
+				href={data.jiraUrl}
+				target="_blank"
+				rel="noopener noreferrer"
+				class="inline-flex items-center gap-1"
+			>
+				<span class="font-mono">{request.key}</span> on Jira (new tab)<Icon path={mdiOpenInNew} />
+			</Link>
+		{/if}
+	</span>
+	{#snippet actions()}
+		<!-- The page's menu. Staff's: none on a closed request or at Audit, where the load sends no row. -->
+		{#if data.row}
+			<RequestActions
+				row={data.row}
+				removalReasons={data.removalReasons}
+				place={data.place}
+				placedCode={data.placed?.code ?? null}
+				allow={data.allow}
+				openLessons={data.openLessons}
+				release={data.release}
+			/>
+		{:else if data.offer}
+			<StudentControls
+				student={{
+					enrollmentId: request.id,
+					cid: person.cid,
+					name: person.name,
+					course: request.course
+				}}
+				offer={data.offer}
+				choices={data.choices}
+				nextCode={data.nextCode}
+			/>
+		{/if}
+	{/snippet}
+</PageHeader>
+
+{#if form?.sheetError}
+	<Alert level="danger" class="mb-6">{form.sheetError}</Alert>
+{/if}
+{#if form?.sheetNote}
+	<Alert level="info" class="mb-6">{form.sheetNote}</Alert>
+{/if}
+{#if form?.flowError}
+	<Alert level="danger" class="mb-6">{form.flowError}</Alert>
+{:else if form?.flowDone}
+	<Alert level="success" class="mb-6">{form.flowDone}</Alert>
+{/if}
+
+{#if data.identityDown}
+	<Alert level="caution" class="mb-6">Names can't be read right now, so initials are shown.</Alert>
+{/if}
+
+{#if data.hold.length}
+	<Alert level="caution" class="mb-6">
+		Certification on hold: the card is missing {data.hold.join(', ')}.
+	</Alert>
+{/if}
+
+<div class="grid items-start gap-6 md:grid-cols-3">
+	<div class="flex min-w-0 flex-col gap-6 md:col-span-2">
+		{#if admin || staff}
+			<Panel title="Enrollment details" level={2}>
+				{#snippet icon()}<Icon path={mdiPencilOutline} />{/snippet}
+				{#if data.jiraError}
+					<Alert level="danger">{data.jiraError}</Alert>
+				{:else if data.card && staff}
+					<!-- Saving the card is a training admin's (`?/edit`): staff read it. -->
+					<div class="flex flex-col gap-4">
+						<p class="text-sm text-muted-foreground">Only a training admin can change these.</p>
+						<DescriptionList>
+							<div>
+								<dt>Stage</dt>
+								<dd>{data.card.status ?? '–'}</dd>
+							</div>
+							<div>
+								<dt>RE Instructor</dt>
+								<dd class="font-mono">{data.card.reInstructor ?? 'None'}</dd>
+							</div>
+							{#each CARD_DATE_FIELDS as { key, label } (key)}
+								<div>
+									<dt>{label}</dt>
+									<dd>
+										{#if data.card.dates[key]}<Time
+												value={data.card.dates[key]}
+												show="date"
+											/>{:else}&ndash;{/if}
+									</dd>
+								</div>
+							{/each}
+						</DescriptionList>
+					</div>
+				{:else if data.card}
+					<!-- Started again from the card each time it is read back. -->
+					{#key data.card}
+						<EnrollmentDetails
+							issueKey={request.key}
+							course={request.course}
+							card={data.card}
+							held={data.heldRating}
+							stages={data.stages}
+							examiners={data.examiners}
+							removalReasons={data.removalReasons}
+							error={form?.editError}
+							row={data.row}
+						/>
+					{/key}
+				{/if}
+			</Panel>
+		{/if}
+		<!-- The panel the student sees on `/`; its records are a page of their own. -->
+		<RequestTimeline
+			title="Timeline"
+			label="The request’s timeline"
+			course={findCourse(request.course)?.label ?? request.course}
+			steps={data.timeline}
+			records={{ href: requestRecordsPath(person.cid, request.key), text: 'Training records' }}
+		/>
+	</div>
+
+	<!-- The side panels: Training, then what is outstanding and who taught them. -->
+	<div class="flex min-w-0 flex-col gap-6">
+		<Panel title="Training" level={2}>
+			<DescriptionList>
+				<div>
+					<dt>Teacher</dt>
+					<dd>{request.teacher ?? '–'}</dd>
+				</div>
+				{#if request.status === 'rating-exam' || request.examiner}
+					<div>
+						<dt>Examiner</dt>
+						<dd>{request.examiner ?? 'No examiner yet'}</dd>
+					</div>
+				{/if}
+				{#if request.edition}
+					<div>
+						<dt>Course</dt>
+						<dd>{request.edition}</dd>
+					</div>
+				{/if}
+				{#if data.progress}
+					<div>
+						<dt>Passed</dt>
+						<!-- The lesson plans, and an admin's report, are on the report page. -->
+						<dd>
+							<Link href={data.progress.href}>{data.progress.passed} of {data.progress.of}</Link>
+						</dd>
+					</div>
+				{/if}
+				{#if data.next}
+					<div>
+						<dt>Next</dt>
+						<dd>{data.next.code} {data.next.title}</dd>
+					</div>
+				{/if}
+				{#if data.placed}
+					<div>
+						<dt>Placed</dt>
+						<dd>
+							{#if data.placed.code}At {data.placed.code},{' '}{/if}<Time
+								value={data.placed.at}
+								show="date"
+							/>.{#if data.placed.reason}{' '}{data.placed.reason}{/if}
+						</dd>
+					</div>
+				{/if}
+				<!-- A training admin's: each teacher allowed to examine, as logged on the card. -->
+				{#each data.allow?.allowed ?? [] as allowed (allowed.cid)}
+					<div>
+						<dt>Allowed examiner</dt>
+						<dd>{allowed.name}, <Time value={allowed.at} show="date" /></dd>
+					</div>
+				{/each}
+				<!-- A training admin's: each lesson a teacher has open, never its content. -->
+				{#each data.openLessons as lesson (lesson.id)}
+					<div>
+						<dt>Open lesson</dt>
+						<dd>{lesson.code ? `${lesson.code}, ` : ''}{lesson.teacher}</dd>
+					</div>
+				{/each}
+				{#if data.card}
+					<div>
+						<dt>RE attempts</dt>
+						<dd>{data.card.reAttempts ?? 'None'}</dd>
+					</div>
+				{/if}
+				<div>
+					<dt>Requested</dt>
+					<dd><Time value={request.requestedAt} show="date" /></dd>
+				</div>
+				<div>
+					<dt>{request.closed ? status[0] : 'Status since'}</dt>
+					<dd>
+						{#if request.since}<Time value={request.since} show="date" />{:else}&ndash;{/if}
+					</dd>
+				</div>
+				{#if !request.closed}
+					<div>
+						<dt>Availability</dt>
+						<dd class="whitespace-pre-line">{request.availability ?? '–'}</dd>
+					</div>
+					<div>
+						<dt>Contact</dt>
+						<dd>{request.contact}</dd>
+					</div>
+				{/if}
+			</DescriptionList>
+			<!-- A training admin's and the assigned teacher's, not in the menu: one dialog, `AvailabilityDialog`. -->
+			{#if data.mayEditAvailability}
+				<div class="mt-4">
+					<Button size="sm" variant="secondary" onclick={() => (editingAvailability = true)}>
+						Edit availability and contact
+					</Button>
+				</div>
+				<AvailabilityDialog
+					bind:open={editingAvailability}
+					title="Availability and contact"
+					label="Availability"
+					value={request.availability}
+					contact={request.contactOption}
+					action="?/editAvailabilityAndContact"
+					fields={{ id: request.id }}
+					onsaved={() => toast('success', `Saved ${person.name}’s availability and contact.`)}
+				/>
+			{/if}
+		</Panel>
+
+		{#if data.outstanding}
+			<Panel title="Outstanding on {data.outstanding.code}" level={2}>
+				<ul class="flex flex-col gap-2 text-sm">
+					{#each data.outstanding.items as item (item.number)}
+						<li>
+							<span class="font-mono text-muted-foreground">{item.number}</span>
+							{item.name}{#if item.reason}{' '}<span class="text-muted-foreground"
+									>· {REASON_LABELS[item.reason]}</span
+								>{/if}
+						</li>
+					{/each}
+				</ul>
+			</Panel>
+		{/if}
+
+		{#if data.taught}
+			<!-- A training admin's: the 40% rule's shares, never worked out here. -->
+			<Panel title="Who taught them" level={2}>
+				<div class="flex flex-col gap-3">
+					<Table hideCaption>
+						{#snippet caption()}Training for the rating{/snippet}
+						<thead>
+							<tr>
+								<Th scope="col">Teacher</Th>
+								<Th scope="col">Time</Th>
+								<Th scope="col">Share</Th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each data.taught.teachers as teacher (teacher.cid)}
+								<tr>
+									<Th scope="row">{teacher.name}</Th>
+									<td>{hoursAndMinutes(teacher.seconds)}</td>
+									<td>{teacher.share}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</Table>
+					{#if data.taught.from === 'saved' && data.taught.readAt}
+						<p class="text-sm text-muted-foreground">
+							VATUSA can't be read right now, so these are as read on <Time
+								value={data.taught.readAt}
+								show="date"
+							/>.
+						</p>
+					{/if}
+				</div>
+			</Panel>
+		{/if}
+	</div>
+</div>
