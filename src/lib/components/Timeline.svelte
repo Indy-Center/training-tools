@@ -108,13 +108,16 @@
 					<li class="flex gap-3 px-4 py-3">
 						<Icon path={KINDS[entry.kind]} class="mt-0.5 shrink-0 text-muted-foreground" />
 						<div class="min-w-0">
-							<div class="flex flex-wrap items-center gap-2">
+							<!-- One run of text, not a row: a long title starts beside its badge and wraps under it. -->
+							<div>
 								{#if entry.tag}
-									<Credential
-										code={entry.tag}
-										name={credential?.name ?? null}
-										kind={credential?.kind ?? null}
-									/>
+									<span class="mr-1 inline-flex align-middle">
+										<Credential
+											code={entry.tag}
+											name={credential?.name ?? null}
+											kind={credential?.kind ?? null}
+										/>
+									</span>
 								{/if}
 								{#if entry.kind === 'comment'}
 									<span class="font-medium">
@@ -125,7 +128,9 @@
 								{:else}
 									<span>{entry.title}</span>
 								{/if}
-								{#if entry.flag}<Badge size="sm" pill variant="orange">{entry.flag}</Badge>{/if}
+								{#if entry.flag}<span class="ml-1 inline-flex align-middle"
+										><Badge size="sm" pill variant="orange">{entry.flag}</Badge></span
+									>{/if}
 							</div>
 							{#if entry.detail && entry.kind === 'comment'}
 								<Text class="mt-1 whitespace-pre-line">{entry.detail}</Text>
