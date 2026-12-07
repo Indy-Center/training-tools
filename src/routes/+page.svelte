@@ -126,6 +126,7 @@
 				courses={enrollCourses}
 				controller={data.enroll.controller}
 				credentials={data.enroll.credentials}
+				contact={data.enroll.contact}
 				{form}
 			/>
 		{:else}

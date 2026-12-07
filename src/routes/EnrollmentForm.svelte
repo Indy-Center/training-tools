@@ -54,10 +54,12 @@
 		courses: Course[];
 		controller: { cid: string; name: string; rating: string | null };
 		credentials: { certification: string | null; endorsements: string[] };
+		/** Where each way of contacting them would reach: their own address, and whether Discord can. */
+		contact: { email: string | null; discordLinked: boolean };
 		form: ActionData;
 	};
 
-	let { courses, controller, credentials, form }: Props = $props();
+	let { courses, controller, credentials, contact, form }: Props = $props();
 
 	let submitting = $state(false);
 
@@ -245,7 +247,23 @@
 						{value}
 						group={values?.notificationPreference}
 						id={contactControlId(value)}
-					/>
+					>
+						<!-- Where each would reach them, so a choice that can't is seen before it is made. -->
+						{#if value === 'email'}
+							{#if contact.email}
+								To {contact.email}, the address on your VATSIM account.
+							{:else}
+								We don’t hold an email address for you yet.
+							{/if}
+						{:else if contact.discordLinked}
+							To the Discord account linked on your VATUSA profile.
+						{:else}
+							<span class="text-warning">
+								You have no Discord account linked on VATUSA, so a message can’t reach you. Link one
+								on your VATUSA profile, or choose Email.
+							</span>
+						{/if}
+					</Radio>
 				{/each}
 			</Fieldset>
 

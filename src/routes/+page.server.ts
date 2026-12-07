@@ -22,7 +22,7 @@ import { validateEnrollment, type EnrollmentErrors } from '$lib/enrollment';
 import { findCredential, highestCertification } from '$lib/certifications';
 import { TERMS_VERSION } from '$lib/content/enrollment';
 import { asksForStudentView, hasFinishedTraining, isDueTier2 } from '$lib/training-flow';
-import { displayName } from '$lib/user';
+import { displayName, email } from '$lib/user';
 import { settledPlans } from '$lib/passing';
 import type { ExtraCourse } from '$lib/home-panels';
 import type { Actions, PageServerLoad } from './$types';
@@ -174,6 +174,14 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 							endorsements: held
 								.filter((code) => findCredential(code)?.kind === 'endorsement')
 								.sort()
+						},
+						// Their own, shown beside "Contact by": the address a teacher would
+						// write to, and whether VATUSA holds a Discord account to message.
+						contact: {
+							email: rosterMember.email ?? email(session.user) ?? null,
+							discordLinked: /^\d+$/.test(
+								String((rosterMember.data as { discord_id?: unknown } | null)?.discord_id ?? '')
+							)
 						}
 					}
 				: null
