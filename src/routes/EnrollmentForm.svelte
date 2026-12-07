@@ -61,6 +61,9 @@
 
 	let { courses, controller, credentials, contact, form }: Props = $props();
 
+	/** Where a member links their Discord account: their Indy Center profile. */
+	const PROFILE_URL = 'https://flyindycenter.com/profile';
+
 	let submitting = $state(false);
 
 	let codes = $derived(courses.map((course) => course.code));
@@ -256,11 +259,12 @@
 								We don’t hold an email address for you yet.
 							{/if}
 						{:else if contact.discordLinked}
-							To the Discord account linked on your VATUSA profile.
+							To the Discord account linked on your Indy Center profile.
 						{:else}
 							<span class="text-warning">
-								You have no Discord account linked on VATUSA, so a message can’t reach you. Link one
-								on your VATUSA profile, or choose Email.
+								You have no Discord account linked, so a message can’t reach you.
+								<Link href={PROFILE_URL}>Link one on your Indy Center profile</Link>, or choose
+								Email.
 							</span>
 						{/if}
 					</Radio>

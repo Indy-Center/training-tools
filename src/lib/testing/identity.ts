@@ -48,6 +48,7 @@ export function testSession(
 			division: null,
 			email: null,
 			operatingInitials: null,
+			discordId: null,
 			...user
 		},
 		roles

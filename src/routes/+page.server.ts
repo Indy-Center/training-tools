@@ -176,12 +176,10 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 								.sort()
 						},
 						// Their own, shown beside "Contact by": the address a teacher would
-						// write to, and whether VATUSA holds a Discord account to message.
+						// write to, and whether identity holds a Discord account for them.
 						contact: {
 							email: rosterMember.email ?? email(session.user) ?? null,
-							discordLinked: /^\d+$/.test(
-								String((rosterMember.data as { discord_id?: unknown } | null)?.discord_id ?? '')
-							)
+							discordLinked: session.user.discordId !== null
 						}
 					}
 				: null
