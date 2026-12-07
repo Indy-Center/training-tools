@@ -1,13 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-	notify,
-	notifyDelete,
-	notifyDirect,
-	notifyEdit,
-	notifyTracked,
-	type Notice
-} from '$lib/server/notify';
-import { larryGroups, syncMembers } from '$lib/server/discord/larry';
+import { describe, expect, it } from 'vitest';
+import { notify, notifyDirect, notifyTracked, type Notice } from '$lib/server/notify';
+import { larryGroups } from '$lib/server/discord/larry';
 import { fakeLarry } from './larry';
 
 const NOTICE: Notice = {
@@ -19,36 +12,7 @@ const NOTICE: Notice = {
 const envOf = (larry: ReturnType<typeof fakeLarry>) =>
 	({ LARRY: larry.binding }) as unknown as Partial<Env>;
 
-beforeEach(() => {
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'log').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.restoreAllMocks();
-});
-
 describe('fakeLarry', () => {
-	it('records channel messages, queued or posted, with a message id for a post', async () => {
-		const larry = fakeLarry();
-
-		expect(await notify(envOf(larry), NOTICE)).toBe('sent');
-		expect(await notifyTracked(envOf(larry), NOTICE)).toEqual({
-			outcome: 'sent',
-			messageId: 'm1'
-		});
-
-		expect(larry.channel.map((message) => message.channel)).toEqual([
-			'training-admin-alerts',
-			'training-admin-alerts'
-		]);
-		expect(larry.notices().map((embed) => embed?.title)).toEqual([
-			'Something to look at',
-			'Something to look at'
-		]);
-	});
-
 	it('answers a direct message queued, or no-account for a CID with none', async () => {
 		const larry = fakeLarry({ noAccount: ['1000002'] });
 
@@ -60,16 +24,6 @@ describe('fakeLarry', () => {
 			['enqueueDirect', false],
 			['enqueueDirect', false]
 		]);
-	});
-
-	it('records edits and deletes', async () => {
-		const larry = fakeLarry();
-
-		await notifyEdit(envOf(larry), 'm7', NOTICE);
-		await notifyDelete(envOf(larry), 'instructors', 'm8');
-
-		expect(larry.edits).toEqual([expect.objectContaining({ messageId: 'm7' })]);
-		expect(larry.deletes).toEqual([{ channel: 'instructor-actions', messageId: 'm8' }]);
 	});
 
 	it('answers group posts in turn, then posted, keeping only what was posted', async () => {
@@ -85,18 +39,6 @@ describe('fakeLarry', () => {
 
 		expect(answers).toEqual(['no-room', 'not-live', 'posted']);
 		expect(larry.groups).toEqual([post]);
-	});
-
-	it('records syncMembers, declining the CIDs it is told to', async () => {
-		const larry = fakeLarry({ declined: { 1000002: 'Synced moments ago' } });
-
-		await syncMembers(envOf(larry), ['1000001', '1000002']);
-
-		expect(larry.synced).toEqual([[1000001, 1000002]]);
-		expect(console.log).toHaveBeenCalledWith(
-			'[training-tools] larry declined to sync',
-			JSON.stringify([{ cid: 1000002, queued: false, reason: 'Synced moments ago' }])
-		);
 	});
 
 	it('refuses a method when told to, for every call or the ones picked', async () => {

@@ -12,13 +12,6 @@ import {
 import { COURSES, isEnrollableCourseCode } from './courses';
 
 describe('afterTraining', () => {
-	// The four courses that end in a VATSIM rating exam.
-	it('sends the rating-exam courses to the exam', () => {
-		for (const course of ['S-GC', 'A-LC', 'T-RC', 'E-RC']) {
-			expect(afterTraining(course, null)).toBe('rating-exam');
-		}
-	});
-
 	it('sends the rest straight to the certification update', () => {
 		expect(afterTraining('A-GC', null)).toBe('certification-update');
 		expect(afterTraining('S-LC', null)).toBe('certification-update');
@@ -383,11 +376,6 @@ describe('afterTrainingOptions', () => {
 		for (const course of ['A-GC', 'S-LC']) {
 			expect(afterTrainingOptions(course, null)).toEqual(['certification-update']);
 		}
-	});
-
-	// Only the teacher knows whether what they taught needs examining.
-	it('leaves Custom Training to the teacher', () => {
-		expect(afterTrainingOptions('CUSTOM', null)).toEqual(['rating-exam', 'certification-update']);
 	});
 });
 

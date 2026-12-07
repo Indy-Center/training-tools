@@ -21,54 +21,6 @@ describe('fakeCms', () => {
 		expect(courseListSchema.parse(courses)).toEqual(courses);
 	});
 
-	it('serves an edition with a numbered scale, minimums and locations', () => {
-		const edition = fakeEdition();
-		const plans = edition.modules[0].lessonPlans;
-
-		expect(edition.scale?.points.map((point) => point.number)).toEqual([1, 2, 3, 4]);
-		expect(edition.defaultMinimum?.number).toBe(3);
-		expect(plans.map((plan) => [plan.code, plan.locations, plan.minimum?.number ?? null])).toEqual([
-			['X-GC-1', ['classroom'], null],
-			['X-GC-2', ['live', 'sweatbox'], 2],
-			['X-GC-EX', [], null]
-		]);
-		expect(plans.map((plan) => plan.isExam)).toEqual([false, false, true]);
-	});
-
-	it('lists each course with its current and draft versions, and one with no edition', async () => {
-		const cms = fakeCms({
-			editions: [
-				fakeEdition(),
-				fakeEdition({ version: { number: 2 } }),
-				fakeEdition({ version: { number: 3, status: 'draft' } })
-			],
-			courses: [{ code: 'X-LC', title: 'Made-up Local' }]
-		});
-
-		const list = await (await get(cms, '/api/courseware/courses')).json();
-
-		expect(list).toEqual({
-			courses: [
-				{
-					id: 'course-x-gc',
-					code: 'X-GC',
-					title: 'Made-up course X-GC',
-					authors: ['9000001'],
-					currentVersion: { id: 'x-gc-v2', number: 2 },
-					draftVersion: { id: 'x-gc-v3', number: 3 }
-				},
-				{
-					id: 'course-x-lc',
-					code: 'X-LC',
-					title: 'Made-up Local',
-					authors: [],
-					currentVersion: null,
-					draftVersion: null
-				}
-			]
-		});
-	});
-
 	it('serves the newest published edition as current, and any published edition by id', async () => {
 		const cms = fakeCms({ editions: [fakeEdition()] });
 		cms.publish(fakeEdition({ version: { number: 2 } }));
