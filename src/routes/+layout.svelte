@@ -11,7 +11,7 @@
 	import { page } from '$app/state';
 	import { LOGOUT_URL, loginUrl } from '$lib/identity-links';
 	import { currentNavPath, navigation } from '$lib/navigation';
-	import { displayName } from '$lib/user';
+	import { atcRating, displayName } from '$lib/user';
 
 	let { children, data } = $props();
 
@@ -29,7 +29,7 @@
 			? {
 					name: displayName(data.user),
 					cid: data.user.cid,
-					rating: data.user.rating ?? undefined
+					rating: atcRating(data.user)
 				}
 			: undefined
 	);
