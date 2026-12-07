@@ -1,14 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { testDb } from '$lib/server/test-db';
+import { formEvent } from '$lib/testing/event';
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession } from '$lib/testing/identity';
 import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
 import { fakeLarry } from '$lib/testing/larry';
-import { seedStudent, STUDENT } from '$lib/testing/seed';
+import { ADMIN, seedStudent, STUDENT } from '$lib/testing/seed';
 import { actions as homeActions } from './+page.server';
 import { actions as waitlistActions } from './waitlist/+page.server';
 
@@ -16,18 +17,11 @@ let db: Database;
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	const { users } = await seedStudent(db, { request: { availability: 'Weekends' } });
 	const trk = fakeBoard({
 		'TRK-1': { status: 'In Training', fields: { [JIRA_FIELDS.availability]: 'Weekends' } }
 	});
 	vi.stubGlobal('fetch', identityBeside(routeFetch(trk), { users }).fetch);
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 const saved = async () =>
@@ -37,19 +31,13 @@ const saved = async () =>
 const env = () =>
 	({ ...JIRA_ENV, ...IDENTITY_ENV, LARRY: fakeLarry().binding }) as unknown as Partial<Env>;
 
-function form(fields: Record<string, string>) {
-	const body = new FormData();
-	for (const [name, value] of Object.entries(fields)) body.set(name, value);
-	return new Request('https://training.test/?/editAvailability', { method: 'POST', body });
-}
+const ACTION_URL = 'https://training.test/?/editAvailability';
 
 describe('/ ?/editAvailability', () => {
 	const post = (fields: Record<string, string>, cid: string = STUDENT.cid) =>
-		homeActions.editAvailability({
-			locals: { db, session: testSession({ cid }) },
-			request: form(fields),
-			platform: { env: env() }
-		} as unknown as Parameters<typeof homeActions.editAvailability>[0]) as Promise<any>;
+		homeActions.editAvailability(
+			formEvent(fields, { db, session: testSession({ cid }), env: env(), url: ACTION_URL })
+		) as Promise<any>;
 
 	it('saves a student’s own and says who was told', async () => {
 		expect(await post({ id: 'req-1', availability: 'Weeknights' })).toEqual({
@@ -114,13 +102,9 @@ describe('/ ?/editAvailability', () => {
 
 describe('/waitlist ?/editAvailability', () => {
 	const post = (fields: Record<string, string>, roles: string[] = ['training:students:manage']) =>
-		waitlistActions.editAvailability!({
-			locals: { db, session: testSession({ cid: '3000001', name: 'Pat Admin' }, roles) },
-			request: form(fields),
-			platform: { env: env() }
-		} as unknown as Parameters<
-			NonNullable<typeof waitlistActions.editAvailability>
-		>[0]) as Promise<any>;
+		waitlistActions.editAvailability!(
+			formEvent(fields, { db, session: testSession(ADMIN, roles), env: env(), url: ACTION_URL })
+		) as Promise<any>;
 
 	it('saves a student’s for an admin, with the student named', async () => {
 		expect(await post({ id: 'req-1', availability: 'Weeknights' })).toEqual({

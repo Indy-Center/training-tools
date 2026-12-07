@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
+import { loadEvent } from '$lib/testing/event';
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession } from '$lib/testing/identity';
 import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
@@ -17,7 +18,7 @@ const cms = vi.fn<typeof fetch>();
 beforeEach(async () => {
 	db = testDb();
 	cms.mockReset();
-	error = vi.spyOn(console, 'error').mockImplementation(() => {});
+	error = vi.spyOn(console, 'error');
 	const { users } = await seedStudent(db);
 	vi.stubGlobal(
 		'fetch',
@@ -25,17 +26,14 @@ beforeEach(async () => {
 	);
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
+/** The report page for `req-1`, as this member loads it. */
+const visit = (who: { cid: string; name: string }) =>
+	load(loadEvent({ db, session: testSession(who), params: { id: 'req-1' }, env: ENV }));
 
 async function loaded() {
-	return (await load({
-		locals: { db, session: testSession({ cid: TEACHER.cid, name: 'Sam Teacher' }) },
-		params: { id: 'req-1' },
-		platform: { env: ENV }
-	} as unknown as Parameters<typeof load>[0])) as { positions: { callsign: string }[] };
+	return (await visit({ cid: TEACHER.cid, name: 'Sam Teacher' })) as {
+		positions: { callsign: string }[];
+	};
 }
 
 /** A made-up catalogue position. */
@@ -51,13 +49,9 @@ const position = (callsign: string, retired: boolean) => ({
 
 describe('/teach/report/[id] load: who may file', () => {
 	it('refuses a member who is not a teacher with a 403 and its message', async () => {
-		const refused = await Promise.resolve(
-			load({
-				locals: { db, session: testSession({ cid: STUDENT.cid, name: 'Jo Rivera' }) },
-				params: { id: 'req-1' },
-				platform: { env: ENV }
-			} as unknown as Parameters<typeof load>[0])
-		).catch((e: unknown) => e);
+		const refused = await Promise.resolve(visit({ cid: STUDENT.cid, name: 'Jo Rivera' })).catch(
+			(e: unknown) => e
+		);
 
 		expect(refused).toMatchObject({
 			status: 403,

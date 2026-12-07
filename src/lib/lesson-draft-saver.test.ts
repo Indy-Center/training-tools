@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DraftSaver, type SendResult } from './lesson-draft-saver';
 import type { BrowserCopy, DraftContent } from './lesson-draft';
 
@@ -27,7 +27,6 @@ const ticks = (...ids: string[]): DraftContent => ({
 });
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => vi.useRealTimers());
 
 describe('DraftSaver', () => {
 	it('keeps a copy at once and saves within two seconds, then clears the copy', async () => {

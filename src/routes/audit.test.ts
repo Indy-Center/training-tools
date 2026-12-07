@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
+import { formEvent, loadEvent } from '$lib/testing/event';
 import { testSession } from '$lib/testing/identity';
 import { rosterMember } from '$lib/testing/seed';
 import { certificationsTable } from '$lib/db/schema/certifications';
@@ -32,10 +33,6 @@ beforeEach(async () => {
 	);
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-});
-
 async function holds(...codes: ('S-GC' | 'A-GC' | 'T-RC' | 'T2-CTR')[]) {
 	await db.insert(certificationsTable).values(
 		codes.map((code, i) => ({
@@ -58,27 +55,25 @@ async function requestFor(fields: Partial<InsertEnrollment> & { id: string; cour
 	} as InsertEnrollment);
 }
 
-const locals = () =>
-	({
-		db,
-		// A Discord account linked in identity, so Discord may be chosen at enrolling.
-		session: testSession({ cid: CID, name: 'Lee Sample', division: 'USA', discordId: '4242' })
-	}) as App.Locals;
+// A Discord account linked in identity, so Discord may be chosen at enrolling.
+const session = () =>
+	testSession({ cid: CID, name: 'Lee Sample', division: 'USA', discordId: '4242' });
 
-type LoadEvent = Parameters<typeof load>[0];
 type Data = Exclude<Awaited<ReturnType<typeof load>>, void>;
 
+// No settings: nothing beyond the database and `fetch` is reached.
 const visit = async (url = 'https://training.test/') =>
-	(await load({ locals: locals(), url: new URL(url) } as unknown as LoadEvent)) as Data;
+	(await load(loadEvent({ db, session: session(), env: {}, url }))) as Data;
 
 function post(action: 'enroll' | 'withdraw', fields: Record<string, string>) {
-	const body = new FormData();
-	for (const [name, value] of Object.entries(fields)) body.set(name, value);
-	return actions[action]({
-		locals: locals(),
-		request: new Request(`https://training.test/?/${action}`, { method: 'POST', body }),
-		platform: undefined
-	} as unknown as Parameters<(typeof actions)['enroll']>[0]);
+	return actions[action](
+		formEvent(fields, {
+			db,
+			session: session(),
+			env: {},
+			url: `https://training.test/?/${action}`
+		})
+	);
 }
 
 const enrollFor = (course: string) =>
@@ -174,9 +169,9 @@ describe('/ for a student at Audit', () => {
 		await requestFor({ id: 'req-audit', course: 'E-RC' });
 
 		expect((await visit()).tier2Due).toBe(true);
-		await expect(
-			tier2Load({ locals: locals() } as unknown as Parameters<typeof tier2Load>[0])
-		).resolves.toMatchObject({ courseUrl: expect.anything() });
+		await expect(tier2Load(loadEvent({ db, session: session(), env: {} }))).resolves.toMatchObject({
+			courseUrl: expect.anything()
+		});
 	});
 
 	it('opens on /teach for a teacher with nothing left once it is counted', async () => {

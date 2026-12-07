@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -10,7 +10,16 @@ import { CMS_ENV, fakeCms, fakeEdition, fakeLessonPlan } from '$lib/testing/cms'
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
-import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { formEvent, loadEvent } from '$lib/testing/event';
+import {
+	COVER,
+	seedCover,
+	seedGradesheet,
+	seedStudent,
+	setRequest as setRequestIn,
+	STUDENT,
+	TEACHER
+} from '$lib/testing/seed';
 import { startAction } from '$lib/lesson-setup';
 import { actions, load } from './+page.server';
 
@@ -23,7 +32,6 @@ import { actions, load } from './+page.server';
 describeNamedActions('/teach/lesson/new', actions, ['start']);
 
 const ENV = { ...IDENTITY_ENV, ...CMS_ENV } as unknown as Partial<Env>;
-const COVER = { cid: '1000002', initials: 'OT', firstName: 'Kim', lastName: 'Cover' };
 const UNREADABLE = "Lessons can't be started right now: the course can't be read.";
 
 /** X-GC-1 (classroom), X-GC-2 (live or sweatbox, two scenarios, one with two difficulties), the exam. */
@@ -68,42 +76,23 @@ function stubFetch() {
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	cms = fakeCms({ editions: [edition()] });
 	const seeded = await seedStudent(db, {
 		request: { status: 'in-training', editionId: 'x-gc-v1', editionNumber: 1 }
 	});
 	// A second teacher on the course, who would be covering.
-	const cover = await seedStudent(db, {
-		member: null,
-		request: null,
-		teacher: { cid: COVER.cid, initials: COVER.initials },
-		teacherMember: { firstName: COVER.firstName, lastName: COVER.lastName }
-	});
+	const cover = await seedCover(db, { initials: 'OT' });
 	users = { ...seeded.users, ...cover.users };
 	stubFetch();
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
+const setRequest = (values: Partial<InsertEnrollment>) => setRequestIn(db, values);
 
-const setRequest = (values: Partial<InsertEnrollment>) =>
-	db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, 'req-1'));
-
-function event(cid: string, student: string | null = STUDENT.cid, form?: Record<string, string>) {
+/** What the page is asked as: this teacher, setting up a lesson for this student. */
+function parts(cid: string, student: string | null = STUDENT.cid) {
 	const url = new URL('https://training.example.com/teach/lesson/new');
 	if (student !== null) url.searchParams.set('student', student);
-	const body = new FormData();
-	for (const [key, value] of Object.entries(form ?? {})) body.set(key, value);
-	return {
-		locals: { db, session: testSession({ cid }) },
-		url,
-		platform: { env: ENV },
-		request: new Request(url, { method: 'POST', body })
-	};
+	return { db, session: testSession({ cid }), env: ENV, url };
 }
 
 type Loaded = {
@@ -115,10 +104,10 @@ type Loaded = {
 };
 
 const loadAs = async (cid: string, student?: string | null) =>
-	(await load(event(cid, student) as unknown as Parameters<typeof load>[0])) as Loaded;
+	(await load(loadEvent(parts(cid, student)))) as Loaded;
 
 const startAs = async (cid: string, form: Record<string, string>, student?: string | null) =>
-	actions.start(event(cid, student, form) as unknown as Parameters<typeof actions.start>[0]);
+	actions.start(formEvent(form, parts(cid, student)));
 
 /** What a load or Start threw: an error or a redirect. */
 const thrown = (run: () => Promise<unknown>) =>
@@ -391,16 +380,13 @@ describe('/teach/lesson/new Start', () => {
 		// SvelteKit picks the named action by the query key that starts with "/".
 		expect([...url.searchParams.keys()].find((key) => key.startsWith('/'))).toBe('/start');
 
-		const body = new FormData();
-		body.set('plan', 'plan-x-gc-1');
-		body.set('location', 'classroom');
 		const result = await thrown(async () =>
-			actions.start({
-				locals: { db, session: testSession({ cid: TEACHER.cid }) },
-				url,
-				platform: { env: ENV },
-				request: new Request(url, { method: 'POST', body })
-			} as unknown as Parameters<typeof actions.start>[0])
+			actions.start(
+				formEvent(
+					{ plan: 'plan-x-gc-1', location: 'classroom' },
+					{ db, session: testSession({ cid: TEACHER.cid }), env: ENV, url }
+				)
+			)
 		);
 
 		const [draft] = await drafts();

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { gradesheetsTable } from '$lib/db/schema/gradesheets';
@@ -10,6 +10,7 @@ import { courseGradesheetsTable } from '$lib/db/schema/courses';
 import type { TimelineStep } from '$lib/own-timeline';
 import { CMS_ENV, fakeCms, fakeEdition } from '$lib/testing/cms';
 import { fakeVatusaRecords, type SeededRecord } from '$lib/testing/vatusa';
+import { loadEvent } from '$lib/testing/event';
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
 import { rosterMember, seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
@@ -39,22 +40,14 @@ let community: { getBio: (cid: string) => Promise<string | null> } | undefined;
 
 beforeEach(() => {
 	community = undefined;
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	db = testDb();
 	cms = fakeCms();
 	ctrs = fakeVatusaRecords();
 	users = {};
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'info').mockImplementation(() => {});
 	// No shared cache: each load asks VATUSA.
 	vi.stubGlobal('caches', undefined);
 	vi.stubGlobal('fetch', ((input, init) =>
 		identityBeside(routeFetch(cms, ctrs), { users }).fetch(input, init)) as typeof fetch);
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 /** The student and their request, with the teacher's pronouns in identity. */
@@ -75,11 +68,13 @@ type Data = Exclude<Awaited<ReturnType<typeof load>>, void>;
 type Request = NonNullable<Data['request']>;
 
 async function visit(): Promise<Data> {
-	return (await load({
-		locals: { db, session: testSession({ cid: STUDENT.cid }) },
-		url: new URL('https://training.test/'),
-		platform: { env: { ...ENV, COMMUNITY: community } }
-	} as unknown as Parameters<typeof load>[0])) as Data;
+	return (await load(
+		loadEvent({
+			db,
+			session: testSession({ cid: STUDENT.cid }),
+			env: { ...ENV, COMMUNITY: community }
+		})
+	)) as Data;
 }
 
 async function request(): Promise<Request> {

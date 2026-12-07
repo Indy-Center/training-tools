@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
 	JiraError,
 	jiraRequest,
@@ -21,15 +21,6 @@ function board(...args: Parameters<typeof fakeBoard>) {
 	vi.stubGlobal('fetch', routeFetch(trk));
 	return trk;
 }
-
-beforeEach(() => {
-	vi.spyOn(console, 'log').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
 
 describe('fakeBoard', () => {
 	it('reads a card back with its status, fields and updated time', async () => {

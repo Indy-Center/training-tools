@@ -1,8 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { TEACHER_FIELD } from '$lib/server/jira/status';
+import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
+import { fakeLarry } from '$lib/testing/larry';
+import { requestOnFile } from '$lib/testing/seed';
 import { syncEnrollmentIssue, sweepEnrollmentStatuses } from './status-sync';
 import { withdrawEnrollment } from './index';
 
@@ -11,51 +14,33 @@ const NOW = new Date('2026-10-22T12:00:00Z');
 
 type Card = { status: string; teacher: string | null };
 
-/** TRK, as far as reading cards goes: one issue by key, or the sweep's search. */
+/** TRK holding these cards, with no move on offer. */
 function fakeJira(cards: Record<string, Card>) {
-	let clock = NOW.getTime();
-	const issue = (key: string) => ({
-		key,
-		fields: {
-			status: { name: cards[key].status },
-			[TEACHER_FIELD]: cards[key].teacher ? { value: cards[key].teacher } : null,
-			updated: new Date((clock += 60_000)).toISOString()
-		}
-	});
-
-	vi.stubGlobal(
-		'fetch',
-		vi.fn(async (url: string) => {
-			const path = new URL(url).pathname.replace('/rest/api/3', '');
-			if (path === '/search/jql') {
-				return Response.json({ issues: Object.keys(cards).map(issue), isLast: true });
-			}
-			const key = decodeURIComponent(path.match(/^\/issue\/([^/]+)/)?.[1] ?? '');
-			if (path === `/issue/${key}` && cards[key]) return Response.json(issue(key));
-			// Comments and transitions, from a withdrawal: none on offer.
-			return Response.json({ transitions: [] });
-		})
+	const trk = fakeBoard(
+		Object.fromEntries(
+			Object.entries(cards).map(([key, { status, teacher }]) => [
+				key,
+				{ status, fields: { [TEACHER_FIELD]: teacher ? { value: teacher } : null } }
+			])
+		),
+		{ now: NOW, transitions: [] }
 	);
+	vi.stubGlobal('fetch', trk.fetch);
 }
 
-/** A stand-in for larry that records every `syncMembers()` call. */
-function fakeLarry(fail = false) {
-	const calls: number[][] = [];
-	const env = {
-		JIRA_BASE_URL: 'https://jira.test',
-		JIRA_PROJECT_KEY: 'TRK',
-		JIRA_USER_EMAIL: 'bot@example.com',
-		JIRA_API_TOKEN: 'token',
-		LARRY: {
-			syncMembers: async (cids: number[]) => {
-				calls.push(cids);
-				if (fail) throw new Error('larry is down');
-				return [];
-			},
-			enqueue: async () => {}
+/** larry beside TRK's settings; `calls` is every `syncMembers()` call, refused ones too. */
+function larryEnv(fail = false) {
+	const larry = fakeLarry();
+	if (fail) larry.refuse('syncMembers', () => true, 'larry is down');
+	const env = { ...JIRA_ENV, LARRY: larry.binding } as unknown as Partial<Env>;
+	return {
+		env,
+		get calls() {
+			return larry.calls
+				.filter((call) => call.method === 'syncMembers')
+				.map((call) => call.request as number[]);
 		}
-	} as unknown as Partial<Env>;
-	return { env, calls };
+	};
 }
 
 const request = (
@@ -87,18 +72,13 @@ describe("an enrollment's teacher or status changing tells larry", () => {
 			]);
 	});
 
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
-	});
-
 	it('in one call for every card the sweep moved or reassigned', async () => {
 		fakeJira({
 			'TRK-1': { status: 'In Training', teacher: 'JR' }, // assigned
 			'TRK-2': { status: 'In Training', teacher: 'AB' }, // a new teacher
 			'TRK-3': { status: 'In Training', teacher: 'JR' } // as it was
 		});
-		const larry = fakeLarry();
+		const larry = larryEnv();
 
 		await sweepEnrollmentStatuses(db, larry.env, NOW);
 
@@ -107,7 +87,7 @@ describe("an enrollment's teacher or status changing tells larry", () => {
 
 	it('when one card is read back', async () => {
 		fakeJira({ 'TRK-3': { status: 'Rating Exam', teacher: 'JR' } });
-		const larry = fakeLarry();
+		const larry = larryEnv();
 
 		await syncEnrollmentIssue(db, larry.env, 'TRK-3');
 		// Read again, unchanged: nothing to tell.
@@ -118,7 +98,7 @@ describe("an enrollment's teacher or status changing tells larry", () => {
 
 	it('when a student withdraws', async () => {
 		fakeJira({});
-		const larry = fakeLarry();
+		const larry = larryEnv();
 
 		expect(await withdrawEnrollment(db, larry.env, '2', '1000202')).toBe('withdrawn');
 
@@ -127,16 +107,13 @@ describe("an enrollment's teacher or status changing tells larry", () => {
 
 	it('and a failed call does not fail the write', async () => {
 		fakeJira({ 'TRK-1': { status: 'In Training', teacher: 'JR' } });
-		const larry = fakeLarry(true);
-		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const larry = larryEnv(true);
 
 		const result = await sweepEnrollmentStatuses(db, larry.env, NOW);
 
 		expect(result.updated).toBe(1);
 		expect(larry.calls).toHaveLength(1);
-		const row = await db.query.enrollmentsTable.findFirst({
-			where: (table, { eq }) => eq(table.id, '1')
-		});
+		const row = await requestOnFile(db, '1');
 		expect(row?.status).toBe('in-training');
 	});
 });

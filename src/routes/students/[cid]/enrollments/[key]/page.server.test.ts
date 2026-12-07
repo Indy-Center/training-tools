@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadEvent, thrownBy } from '$lib/testing/event';
 import { testDb } from '$lib/server/test-db';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import type { InsertEnrollment } from '$lib/db/schema/enrollments';
@@ -48,15 +49,6 @@ const RECORDS = {
 
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['Date'], now: NOW });
-	vi.spyOn(console, 'info').mockImplementation(() => {});
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.useRealTimers();
-	vi.restoreAllMocks();
 });
 
 async function setUp(
@@ -91,25 +83,14 @@ async function run(
 		page = load as (event: never) => unknown
 	} = {}
 ) {
-	return (await page({
-		locals: { db, session: testSession({ cid: VIEWER }, roles) },
-		params: { cid, key },
-		platform: { env }
-	} as never)) as any;
+	return (await page(
+		loadEvent({ db, session: testSession({ cid: VIEWER }, roles), params: { cid, key }, env })
+	)) as any;
 }
 
 /** The request's records page, where its training records are. */
 const runRecords = (db: ReturnType<typeof testDb>, options: Parameters<typeof run>[1] = {}) =>
 	run(db, { ...options, page: loadRecords as (event: never) => unknown });
-
-async function refusal(promise: Promise<unknown>) {
-	try {
-		await promise;
-	} catch (thrown) {
-		return thrown as { status: number; body?: { message: string }; location?: string };
-	}
-	throw new Error('expected the load to refuse');
-}
 
 describe('/students/[cid]/enrollments/[key] load', () => {
 	it('gives a training admin the request, its card and its actions', async () => {
@@ -234,8 +215,8 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 	it('is a 404 on the records page for a key that isn’t this controller’s, and to anyone who may not open the request', async () => {
 		const { db } = await setUp();
 
-		expect((await refusal(runRecords(db, { cid: '1999999' }))).status).toBe(404);
-		expect((await refusal(runRecords(db, { roles: [] }))).status).toBe(404);
+		expect((await thrownBy(runRecords(db, { cid: '1999999' }))).status).toBe(404);
+		expect((await thrownBy(runRecords(db, { roles: [] }))).status).toBe(404);
 	});
 
 	it('still lists the gradesheets when VATUSA is down, not saying whether VATUSA holds them', async () => {
@@ -320,7 +301,7 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 	it("is a 404 for a key that isn't this controller's request", async () => {
 		const { db } = await setUp();
 
-		const thrown = await refusal(run(db, { cid: '1000999' }));
+		const thrown = await thrownBy(run(db, { cid: '1000999' }));
 		expect(thrown.status).toBe(404);
 		expect(thrown.body?.message).toBe('No enrollment in the app for TRK-1.');
 	});
@@ -328,7 +309,7 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 	it('is a 404 for a key no request has', async () => {
 		const { db } = await setUp();
 
-		const thrown = await refusal(run(db, { key: 'TRK-404' }));
+		const thrown = await thrownBy(run(db, { key: 'TRK-404' }));
 		expect(thrown.status).toBe(404);
 		expect(thrown.body?.message).toBe('No enrollment in the app for TRK-404.');
 	});
@@ -433,7 +414,7 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 		const { db } = await setUp();
 
 		for (const roles of [['training:certifications:edit'], []]) {
-			const thrown = await refusal(run(db, { roles }));
+			const thrown = await thrownBy(run(db, { roles }));
 			expect(thrown.status).toBe(404);
 			expect(thrown.body?.message).toBe('No enrollment in the app for TRK-1.');
 		}
@@ -452,11 +433,14 @@ describe('/students/[cid]/enrollments/[key]: a teacher sharing the request teach
 			identityBeside(routeFetch(fakeBoard({ 'TRK-1': { status: 'In Training' } })), { users }).fetch
 		);
 
-		const data = (await load({
-			locals: { db, session: testSession({ cid: TEACHER.cid }, []) },
-			params: { cid: STUDENT.cid, key: 'TRK-1' },
-			platform: { env: ENV }
-		} as unknown as Parameters<typeof load>[0])) as any;
+		const data = (await load(
+			loadEvent({
+				db,
+				session: testSession({ cid: TEACHER.cid }, []),
+				params: { cid: STUDENT.cid, key: 'TRK-1' },
+				env: ENV
+			})
+		)) as any;
 
 		expect(data.viewer).toBe('teacher');
 		expect(data.offer).toMatchObject({
@@ -474,16 +458,15 @@ describe('/students/[cid]/enrollments/[key]: a teacher sharing the request teach
 
 describe('/admin/cards/[issueKey]', () => {
 	async function redirectRun(db: ReturnType<typeof testDb>, issueKey: string, roles = ADMIN) {
-		return redirectLoad({
-			locals: { db, session: testSession({ cid: VIEWER }, roles) },
-			params: { issueKey }
-		} as unknown as Parameters<typeof redirectLoad>[0]);
+		return redirectLoad(
+			loadEvent({ db, session: testSession({ cid: VIEWER }, roles), params: { issueKey } })
+		);
 	}
 
 	it("redirects to the request's page with a 308", async () => {
 		const { db } = await setUp();
 
-		const thrown = await refusal(redirectRun(db, 'TRK-1'));
+		const thrown = await thrownBy(redirectRun(db, 'TRK-1'));
 		expect(thrown.status).toBe(308);
 		expect(thrown.location).toBe(`/students/${STUDENT.cid}/enrollments/TRK-1`);
 	});
@@ -491,7 +474,7 @@ describe('/admin/cards/[issueKey]', () => {
 	it('is a 404 for a key no request has', async () => {
 		const { db } = await setUp();
 
-		const thrown = await refusal(redirectRun(db, 'TRK-404'));
+		const thrown = await thrownBy(redirectRun(db, 'TRK-404'));
 		expect(thrown.status).toBe(404);
 		expect(thrown.body?.message).toBe('No enrollment in the app for TRK-404.');
 	});
@@ -500,7 +483,7 @@ describe('/admin/cards/[issueKey]', () => {
 		const { db } = await setUp();
 
 		for (const roles of [['training:certifications:edit'], ['training:students:manage'], []]) {
-			const thrown = await refusal(redirectRun(db, 'TRK-1', roles));
+			const thrown = await thrownBy(redirectRun(db, 'TRK-1', roles));
 			expect(thrown.status).toBe(303);
 			expect(thrown.location).toBe('/');
 		}

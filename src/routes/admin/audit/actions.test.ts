@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
+import { formEvent, loadEvent } from '$lib/testing/event';
 import { testDb } from '$lib/server/test-db';
 import { certificationsTable } from '$lib/db/schema/certifications';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
@@ -32,7 +33,6 @@ describe('/admin/audit access', () => {
 	});
 });
 
-const TOAST_COOKIE = 'centerline-toasts';
 const APPLIED = new Date('2026-11-28T17:00:00Z');
 const admin = testSession({ cid: '9990002', name: 'Rae Auditor' }, [Role.ADMIN]);
 
@@ -40,14 +40,6 @@ let db: Database;
 
 beforeEach(() => {
 	db = testDb();
-	vi.spyOn(console, 'log').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 /** Avery Quill's A-GC request, at Audit with its certification applied unless told otherwise. */
@@ -69,21 +61,11 @@ async function waiting(request: Partial<InsertEnrollment> = {}) {
 	});
 }
 
-/** The toasts an action raised, as `<Toaster>` reads them from the cookie. */
-function toasts(jar: ReturnType<typeof cookieJar>) {
-	const last = jar.set.filter((cookie) => cookie.name === TOAST_COOKIE).at(-1);
-	return last ? JSON.parse(last.value) : [];
-}
-
 function complete(id: string, jar = cookieJar()) {
-	const data = new FormData();
-	data.set('id', id);
-	return {
-		locals: { session: admin, db },
-		request: { formData: async () => data },
-		platform: { env: JIRA_ENV },
-		cookies: jar.cookies
-	} as unknown as Parameters<typeof actions.complete>[0];
+	return formEvent<Parameters<typeof actions.complete>[0]>(
+		{ id },
+		{ db, session: admin, env: JIRA_ENV, cookies: jar.cookies }
+	);
 }
 
 describe('/admin/audit load', () => {
@@ -96,9 +78,7 @@ describe('/admin/audit load', () => {
 			{ id: 'c4', cid: '1000200', code: 'S-LC', kind: 'endorsement', grantBasis: 'manual' }
 		]);
 
-		const data = await load({ locals: { session: admin, db } } as unknown as Parameters<
-			typeof load
-		>[0]);
+		const data = await load(loadEvent({ db, session: admin, env: {} }));
 
 		expect(data).toEqual({
 			requests: [
@@ -130,9 +110,7 @@ describe('/admin/audit load', () => {
 			createdAt: new Date('2026-11-29T12:00:00Z')
 		});
 
-		const data = await load({ locals: { session: admin, db } } as unknown as Parameters<
-			typeof load
-		>[0]);
+		const data = await load(loadEvent({ db, session: admin, env: {} }));
 
 		expect(data).toMatchObject({ requests: [{ id: 'req-7' }] });
 		expect((data as { requests: unknown[] }).requests).toHaveLength(1);
@@ -144,9 +122,7 @@ describe('/admin/audit load', () => {
 			certificationHold: 'training-completed,re-instructor'
 		});
 
-		const data = await load({ locals: { session: admin, db } } as unknown as Parameters<
-			typeof load
-		>[0]);
+		const data = await load(loadEvent({ db, session: admin, env: {} }));
 
 		expect(data).toEqual({
 			requests: [
@@ -174,7 +150,7 @@ describe('/admin/audit ?/complete', () => {
 
 		expect(result).toBeUndefined();
 		expect(trk.moves()).toEqual([{ issue: 'TRK-70', id: '16', to: 'Completed' }]);
-		expect(toasts(jar)).toEqual([
+		expect(jar.toasts()).toEqual([
 			expect.objectContaining({ level: 'success', message: 'Audit complete for Avery Quill.' })
 		]);
 	});
@@ -230,6 +206,6 @@ describe('/admin/audit ?/complete', () => {
 			}
 		});
 		expect(trk.moves()).toEqual([]);
-		expect(toasts(jar)).toEqual([]);
+		expect(jar.toasts()).toEqual([]);
 	});
 });

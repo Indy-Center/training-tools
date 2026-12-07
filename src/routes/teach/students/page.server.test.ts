@@ -1,15 +1,16 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
-import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import type { InsertEnrollment } from '$lib/db/schema/enrollments';
 import { teacherQualificationsTable } from '$lib/db/schema/teachers';
 import { NOT_YOURS } from '$lib/server/enrollments/completion';
 import { startDraft } from '$lib/server/lessons/drafts';
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
-import { seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { formEvent, loadEvent } from '$lib/testing/event';
+import { COVER, seedCover, seedStudent, setRequest, STUDENT, TEACHER } from '$lib/testing/seed';
 import { actions, load } from './+page.server';
 
 /**
@@ -20,8 +21,6 @@ import { actions, load } from './+page.server';
 
 const ENV = { ...IDENTITY_ENV, ...CMS_ENV } as unknown as Partial<Env>;
 const NOW = new Date('2026-11-20T15:00:00Z');
-/** A teacher qualified on the course, who is not the student's own. */
-const COVER = { cid: '1000002', initials: 'CV' };
 
 let db: Database;
 let users: Record<string, Reply>;
@@ -29,29 +28,15 @@ let cms: ReturnType<typeof fakeCms>;
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	const seeded = await seedStudent(db, {
 		request: { status: 'in-training', editionId: 'x-gc-v1', editionNumber: 1 }
 	});
-	const cover = await seedStudent(db, {
-		member: null,
-		request: null,
-		teacher: { cid: COVER.cid, initials: COVER.initials },
-		teacherMember: { firstName: 'Kim', lastName: 'Cover' }
-	});
+	// A teacher qualified on the course, who is not the student's own.
+	const cover = await seedCover(db);
 	users = { ...seeded.users, ...cover.users };
 	cms = fakeCms();
 	vi.stubGlobal('fetch', identityBeside(routeFetch(cms), { users }).fetch);
 });
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
-const setRequest = (values: Partial<InsertEnrollment>) =>
-	db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, 'req-1'));
 
 type Row = {
 	enrollmentId: string;
@@ -65,10 +50,9 @@ type Row = {
 };
 
 async function listFor(cid = COVER.cid, roles: string[] = []): Promise<Row[]> {
-	const data = (await load({
-		locals: { db, session: testSession({ cid }, roles) },
-		platform: { env: ENV }
-	} as unknown as Parameters<typeof load>[0])) as unknown as { students: Row[] };
+	const data = (await load(
+		loadEvent({ db, session: testSession({ cid }, roles), env: ENV })
+	)) as unknown as { students: Row[] };
 	return data.students;
 }
 
@@ -105,14 +89,14 @@ describe('/teach/students: who Teach another student lists', () => {
 	});
 
 	it('lists a student at Rating Exam, with no next', async () => {
-		await setRequest({ status: 'rating-exam' });
+		await setRequest(db, { status: 'rating-exam' });
 		expect(await listFor()).toMatchObject([
 			{ cid: STUDENT.cid, status: 'rating-exam', next: null, offer: { teach: true } }
 		]);
 	});
 
 	it('lists a student at Needs CATP, with no next and no lesson to teach', async () => {
-		await setRequest({ status: 'needs-catp', gradesheetsEndedOn: '2026-11-15' });
+		await setRequest(db, { status: 'needs-catp', gradesheetsEndedOn: '2026-11-15' });
 		expect(await listFor()).toMatchObject([
 			{
 				cid: STUDENT.cid,
@@ -125,15 +109,15 @@ describe('/teach/students: who Teach another student lists', () => {
 	});
 
 	it('does not list a Needs CATP student to their own teacher, or one without gradesheets', async () => {
-		await setRequest({ status: 'needs-catp', gradesheetsEndedOn: '2026-11-15' });
+		await setRequest(db, { status: 'needs-catp', gradesheetsEndedOn: '2026-11-15' });
 		expect(await listFor(TEACHER.cid)).toEqual([]);
-		await setRequest({ editionId: null, editionNumber: null });
+		await setRequest(db, { editionId: null, editionNumber: null });
 		expect(await listFor()).toEqual([]);
 	});
 
 	it('never lists the teacher’s own students, nor themselves', async () => {
 		expect(await listFor(TEACHER.cid)).toEqual([]);
-		await setRequest({ cid: COVER.cid });
+		await setRequest(db, { cid: COVER.cid });
 		expect(await listFor()).toEqual([]);
 	});
 
@@ -145,7 +129,7 @@ describe('/teach/students: who Teach another student lists', () => {
 			['completed', { status: 'completed' }]
 		];
 		for (const [name, values] of cases) {
-			await setRequest({
+			await setRequest(db, {
 				status: 'in-training',
 				editionId: 'x-gc-v1',
 				editionNumber: 1,
@@ -212,16 +196,17 @@ describe('/teach/students: who Teach another student lists', () => {
 
 describe('/teach/students actions', () => {
 	it('carries out the module’s actions, refusing what wasn’t offered', async () => {
-		const body = new FormData();
-		body.set('id', 'req-1');
-		const result = await actions.claimExam({
-			locals: { db, session: testSession({ cid: COVER.cid, name: 'Kim Cover' }) },
-			request: new Request('https://training.test/teach/students?/claimExam', {
-				method: 'POST',
-				body
-			}),
-			platform: { env: ENV }
-		} as unknown as Parameters<typeof actions.claimExam>[0]);
+		const result = await actions.claimExam(
+			formEvent(
+				{ id: 'req-1' },
+				{
+					db,
+					session: testSession({ cid: COVER.cid, name: 'Kim Cover' }),
+					env: ENV,
+					url: 'https://training.test/teach/students?/claimExam'
+				}
+			)
+		);
 		expect(result).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });
 	});
 });

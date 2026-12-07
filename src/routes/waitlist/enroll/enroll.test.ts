@@ -1,14 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { certificationsTable } from '$lib/db/schema/certifications';
 import { rosterMembersTable } from '$lib/db/schema/roster';
+import { formEvent, loadEvent } from '$lib/testing/event';
 import { routeFetch } from '$lib/testing/fetch';
 import { testSession } from '$lib/testing/identity';
 import { fakeLarry } from '$lib/testing/larry';
-import { rosterMember } from '$lib/testing/seed';
+import { ADMIN, rosterMember } from '$lib/testing/seed';
 import { fakeVatsim } from '$lib/testing/vatsim';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { actions, load } from './+page.server';
@@ -22,7 +23,6 @@ import { actions, load } from './+page.server';
 
 describeNamedActions('/waitlist/enroll', actions, ['enroll']);
 
-const ADMIN = { cid: '3000001', name: 'Pat Admin' };
 const STAFF = ['training:students:manage'];
 const JO = '1000200';
 const AT_AUDIT_OK = 'certification-update';
@@ -34,8 +34,6 @@ let pending: Promise<unknown>[];
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	vatsim = fakeVatsim();
 	larry = fakeLarry();
 	pending = [];
@@ -53,36 +51,24 @@ beforeEach(async () => {
 	]);
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
+/** The request as `roles` makes it: larry bound, and `waitUntil` collecting in `pending`. */
+const as = (roles: string[]) => ({
+	db,
+	session: testSession(ADMIN, roles),
+	env: { LARRY: larry.binding },
+	ctx: { waitUntil: (p: Promise<unknown>) => pending.push(p) }
 });
 
-const platform = () =>
-	({
-		env: { LARRY: larry.binding },
-		ctx: { waitUntil: (p: Promise<unknown>) => pending.push(p) }
-	}) as unknown as App.Platform;
-
 function visit(search = '', roles: string[] = STAFF) {
-	return load({
-		locals: { db, session: testSession(ADMIN, roles) },
-		url: new URL(`https://training.test/waitlist/enroll${search}`),
-		platform: platform()
-	} as unknown as Parameters<typeof load>[0]) as Promise<any>;
+	return load(
+		loadEvent({ ...as(roles), url: `https://training.test/waitlist/enroll${search}` })
+	) as Promise<any>;
 }
 
 function post(fields: Record<string, string>, roles: string[] = STAFF) {
-	const body = new FormData();
-	for (const [name, value] of Object.entries(fields)) body.set(name, value);
-	return actions.enroll!({
-		locals: { db, session: testSession(ADMIN, roles) },
-		platform: platform(),
-		request: new Request('https://training.test/waitlist/enroll?/enroll', {
-			method: 'POST',
-			body
-		})
-	} as unknown as Parameters<NonNullable<typeof actions.enroll>>[0]) as Promise<any>;
+	return actions.enroll!(
+		formEvent(fields, { ...as(roles), url: 'https://training.test/waitlist/enroll?/enroll' })
+	) as Promise<any>;
 }
 
 const rows = () => db.select().from(enrollmentsTable);

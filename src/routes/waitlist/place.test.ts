@@ -1,13 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
-import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
-import { CMS_ENV, fakeCms, fakeEdition, fakeGradePoint, fakeScale } from '$lib/testing/cms';
+import { fakeCms, fakeEdition, fakeGradePoint, fakeScale } from '$lib/testing/cms';
+import { formEvent, loadEvent } from '$lib/testing/event';
 import { routeFetch } from '$lib/testing/fetch';
-import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
-import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
-import { seedStudent } from '$lib/testing/seed';
+import { identityBeside, testSession, type Reply } from '$lib/testing/identity';
+import { fakeBoard } from '$lib/testing/jira';
+import { ADMIN, requestOnFile, seedStudent, setRequest } from '$lib/testing/seed';
 import { rowActions } from './row-actions';
 import { actions, load } from './+page.server';
 
@@ -19,8 +18,6 @@ import { actions, load } from './+page.server';
  * S-GC-1, S-GC-2 and an exam. Every person is made up.
  */
 
-const ENV = { ...IDENTITY_ENV, ...CMS_ENV, ...JIRA_ENV } as unknown as Partial<Env>;
-const ADMIN = { cid: '3000001', name: 'Pat Admin' };
 const NOW = new Date('2026-12-01T15:00:00Z');
 const WHY = 'Came to us rated S1 from another facility.';
 const STALE = 'This request was changed since you opened it. Reload to see it.';
@@ -36,9 +33,6 @@ function useCms(editions = [fakeEdition(), fakeEdition({ course: { code: 'S-GC' 
 beforeEach(async () => {
 	db = testDb();
 	vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'log').mockImplementation(() => {});
 	const seeded = await seedStudent(db, {
 		request: { status: 'in-training', editionId: 'x-gc-v1', editionNumber: 1 }
 	});
@@ -47,38 +41,20 @@ beforeEach(async () => {
 	useCms();
 });
 
-afterEach(() => {
-	vi.useRealTimers();
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
-const setRequest = (values: Partial<InsertEnrollment>) =>
-	db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, 'req-1'));
-
-const onFile = async () =>
-	(await db.select().from(enrollmentsTable).where(eq(enrollmentsTable.id, 'req-1')))[0];
-
 /** `/waitlist`'s row for the request, as someone holding `roles` loads the page. */
 async function rowAs(roles: string[] = ['training:students:manage']) {
-	const data = (await load({
-		locals: { db, session: testSession(ADMIN, roles) },
-		platform: { env: ENV }
-	} as unknown as Parameters<typeof load>[0])) as any;
+	const data = (await load(loadEvent({ db, session: testSession(ADMIN, roles) }))) as any;
 	return data.sheet?.rows.find((row: { id: string }) => row.id === 'req-1');
 }
 
 /** A POST to `/waitlist?/place`. */
 function place(fields: Record<string, string>, roles = ['training:students:manage']): Promise<any> {
-	const body = new FormData();
-	for (const [name, value] of Object.entries({ id: 'req-1', revision: '0', ...fields })) {
-		body.set(name, value);
-	}
-	return actions.place!({
-		locals: { db, session: testSession(ADMIN, roles) },
-		platform: { env: ENV },
-		request: new Request('https://training.test/waitlist?/place', { method: 'POST', body })
-	} as unknown as Parameters<NonNullable<typeof actions.place>>[0]) as Promise<any>;
+	return actions.place!(
+		formEvent(
+			{ id: 'req-1', revision: '0', ...fields },
+			{ db, session: testSession(ADMIN, roles), url: 'https://training.test/waitlist?/place' }
+		)
+	) as Promise<any>;
 }
 
 const X_GC = [
@@ -88,7 +64,7 @@ const X_GC = [
 
 describe('/waitlist: Place offered on a row', () => {
 	it('lists Place in the row’s menu, with the kept edition’s plans but the exam and the revision', async () => {
-		await setRequest({ revision: 3 });
+		await setRequest(db, { revision: 3 });
 		const row = await rowAs();
 		expect(row.place).toEqual({ choices: X_GC, revision: 3, placedCode: null });
 		expect(rowActions(row).menu).toContain('place');
@@ -100,7 +76,12 @@ describe('/waitlist: Place offered on a row', () => {
 	});
 
 	it('offers it on the waitlist, on the course’s current edition, as the request page does', async () => {
-		await setRequest({ status: 'waitlist', teacher: null, editionId: null, editionNumber: null });
+		await setRequest(db, {
+			status: 'waitlist',
+			teacher: null,
+			editionId: null,
+			editionNumber: null
+		});
 		const row = await rowAs();
 		expect(row.place.choices.map((plan: { code: string }) => plan.code)).toEqual([
 			'S-GC-1',
@@ -110,7 +91,7 @@ describe('/waitlist: Place offered on a row', () => {
 	});
 
 	it('offers none without a published edition with every grade point numbered', async () => {
-		await setRequest({ editionId: null, editionNumber: null });
+		await setRequest(db, { editionId: null, editionNumber: null });
 		useCms([fakeEdition()]);
 		let row = await rowAs();
 		expect(row.place).toBeNull();
@@ -131,7 +112,7 @@ describe('/waitlist: Place offered on a row', () => {
 			{ status: 'in-training' as const, gradesheetsEndedOn: '2026-11-20' },
 			{ status: 'certification-update' as const, gradesheetsEndedOn: null }
 		]) {
-			await setRequest(values);
+			await setRequest(db, values);
 			const row = await rowAs();
 			// At Audit the sheet may not list the request at all.
 			expect(row?.place ?? null).toBeNull();
@@ -151,7 +132,7 @@ describe('/waitlist ?/place: refused as on the request page', () => {
 			sheetDone:
 				'Jo Rivera is placed at X-GC-2 Made-up lesson X-GC-2. The lesson plans before it are credited.'
 		});
-		expect((await onFile()).placedPlanId).toBe('plan-x-gc-2');
+		expect((await requestOnFile(db)).placedPlanId).toBe('plan-x-gc-2');
 	});
 
 	it('refuses a stale revision, no reason, and the exam', async () => {
@@ -171,15 +152,15 @@ describe('/waitlist ?/place: refused as on the request page', () => {
 	});
 
 	it('refuses where the stage does not allow it', async () => {
-		await setRequest({ status: 'rating-exam' });
+		await setRequest(db, { status: 'rating-exam' });
 		expect(await place({ plan: 'plan-x-gc-2', why: WHY })).toMatchObject({ status: 409 });
-		expect((await onFile()).placedPlanId).toBeNull();
+		expect((await requestOnFile(db)).placedPlanId).toBeNull();
 	});
 
 	it('turns away someone without training:students:manage', async () => {
 		await expect(
 			place({ plan: 'plan-x-gc-2', why: WHY }, ['training:teachers:manage'])
 		).rejects.toMatchObject({ status: 303, location: '/' });
-		expect((await onFile()).placedPlanId).toBeNull();
+		expect((await requestOnFile(db)).placedPlanId).toBeNull();
 	});
 });

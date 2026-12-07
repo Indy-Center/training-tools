@@ -1,15 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { thrownBy as thrown } from '$lib/testing/event';
 import { IDENTITY_ENV, cookieJar, fakeIdentity } from '$lib/testing/identity';
 import { GET as logout } from '../logout/+server';
 import { GET as login } from './+server';
 import { GET as callback } from './callback/+server';
 
 /** Signing in and out through identity's OAuth flow, with identity faked over `fetch`. */
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
 
 const TRAINING = 'https://training.flyindycenter.com';
 const PAGE = `${TRAINING}/students?q=jo`;
@@ -33,19 +29,13 @@ function request(
 }
 
 /** What a route throws: a redirect or an error. Either may be thrown or rejected. */
-async function thrownBy(route: (event: never) => unknown, event: unknown): Promise<any> {
-	try {
-		await route(event as never);
-	} catch (thrown) {
-		return thrown;
-	}
-	throw new Error('did not throw');
-}
+const thrownBy = (route: (event: never) => unknown, event: unknown) =>
+	thrown(() => route(event as never));
 
 async function redirectOf(route: (event: never) => unknown, event: unknown): Promise<string> {
-	const thrown = await thrownBy(route, event);
-	expect(thrown).toMatchObject({ status: 302 });
-	return thrown.location;
+	const redirect = await thrownBy(route, event);
+	expect(redirect).toMatchObject({ status: 302 });
+	return redirect.location!;
 }
 
 /** The cookies a sign-in to `returnUrl` leaves in the browser, and the state identity echoes back. */
@@ -204,7 +194,6 @@ describe('/login/callback', () => {
 		['is unreachable', 'down' as const, 502, DOWN],
 		['answers without a token', { token_type: 'Bearer' }, 502, DOWN]
 	])('keeps no token when identity %s', async (_, token, status, message) => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const { cookies, state } = await begun();
 		const { event, jar } = request(`/login/callback?code=abc&state=${state}`, cookies, { token });
 

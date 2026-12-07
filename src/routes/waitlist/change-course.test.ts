@@ -1,12 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
-import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import type { InsertEnrollment } from '$lib/db/schema/enrollments';
 import { lessonDraftsTable } from '$lib/db/schema/lessons';
+import { formEvent } from '$lib/testing/event';
 import { testSession } from '$lib/testing/identity';
-import { seedStudent } from '$lib/testing/seed';
-import { fakeBoard } from '$lib/testing/jira';
+import { ADMIN, requestOnFile, seedStudent, setRequest } from '$lib/testing/seed';
+import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
 import { syncEnrollmentIssue } from '$lib/server/enrollments/status-sync';
 import { actions } from './+page.server';
 
@@ -21,12 +21,7 @@ const ASSIGNED_FIELD = 'customfield_10289';
 const COMPLETED_FIELD = 'customfield_10288';
 const TEACHER_ASSIGNED_FIELD = 'customfield_10247';
 const WRONG_STAGE = 'Only a student on the waitlist can change course.';
-const ENV = {
-	JIRA_BASE_URL: 'https://jira.test',
-	JIRA_PROJECT_KEY: 'TRK',
-	JIRA_USER_EMAIL: 'bot@example.com',
-	JIRA_API_TOKEN: 'token'
-} as unknown as Env;
+const ENV = JIRA_ENV as unknown as Env;
 
 let db: Database;
 let calls: { method: string; path: string; body: any }[];
@@ -44,9 +39,6 @@ beforeEach(async () => {
 	db = testDb();
 	calls = [];
 	jiraRefuses = false;
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'log').mockImplementation(() => {});
 	await seedStudent(db, { request: WAITING });
 	vi.stubGlobal(
 		'fetch',
@@ -71,15 +63,6 @@ beforeEach(async () => {
 	);
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
-const setRequest = (values: Partial<InsertEnrollment>) =>
-	db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, 'req-1'));
-const onFile = async () =>
-	(await db.select().from(enrollmentsTable).where(eq(enrollmentsTable.id, 'req-1')))[0];
 const writes = () =>
 	calls
 		.filter((call) => call.method !== 'GET')
@@ -90,18 +73,19 @@ const writes = () =>
 		);
 
 function post(fields: Record<string, string>, roles = ['training:students:manage']) {
-	const body = new FormData();
-	for (const [name, value] of Object.entries(fields)) body.set(name, value);
-	return actions.changeCourse!({
-		locals: { db, session: testSession({ cid: '3000001', name: 'Pat Admin' }, roles) },
-		platform: { env: ENV },
-		request: new Request('https://training.test/waitlist?/changeCourse', { method: 'POST', body })
-	} as unknown as Parameters<NonNullable<typeof actions.changeCourse>>[0]) as Promise<any>;
+	return actions.changeCourse!(
+		formEvent(fields, {
+			db,
+			session: testSession(ADMIN, roles),
+			env: ENV,
+			url: 'https://training.test/waitlist?/changeCourse'
+		})
+	) as Promise<any>;
 }
 
 describe('/waitlist ?/changeCourse', () => {
 	it('writes the course and the cleared dates to the card together, notes who, then the row', async () => {
-		await setRequest({
+		await setRequest(db, {
 			vatusaAssignedOn: '2026-10-01',
 			vatusaCompletedOn: '2026-10-05',
 			vatusaReminder: 'week-1'
@@ -121,7 +105,7 @@ describe('/waitlist ?/changeCourse', () => {
 					'Course changed from S-LC to T-RC by Pat Admin. (through training.flyindycenter.com)'
 			}
 		]);
-		const row = await onFile();
+		const row = await requestOnFile(db);
 		expect(row).toMatchObject({
 			course: 'T-RC',
 			vatusaAssignedOn: null,
@@ -132,20 +116,20 @@ describe('/waitlist ?/changeCourse', () => {
 
 	it('keeps the date joined, and so the place in line', async () => {
 		await post({ id: 'req-1', course: 'T-RC' });
-		expect((await onFile()).createdAt).toEqual(new Date('2026-09-01T00:00:00Z'));
+		expect((await requestOnFile(db)).createdAt).toEqual(new Date('2026-09-01T00:00:00Z'));
 	});
 
 	it('leaves the dates alone, and out of the card write, when both courses need no exam', async () => {
-		await setRequest({ course: 'S-GC' });
+		await setRequest(db, { course: 'S-GC' });
 		const result = await post({ id: 'req-1', course: 'A-GC' });
 
 		expect(result).toEqual({ sheetDone: 'Jo Rivera is now waiting for Advanced Ground Control.' });
 		expect(writes()[0]).toEqual({ fields: { [COURSE_FIELD]: { id: '10091' } } });
-		expect((await onFile()).course).toBe('A-GC');
+		expect((await requestOnFile(db)).course).toBe('A-GC');
 	});
 
 	it('clears a kept edition, its passes and next lesson, as another course’s', async () => {
-		await setRequest({
+		await setRequest(db, {
 			editionId: 'x-gc-v1',
 			editionNumber: 1,
 			editionOwedAt: new Date('2026-11-01T00:00:00Z'),
@@ -153,7 +137,7 @@ describe('/waitlist ?/changeCourse', () => {
 			nextLessonPlanId: 'plan-x-gc-2'
 		});
 		await post({ id: 'req-1', course: 'T-RC' });
-		expect(await onFile()).toMatchObject({
+		expect(await requestOnFile(db)).toMatchObject({
 			editionId: null,
 			editionNumber: null,
 			editionOwedAt: null,
@@ -163,7 +147,7 @@ describe('/waitlist ?/changeCourse', () => {
 	});
 
 	it('clears a placing and the plans it credited, as another course’s', async () => {
-		await setRequest({
+		await setRequest(db, {
 			editionId: 'x-gc-v1',
 			editionNumber: 1,
 			placedPlanId: 'plan-x-gc-2',
@@ -175,7 +159,7 @@ describe('/waitlist ?/changeCourse', () => {
 			revision: 4
 		});
 		await post({ id: 'req-1', course: 'T-RC' });
-		expect(await onFile()).toMatchObject({
+		expect(await requestOnFile(db)).toMatchObject({
 			placedPlanId: null,
 			placedReason: null,
 			placedBy: null,
@@ -188,9 +172,9 @@ describe('/waitlist ?/changeCourse', () => {
 	});
 
 	it('clears the teacher-assigned and gradesheets-ended days of a request back from Needs CATP', async () => {
-		await setRequest({ teacherAssignedOn: '2026-09-10', gradesheetsEndedOn: '2026-11-01' });
+		await setRequest(db, { teacherAssignedOn: '2026-09-10', gradesheetsEndedOn: '2026-11-01' });
 		await post({ id: 'req-1', course: 'T-RC' });
-		expect(await onFile()).toMatchObject({
+		expect(await requestOnFile(db)).toMatchObject({
 			course: 'T-RC',
 			teacherAssignedOn: null,
 			gradesheetsEndedOn: null
@@ -198,13 +182,13 @@ describe('/waitlist ?/changeCourse', () => {
 	});
 
 	it('keeps the teacher-assigned day of a request that never reached Needs CATP', async () => {
-		await setRequest({ teacherAssignedOn: '2026-09-10' });
+		await setRequest(db, { teacherAssignedOn: '2026-09-10' });
 		await post({ id: 'req-1', course: 'T-RC' });
-		expect(await onFile()).toMatchObject({ teacherAssignedOn: '2026-09-10' });
+		expect(await requestOnFile(db)).toMatchObject({ teacherAssignedOn: '2026-09-10' });
 	});
 
 	it('clears the card’s Teacher Assigned in the same write as the course, from Needs CATP', async () => {
-		await setRequest({ teacherAssignedOn: '2026-09-10', gradesheetsEndedOn: '2026-11-01' });
+		await setRequest(db, { teacherAssignedOn: '2026-09-10', gradesheetsEndedOn: '2026-11-01' });
 		await post({ id: 'req-1', course: 'T-RC' });
 		expect(writes()[0]).toEqual({
 			fields: {
@@ -224,25 +208,25 @@ describe('/waitlist ?/changeCourse', () => {
 			}
 		});
 		vi.stubGlobal('fetch', trk.fetch);
-		await setRequest({ teacherAssignedOn: '2026-09-10', gradesheetsEndedOn: '2026-11-01' });
+		await setRequest(db, { teacherAssignedOn: '2026-09-10', gradesheetsEndedOn: '2026-11-01' });
 
 		await post({ id: 'req-1', course: 'T-RC' });
 		expect(trk.card('TRK-1')?.fields[TEACHER_ASSIGNED_FIELD]).toBeNull();
 
 		await syncEnrollmentIssue(db, { ...ENV }, 'TRK-1', new Date('2026-12-01T09:00:00Z'));
-		expect(await onFile()).toMatchObject({ course: 'T-RC', teacherAssignedOn: null });
+		expect(await requestOnFile(db)).toMatchObject({ course: 'T-RC', teacherAssignedOn: null });
 	});
 
 	it('leaves the card’s Teacher Assigned alone from any other stage', async () => {
-		await setRequest({ teacherAssignedOn: '2026-09-10' });
+		await setRequest(db, { teacherAssignedOn: '2026-09-10' });
 		await post({ id: 'req-1', course: 'T-RC' });
 		expect(JSON.stringify(writes())).not.toContain(TEACHER_ASSIGNED_FIELD);
 	});
 
 	it('clears the CIDs held behind the teacher and the examiner', async () => {
-		await setRequest({ teacherCid: '1000001', reInstructorCid: '1000002' });
+		await setRequest(db, { teacherCid: '1000001', reInstructorCid: '1000002' });
 		await post({ id: 'req-1', course: 'T-RC' });
-		expect(await onFile()).toMatchObject({
+		expect(await requestOnFile(db)).toMatchObject({
 			course: 'T-RC',
 			teacherCid: null,
 			reInstructorCid: null
@@ -265,7 +249,7 @@ describe('/waitlist ?/changeCourse', () => {
 	});
 
 	it('changes nothing when Jira refuses', async () => {
-		await setRequest({
+		await setRequest(db, {
 			vatusaAssignedOn: '2026-10-01',
 			teacherCid: '1000001',
 			reInstructorCid: '1000002'
@@ -280,7 +264,7 @@ describe('/waitlist ?/changeCourse', () => {
 			startedAt: new Date('2026-10-02T00:00:00Z'),
 			updatedAt: new Date('2026-10-02T00:00:00Z')
 		});
-		const before = await onFile();
+		const before = await requestOnFile(db);
 		jiraRefuses = true;
 		const result = await post({ id: 'req-1', course: 'T-RC' });
 
@@ -291,12 +275,12 @@ describe('/waitlist ?/changeCourse', () => {
 					'Jira would not accept that for TRK-1, so nothing has changed. A training admin can see why on the card.'
 			}
 		});
-		expect(await onFile()).toEqual(before);
+		expect(await requestOnFile(db)).toEqual(before);
 		expect(await db.select().from(lessonDraftsTable)).toHaveLength(1);
 	});
 
 	it('changes the row alone for a request not yet filed', async () => {
-		await setRequest({ jiraIssueKey: null, vatusaAssignedOn: '2026-10-01' });
+		await setRequest(db, { jiraIssueKey: null, vatusaAssignedOn: '2026-10-01' });
 		const result = await post({ id: 'req-1', course: 'T-RC' });
 
 		expect(result).toEqual({
@@ -304,7 +288,7 @@ describe('/waitlist ?/changeCourse', () => {
 				'Jo Rivera is now waiting for Terminal Radar Control. Any written-course dates are cleared.'
 		});
 		expect(calls).toEqual([]);
-		expect(await onFile()).toMatchObject({ course: 'T-RC', vatusaAssignedOn: null });
+		expect(await requestOnFile(db)).toMatchObject({ course: 'T-RC', vatusaAssignedOn: null });
 	});
 
 	it('refuses a move onto a course they have a second open request for', async () => {
@@ -319,7 +303,7 @@ describe('/waitlist ?/changeCourse', () => {
 			status: 409,
 			data: { sheetError: 'They already have an open request for Terminal Radar Control.' }
 		});
-		expect((await onFile()).course).toBe('S-LC');
+		expect((await requestOnFile(db)).course).toBe('S-LC');
 		expect(calls).toEqual([]);
 	});
 
@@ -348,12 +332,8 @@ describe('/waitlist ?/changeCourse', () => {
 
 	it('stamps the row with the time the action ran', async () => {
 		vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T09:00:00Z') });
-		try {
-			await post({ id: 'req-1', course: 'T-RC' });
-		} finally {
-			vi.useRealTimers();
-		}
-		expect((await onFile()).updatedAt).toEqual(new Date('2026-12-01T09:00:00Z'));
+		await post({ id: 'req-1', course: 'T-RC' });
+		expect((await requestOnFile(db)).updatedAt).toEqual(new Date('2026-12-01T09:00:00Z'));
 	});
 
 	it.each<[string, Partial<InsertEnrollment>]>([
@@ -361,15 +341,15 @@ describe('/waitlist ?/changeCourse', () => {
 		['at Rating Exam', { status: 'rating-exam' }],
 		['at Needs CATP', { status: 'needs-catp' }]
 	])('refuses a student %s', async (_, values) => {
-		await setRequest(values);
+		await setRequest(db, values);
 		const result = await post({ id: 'req-1', course: 'T-RC' });
 		expect(result).toEqual({ status: 409, data: { sheetError: WRONG_STAGE } });
-		expect((await onFile()).course).toBe('S-LC');
+		expect((await requestOnFile(db)).course).toBe('S-LC');
 		expect(calls).toEqual([]);
 	});
 
 	it('refuses at Audit with Audit’s line', async () => {
-		await setRequest({ status: 'certification-update' });
+		await setRequest(db, { status: 'certification-update' });
 		const result = await post({ id: 'req-1', course: 'T-RC' });
 		expect(result).toEqual({
 			status: 409,
@@ -392,6 +372,6 @@ describe('/waitlist ?/changeCourse', () => {
 		await expect(
 			post({ id: 'req-1', course: 'T-RC' }, ['training:teachers:manage'])
 		).rejects.toMatchObject({ status: 303, location: '/' });
-		expect((await onFile()).course).toBe('S-LC');
+		expect((await requestOnFile(db)).course).toBe('S-LC');
 	});
 });

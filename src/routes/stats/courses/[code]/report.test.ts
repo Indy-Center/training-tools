@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadEvent } from '$lib/testing/event';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import type { GradesheetLine } from '$lib/db/schema/gradesheets';
@@ -25,13 +26,6 @@ beforeEach(() => {
 	db = testDb();
 	vi.useFakeTimers({ toFake: ['Date'] });
 	vi.setSystemTime(NOON);
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.useRealTimers();
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 const editionOf = (number: number) =>
@@ -46,12 +40,9 @@ function cmsWith(editions = [editionOf(1)]) {
 function open(edition?: string) {
 	const url = new URL('https://training.test/stats/courses/A-GC');
 	if (edition) url.searchParams.set('edition', edition);
-	return load({
-		locals: { session: admin, db },
-		params: { code: 'A-GC' },
-		platform: { env: CMS_ENV },
-		url
-	} as unknown as Parameters<typeof load>[0]) as Promise<any>;
+	return load(
+		loadEvent({ db, session: admin, params: { code: 'A-GC' }, env: CMS_ENV, url })
+	) as Promise<any>;
 }
 
 /** A-GC-1's first task, graded at this place, with a reason below the minimum (the third). */

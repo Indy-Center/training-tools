@@ -1,15 +1,24 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
-import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { lessonDraftsTable } from '$lib/db/schema/lessons';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { TEACHER_FIELD, type JiraStatusIssue } from '$lib/server/jira/status';
 import { applyIssueMove } from '$lib/server/enrollments/status-sync';
 import { withdrawEnrollment } from '$lib/server/enrollments';
 import { closeRequestForGood } from '$lib/server/enrollments/roster-admin';
-import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import {
+	COVER,
+	requestOnFile,
+	seedCover,
+	seedGradesheet,
+	seedStudent,
+	setRequest,
+	STUDENT,
+	TEACHER
+} from '$lib/testing/seed';
 import { gradesheetsTable, type StoredLine } from '$lib/db/schema/gradesheets';
 import { deleteClosedDrafts, fileDraft, startDraft, teacherDrafts } from './drafts';
 import { rejudgeRequest } from './rejudging';
@@ -28,8 +37,6 @@ let db: Database;
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	await seedStudent(db, {
 		request: { status: 'in-training', editionId: 'x-gc-v1', editionNumber: 1 }
 	});
@@ -59,9 +66,6 @@ function start(enrollmentId: string, teacherCid = TEACHER.cid) {
 const draftsOf = async () =>
 	(await db.select().from(lessonDraftsTable)).map((draft) => draft.enrollmentId).sort();
 
-const setRequest = (values: Partial<InsertEnrollment>) =>
-	db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, 'req-1'));
-
 const card = (status: string, teacher: string | null = TEACHER.initials): JiraStatusIssue => ({
 	key: 'TRK-1',
 	fields: { status: { name: status }, [TEACHER_FIELD]: teacher ? { value: teacher } : null }
@@ -78,7 +82,7 @@ const leaveHome = () =>
 async function rosterRemoval() {
 	await leaveHome();
 	await applyIssueMove(db, card('Removed'), null, NOW);
-	await setRequest({
+	await setRequest(db, {
 		rosterRemovedAt: NOW,
 		rosterRemovedFrom: 'in-training',
 		leftHomeAt: LEFT_HOME,
@@ -116,19 +120,14 @@ describe('a draft goes with its request', () => {
 
 	it('when the restore window runs out, at the next sweep', async () => {
 		await rosterRemoval();
-		await setRequest({ restoreClosedAt: NOW, restoreClosedReason: 'expired' });
+		await setRequest(db, { restoreClosedAt: NOW, restoreClosedReason: 'expired' });
 		expect(await deleteClosedDrafts(db)).toBe(1);
 		expect(await draftsOf()).toEqual(['req-2']);
 	});
 
 	it('every draft on the request, whichever teacher started it', async () => {
-		await seedStudent(db, {
-			member: null,
-			request: null,
-			teacher: { cid: '1000002', initials: 'OT' },
-			teacherMember: { firstName: 'Kim', lastName: 'Cover' }
-		});
-		await start('req-1', '1000002');
+		await seedCover(db, { initials: 'OT' });
+		await start('req-1', COVER.cid);
 		await applyIssueMove(db, card('Completed'), null, NOW);
 		expect(await draftsOf()).toEqual(['req-2']);
 	});
@@ -151,7 +150,7 @@ describe('a draft stays', () => {
 	it('through a restore', async () => {
 		await rosterRemoval();
 		await applyIssueMove(db, card('In Training'), null, new Date('2026-11-21T00:00:00Z'));
-		await setRequest({ rosterRemovedAt: null, restoreBy: null });
+		await setRequest(db, { rosterRemovedAt: null, restoreBy: null });
 		expect(await deleteClosedDrafts(db)).toBe(0);
 		expect(await draftsOf()).toEqual(['req-1', 'req-2']);
 	});
@@ -356,7 +355,7 @@ describe('fileDraft', () => {
 			vatusaRecordId: 70_001
 		});
 		const results = { 'sheet-on-vatusa': 'neutral' } as const;
-		await db.update(enrollmentsTable).set({ revision: 1 }).where(eq(enrollmentsTable.id, 'req-1'));
+		await setRequest(db, { revision: 1 });
 
 		// The request moved on since it was read; then a draft saved since.
 		expect((await file(0, TEACHER.cid, 0, { results, vatusaLive: true })).result).toEqual({
@@ -374,7 +373,7 @@ describe('fileDraft', () => {
 		});
 	});
 	const kept = async () => {
-		const [row] = await db.select().from(enrollmentsTable).where(eq(enrollmentsTable.id, 'req-1'));
+		const row = await requestOnFile(db);
 		return { lessonPasses: row.lessonPasses, nextLessonPlanId: row.nextLessonPlanId };
 	};
 	const sheets = async () => (await db.select().from(gradesheetsTable)).map((row) => row.id);
@@ -403,10 +402,7 @@ describe('fileDraft', () => {
 	it('moves the request’s revision on, and refuses a filing that read it before another write to it', async () => {
 		const first = await file(0);
 		expect(first.result).toEqual({ filed: true, saved: true });
-		const [after] = await db
-			.select()
-			.from(enrollmentsTable)
-			.where(eq(enrollmentsTable.id, 'req-1'));
+		const after = await requestOnFile(db);
 		expect(after.revision).toBe(1);
 
 		// A second teacher's filing for the same student, read at revision 0.
@@ -423,15 +419,9 @@ describe('fileDraft', () => {
 	});
 
 	it('refuses a filing made after a void changed the request, so the voided pass is not written back', async () => {
-		await db
-			.update(enrollmentsTable)
-			.set({ lessonPasses: { 'plan-x-gc-1': 'old-sheet' } })
-			.where(eq(enrollmentsTable.id, 'req-1'));
+		await setRequest(db, { lessonPasses: { 'plan-x-gc-1': 'old-sheet' } });
 		// The void took the pass away and moved the request on, after Finish read it.
-		await db
-			.update(enrollmentsTable)
-			.set({ lessonPasses: {}, revision: 1 })
-			.where(eq(enrollmentsTable.id, 'req-1'));
+		await setRequest(db, { lessonPasses: {}, revision: 1 });
 
 		const { result } = await file(0, TEACHER.cid, 0);
 

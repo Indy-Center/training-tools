@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadEvent } from '$lib/testing/event';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -22,9 +23,9 @@ let db: Database;
 
 const rows = async () =>
 	(
-		(await load({
-			locals: { db, session: testSession({ cid: '9990001' }, [Role.ADMIN]) }
-		} as unknown as Parameters<typeof load>[0])) as { gradesheets: Record<string, unknown>[] }
+		(await load(
+			loadEvent({ db, session: testSession({ cid: '9990001' }, [Role.ADMIN]), env: {} })
+		)) as { gradesheets: Record<string, unknown>[] }
 	).gradesheets;
 
 beforeEach(async () => {
@@ -33,8 +34,6 @@ beforeEach(async () => {
 	db = testDb();
 	await seedStudent(db);
 });
-
-afterEach(() => vi.useRealTimers());
 
 describe('/admin gradesheets not on VATUSA', () => {
 	it('lists one unfiled an hour after it was saved, with what VATUSA said', async () => {

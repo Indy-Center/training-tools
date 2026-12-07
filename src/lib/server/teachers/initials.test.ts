@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { teachersTable } from '$lib/db/schema/teachers';
@@ -27,12 +27,6 @@ beforeEach(async () => {
 	db = testDb();
 	// A migration seeds the first teacher roster.
 	await db.delete(teachersTable);
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 function identity(users: Record<string, Reply>) {

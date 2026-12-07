@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
+import { formEvent, loadEvent } from '$lib/testing/event';
 import { activityLogTable } from '$lib/db/schema/activity-log';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
@@ -48,7 +49,6 @@ const person = (cid: string, firstName: string, lastName: string) => ({
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
 	// Migration 0010 seeds the real teacher roster; start from ours instead.
 	await db.delete(teachersTable);
 	await db.insert(teachersTable).values([
@@ -70,26 +70,22 @@ beforeEach(async () => {
 		]);
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
 function identity(users: Record<string, Reply>) {
 	const fake = fakeIdentity({ users });
 	vi.stubGlobal('fetch', fake.fetch);
 	return fake;
 }
 
-type LoadEvent = Parameters<typeof load>[0];
+/** The page's load, as `session` opening `cid`'s page. */
+async function visit(cid: string, session = admin) {
+	return (await load(loadEvent({ db, session, params: { cid }, env: IDENTITY_ENV }))) as Exclude<
+		Awaited<ReturnType<typeof load>>,
+		void
+	>;
+}
 
 async function teacherOn(cid: string, session = admin) {
-	const data = (await load({
-		locals: { db, session },
-		params: { cid },
-		platform: { env: IDENTITY_ENV }
-	} as unknown as LoadEvent)) as Exclude<Awaited<ReturnType<typeof load>>, void>;
-	return data.teacher;
+	return (await visit(cid, session)).teacher;
 }
 
 describe('/teachers/{cid}: the initials shown', () => {
@@ -173,11 +169,7 @@ describe('/teachers/{cid}: who opens it', () => {
 	it('gives a training admin the header facts and every panel', async () => {
 		identity(usersWithInitials({ [OLDER]: 'JR' }));
 
-		const data = (await load({
-			locals: { db, session: admin },
-			params: { cid: OLDER },
-			platform: { env: IDENTITY_ENV }
-		} as unknown as LoadEvent)) as Exclude<Awaited<ReturnType<typeof load>>, void>;
+		const data = await visit(OLDER);
 		expect(data).toMatchObject({ manager: true, self: false, comments: true });
 		expect(data.teacher).toMatchObject({
 			cid: OLDER,
@@ -209,11 +201,7 @@ describe('/teachers/{cid}: who opens it', () => {
 				{ ...row('theirs', 'exam.claimed'), actor: NEWER }
 			]);
 
-		const data = (await load({
-			locals: { db, session: admin },
-			params: { cid: OLDER },
-			platform: { env: IDENTITY_ENV }
-		} as unknown as LoadEvent)) as Exclude<Awaited<ReturnType<typeof load>>, void>;
+		const data = await visit(OLDER);
 
 		expect(
 			(data.timeline as { kind: string; detail: string | null }[])
@@ -227,11 +215,7 @@ describe('/teachers/{cid}: who opens it', () => {
 		identity(usersWithInitials({ [OLDER]: 'JR' }));
 
 		await expect(
-			load({
-				locals: { db, session: testSession({ cid: OLDER, name: 'Jo Rivera' }) },
-				params: { cid: OLDER },
-				platform: { env: IDENTITY_ENV }
-			} as unknown as LoadEvent)
+			visit(OLDER, testSession({ cid: OLDER, name: 'Jo Rivera' }))
 		).rejects.toMatchObject({ status: 303, location: '/teach' });
 	});
 
@@ -239,11 +223,7 @@ describe('/teachers/{cid}: who opens it', () => {
 		identity(usersWithInitials({ [OLDER]: 'JR' }));
 
 		await expect(
-			load({
-				locals: { db, session: testSession({ cid: NEWER, name: 'Kit Newer' }) },
-				params: { cid: OLDER },
-				platform: { env: IDENTITY_ENV }
-			} as unknown as LoadEvent)
+			visit(OLDER, testSession({ cid: NEWER, name: 'Kit Newer' }))
 		).rejects.toMatchObject({ status: 303, location: '/' });
 	});
 
@@ -269,11 +249,7 @@ describe('/teachers/{cid}: who opens it', () => {
 			jiraIssueKey: 'TRK-98213'
 		});
 
-		const data = (await load({
-			locals: { db, session: admin },
-			params: { cid: OLDER },
-			platform: { env: IDENTITY_ENV }
-		} as unknown as LoadEvent)) as Exclude<Awaited<ReturnType<typeof load>>, void>;
+		const data = await visit(OLDER);
 		expect(data.students).toEqual([
 			expect.objectContaining({
 				cid: '1000009',
@@ -295,16 +271,16 @@ describe('/teachers/{cid}: what each save says', () => {
 		session = admin
 	) {
 		const jar = cookieJar();
-		const result = await actions[name]({
-			locals: { db, session },
-			params: { cid: OLDER },
-			platform: { env: IDENTITY_ENV },
-			cookies: jar.cookies,
-			request: new Request(`https://training.test/teachers/${OLDER}?/${name}`, {
-				method: 'POST',
-				body: new URLSearchParams(fields)
+		const result = await actions[name](
+			formEvent(fields, {
+				db,
+				session,
+				params: { cid: OLDER },
+				env: IDENTITY_ENV,
+				cookies: jar.cookies,
+				url: `https://training.test/teachers/${OLDER}?/${name}`
 			})
-		} as unknown as Parameters<(typeof actions)[typeof name]>[0]);
+		);
 		return { result, toasts: jar.set.map((cookie) => decodeURIComponent(cookie.value)) };
 	}
 
@@ -372,11 +348,7 @@ describe('/teachers/{cid}: what each save says', () => {
 
 describe('/teachers/{cid}: a former teacher whose pair a current teacher holds', () => {
 	const students = async (cid: string) => {
-		const data = (await load({
-			locals: { db, session: admin },
-			params: { cid },
-			platform: { env: IDENTITY_ENV }
-		} as unknown as LoadEvent)) as Exclude<Awaited<ReturnType<typeof load>>, void>;
+		const data = await visit(cid);
 		return data.students.map((student: { cid: string }) => student.cid);
 	};
 
@@ -422,16 +394,16 @@ describe('/teachers/{cid}: initials are not set here', () => {
 		body.set('status', 'loa');
 		body.set('initials', 'ZZ');
 
-		const result = await actions.updateAdmin({
-			locals: { db, session: admin },
-			params: { cid: OLDER },
-			platform: { env: IDENTITY_ENV },
-			cookies: cookieJar().cookies,
-			request: new Request(`https://training.test/teachers/${OLDER}?/updateAdmin`, {
-				method: 'POST',
-				body
+		const result = await actions.updateAdmin(
+			formEvent(body, {
+				db,
+				session: admin,
+				params: { cid: OLDER },
+				env: IDENTITY_ENV,
+				cookies: cookieJar().cookies,
+				url: `https://training.test/teachers/${OLDER}?/updateAdmin`
 			})
-		} as unknown as Parameters<typeof actions.updateAdmin>[0]);
+		);
 
 		// No message about the initials: the other field is saved.
 		expect(result).toEqual({ adminSaved: true });

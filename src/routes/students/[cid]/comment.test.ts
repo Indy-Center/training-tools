@@ -1,11 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { testDb } from '$lib/server/test-db';
 import { getComments } from '$lib/server/comments';
+import { formEvent, loadEvent } from '$lib/testing/event';
 import { IDENTITY_ENV, cookieJar, fakeIdentity, testSession } from '$lib/testing/identity';
 import { STUDENT, TEACHER, seedStudent } from '$lib/testing/seed';
 import { actions, load } from './+page.server';
-
-afterEach(() => vi.unstubAllGlobals());
 
 const STAFF = ['training:certifications:edit'];
 const ADMIN = ['training:admin'];
@@ -16,15 +15,18 @@ async function comment(
 	text: string
 ) {
 	const jar = cookieJar();
-	const result = await (actions.comment as any)({
-		locals: { db, session: testSession({ cid: viewer.cid }, viewer.roles ?? []) },
-		params: { cid: STUDENT.cid },
-		cookies: jar.cookies,
-		request: new Request('https://training.test/students/x', {
-			method: 'POST',
-			body: new URLSearchParams({ comment: text })
-		})
-	});
+	const result = await (actions.comment as any)(
+		formEvent(
+			{ comment: text },
+			{
+				db,
+				session: testSession({ cid: viewer.cid }, viewer.roles ?? []),
+				params: { cid: STUDENT.cid },
+				cookies: jar.cookies,
+				url: 'https://training.test/students/x'
+			}
+		)
+	);
 	return { result, jar };
 }
 
@@ -33,11 +35,14 @@ const refused = (promise: Promise<unknown>, status: number) =>
 
 async function read(db: ReturnType<typeof testDb>, viewer: { cid: string; roles?: string[] }) {
 	vi.stubGlobal('fetch', fakeIdentity({ users: {} }).fetch);
-	return (await load({
-		locals: { db, session: testSession({ cid: viewer.cid }, viewer.roles ?? []) },
-		params: { cid: STUDENT.cid },
-		platform: { env: IDENTITY_ENV }
-	} as unknown as Parameters<typeof load>[0])) as any;
+	return (await load(
+		loadEvent({
+			db,
+			session: testSession({ cid: viewer.cid }, viewer.roles ?? []),
+			params: { cid: STUDENT.cid },
+			env: IDENTITY_ENV
+		})
+	)) as any;
 }
 
 describe('/students/[cid] ?/comment', () => {

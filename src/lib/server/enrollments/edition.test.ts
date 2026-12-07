@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -26,7 +26,8 @@ import {
 	type BoardCard
 } from '$lib/testing/jira';
 import { fakeLarry } from '$lib/testing/larry';
-import { seedStudent } from '$lib/testing/seed';
+import { TEST_ENV } from '$lib/testing/event';
+import { requestOnFile, seedStudent } from '$lib/testing/seed';
 import { recordAndAlert } from '$lib/server/job-health';
 import { runScheduledJobs } from '$lib/server/scheduled';
 import { POST as webhook } from '../../../routes/api/jira/webhook/+server';
@@ -50,7 +51,7 @@ const minutes = (n: number) => new Date(NOW.getTime() + n * 60_000);
 const KEY = 'TRK-7301';
 const STUDENT = '9871101';
 const COURSE = 'A-GC';
-const ENV = { ...JIRA_ENV, ...IDENTITY_ENV, ...CMS_ENV } as unknown as Env;
+const ENV = TEST_ENV as unknown as Env;
 
 const edition = (number = 1) => fakeEdition({ course: { code: COURSE }, version: { number } });
 
@@ -58,15 +59,6 @@ let db: Database;
 
 beforeEach(() => {
 	db = testDb();
-	vi.spyOn(console, 'log').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.useRealTimers();
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 async function switchCourse(on: boolean, course = COURSE) {
@@ -89,8 +81,7 @@ async function addRequest(overrides: Partial<InsertEnrollment> = {}) {
 	});
 }
 
-const request = async (id = 'req-7301') =>
-	(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, id) }))!;
+const request = (id = 'req-7301') => requestOnFile(db, id);
 
 const teacher = (initials: string | null) => (initials ? { value: initials } : null);
 

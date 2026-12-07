@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { getCataloguePositions, parseCataloguePositions } from './positions';
@@ -67,10 +67,6 @@ describe('getCataloguePositions', () => {
 		db = testDb();
 		cms.mockReset();
 		vi.stubGlobal('fetch', cms);
-	});
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
 	});
 
 	it('reads the catalogue with the training token, leaving retired positions out', async () => {

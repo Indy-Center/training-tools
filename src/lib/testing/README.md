@@ -33,6 +33,16 @@ rather than writing its own; an older test moves onto them when its file is next
 - `seed.ts`: `seedStudent`, a student with a request: roster member, teacher, the
   teacher's qualification and the request, each with overrides; `seedGradesheet`, a
   gradesheet filed for that request, with overrides.
+  `seedCover`, a second teacher (`COVER`) who is not on the request; `ADMIN`, a training
+  admin's CID and name; `setRequest` and `requestOnFile`, to change the seeded request and
+  read it back.
+- `setup.ts`: runs around every test (`setupFiles` in `vite.config.ts`). The console is
+  quiet, and stubbed globals, spies and fake timers are put back afterwards, so no test
+  file does either. `vi.spyOn(console, 'error')` returns the spy already there, to assert on.
+- `event.ts`: the event a `load` or form action is called with (`loadEvent`, `formEvent`),
+  typed by where it is passed; `thrownBy`, for a redirect or error it throws; `answerOf`,
+  an action's answer with a `fail()` flattened; `TEST_ENV`, identity's, the CMS's and Jira's
+  settings together.
 - `fetch.ts`: `routeFetch`, putting several `fetch` fakes behind one by origin; wrap it in
   `identityBeside` for identity.
 - `named-actions.ts`: the guard every route with form actions carries.
@@ -44,5 +54,8 @@ const trk = fakeBoard({ 'TRK-1': { status: 'In Training' } });
 const ctrs = fakeVatusaRecords();
 const larry = fakeLarry();
 vi.stubGlobal('fetch', identityBeside(routeFetch(trk, ctrs), { users }).fetch);
-const env = { ...JIRA_ENV, ...IDENTITY_ENV, VATUSA_API_KEY: 'made-up-key', LARRY: larry.binding };
+const env = { ...TEST_ENV, VATUSA_API_KEY: 'made-up-key', LARRY: larry.binding };
+
+const session = testSession(ADMIN, ['training:admin']);
+const answer = await actions.place(formEvent({ id: 'req-1' }, { db, session, env }));
 ```

@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadEvent } from '$lib/testing/event';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { teacherQualificationsTable, teachersTable } from '$lib/db/schema/teachers';
@@ -30,7 +31,6 @@ let db: Database;
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
 	// Migration 0010 seeds a teacher roster; start from ours instead.
 	await db.delete(teachersTable);
 	await db.insert(teachersTable).values([
@@ -73,16 +73,10 @@ beforeEach(async () => {
 	});
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
 function identity(users: Record<string, Reply>) {
 	vi.stubGlobal('fetch', fakeIdentity({ users }).fetch);
 }
 
-type LoadEvent = Parameters<typeof load>[0];
 type Row = { cid: string; name: string; initials: string | null; levels: Record<string, unknown> };
 type Data = {
 	current: Row[];
@@ -92,10 +86,7 @@ type Data = {
 };
 
 async function run(session = admin) {
-	return (await load({
-		locals: { db, session },
-		platform: { env: IDENTITY_ENV }
-	} as unknown as LoadEvent)) as unknown as Data;
+	return (await load(loadEvent({ db, session, env: IDENTITY_ENV }))) as unknown as Data;
 }
 
 describe('/teachers load', () => {

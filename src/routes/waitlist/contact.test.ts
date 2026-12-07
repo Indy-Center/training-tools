@@ -1,7 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
+import { loadEvent } from '$lib/testing/event';
 import { IDENTITY_ENV, identityBeside, testSession } from '$lib/testing/identity';
+import { ADMIN } from '$lib/testing/seed';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
@@ -17,13 +19,7 @@ let db: Database;
 
 beforeEach(() => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
 	vi.stubGlobal('fetch', identityBeside(() => new Response(null, { status: 500 })).fetch);
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 async function addStudent(
@@ -54,13 +50,13 @@ async function addStudent(
 }
 
 async function contacts() {
-	const data = (await load({
-		locals: {
+	const data = (await load(
+		loadEvent({
 			db,
-			session: testSession({ cid: '3000001', name: 'Pat Admin' }, ['training:students:manage'])
-		},
-		platform: { env: IDENTITY_ENV }
-	} as unknown as Parameters<typeof load>[0])) as {
+			session: testSession(ADMIN, ['training:students:manage']),
+			env: IDENTITY_ENV
+		})
+	)) as {
 		sheet: {
 			rows: { cid: string; contactEmail: string | null; contactDiscordId: string | null }[];
 		};

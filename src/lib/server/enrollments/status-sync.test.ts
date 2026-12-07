@@ -1,5 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { actingAs } from '$lib/server/activity';
@@ -10,47 +9,61 @@ import { RE_INSTRUCTOR_FIELD, TEACHER_FIELD, type JiraStatusIssue } from '$lib/s
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { identityReads } from '$lib/server/teachers/initials';
 import { fakeIdentity, IDENTITY_ENV, usersWithInitials } from '$lib/testing/identity';
+import { JIRA_ENV } from '$lib/testing/jira';
+import { requestOnFile } from '$lib/testing/seed';
 import { holdTeacherCid } from './held-cids';
 import { applyIssueMove, dateCardMove, sweepWindowMinutes } from './status-sync';
 
 const NOW = new Date('2026-09-23T12:00:00Z');
 
+let db: Database;
+
+beforeEach(() => {
+	db = testDb();
+});
+
+/** The request `e1` on card TRK-1: S-GC, at Rating Exam, with no teacher, but for `overrides`. */
+async function addRow(overrides: Partial<InsertEnrollment> = {}) {
+	await db.insert(enrollmentsTable).values({
+		id: 'e1',
+		cid: '1000001',
+		course: 'S-GC',
+		status: 'rating-exam',
+		submittedName: 'Jo Rivera',
+		jiraIssueKey: 'TRK-1',
+		...overrides
+	});
+}
+
+/** TRK-1 as Jira describes it: at `status`, with no teacher unless `fields` name one. */
+const issue = (status: string, fields: Record<string, unknown> = {}): JiraStatusIssue => ({
+	key: 'TRK-1',
+	fields: { status: { name: status }, [TEACHER_FIELD]: null, ...fields }
+});
+
+/** The card's `Teacher` field holding these initials. */
+const taughtBy = (initials: string) => ({ [TEACHER_FIELD]: { value: initials } });
+
+const row = (id = 'e1') => requestOnFile(db, id);
+
 describe('applyIssueMove and status_since', () => {
 	const ENTERED = new Date('2026-09-01T00:00:00Z');
 	const SEEN = new Date('2026-09-22T10:00:00Z');
-	let db: Database;
 
-	beforeEach(async () => {
-		db = testDb();
-		await db.insert(enrollmentsTable).values({
-			id: 'e1',
-			cid: '1000001',
-			course: 'S-LC',
-			status: 'waitlist',
-			submittedName: 'Jo Rivera',
-			jiraIssueKey: 'TRK-1',
-			statusSince: ENTERED
-		});
-	});
+	beforeEach(() => addRow({ course: 'S-LC', status: 'waitlist', statusSince: ENTERED }));
 
-	const issue = (status: string, teacher: string | null = null): JiraStatusIssue => ({
-		key: 'TRK-1',
-		fields: { status: { name: status }, [TEACHER_FIELD]: teacher ? { value: teacher } : null }
-	});
-	const since = async () =>
-		(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, 'e1') }))!
-			.statusSince;
+	const since = async () => (await row()).statusSince;
 
 	it('sets it to observedAt on a move', async () => {
-		const { outcome } = await applyIssueMove(db, issue('In Training', 'AB'), SEEN, NOW);
+		const { outcome } = await applyIssueMove(db, issue('In Training', taughtBy('AB')), SEEN, NOW);
 		expect(outcome).toBe('updated');
 		expect(await since()).toEqual(SEEN);
 	});
 
 	it('logs what the card came to hold: the stage and the teacher, under nobody when Jira changed it', async () => {
-		await applyIssueMove(db, issue('In Training', 'AB'), SEEN, NOW);
+		await applyIssueMove(db, issue('In Training', taughtBy('AB')), SEEN, NOW);
 		// The same card again changes nothing, and logs nothing.
-		await applyIssueMove(db, issue('In Training', 'AB'), SEEN, NOW);
+		await applyIssueMove(db, issue('In Training', taughtBy('AB')), SEEN, NOW);
 
 		expect(await loggedRequestEvents(db)).toMatchObject([
 			{
@@ -73,109 +86,70 @@ describe('applyIssueMove and status_since', () => {
 	});
 
 	it('sets it to now when the move has no observedAt', async () => {
-		await applyIssueMove(db, issue('In Training', 'AB'), null, NOW);
+		await applyIssueMove(db, issue('In Training', taughtBy('AB')), null, NOW);
 		expect(await since()).toEqual(NOW);
 	});
 
 	it('leaves it when only the teacher changes', async () => {
-		const { outcome } = await applyIssueMove(db, issue('Waitlist', 'AB'), SEEN, NOW);
+		const { outcome } = await applyIssueMove(db, issue('Waitlist', taughtBy('AB')), SEEN, NOW);
 		expect(outcome).toBe('updated');
 		expect(await since()).toEqual(ENTERED);
 	});
 
 	it('leaves it when the delivery is stale', async () => {
-		await applyIssueMove(db, issue('In Training', 'AB'), SEEN, NOW);
+		await applyIssueMove(db, issue('In Training', taughtBy('AB')), SEEN, NOW);
 		const older = new Date('2026-09-21T00:00:00Z');
-		const { outcome } = await applyIssueMove(db, issue('Rating Exam', 'AB'), older, NOW);
+		const { outcome } = await applyIssueMove(db, issue('Rating Exam', taughtBy('AB')), older, NOW);
 		expect(outcome).toBe('stale');
 		expect(await since()).toEqual(SEEN);
 	});
 });
 
 describe('applyIssueMove and RE Failed', () => {
-	let db: Database;
+	beforeEach(() => addRow({ course: 'S-LC', teacher: 'AB' }));
 
-	beforeEach(async () => {
-		db = testDb();
-		await db.insert(enrollmentsTable).values({
-			id: 'e1',
-			cid: '1000001',
-			course: 'S-LC',
-			status: 'rating-exam',
-			submittedName: 'Jo Rivera',
-			teacher: 'AB',
-			jiraIssueKey: 'TRK-1'
-		});
-	});
-
-	const issue = (status: string, failed: string | null): JiraStatusIssue => ({
-		key: 'TRK-1',
-		fields: {
-			status: { name: status },
-			[TEACHER_FIELD]: { value: 'AB' },
-			[JIRA_FIELDS.reFailed]: failed
-		}
-	});
-	const reFailedOn = async () =>
-		(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, 'e1') }))!
-			.reFailedOn;
+	/** The card at Needs CATP, its RE Failed day as given. */
+	const failedOn = (day: string | null) =>
+		issue('Needs CATP', { ...taughtBy('AB'), [JIRA_FIELDS.reFailed]: day });
+	const reFailedOn = async () => (await row()).reFailedOn;
 
 	it('keeps the card’s RE Failed day on the row, and follows the card', async () => {
-		await applyIssueMove(db, issue('Needs CATP', '2026-09-22'), null, NOW);
+		await applyIssueMove(db, failedOn('2026-09-22'), null, NOW);
 		expect(await reFailedOn()).toBe('2026-09-22');
 
-		const { outcome } = await applyIssueMove(db, issue('Needs CATP', '2026-09-23'), null, NOW);
+		const { outcome } = await applyIssueMove(db, failedOn('2026-09-23'), null, NOW);
 		expect(outcome).toBe('updated');
 		expect(await reFailedOn()).toBe('2026-09-23');
 	});
 
 	it('is null while the card has none', async () => {
-		await applyIssueMove(db, issue('Needs CATP', null), null, NOW);
+		await applyIssueMove(db, failedOn(null), null, NOW);
 		expect(await reFailedOn()).toBeNull();
 	});
 });
 
 describe('applyIssueMove and ctrs_notice', () => {
 	const SEEN = new Date('2026-09-22T10:00:00Z');
-	let db: Database;
 
-	beforeEach(async () => {
-		db = testDb();
-		await db.insert(enrollmentsTable).values({
-			id: 'e1',
-			cid: '1000001',
-			course: 'S-GC',
-			status: 'rating-exam',
-			submittedName: 'Jo Rivera',
-			jiraIssueKey: 'TRK-1',
-			teacher: 'AB',
-			ctrsNotice: '501'
-		});
-	});
+	beforeEach(() => addRow({ teacher: 'AB', ctrsNotice: '501' }));
 
-	const issue = (status: string, teacher: string | null = 'AB'): JiraStatusIssue => ({
-		key: 'TRK-1',
-		fields: { status: { name: status }, [TEACHER_FIELD]: teacher ? { value: teacher } : null }
-	});
-	const notice = async () =>
-		(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, 'e1') }))!
-			.ctrsNotice;
+	const notice = async () => (await row()).ctrsNotice;
 
 	it('clears it on a move', async () => {
-		await applyIssueMove(db, issue('Needs CATP'), SEEN, NOW);
+		await applyIssueMove(db, issue('Needs CATP', taughtBy('AB')), SEEN, NOW);
 		expect(await notice()).toBeNull();
 	});
 
 	it('keeps it when only the teacher changes', async () => {
-		const { outcome } = await applyIssueMove(db, issue('Rating Exam', 'CD'), SEEN, NOW);
+		const { outcome } = await applyIssueMove(db, issue('Rating Exam', taughtBy('CD')), SEEN, NOW);
 		expect(outcome).toBe('updated');
 		expect(await notice()).toBe('501');
 	});
 
 	it('keeps it when the delivery is stale', async () => {
-		await applyIssueMove(db, issue('Rating Exam', 'CD'), SEEN, NOW);
+		await applyIssueMove(db, issue('Rating Exam', taughtBy('CD')), SEEN, NOW);
 		const older = new Date('2026-09-21T00:00:00Z');
-		const { outcome } = await applyIssueMove(db, issue('Needs CATP'), older, NOW);
+		const { outcome } = await applyIssueMove(db, issue('Needs CATP', taughtBy('AB')), older, NOW);
 		expect(outcome).toBe('stale');
 		expect(await notice()).toBe('501');
 	});
@@ -184,25 +158,10 @@ describe('applyIssueMove and ctrs_notice', () => {
 describe('applyIssueMove reports a move once', () => {
 	const SEEN = new Date('2026-09-22T10:00:00Z');
 	const LATER = new Date('2026-09-22T10:00:05Z');
-	let db: Database;
 
-	beforeEach(async () => {
-		db = testDb();
-		await db.insert(enrollmentsTable).values({
-			id: 'e1',
-			cid: '1000001',
-			course: 'S-GC',
-			status: 'rating-exam',
-			submittedName: 'Jo Rivera',
-			jiraIssueKey: 'TRK-1',
-			teacher: 'AB'
-		});
-	});
+	beforeEach(() => addRow({ teacher: 'AB' }));
 
-	const atCatp: JiraStatusIssue = {
-		key: 'TRK-1',
-		fields: { status: { name: 'Needs CATP' }, [TEACHER_FIELD]: { value: 'AB' } }
-	};
+	const atCatp = issue('Needs CATP', taughtBy('AB'));
 
 	// The webhook and the sweep both describe the same move; only the first
 	// says it moved, so the exam count goes up once.
@@ -218,40 +177,25 @@ describe('applyIssueMove reports a move once', () => {
 
 describe('applyIssueMove with a request at Audit and a newer one', () => {
 	const SEEN = new Date('2026-09-22T10:00:00Z');
-	let db: Database;
 
 	beforeEach(async () => {
-		db = testDb();
-		await db.insert(enrollmentsTable).values([
-			{
-				id: 'e1',
-				cid: '1000001',
-				course: 'S-GC',
-				status: 'certification-update',
-				submittedName: 'Jo Rivera',
-				jiraIssueKey: 'TRK-1',
-				createdAt: new Date('2026-08-01T00:00:00Z')
-			},
-			{
-				id: 'e2',
-				cid: '1000001',
-				course: 'S-LC',
-				status: 'waitlist',
-				submittedName: 'Jo Rivera',
-				jiraIssueKey: 'TRK-2',
-				createdAt: new Date('2026-09-01T00:00:00Z')
-			}
-		]);
+		await addRow({
+			status: 'certification-update',
+			createdAt: new Date('2026-08-01T00:00:00Z')
+		});
+		await addRow({
+			id: 'e2',
+			course: 'S-LC',
+			status: 'waitlist',
+			jiraIssueKey: 'TRK-2',
+			createdAt: new Date('2026-09-01T00:00:00Z')
+		});
 	});
 
-	const statusOf = async (id: string) =>
-		(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, id) }))!.status;
+	const statusOf = async (id: string) => (await row(id)).status;
 
 	it('reads the audited card back to Completed and leaves the newer as it was', async () => {
-		const done: JiraStatusIssue = {
-			key: 'TRK-1',
-			fields: { status: { name: 'Completed' }, [TEACHER_FIELD]: null }
-		};
+		const done = issue('Completed');
 
 		expect((await applyIssueMove(db, done, SEEN, NOW)).moved).toEqual({
 			from: 'certification-update',
@@ -269,7 +213,6 @@ describe('applyIssueMove and the CID held behind a name on the card', () => {
 	const LEE = '1000012';
 	const MAX = '1000013';
 	const GONE = '1000014';
-	let db: Database;
 	let identity: ReturnType<typeof fakeIdentity>;
 
 	/** Identity answering with these pairs; a CID given a number fails with it. */
@@ -286,8 +229,6 @@ describe('applyIssueMove and the CID held behind a name on the card', () => {
 	}
 
 	beforeEach(async () => {
-		db = testDb();
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		await db.insert(teachersTable).values([
 			{ cid: KIT, roles: ['INS'], joinedAt: new Date('2020-01-01T00:00:00Z') },
 			{ cid: LEE, roles: ['MTR'], joinedAt: new Date('2021-01-01T00:00:00Z') },
@@ -302,22 +243,7 @@ describe('applyIssueMove and the CID held behind a name on the card', () => {
 		pairs({ [KIT]: 'KT', [LEE]: 'LE', [MAX]: 'MX', [GONE]: 'GN' });
 	});
 
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
-	});
-
-	async function request(values: Partial<InsertEnrollment> = {}) {
-		await db.insert(enrollmentsTable).values({
-			id: 'e1',
-			cid: '1000001',
-			course: 'S-GC',
-			status: 'rating-exam',
-			submittedName: 'Jo Rivera',
-			jiraIssueKey: 'TRK-1',
-			...values
-		});
-	}
+	const request = addRow;
 
 	const card = (teacher: string | null, examiner: string | null = null): JiraStatusIssue => ({
 		key: 'TRK-1',
@@ -330,15 +256,8 @@ describe('applyIssueMove and the CID held behind a name on the card', () => {
 	const read = (issue: JiraStatusIssue) =>
 		applyIssueMove(db, issue, SEEN, NOW, identityReads(IDENTITY_ENV));
 	const held = async () => {
-		const row = (await db.query.enrollmentsTable.findFirst({
-			where: eq(enrollmentsTable.id, 'e1')
-		}))!;
-		return {
-			teacher: row.teacher,
-			teacherCid: row.teacherCid,
-			reInstructor: row.reInstructor,
-			reInstructorCid: row.reInstructorCid
-		};
+		const { teacher, teacherCid, reInstructor, reInstructorCid } = await row();
+		return { teacher, teacherCid, reInstructor, reInstructorCid };
 	};
 
 	it('stores the CID of the one active teacher who holds a hand-typed pair', async () => {
@@ -521,12 +440,7 @@ describe('applyIssueMove and the CID held behind a name on the card', () => {
 });
 
 describe('dateCardMove', () => {
-	const env = {
-		JIRA_BASE_URL: 'https://jira.test',
-		JIRA_PROJECT_KEY: 'TRK',
-		JIRA_USER_EMAIL: 'bot@example.com',
-		JIRA_API_TOKEN: 'token'
-	} as unknown as Partial<Env>;
+	const env = JIRA_ENV as unknown as Partial<Env>;
 
 	function stubJira(status = 204) {
 		const fetch = vi.fn(async (_url: string, _init?: RequestInit) =>
@@ -535,11 +449,6 @@ describe('dateCardMove', () => {
 		vi.stubGlobal('fetch', fetch);
 		return fetch;
 	}
-
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
-	});
 
 	const failed: JiraStatusIssue = {
 		key: 'TRK-9001',
@@ -551,7 +460,6 @@ describe('dateCardMove', () => {
 	};
 
 	it('sends a failed exam’s fields in one write', async () => {
-		vi.spyOn(console, 'log').mockImplementation(() => {});
 		const fetch = stubJira();
 
 		await dateCardMove(env, failed, { from: 'rating-exam', to: 'needs-catp' }, NOW);
@@ -573,7 +481,7 @@ describe('dateCardMove', () => {
 
 	// The move is consumed: a second try could count the exam twice.
 	it('logs a failed write and does not retry it', async () => {
-		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const error = vi.spyOn(console, 'error');
 		const fetch = stubJira(500);
 
 		await dateCardMove(env, failed, { from: 'rating-exam', to: 'needs-catp' }, NOW);

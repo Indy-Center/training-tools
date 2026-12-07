@@ -1,29 +1,19 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import type { JiraConfig } from '$lib/server/jira/client';
 import { fetchStatusSince } from '$lib/server/jira/issues';
+import { JIRA_ENV } from '$lib/testing/jira';
+import { requestOnFile } from '$lib/testing/seed';
 import { BACKFILL_LIMIT, backfillStatusSince } from './status-since';
 
-const env = {
-	JIRA_BASE_URL: 'https://jira.test',
-	JIRA_PROJECT_KEY: 'TRK',
-	JIRA_USER_EMAIL: 'bot@example.com',
-	JIRA_API_TOKEN: 'token'
-} as unknown as Partial<Env>;
+const env = JIRA_ENV as unknown as Partial<Env>;
 
 let db: Database;
 
 beforeEach(() => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 let n = 0;
@@ -43,8 +33,7 @@ async function addRow(overrides: Partial<InsertEnrollment> = {}) {
 	return id;
 }
 
-const since = async (id: string) =>
-	(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, id) }))!.statusSince;
+const since = async (id: string) => (await requestOnFile(db, id)).statusSince;
 
 describe('backfillStatusSince', () => {
 	const at = new Date('2026-08-15T14:00:00Z');

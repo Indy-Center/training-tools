@@ -1,15 +1,24 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
-import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import type { InsertEnrollment } from '$lib/db/schema/enrollments';
 import { RESULT_WORDS } from '$lib/lesson-result';
 import type { LessonResult } from '$lib/passing';
 import { NOT_YOURS } from '$lib/server/enrollments/completion';
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
-import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { formEvent, loadEvent } from '$lib/testing/event';
+import {
+	COVER,
+	requestOnFile,
+	seedCover,
+	seedGradesheet,
+	seedStudent,
+	setRequest,
+	STUDENT,
+	TEACHER
+} from '$lib/testing/seed';
 import { actions, load } from './+page.server';
 
 /**
@@ -19,7 +28,6 @@ import { actions, load } from './+page.server';
  */
 
 const ENV = { ...IDENTITY_ENV, ...CMS_ENV } as unknown as Partial<Env>;
-const COVER = { cid: '1000002', initials: 'CV' };
 
 let db: Database;
 let users: Record<string, Reply>;
@@ -27,43 +35,25 @@ let cms: ReturnType<typeof fakeCms>;
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	const seeded = await seedStudent(db, {
 		request: { status: 'in-training', editionId: 'x-gc-v1', editionNumber: 1 }
 	});
-	const cover = await seedStudent(db, {
-		member: null,
-		request: null,
-		teacher: { cid: COVER.cid, initials: COVER.initials },
-		teacherMember: { firstName: 'Kim', lastName: 'Cover' }
-	});
+	const cover = await seedCover(db);
 	users = { ...seeded.users, ...cover.users };
 	cms = fakeCms();
 	vi.stubGlobal('fetch', identityBeside(routeFetch(cms), { users }).fetch);
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
-const setRequest = (values: Partial<InsertEnrollment>) =>
-	db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, 'req-1'));
-
-const nextOnFile = async () =>
-	(await db.select().from(enrollmentsTable).where(eq(enrollmentsTable.id, 'req-1')))[0]
-		.nextLessonPlanId;
+const nextOnFile = async () => (await requestOnFile(db)).nextLessonPlanId;
 
 /** A POST to `?/changeNext` by the teacher with this CID. */
 function post(cid: string, fields: Record<string, string>) {
-	const body = new FormData();
-	for (const [name, value] of Object.entries(fields)) body.set(name, value);
-	return {
-		locals: { db, session: testSession({ cid, name: 'Sam Teacher' }) },
-		request: new Request('https://training.test/teach?/changeNext', { method: 'POST', body }),
-		platform: { env: ENV }
-	} as unknown as Parameters<typeof actions.changeNext>[0];
+	return formEvent<Parameters<typeof actions.changeNext>[0]>(fields, {
+		db,
+		session: testSession({ cid, name: 'Sam Teacher' }),
+		env: ENV,
+		url: 'https://training.test/teach?/changeNext'
+	});
 }
 
 type Row = {
@@ -76,10 +66,9 @@ type Row = {
 };
 
 async function rowFor(cid = STUDENT.cid): Promise<Row | undefined> {
-	const data = (await load({
-		locals: { db, session: testSession({ cid: TEACHER.cid }) },
-		platform: { env: ENV }
-	} as unknown as Parameters<typeof load>[0])) as unknown as { students: Row[] };
+	const data = (await load(
+		loadEvent({ db, session: testSession({ cid: TEACHER.cid }), env: ENV })
+	)) as unknown as { students: Row[] };
 	return data.students.find((row) => row.cid === cid);
 }
 
@@ -128,12 +117,12 @@ describe('/teach: a gradesheet student’s row', () => {
 	});
 
 	it('shows the next the last filing chose', async () => {
-		await setRequest({ nextLessonPlanId: 'plan-x-gc-2' });
+		await setRequest(db, { nextLessonPlanId: 'plan-x-gc-2' });
 		expect((await rowFor())?.next).toMatchObject({ code: 'X-GC-2' });
 	});
 
 	it('offers Mark training complete, and no next to change, once every lesson plan is passed', async () => {
-		await setRequest({ lessonPasses: { 'plan-x-gc-1': 'sheet-1', 'plan-x-gc-2': 'sheet-2' } });
+		await setRequest(db, { lessonPasses: { 'plan-x-gc-1': 'sheet-1', 'plan-x-gc-2': 'sheet-2' } });
 		const row = await rowFor();
 		expect(row?.offer).toMatchObject({ changeNext: false, completeTraining: ['rating-exam'] });
 		expect(row?.next).toBeNull();
@@ -147,7 +136,7 @@ describe('/teach: a gradesheet student’s row', () => {
 	});
 
 	it('keeps today’s row for a student without gradesheets: Mark training complete, no next', async () => {
-		await setRequest({ editionId: null, editionNumber: null });
+		await setRequest(db, { editionId: null, editionNumber: null });
 		const row = await rowFor();
 		expect(row?.offer).toMatchObject({ changeNext: false, completeTraining: ['rating-exam'] });
 		expect(row?.next).toBeNull();
@@ -170,7 +159,7 @@ describe('/teach ?/changeNext', () => {
 	});
 
 	it('takes the last save, whoever set the next before', async () => {
-		await setRequest({ nextLessonPlanId: 'plan-x-gc-2' });
+		await setRequest(db, { nextLessonPlanId: 'plan-x-gc-2' });
 		await actions.changeNext(post(TEACHER.cid, { id: 'req-1', plan: 'plan-x-gc-1' }));
 		expect(await nextOnFile()).toBe('plan-x-gc-1');
 	});
@@ -200,7 +189,7 @@ describe('/teach ?/changeNext', () => {
 			{ lessonPasses: { 'plan-x-gc-1': 's1', 'plan-x-gc-2': 's2' } }
 		]
 	])('refuses the assigned teacher for a student %s', async (_, values) => {
-		await setRequest(values);
+		await setRequest(db, values);
 		const result = await actions.changeNext(
 			post(TEACHER.cid, { id: 'req-1', plan: 'plan-x-gc-2' })
 		);
@@ -260,22 +249,21 @@ describe('/teach, a pair two active teachers hold', () => {
 
 	/** The CIDs of the students `/teach` lists as this teacher's own. */
 	async function ownStudents(viewer: string): Promise<string[]> {
-		const data = (await load({
-			locals: { db, session: testSession({ cid: viewer }) },
-			platform: { env: ENV }
-		} as unknown as Parameters<typeof load>[0])) as unknown as { students: Row[] };
+		const data = (await load(
+			loadEvent({ db, session: testSession({ cid: viewer }), env: ENV })
+		)) as unknown as { students: Row[] };
 		return data.students.map((row) => row.cid);
 	}
 
 	it('lists the student for the teacher whose CID the request holds, not the older one', async () => {
-		await setRequest({ teacherCid: TEACHER.cid });
+		await setRequest(db, { teacherCid: TEACHER.cid });
 
 		expect(await ownStudents(OLDER)).toEqual([]);
 		expect(await ownStudents(TEACHER.cid)).toEqual([STUDENT.cid]);
 	});
 
 	it('?/changeNext: refuses the older teacher, and lets the held one through', async () => {
-		await setRequest({ teacherCid: TEACHER.cid });
+		await setRequest(db, { teacherCid: TEACHER.cid });
 
 		const refused = await actions.changeNext(post(OLDER, { id: 'req-1', plan: 'plan-x-gc-2' }));
 		expect(refused).toMatchObject({ status: 403, data: { flowError: NOT_YOURS } });

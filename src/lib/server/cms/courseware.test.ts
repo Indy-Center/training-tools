@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import {
@@ -70,7 +70,7 @@ describe('the courseware schema', () => {
 	});
 
 	it('loads an edition with values payload added since: strings kept, an unknown location or difficulty falling back, logged once', () => {
-		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const warn = vi.spyOn(console, 'warn');
 		const served = fakeEdition();
 		const [first, second, third] = served.modules[0].lessonPlans;
 		const scenario = first.scenarios[0];
@@ -274,12 +274,6 @@ describe('reading courseware', () => {
 			courses: [{ code: 'X-LC', title: 'Made-up Local' }]
 		});
 		vi.stubGlobal('fetch', routeFetch(cms));
-		// A read that falls back to its copy is logged; these tests cause them on purpose.
-		vi.spyOn(console, 'error').mockImplementation(() => {});
-	});
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
 	});
 
 	it('reads the course list with the training token', async () => {

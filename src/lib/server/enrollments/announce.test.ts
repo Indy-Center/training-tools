@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
@@ -12,7 +12,8 @@ import {
 	usersWithInitials
 } from '$lib/testing/identity';
 import { routeFetch } from '$lib/testing/fetch';
-import { fakeLarry as sharedLarry } from '$lib/testing/larry';
+import { fakeLarry } from '$lib/testing/larry';
+import { requestOnFile } from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { announceArrivals } from './announce';
 import { EXAM_WAITING } from './notices';
@@ -32,8 +33,6 @@ let db: Database;
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'error').mockImplementation(() => {});
 	vi.stubGlobal(
 		'fetch',
 		fakeIdentity({
@@ -88,33 +87,18 @@ beforeEach(async () => {
 	});
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
+const exam = () => requestOnFile(db, 'exam');
 
-const exam = async () =>
-	(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, 'exam') }))!;
-
-function fakeLarry() {
-	const sent: any[] = [];
-	const edits: any[] = [];
-	const env = {
-		...IDENTITY_ENV,
-		LARRY: {
-			send: async (message: any) => {
-				sent.push(message);
-				return { channelId: 'c1', messageId: 'm1' };
-			},
-			enqueueEdit: async (message: any) => void edits.push(message)
-		}
-	} as unknown as Partial<Env>;
-	return { env, sent, edits };
+/** larry and the env holding it; `sent` is each channel message it took, `edits` each edit. */
+function larryEnv() {
+	const larry = fakeLarry();
+	const env = { ...IDENTITY_ENV, LARRY: larry.binding } as unknown as Partial<Env>;
+	return { env, larry, sent: larry.channel, edits: larry.edits };
 }
 
 describe('announceArrivals: the rating exam post', () => {
 	it("pings the active evaluators by CID, never the student's own teacher", async () => {
-		const { env, sent } = fakeLarry();
+		const { env, sent } = larryEnv();
 
 		expect(await announceArrivals(db, env)).toMatchObject({ announced: 1 });
 
@@ -124,7 +108,7 @@ describe('announceArrivals: the rating exam post', () => {
 	});
 
 	it('pings nobody when the post is changed', async () => {
-		const { env, sent, edits } = fakeLarry();
+		const { env, sent, edits } = larryEnv();
 		await announceArrivals(db, env);
 		await db
 			.update(enrollmentsTable)
@@ -142,18 +126,14 @@ describe('announceArrivals: the rating exam post', () => {
 
 	// larry throws while identity or VATUSA cannot be asked about an evaluator.
 	it('leaves the exam for the next pass when larry cannot post or queue it', async () => {
-		const down = async () => {
-			throw new Error('identity is down');
-		};
-		const env = {
-			...IDENTITY_ENV,
-			LARRY: { send: down, enqueue: down }
-		} as unknown as Partial<Env>;
+		const { env, larry } = larryEnv();
+		larry.refuse('send', () => true, 'identity is down');
+		larry.refuse('enqueue', () => true, 'identity is down');
 
 		expect(await announceArrivals(db, env)).toMatchObject({ announced: 0 });
 		expect((await exam()).announcedStatus).toBeNull();
 
-		const { env: back, sent } = fakeLarry();
+		const { env: back, sent } = larryEnv();
 		expect(await announceArrivals(db, back)).toMatchObject({ announced: 1 });
 		expect(sent[0].mentionCids).toEqual([EVALUATOR, ANOTHER]);
 	});
@@ -177,8 +157,8 @@ describe('announceArrivals: the rating exam post, by the 40% rule', () => {
 			]
 		});
 		vi.stubGlobal('fetch', identityBeside(routeFetch(vatusa), { users }).fetch);
-		const larry = fakeLarry();
-		return { vatusa, ...larry, env: { ...larry.env, VATUSA_API_KEY: 'made-up-key' } };
+		const made = larryEnv();
+		return { vatusa, ...made, env: { ...made.env, VATUSA_API_KEY: 'made-up-key' } };
 	}
 
 	it('pings the student’s teacher at 40%, and not an evaluator over it', async () => {
@@ -281,7 +261,7 @@ describe('announceArrivals: the examiner a claim names', () => {
 				})
 			}).fetch
 		);
-		const { env, edits } = fakeLarry();
+		const { env, edits } = larryEnv();
 		await announceArrivals(db, env);
 		await db
 			.update(enrollmentsTable)
@@ -310,8 +290,7 @@ describe('announceArrivals: the rating exam post after a claim', () => {
 
 	/** The exam posted as m1, then claimed by QZ and its post edited to say so. */
 	async function claimed() {
-		const larry = sharedLarry();
-		const env = { ...IDENTITY_ENV, LARRY: larry.binding } as unknown as Partial<Env>;
+		const { env, larry } = larryEnv();
 		await announceArrivals(db, env);
 		await examiner('QZ');
 		await announceArrivals(db, env);

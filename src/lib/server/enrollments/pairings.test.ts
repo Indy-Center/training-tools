@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { GroupPost, GroupPostResult } from '@indy-center/indy-larry-worker';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
@@ -9,6 +9,7 @@ import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { InitialsUnavailable } from '$lib/server/teachers';
 import { IDENTITY_ENV, fakeIdentity, usersWithInitials, type Reply } from '$lib/testing/identity';
+import { fakeLarry } from '$lib/testing/larry';
 import { announcePairings } from './pairings';
 
 // Made-up people; nothing here is a real controller.
@@ -27,20 +28,22 @@ const person = (cid: string, first: string, last: string) => ({
 	data: { flag_nameprivacy: false, roles: [] } as never
 });
 
-/** A stand-in for larry that answers each post with the next of `answers`. */
-function fakeLarry(...answers: GroupPostResult[]) {
-	const posts: GroupPost[] = [];
-	const env = {
-		...IDENTITY_ENV,
-		LARRY: {
-			postToGroup: async (post: GroupPost) => {
-				posts.push(post);
-				return answers.shift() ?? 'posted';
-			},
-			syncMembers: async () => []
+/**
+ * larry answering each post with the next of `answers`; `posts` is every post
+ * it was handed, whatever it answered.
+ */
+function larryAnswering(...answers: GroupPostResult[]) {
+	const larry = fakeLarry({ groupAnswers: answers });
+	const env = { ...IDENTITY_ENV, LARRY: larry.binding } as unknown as Partial<Env>;
+	return {
+		env,
+		larry,
+		get posts() {
+			return larry.calls
+				.filter((call) => call.method === 'postToGroup')
+				.map((call) => call.request as GroupPost);
 		}
-	} as unknown as Partial<Env>;
-	return { env, posts };
+	};
 }
 
 async function announced(db: Database) {
@@ -55,11 +58,6 @@ describe('announcePairings', () => {
 
 	const identity = (users: Record<string, Reply>) =>
 		vi.stubGlobal('fetch', fakeIdentity({ users }).fetch);
-
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
-	});
 
 	beforeEach(async () => {
 		db = testDb();
@@ -84,7 +82,7 @@ describe('announcePairings', () => {
 	});
 
 	it("posts in the teacher's group, mentioning both, with no Discord markup", async () => {
-		const larry = fakeLarry('posted');
+		const larry = larryAnswering('posted');
 
 		const result = await announcePairings(db, larry.env, AFTERNOON);
 
@@ -116,7 +114,7 @@ describe('announcePairings', () => {
 	it.each(['no-room', 'not-live'] as const)(
 		'leaves it unannounced on %s, and a later pass posts it',
 		async (answer) => {
-			const larry = fakeLarry(answer, 'posted');
+			const larry = larryAnswering(answer, 'posted');
 
 			expect(await announcePairings(db, larry.env, AFTERNOON)).toEqual({
 				pending: 1,
@@ -134,14 +132,8 @@ describe('announcePairings', () => {
 	);
 
 	it('leaves it unannounced when larry cannot be reached', async () => {
-		const env = {
-			...IDENTITY_ENV,
-			LARRY: {
-				postToGroup: async () => {
-					throw new Error('unreachable');
-				}
-			}
-		} as unknown as Partial<Env>;
+		const { env, larry } = larryAnswering();
+		larry.refuse('postToGroup', () => true, 'unreachable');
 
 		expect(await announcePairings(db, env, AFTERNOON)).toEqual({ pending: 1, announced: 0 });
 		expect(await announced(db)).toBeNull();
@@ -149,7 +141,7 @@ describe('announcePairings', () => {
 
 	it('posts nothing for a teacher who is not on the teacher roster', async () => {
 		await db.update(teachersTable).set({ removedAt: new Date('2026-10-01T00:00:00Z') });
-		const larry = fakeLarry();
+		const larry = larryAnswering();
 
 		expect(await announcePairings(db, larry.env, AFTERNOON)).toEqual({ pending: 1, announced: 0 });
 		expect(larry.posts).toHaveLength(0);
@@ -161,7 +153,7 @@ describe('announcePairings', () => {
 			.insert(teachersTable)
 			.values({ cid: NEWER, roles: ['MTR'], joinedAt: new Date('2030-01-01T00:00:00Z') });
 		identity(usersWithInitials({ [TEACHER]: 'JR', [NEWER]: 'JR' }));
-		const larry = fakeLarry('posted');
+		const larry = larryAnswering('posted');
 
 		await announcePairings(db, larry.env, AFTERNOON);
 
@@ -169,9 +161,8 @@ describe('announcePairings', () => {
 	});
 
 	it("stops, claiming nothing, while a teacher's initials can't be read", async () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		identity({ [TEACHER]: 500 });
-		const larry = fakeLarry('posted');
+		const larry = larryAnswering('posted');
 
 		await expect(announcePairings(db, larry.env, AFTERNOON)).rejects.toBeInstanceOf(
 			InitialsUnavailable

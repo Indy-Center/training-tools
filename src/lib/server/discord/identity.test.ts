@@ -1,17 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { IDENTITY_ENV, fakeIdentity } from '$lib/testing/identity';
 import { lookUpTeachers } from './identity';
 
 /** Reading teachers from identity, faked over `fetch`. */
-
-beforeEach(() => {
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
 
 const env: Partial<Env> = IDENTITY_ENV;
 

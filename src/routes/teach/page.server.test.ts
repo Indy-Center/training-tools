@@ -78,12 +78,6 @@ beforeEach(() => {
 	cms.mockReset();
 	copies.kept = null;
 	vi.stubGlobal('fetch', cms);
-	// The load logs each failed read; these tests cause them on purpose.
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-});
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 describe('/teach load: teacher resources', () => {

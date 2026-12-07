@@ -1,14 +1,20 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
-import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { identityReads } from '$lib/server/teachers';
 import { testDb } from '$lib/server/test-db';
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession } from '$lib/testing/identity';
 import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
 import { fakeLarry } from '$lib/testing/larry';
-import { NEWER_TEACHER, STUDENT, TEACHER, seedGradesheet, seedSharedPair } from '$lib/testing/seed';
+import {
+	NEWER_TEACHER,
+	STUDENT,
+	TEACHER,
+	requestOnFile,
+	seedGradesheet,
+	seedSharedPair,
+	setRequest
+} from '$lib/testing/seed';
 import { saveAvailability } from './enrollments/availability';
 import { tellCoverReport } from './enrollments/cover-report';
 import { ownRequestPeople } from './enrollments/own-request';
@@ -34,14 +40,6 @@ beforeEach(() => {
 	db = testDb();
 	larry = fakeLarry();
 	env = { ...JIRA_ENV, ...IDENTITY_ENV, LARRY: larry.binding } as unknown as Partial<Env>;
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'log').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 /** The pair, a request holding `held` (the newer one's CID unless given), identity and TRK faked. */
@@ -52,8 +50,7 @@ async function setUp(held: string | null = NEWER_TEACHER.cid, request = {}) {
 	return { reads: identityReads(env) };
 }
 
-const row = async (): Promise<Enrollment> =>
-	(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, 'req-1') }))!;
+const row = () => requestOnFile(db);
 
 const toldCids = () => larry.direct.map((message) => (message as { cid: string }).cid);
 
@@ -141,15 +138,12 @@ describe('shown: the teacher and examiner the request holds', () => {
 
 	it('names the held teacher on the left-the-roster group', async () => {
 		const { reads } = await setUp(NEWER_TEACHER.cid);
-		await db
-			.update(enrollmentsTable)
-			.set({
-				rosterRemovedAt: new Date('2026-10-20T12:00:00Z'),
-				rosterRemovedFrom: 'in-training',
-				leftHomeAt: new Date('2026-10-17T12:00:00Z'),
-				restoreBy: new Date('2026-11-17T12:00:00Z')
-			})
-			.where(eq(enrollmentsTable.id, 'req-1'));
+		await setRequest(db, {
+			rosterRemovedAt: new Date('2026-10-20T12:00:00Z'),
+			rosterRemovedFrom: 'in-training',
+			leftHomeAt: new Date('2026-10-17T12:00:00Z'),
+			restoreBy: new Date('2026-11-17T12:00:00Z')
+		});
 
 		const [left] = await getLeftTheRoster(db, reads);
 

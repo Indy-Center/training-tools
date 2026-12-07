@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -24,6 +24,7 @@ import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { fakeLarry } from '$lib/testing/larry';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { NEWER_TEACHER, rosterMember, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { answerOf, formEvent } from '$lib/testing/event';
 import { fakeVatsim } from '$lib/testing/vatsim';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { actions, load } from './+page.server';
@@ -132,8 +133,6 @@ beforeEach(async () => {
 	vi.useFakeTimers({ toFake: ['Date'] });
 	vi.setSystemTime(NOW);
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	cms = fakeCms({ editions: [edition()] });
 	// No VATUSA key unless a test sets one: nothing is sent.
 	env = ENV;
@@ -144,23 +143,15 @@ beforeEach(async () => {
 	});
 });
 
-afterEach(() => {
-	vi.useRealTimers();
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
-function event(cid: string, id: string, form?: Record<string, string>) {
-	const url = new URL(`https://training.example.com/teach/lesson/${id}/finish`);
-	const body = new FormData();
-	for (const [key, value] of Object.entries(form ?? {})) body.set(key, value);
-	return {
-		locals: { db, session: testSession({ cid }) },
-		url,
+/** Finish as this teacher asks for it, posting `form`. */
+function event<E>(cid: string, id: string, form: Record<string, string> = {}) {
+	return formEvent<E>(form, {
+		db,
+		session: testSession({ cid }),
+		env,
 		params: { id },
-		platform: { env },
-		request: new Request(url, { method: 'POST', body })
-	};
+		url: `https://training.example.com/teach/lesson/${id}/finish`
+	});
 }
 
 type Loaded = {
@@ -177,8 +168,7 @@ type Loaded = {
 	duration: string;
 };
 
-const loadAs = async (cid: string, id: string) =>
-	(await load(event(cid, id) as unknown as Parameters<typeof load>[0])) as Loaded;
+const loadAs = async (cid: string, id: string) => (await load(event(cid, id))) as Loaded;
 
 const FIELDS = {
 	revision: '1',
@@ -194,27 +184,18 @@ const FIELDS = {
 type Sent = Partial<typeof FIELDS> & { confirmed?: string };
 
 const fileAs = (cid: string, id: string, fields: Sent = {}) =>
-	actions.file(
-		event(cid, id, { ...FIELDS, ...fields }) as unknown as Parameters<typeof actions.file>[0]
-	);
+	actions.file(event(cid, id, { ...FIELDS, ...fields }));
 
 /** What File answered: a redirect's place, or a failure's status and data. */
-async function filing(cid: string, id: string, fields: Sent = {}) {
-	try {
-		const result = (await fileAs(cid, id, fields)) as {
-			status: number;
-			data: {
-				error?: string;
-				toFix?: ToFix[];
-				problems?: Record<string, string>;
-				confirm?: string;
-			};
-		};
-		return { status: result.status, ...result.data };
-	} catch (thrown) {
-		return thrown as { status: number; location?: string };
-	}
-}
+const filing = (cid: string, id: string, fields: Sent = {}) =>
+	answerOf(() => fileAs(cid, id, fields)) as Promise<{
+		status: number;
+		location?: string;
+		error?: string;
+		toFix?: ToFix[];
+		problems?: Record<string, string>;
+		confirm?: string;
+	}>;
 
 const sheets = () => db.select().from(gradesheetsTable);
 const drafts = () => db.select().from(lessonDraftsTable);

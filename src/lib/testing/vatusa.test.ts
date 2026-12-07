@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { TrainingRecord } from '$lib/ctrs';
 import {
 	deleteTrainingRecord,
@@ -28,16 +28,6 @@ function vatusa(...args: Parameters<typeof fakeVatusaRecords>) {
 	vi.stubGlobal('fetch', routeFetch(fake));
 	return fake;
 }
-
-beforeEach(() => {
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.useRealTimers();
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
 
 // Through `$lib/server/vatusa-records`, the only code that calls these addresses.
 describe('fakeVatusaRecords', () => {

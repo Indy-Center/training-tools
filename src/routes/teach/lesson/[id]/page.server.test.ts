@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -14,7 +14,8 @@ import { CMS_ENV, fakeCms, fakeEdition } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
 import { testSession } from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
-import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { formEvent } from '$lib/testing/event';
+import { COVER, seedCover, seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { actions, load } from './+page.server';
 
 /**
@@ -26,7 +27,7 @@ import { actions, load } from './+page.server';
 describeNamedActions('/teach/lesson/[id]', actions, ['save', 'discard']);
 
 const ENV = CMS_ENV as unknown as Partial<Env>;
-const OTHER = '1000002';
+const OTHER = COVER.cid;
 const STALE = 'This lesson was changed in another tab. Reload to carry on.';
 const STARTED = new Date('2026-11-20T15:00:00Z');
 const NONE = { marks: {}, reasons: {}, comments: {} };
@@ -60,8 +61,6 @@ async function start(teacherCid = TEACHER.cid) {
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	cms = fakeCms();
 	vi.stubGlobal('fetch', routeFetch(cms));
 	await seedStudent(db, {
@@ -70,22 +69,15 @@ beforeEach(async () => {
 	draftId = await start();
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
-function event(cid: string, id = draftId, form?: Record<string, string>) {
-	const url = new URL(`https://training.example.com/teach/lesson/${id}`);
-	const body = new FormData();
-	for (const [key, value] of Object.entries(form ?? {})) body.set(key, value);
-	return {
-		locals: { db, session: testSession({ cid }) },
-		url,
+/** The lesson's page as this teacher asks for it, posting `form`. */
+function event<E>(cid: string, id = draftId, form: Record<string, string> = {}) {
+	return formEvent<E>(form, {
+		db,
+		session: testSession({ cid }),
+		env: ENV,
 		params: { id },
-		platform: { env: ENV },
-		request: new Request(url, { method: 'POST', body })
-	};
+		url: `https://training.example.com/teach/lesson/${id}`
+	});
 }
 
 type Loaded = {
@@ -115,8 +107,7 @@ type Loaded = {
 	} | null;
 };
 
-const loadAs = async (cid: string, id?: string) =>
-	(await load(event(cid, id) as unknown as Parameters<typeof load>[0])) as Loaded;
+const loadAs = async (cid: string, id?: string) => (await load(event(cid, id))) as Loaded;
 
 const saveAs = (
 	cid: string,
@@ -129,7 +120,7 @@ const saveAs = (
 		event(cid, id, {
 			revision: String(revision),
 			content: JSON.stringify({ outline, grades })
-		}) as unknown as Parameters<typeof actions.save>[0]
+		})
 	);
 
 /** A grade below X-GC-2's minimum (its second point) on its first task, with its reason and comment. */
@@ -139,8 +130,7 @@ const LOW = {
 	comments: { [T1]: 'Mixed up the parts of a clearance.' }
 };
 
-const discardAs = (cid: string, id?: string) =>
-	actions.discard(event(cid, id) as unknown as Parameters<typeof actions.discard>[0]);
+const discardAs = (cid: string, id?: string) => actions.discard(event(cid, id));
 
 const thrown = (run: () => unknown) =>
 	Promise.resolve()
@@ -207,12 +197,7 @@ describe('/teach/lesson/[id] load', () => {
 	});
 
 	it('gives another teacher a 404, even one with their own draft for the student', async () => {
-		await seedStudent(db, {
-			member: null,
-			request: null,
-			teacher: { cid: OTHER, initials: 'OT' },
-			teacherMember: { firstName: 'Kim', lastName: 'Cover' }
-		});
+		await seedCover(db, { initials: 'OT' });
 		await start(OTHER);
 
 		expect(await thrown(() => loadAs(OTHER))).toMatchObject({ status: 404 });
@@ -331,12 +316,7 @@ describe('/teach/lesson/[id] save', () => {
 	});
 
 	it('gives another teacher a 404 and saves nothing', async () => {
-		await seedStudent(db, {
-			member: null,
-			request: null,
-			teacher: { cid: OTHER, initials: 'OT' },
-			teacherMember: { firstName: 'Kim', lastName: 'Cover' }
-		});
+		await seedCover(db, { initials: 'OT' });
 
 		expect(await thrown(() => saveAs(OTHER, 0, { a: true }))).toMatchObject({ status: 404 });
 		const [draft] = await drafts();
@@ -348,7 +328,7 @@ describe('/teach/lesson/[id] save', () => {
 			event(TEACHER.cid, draftId, {
 				revision: '0',
 				content: '{"outline":{"a":"yes"}}'
-			}) as unknown as Parameters<typeof actions.save>[0]
+			})
 		);
 
 		expect(result).toMatchObject({ status: 400, data: { error: 'This save could not be read.' } });

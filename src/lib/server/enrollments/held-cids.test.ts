@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
@@ -19,17 +19,10 @@ let db: Database;
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'log').mockImplementation(() => {});
 	await db.insert(teachersTable).values([
 		{ cid: TEACHER, roles: ['MTR'] },
 		{ cid: EXAMINER, roles: ['INS'] }
 	]);
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 describe('clearReturnedExaminers and the CID held behind the examiner', () => {

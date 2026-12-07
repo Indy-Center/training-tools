@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { teachersTable, type Teacher } from '$lib/db/schema/teachers';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import type { Enrollment } from '$lib/db/schema/enrollments';
@@ -85,11 +85,6 @@ describe('findTeacherForStudent', () => {
 		);
 	});
 
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
-	});
-
 	const identity = (users: Record<string, Reply>) =>
 		vi.stubGlobal('fetch', fakeIdentity({ users }).fetch);
 	const find = (value: string | null) => findTeacherForStudent(db, identityReads(env), value);
@@ -126,7 +121,6 @@ describe('findTeacherForStudent', () => {
 	});
 
 	it('shows the initials alone while identity cannot be asked', async () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		identity({ '1000100': 'down', '1000101': 'down' });
 
 		expect(await find('JR')).toEqual(shown(null, 'JR'));

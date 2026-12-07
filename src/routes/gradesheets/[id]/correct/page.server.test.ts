@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -9,11 +9,12 @@ import { CORRECTION_CLOSED, CORRECTION_LATER_FILED } from '$lib/server/lessons/c
 import { noLongerMet, type LessonNames } from '$lib/no-longer-met';
 import type { FiledLesson } from '$lib/passing';
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
+import { answerOf, formEvent, loadEvent } from '$lib/testing/event';
 import { routeFetch } from '$lib/testing/fetch';
 import { testSession } from '$lib/testing/identity';
 import { fakeLarry } from '$lib/testing/larry';
 import { describeNamedActions } from '$lib/testing/named-actions';
-import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { requestOnFile, seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { actions, load } from './+page.server';
 
@@ -69,53 +70,31 @@ const FIELDS = {
 	'mark-t2': '3'
 };
 
-function event(cid: string, roles: string[], form?: Record<string, string>, id = 'sheet-1') {
-	const url = new URL(`https://training.example.com/gradesheets/${id}/correct`);
-	const body = new FormData();
-	for (const [key, value] of Object.entries(form ?? {})) body.set(key, value);
-	return {
-		locals: { db, session: testSession({ cid }, roles) },
-		url,
-		params: { id },
-		platform: { env },
-		request: new Request(url, { method: 'POST', body })
-	};
-}
-
-/** What a call answered: a redirect's place, a failure's status and data, or data. */
-async function answer(call: () => unknown) {
-	try {
-		const result = (await call()) as { status?: number; data?: unknown };
-		return result?.status !== undefined && result.data
-			? { status: result.status, ...(result.data as object) }
-			: result;
-	} catch (thrown) {
-		return thrown as { status: number; location?: string };
-	}
-}
+const parts = (cid: string, roles: string[], id: string) => ({
+	db,
+	session: testSession({ cid }, roles),
+	env,
+	params: { id },
+	url: `https://training.example.com/gradesheets/${id}/correct`
+});
 
 const save = (
 	cid: string,
 	form: Record<string, string> = FIELDS,
 	roles: string[] = [],
 	id = 'sheet-1'
-) =>
-	answer(() =>
-		actions.save(event(cid, roles, form, id) as unknown as Parameters<typeof actions.save>[0])
-	);
+) => answerOf(() => actions.save(formEvent(form, parts(cid, roles, id))));
 const open = (cid: string, roles: string[] = [], id = 'sheet-1') =>
-	answer(() => load(event(cid, roles, undefined, id) as unknown as Parameters<typeof load>[0]));
+	answerOf(() => load(loadEvent(parts(cid, roles, id))));
 
 const stored = async (id = 'sheet-1') =>
 	(await db.query.gradesheetsTable.findFirst({ where: eq(gradesheetsTable.id, id) }))!;
-const request = async () => (await db.select().from(enrollmentsTable))[0];
+const request = () => requestOnFile(db);
 
 beforeEach(async () => {
 	vi.useFakeTimers({ toFake: ['Date'] });
 	vi.setSystemTime(NOW);
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	larry = fakeLarry();
 	vatusa = fakeVatusaRecords(
 		{ [STUDENT.cid]: [{ id: RECORD, location: 2, score: 2, notes: 'old', position: 'ZID_GND' }] },
@@ -127,12 +106,6 @@ beforeEach(async () => {
 	await seedStudent(db, {
 		request: { status: 'in-training', lessonPasses: { 'plan-x-gc-1': 'sheet-1' } }
 	});
-});
-
-afterEach(() => {
-	vi.useRealTimers();
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 const LIVE = { VATUSA_API_KEY: 'made-up-key', CTRS_SUBMIT: 'live' };

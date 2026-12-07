@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { teachersTable } from '$lib/db/schema/teachers';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { testDb } from '$lib/server/test-db';
@@ -12,8 +12,6 @@ import {
 	readTeacherRecordsPanel,
 	type PanelGradesheet
 } from './training-records';
-
-afterEach(() => vi.unstubAllGlobals());
 
 const STUDENT = '1000300';
 const TAUGHT_BY = '1000310';
@@ -36,10 +34,7 @@ async function read(
 		]);
 	await db.insert(teachersTable).values({ cid: TAUGHT_BY, roles: ['MTR'] });
 	const ctrs = fakeVatusaRecords(seeded);
-	if (down) {
-		ctrs.answer('list', 500);
-		vi.spyOn(console, 'error').mockImplementation(() => {});
-	}
+	if (down) ctrs.answer('list', 500);
 	vi.stubGlobal('fetch', ctrs.fetch);
 	const panel = await readRecordsPanel(db, ENV, STUDENT, {
 		otherFacilities: true,
@@ -250,7 +245,6 @@ describe('readRecordsPanel', () => {
 		const ctrs = fakeVatusaRecords();
 		ctrs.answer('list', 500);
 		vi.stubGlobal('fetch', ctrs.fetch);
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 
 		expect(
 			await readRecordsPanel(db, ENV, STUDENT, { otherFacilities: true, now: NOW, cache: null })
@@ -261,7 +255,6 @@ describe('readRecordsPanel', () => {
 		const db = testDb();
 		const ctrs = fakeVatusaRecords();
 		vi.stubGlobal('fetch', ctrs.fetch);
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 
 		expect(
 			await readRecordsPanel(db, {}, STUDENT, { otherFacilities: true, now: NOW, cache: null })
@@ -288,8 +281,6 @@ describe('readTeacherRecordsPanel', () => {
 			]);
 		const ctrs = fakeVatusaRecords(seeded);
 		vi.stubGlobal('fetch', ctrs.fetch);
-		vi.spyOn(console, 'error').mockImplementation(() => {});
-		vi.spyOn(console, 'info').mockImplementation(() => {});
 		const panel = () =>
 			readTeacherRecordsPanel(db, ENV, TAUGHT_BY, { now: NOW, cache: null, ...options });
 		return { panel, ctrs };

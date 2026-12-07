@@ -16,29 +16,16 @@ import {
 	setAllTasks,
 	tasksStillInPlan,
 	type Earlier,
-	type GradeMark,
 	type Grades
 } from './grading';
-import { fakeGradePoint, fakeLessonPlan } from '$lib/testing/cms';
-import type { LessonPlanTask } from '$lib/server/cms/courseware-schema';
-
-/** A made-up plan task: graded (it has statements) and required unless told otherwise. */
-function task(id: string, overrides: Partial<LessonPlanTask> = {}): LessonPlanTask {
-	return {
-		id,
-		task: { id: `cat-${id}`, number: `1.${id}`, name: `Made-up task ${id}` },
-		required: true,
-		statements: { knowledge: 'Knows it.', skill: 'Does it.' },
-		teacherNotes: '',
-		...overrides
-	};
-}
+import {
+	fakeGradePoint,
+	fakeLessonPlan,
+	fakeMark as point,
+	fakePlanTask as task
+} from '$lib/testing/cms';
 
 // The four-point scale, its third point the minimum.
-const point = (position: number): GradeMark => {
-	const { label, number } = fakeGradePoint(position);
-	return { position, number, label };
-};
 const MINIMUM = fakeGradePoint(3);
 const MIN = MINIMUM.position;
 

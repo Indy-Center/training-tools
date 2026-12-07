@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { testDb } from '$lib/server/test-db';
+import { formEvent } from '$lib/testing/event';
 import { testSession } from '$lib/testing/identity';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { TEACHER, seedStudent, STUDENT } from '$lib/testing/seed';
@@ -21,16 +22,15 @@ async function post(
 	form: Record<string, string>,
 	viewer = '2000001'
 ) {
-	const request = new Request('https://training.test/students/x', {
-		method: 'POST',
-		body: new URLSearchParams(form)
-	});
-	return (actions[action] as any)({
-		locals: { db, session: testSession({ cid: viewer }, roles) },
-		params: { cid: STUDENT.cid },
-		platform: { env: {} },
-		request
-	});
+	return (actions[action] as any)(
+		formEvent(form, {
+			db,
+			session: testSession({ cid: viewer }, roles),
+			params: { cid: STUDENT.cid },
+			env: {},
+			url: 'https://training.test/students/x'
+		})
+	);
 }
 
 const held = async (db: ReturnType<typeof testDb>) =>

@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getWaitlistPosition } from '$lib/server/enrollments';
 import { addComment } from '$lib/server/comments';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
+import { formEvent, loadEvent } from '$lib/testing/event';
 import { testSession } from '$lib/testing/identity';
 import { seedGradesheet } from '$lib/testing/seed';
 import { activityLogTable } from '$lib/db/schema/activity-log';
@@ -49,28 +50,15 @@ async function member(overrides: Partial<InsertRosterMember>) {
 	});
 }
 
-function locals() {
-	return {
-		db,
-		session: testSession({ cid: CID, name: 'Jo Rivera', rating: 'S2', division: 'USA' })
-	} as unknown as App.Locals;
-}
+const session = () => testSession({ cid: CID, name: 'Jo Rivera', rating: 'S2', division: 'USA' });
 
-type LoadEvent = Parameters<typeof load>[0];
-type EnrollEvent = Parameters<typeof actions.enroll>[0];
+// No settings: nothing beyond the database is reached.
+const visit = () => load(loadEvent({ db, session: session(), env: {} }));
 
-const visit = () =>
-	load({ locals: locals(), url: new URL('https://training.test/') } as unknown as LoadEvent);
-
-const enroll = () =>
-	actions.enroll({
-		locals: locals(),
-		request: new Request('https://training.test/?/enroll', {
-			method: 'POST',
-			body: new FormData()
-		}),
-		platform: undefined
-	} as unknown as EnrollEvent);
+const enroll = (form: Record<string, string> | FormData = {}) =>
+	actions.enroll(
+		formEvent(form, { db, session: session(), env: {}, url: 'https://training.test/?/enroll' })
+	);
 
 describe('/ as a student whose request is paused by a roster removal', () => {
 	for (const [where, row] of [
@@ -159,10 +147,6 @@ describe('/ once the restore window has expired', () => {
 });
 
 describe('/ as a home controller whose restore window expired', () => {
-	afterEach(() => {
-		vi.unstubAllGlobals();
-	});
-
 	it('offers enrolling, and files the new request behind everyone already waiting', async () => {
 		// VATSIM's session history, empty: nothing for the consolidation check to count.
 		vi.stubGlobal(
@@ -196,13 +180,7 @@ describe('/ as a home controller whose restore window expired', () => {
 		form.set('availability', 'Evenings');
 		form.set('agreed', 'on');
 		// No Discord account linked in identity: refused, naming the field.
-		expect(
-			await actions.enroll({
-				locals: locals(),
-				request: new Request('https://training.test/?/enroll', { method: 'POST', body: form }),
-				platform: undefined
-			} as unknown as EnrollEvent)
-		).toMatchObject({
+		expect(await enroll(form)).toMatchObject({
 			status: 400,
 			data: {
 				errors: {
@@ -213,13 +191,7 @@ describe('/ as a home controller whose restore window expired', () => {
 		});
 
 		form.set('notificationPreference', 'email');
-		await expect(
-			actions.enroll({
-				locals: locals(),
-				request: new Request('https://training.test/?/enroll', { method: 'POST', body: form }),
-				platform: undefined
-			} as unknown as EnrollEvent)
-		).rejects.toMatchObject({ status: 303 });
+		await expect(enroll(form)).rejects.toMatchObject({ status: 303 });
 
 		const filed = await db.query.enrollmentsTable.findMany({
 			where: eq(enrollmentsTable.cid, CID)
@@ -292,10 +264,10 @@ describe('/ extra courses', () => {
 	});
 
 	it('lists none signed out', async () => {
-		const data = (await load({
-			locals: { db, session: null },
-			url: new URL('https://training.test/')
-		} as unknown as LoadEvent)) as Exclude<Awaited<ReturnType<typeof visit>>, void>;
+		const data = (await load(loadEvent({ db, env: {} }))) as Exclude<
+			Awaited<ReturnType<typeof visit>>,
+			void
+		>;
 
 		expect(data.flow).toBeNull();
 		expect(data.extraCourses).toEqual([]);

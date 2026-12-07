@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
-import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import type { InsertEnrollment } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { RESULT_WORDS } from '$lib/lesson-result';
 import type { LessonResult } from '$lib/passing';
@@ -16,7 +16,16 @@ import {
 	testSession,
 	type Reply
 } from '$lib/testing/identity';
-import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import { formEvent, loadEvent } from '$lib/testing/event';
+import {
+	COVER,
+	seedCover,
+	seedGradesheet,
+	seedStudent,
+	setRequest,
+	STUDENT,
+	TEACHER
+} from '$lib/testing/seed';
 import { actions, load } from './+page.server';
 
 /**
@@ -32,8 +41,6 @@ let users: Record<string, Reply>;
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	const seeded = await seedStudent(db, {
 		request: { status: 'in-training', editionId: 'x-gc-v1', editionNumber: 1 }
 	});
@@ -41,22 +48,15 @@ beforeEach(async () => {
 	vi.stubGlobal('fetch', identityBeside(routeFetch(fakeCms()), { users }).fetch);
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
-const setRequest = (values: Partial<InsertEnrollment>) =>
-	db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, 'req-1'));
-
 type Lesson = { teach: boolean; resume: { id: string; code: string | null } | null };
 type Row = { cid: string; offer: Lesson };
 
+/** `/teach` as this teacher loads it. */
+const visit = (cid: string = TEACHER.cid, url?: URL) =>
+	load(loadEvent({ db, session: testSession({ cid }), env: ENV, url })) as Promise<unknown>;
+
 async function rowFor(cid = STUDENT.cid): Promise<Lesson | undefined> {
-	const data = (await load({
-		locals: { db, session: testSession({ cid: TEACHER.cid }) },
-		platform: { env: ENV }
-	} as unknown as Parameters<typeof load>[0])) as unknown as { students: Row[] };
+	const data = (await visit()) as { students: Row[] };
 	const offer = data.students.find((row) => row.cid === cid)?.offer;
 	return offer && { teach: offer.teach, resume: offer.resume };
 }
@@ -88,11 +88,7 @@ describe('/teach: after a lesson is filed', () => {
 	async function filedFor(filed: string | null, cid = TEACHER.cid): Promise<Filed> {
 		const url = new URL('https://training.example.com/teach');
 		if (filed !== null) url.searchParams.set('filed', filed);
-		const data = (await load({
-			locals: { db, session: testSession({ cid }) },
-			platform: { env: ENV },
-			url
-		} as unknown as Parameters<typeof load>[0])) as unknown as { filed: Filed };
+		const data = (await visit(cid, url)) as { filed: Filed };
 		return data.filed;
 	}
 
@@ -154,7 +150,7 @@ describe('/teach: a lesson from a student’s row', () => {
 	});
 
 	it('offers Teach at Rating Exam', async () => {
-		await setRequest({ status: 'rating-exam' });
+		await setRequest(db, { status: 'rating-exam' });
 		expect(await rowFor()).toEqual({ teach: true, resume: null });
 	});
 
@@ -163,7 +159,7 @@ describe('/teach: a lesson from a student’s row', () => {
 		['whose gradesheets have ended', { gradesheetsEndedOn: '2026-11-01' }],
 		['at Needs CATP', { status: 'needs-catp' }]
 	])('offers nothing for a student %s', async (_, values) => {
-		await setRequest(values);
+		await setRequest(db, values);
 		expect(await rowFor()).toEqual({ teach: false, resume: null });
 	});
 
@@ -174,7 +170,7 @@ describe('/teach: a lesson from a student’s row', () => {
 
 	it('offers Resume where Teach no longer would: the draft stays theirs at Needs CATP', async () => {
 		const { draft } = await start('X-GC-2');
-		await setRequest({ status: 'needs-catp' });
+		await setRequest(db, { status: 'needs-catp' });
 		expect(await rowFor()).toEqual({ teach: false, resume: { id: draft.id, code: 'X-GC-2' } });
 	});
 
@@ -184,12 +180,7 @@ describe('/teach: a lesson from a student’s row', () => {
 	});
 
 	it('never offers another teacher’s draft', async () => {
-		const cover = await seedStudent(db, {
-			member: null,
-			request: null,
-			teacher: { cid: '1000002', initials: 'OT' },
-			teacherMember: { firstName: 'Kim', lastName: 'Cover' }
-		});
+		const cover = await seedCover(db, { initials: 'OT' });
 		vi.stubGlobal(
 			'fetch',
 			identityBeside(routeFetch(fakeCms()), { users: { ...users, ...cover.users } }).fetch
@@ -198,7 +189,7 @@ describe('/teach: a lesson from a student’s row', () => {
 			db,
 			{
 				enrollmentId: 'req-1',
-				teacherCid: '1000002',
+				teacherCid: COVER.cid,
 				setup: { planId: 'plan-x-gc-2', location: 'classroom', scenarioId: null, difficulty: null },
 				editionUpdatedAt: '2026-11-01T00:00:00.000Z',
 				planAsStarted: null
@@ -219,23 +210,19 @@ describe('/teach: their own details', () => {
 		records: unknown[];
 	};
 
-	const own = async (cid = TEACHER.cid) =>
-		(await load({
-			locals: { db, session: testSession({ cid }) },
-			platform: { env: ENV }
-		} as unknown as Parameters<typeof load>[0])) as unknown as Own;
+	const own = async (cid = TEACHER.cid) => (await visit(cid)) as Own;
 
 	async function save(fields: Record<string, string>, cid = TEACHER.cid) {
 		const jar = cookieJar();
-		const result = await actions.updateProfile({
-			locals: { db, session: testSession({ cid }) },
-			platform: { env: ENV },
-			cookies: jar.cookies,
-			request: new Request('https://training.test/teach?/updateProfile', {
-				method: 'POST',
-				body: new URLSearchParams(fields)
+		const result = await actions.updateProfile(
+			formEvent(fields, {
+				db,
+				session: testSession({ cid }),
+				env: ENV,
+				cookies: jar.cookies,
+				url: 'https://training.test/teach?/updateProfile'
 			})
-		} as unknown as Parameters<typeof actions.updateProfile>[0]);
+		);
 		return { result, toasts: jar.set.map((cookie) => decodeURIComponent(cookie.value)) };
 	}
 
@@ -281,10 +268,7 @@ describe('/teach: their own details', () => {
 
 describe('/teach: the next lesson in the library', () => {
 	it('gives the next lesson plan’s page in the library, under the request’s course', async () => {
-		const data = (await load({
-			locals: { db, session: testSession({ cid: TEACHER.cid }) },
-			platform: { env: ENV }
-		} as unknown as Parameters<typeof load>[0])) as unknown as {
+		const data = (await visit()) as {
 			students: { cid: string; course: string; next: { libraryUrl: string } | null }[];
 		};
 		const row = data.students.find((student) => student.cid === STUDENT.cid)!;
@@ -298,15 +282,12 @@ describe('/teach: how to reach a student', () => {
 	type Contact = { cid: string; contactEmail: string | null; contactDiscordId: string | null };
 
 	async function contactFor(preference: 'discord' | 'email' | null) {
-		await setRequest({ notificationPreference: preference });
+		await setRequest(db, { notificationPreference: preference });
 		await db
 			.update(rosterMembersTable)
 			.set({ email: 'student@example.test', data: { discord_id: '123456789012345678' } as never })
 			.where(eq(rosterMembersTable.cid, STUDENT.cid));
-		const data = (await load({
-			locals: { db, session: testSession({ cid: TEACHER.cid }) },
-			platform: { env: ENV }
-		} as unknown as Parameters<typeof load>[0])) as unknown as { students: Contact[] };
+		const data = (await visit()) as { students: Contact[] };
 		const row = data.students.find((student) => student.cid === STUDENT.cid)!;
 		return { email: row.contactEmail, discord: row.contactDiscordId };
 	}
@@ -326,20 +307,12 @@ describe('/teach: how to reach a student', () => {
 
 describe('/teach: lessons open for other teachers', () => {
 	async function coversFor(cid: string) {
-		const data = (await load({
-			locals: { db, session: testSession({ cid }) },
-			platform: { env: ENV }
-		} as unknown as Parameters<typeof load>[0])) as unknown as { covers: unknown[] };
+		const data = (await visit(cid)) as { covers: unknown[] };
 		return data.covers;
 	}
 
 	async function coverDraft(planCode: string | null) {
-		const cover = await seedStudent(db, {
-			member: null,
-			request: null,
-			teacher: { cid: '1000002', initials: 'OT' },
-			teacherMember: { firstName: 'Kim', lastName: 'Cover' }
-		});
+		const cover = await seedCover(db, { initials: 'OT' });
 		vi.stubGlobal(
 			'fetch',
 			identityBeside(routeFetch(fakeCms()), { users: { ...users, ...cover.users } }).fetch
@@ -348,7 +321,7 @@ describe('/teach: lessons open for other teachers', () => {
 			db,
 			{
 				enrollmentId: 'req-1',
-				teacherCid: '1000002',
+				teacherCid: COVER.cid,
 				setup: { planId: 'plan-x-gc-2', location: 'classroom', scenarioId: null, difficulty: null },
 				editionUpdatedAt: '2026-11-01T00:00:00.000Z',
 				planAsStarted: planCode
@@ -361,7 +334,7 @@ describe('/teach: lessons open for other teachers', () => {
 
 	it('lists the lesson a teacher covering has open, with whose student it is and their request', async () => {
 		const { draft } = await coverDraft('X-GC-2');
-		expect(await coversFor('1000002')).toEqual([
+		expect(await coversFor(COVER.cid)).toEqual([
 			{
 				draftId: draft.id,
 				plan: 'X-GC-2',

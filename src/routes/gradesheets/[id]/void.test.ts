@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -11,11 +11,19 @@ import {
 import { gradesheetLink, gradesheetRecord } from '$lib/gradesheet-ctrs';
 import { CORRECTION_STALE } from '$lib/server/lessons/corrections';
 import { VOID_NOT_ADMIN } from '$lib/server/lessons/voiding';
+import { answerOf, formEvent, loadEvent } from '$lib/testing/event';
 import { routeFetch } from '$lib/testing/fetch';
 import { testSession } from '$lib/testing/identity';
 import { fakeLarry } from '$lib/testing/larry';
 import { describeNamedActions } from '$lib/testing/named-actions';
-import { rosterMember, seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
+import {
+	requestOnFile,
+	rosterMember,
+	seedGradesheet,
+	seedStudent,
+	STUDENT,
+	TEACHER
+} from '$lib/testing/seed';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { actions, load } from './+page.server';
@@ -57,46 +65,22 @@ const live = () => {
 
 const FORM = { revision: '0', what: 'other', why: REASON };
 
-function event(cid: string, roles: string[], form: Record<string, string> = FORM, id = 'sheet-1') {
-	const url = new URL(`https://training.example.com/gradesheets/${id}`);
-	const body = new FormData();
-	for (const [key, value] of Object.entries(form)) body.set(key, value);
-	return {
-		locals: { db, session: testSession({ cid }, roles) },
-		url,
-		params: { id },
-		platform: { env },
-		request: new Request(url, { method: 'POST', body })
-	};
-}
-
-async function answer(call: () => unknown) {
-	try {
-		const result = (await call()) as { status?: number; data?: unknown };
-		return result?.status !== undefined && result.data
-			? { status: result.status, ...(result.data as object) }
-			: result;
-	} catch (thrown) {
-		return thrown as { status: number };
-	}
-}
+const parts = (cid: string, roles: string[], id: string) => ({
+	db,
+	session: testSession({ cid }, roles),
+	env,
+	params: { id },
+	url: `https://training.example.com/gradesheets/${id}`
+});
 
 const voidAs = (cid: string, roles: string[] = ['training:admin'], form = FORM, id = 'sheet-1') =>
-	answer(() =>
-		actions.void(event(cid, roles, form, id) as unknown as Parameters<typeof actions.void>[0])
-	);
+	answerOf(() => actions.void(formEvent(form, parts(cid, roles, id))));
 const loadAs = (cid: string, roles: string[] = [], id = 'sheet-1') =>
-	answer(() =>
-		load({
-			locals: { db, session: testSession({ cid }, roles) },
-			params: { id },
-			url: new URL(`https://training.example.com/gradesheets/${id}`)
-		} as unknown as Parameters<typeof load>[0])
-	) as Promise<Record<string, any>>; // eslint-disable-line @typescript-eslint/no-explicit-any
+	answerOf(() => load(loadEvent(parts(cid, roles, id)))) as Promise<Record<string, any>>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const stored = async (id = 'sheet-1') =>
 	(await db.query.gradesheetsTable.findFirst({ where: eq(gradesheetsTable.id, id) }))!;
-const request = async () => (await db.select().from(enrollmentsTable))[0];
+const request = () => requestOnFile(db);
 
 /** X-GC-1 at the minimum, so passed, and the plan recorded as passed by it. */
 const sheetOne = (over: Partial<InsertGradesheet> = {}) =>
@@ -112,8 +96,6 @@ beforeEach(async () => {
 	vi.useFakeTimers({ toFake: ['Date'] });
 	vi.setSystemTime(NOW);
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	larry = fakeLarry();
 	vatusa = fakeVatusaRecords({
 		[STUDENT.cid]: [{ id: RECORD, notes: `Taught. ${gradesheetLink('sheet-1')}` }]
@@ -132,12 +114,6 @@ beforeEach(async () => {
 			ratingShort: 'C1'
 		})
 	);
-});
-
-afterEach(() => {
-	vi.useRealTimers();
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 describe('the notices', () => {

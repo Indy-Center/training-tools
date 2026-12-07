@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { gradesheetsTable } from '$lib/db/schema/gradesheets';
 import { rosterMembersTable } from '$lib/db/schema/roster';
@@ -8,8 +8,6 @@ import { testDb } from '$lib/server/test-db';
 import { fakeVatusaRecords, type SeededRecord } from '$lib/testing/vatusa';
 import { rosterMember, seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { hasRecordsToShow, readOwnRecord, readOwnRecords } from './own-records';
-
-afterEach(() => vi.unstubAllGlobals());
 
 const ENV = { VATUSA_API_KEY: 'made-up-key' };
 const NOW = new Date('2026-11-20T18:00:00Z');
@@ -210,7 +208,6 @@ describe('readOwnRecords', () => {
 	it('gives the gradesheets alone when VATUSA can’t be read', async () => {
 		const { db, ctrs } = await setup([{ id: 501, session_date: '2026-11-05 18:00:00' }]);
 		await seedGradesheet(db);
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		ctrs.answer('list', 'down');
 
 		const { rows, vatusa } = await list(db);
@@ -222,7 +219,6 @@ describe('readOwnRecords', () => {
 	it('gives the gradesheets alone with no key', async () => {
 		const { db } = await setup([{ id: 501 }]);
 		await seedGradesheet(db);
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const { rows, vatusa } = await list(db, {});
 		expect(vatusa).toBe('unreadable');
 		expect(rows).toHaveLength(1);
@@ -293,7 +289,6 @@ describe('readOwnRecord', () => {
 
 	it('says VATUSA can’t be read when it can’t', async () => {
 		const { db, ctrs } = await setup([{ id: 501 }]);
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		ctrs.answer('list', 'down');
 		expect(await read(db, '501')).toEqual({ state: 'unreadable' });
 	});
@@ -340,7 +335,6 @@ describe('hasRecordsToShow', () => {
 	it('is false with VATUSA down and no gradesheet or open request', async () => {
 		const { db, ctrs } = await setup([{ id: 501 }]);
 		await db.update(enrollmentsTable).set(closed);
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		ctrs.answer('list', 'down');
 		expect(await has(db)).toBe(false);
 	});

@@ -1,15 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { RequestEvent } from '@sveltejs/kit';
 // @ts-expect-error SvelteKit ships no types for its internal server module.
 import { with_request_store } from '@sveltejs/kit/internal/server';
 import { handle as chainedHandle } from './hooks.server';
 import { actorOf } from '$lib/server/activity';
 import { CLAIMS, IDENTITY_ENV, cookieJar, fakeIdentity } from '$lib/testing/identity';
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
 
 /**
  * `handle` is a `sequence`, which SvelteKit runs inside a request store; run it
@@ -65,7 +60,6 @@ const toSignIn = {
 
 describe('handle, and who the log names', () => {
 	const actor = async (method: string, cookies?: Record<string, string>) => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const { event, waits } = requestTo('/', { cookies, method });
 		await handle({ event, resolve: ok() });
 		await Promise.all(waits);
@@ -84,7 +78,6 @@ describe('handle, and who the log names', () => {
 
 describe('handle, on a gated page', () => {
 	it('lets a signed-in member through, with the session mapped from their claims', async () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const { event, identity, waits } = requestTo(GATED, { cookies: signedIn });
 		const resolve = ok();
 
@@ -182,7 +175,7 @@ describe('handle, on a gated page', () => {
 		['answers with a server error', 503],
 		['answers without a CID', { name: 'Nobody', roles: [] }]
 	])('signs the request out but keeps the cookie when identity %s', async (_, userinfo) => {
-		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const logged = vi.spyOn(console, 'error');
 		const { event, jar } = requestTo(GATED, { cookies: signedIn, identity: { userinfo } });
 
 		await expect(handle({ event, resolve: ok() })).rejects.toMatchObject(toSignIn);
@@ -231,7 +224,6 @@ describe('handle, on a public path', () => {
 	});
 
 	it('shows / signed out, keeping the cookie, while identity is down', async () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const { event, jar } = requestTo('/', {
 			cookies: signedIn,
 			identity: { userinfo: 'down' }

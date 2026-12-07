@@ -1,8 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fakeCache } from '$lib/testing/cache';
 import { readThroughCache } from './vatusa-cache';
-
-afterEach(() => vi.restoreAllMocks());
 
 const AT = new Date('2026-11-20T18:00:00Z');
 const minutes = (n: number) => new Date(AT.getTime() + n * 60_000);
@@ -79,7 +77,7 @@ describe('readThroughCache', () => {
 	});
 
 	it('logs each request to VATUSA by its path, and not one answered from the cache', async () => {
-		const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+		const log = vi.spyOn(console, 'info');
 		const { cache } = fakeCache();
 
 		await readThroughCache('/v2/x', async () => 'secret body', { cache, now: AT });

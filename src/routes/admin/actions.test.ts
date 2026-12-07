@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
+import { formEvent, loadEvent } from '$lib/testing/event';
 import { cookieJar, testSession } from '$lib/testing/identity';
 import { JIRA_BASE_URL, JIRA_ENV } from '$lib/testing/jira';
 import { routeFetch } from '$lib/testing/fetch';
@@ -24,14 +25,6 @@ vi.mock('$lib/server/vatusa', async (importOriginal) => ({
 }));
 
 describeNamedActions('/admin', actions, ['retry', 'applyRosterHold']);
-
-const TOAST_COOKIE = 'centerline-toasts';
-
-/** The toasts an action raised, as `<Toaster>` reads them from the cookie. */
-function toasts(jar: ReturnType<typeof cookieJar>) {
-	const last = jar.set.filter((cookie) => cookie.name === TOAST_COOKIE).at(-1);
-	return last ? JSON.parse(last.value) : [];
-}
 
 describe('/admin access', () => {
 	const home = { status: 303, location: '/' };
@@ -85,19 +78,15 @@ describe('/admin requests not on the board', () => {
 		});
 	}
 
-	function loadEvent() {
-		return { locals: { ...admin, db } } as unknown as Parameters<typeof load>[0];
+	function asAdmin() {
+		return loadEvent<Parameters<typeof load>[0]>({ db, session: admin.session, env: {} });
 	}
 
 	function retryEvent(id: string, jar = cookieJar()) {
-		const data = new FormData();
-		data.set('id', id);
-		return {
-			locals: { ...admin, db },
-			request: { formData: async () => data },
-			platform: { env: JIRA_ENV },
-			cookies: jar.cookies
-		} as unknown as Parameters<typeof actions.retry>[0];
+		return formEvent<Parameters<typeof actions.retry>[0]>(
+			{ id },
+			{ db, session: admin.session, env: JIRA_ENV, cookies: jar.cookies }
+		);
 	}
 
 	/** TRK's create: files with `key`, or refuses with `refusal`. */
@@ -128,18 +117,10 @@ describe('/admin requests not on the board', () => {
 
 	beforeEach(() => {
 		db = testDb();
-		vi.spyOn(console, 'log').mockImplementation(() => {});
-		vi.spyOn(console, 'warn').mockImplementation(() => {});
-		vi.spyOn(console, 'error').mockImplementation(() => {});
-	});
-
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
 	});
 
 	it('returns nothing for either panel when there is no hold and nothing stuck', async () => {
-		expect(await load(loadEvent())).toEqual({
+		expect(await load(asAdmin())).toEqual({
 			rosterHold: null,
 			stuck: [],
 			gradesheets: [],
@@ -164,7 +145,7 @@ describe('/admin requests not on the board', () => {
 				teacher: { add: ['AB'], remove: ['CD'], rename: [] },
 				reInstructor: { add: [], remove: ['EF'], rename: [] }
 			});
-			const data = (await load(loadEvent())) as { dropdowns: unknown };
+			const data = (await load(asAdmin())) as { dropdowns: unknown };
 			expect(data.dropdowns).toEqual({
 				lines: [
 					'Teacher — Add: AB',
@@ -177,17 +158,17 @@ describe('/admin requests not on the board', () => {
 
 		it('returns nothing when the dropdowns match', async () => {
 			await store({ teacher: none, reInstructor: none });
-			expect(((await load(loadEvent())) as { dropdowns: unknown }).dropdowns).toBeNull();
+			expect(((await load(asAdmin())) as { dropdowns: unknown }).dropdowns).toBeNull();
 		});
 
 		it('returns nothing when they have never been checked', async () => {
-			expect(((await load(loadEvent())) as { dropdowns: unknown }).dropdowns).toBeNull();
+			expect(((await load(asAdmin())) as { dropdowns: unknown }).dropdowns).toBeNull();
 		});
 	});
 
 	it('returns a request the cron has stopped retrying, with its error', async () => {
 		await unfiled(5);
-		const data = (await load(loadEvent())) as { stuck: unknown[] };
+		const data = (await load(asAdmin())) as { stuck: unknown[] };
 		expect(data.stuck).toEqual([
 			{
 				id: 'req-1',
@@ -202,7 +183,7 @@ describe('/admin requests not on the board', () => {
 
 	it('leaves out a request still inside its tries', async () => {
 		await unfiled(4);
-		expect(await load(loadEvent())).toEqual({
+		expect(await load(asAdmin())).toEqual({
 			rosterHold: null,
 			stuck: [],
 			gradesheets: [],
@@ -221,8 +202,8 @@ describe('/admin requests not on the board', () => {
 
 		expect(created).toHaveLength(1);
 		expect((await row('req-1'))?.jiraIssueKey).toBe('TRK-901');
-		expect(toasts(jar)).toEqual([{ level: 'success', message: 'Filed on the board.' }]);
-		expect(((await load(loadEvent())) as { stuck: unknown[] }).stuck).toEqual([]);
+		expect(jar.toasts()).toEqual([{ level: 'success', message: 'Filed on the board.' }]);
+		expect(((await load(asAdmin())) as { stuck: unknown[] }).stuck).toEqual([]);
 	});
 
 	it('logs the retry on the student, under the admin, either way it went', async () => {
@@ -261,7 +242,7 @@ describe('/admin requests not on the board', () => {
 			jiraSyncError:
 				'Jira POST /issue returned 400: {"errorMessages":["Course is not valid."],"errors":{}}'
 		});
-		expect(toasts(jar)).toEqual([]);
+		expect(jar.toasts()).toEqual([]);
 	});
 
 	it('says so when the request is already on the board', async () => {
@@ -278,7 +259,7 @@ describe('/admin requests not on the board', () => {
 			data: { retryError: 'That request is already on the board, or was withdrawn.' }
 		});
 		expect(created).toEqual([]);
-		expect(toasts(jar)).toEqual([]);
+		expect(jar.toasts()).toEqual([]);
 	});
 });
 
@@ -321,7 +302,7 @@ describe('/admin roster hold', () => {
 		return { formData: async () => data } as unknown as Request;
 	}
 
-	function loadEvent(locals: object) {
+	function loadAs(locals: object) {
 		return {
 			locals: { ...locals, db },
 			platform: { env: {} }
@@ -355,18 +336,14 @@ describe('/admin roster hold', () => {
 		vi.useFakeTimers({ toFake: ['Date'], now: at(1) });
 	});
 
-	afterEach(() => {
-		vi.useRealTimers();
-	});
-
 	it('shows no hold when there is none', async () => {
-		const data = (await load(loadEvent(admin))) as { rosterHold: unknown };
+		const data = (await load(loadAs(admin))) as { rosterHold: unknown };
 		expect(data.rosterHold).toBeNull();
 	});
 
 	it('shows when the hold started, when it applies, and who it holds, by name', async () => {
 		await openHold();
-		const data = (await load(loadEvent(admin))) as {
+		const data = (await load(loadAs(admin))) as {
 			rosterHold: { startedAt: Date; appliesAt: Date; members: { cid: string; name: string }[] };
 		};
 		expect(data.rosterHold.startedAt).toEqual(START);
@@ -392,7 +369,7 @@ describe('/admin roster hold', () => {
 			data: { holdError: "There's no held roster change any more." }
 		});
 		expect(await keys()).toEqual([]);
-		expect(toasts(jar)).toEqual([]);
+		expect(jar.toasts()).toEqual([]);
 	});
 
 	it('applies the shown CIDs and says how many were removed, in a toast', async () => {
@@ -403,11 +380,11 @@ describe('/admin roster hold', () => {
 			actionEvent(admin, cids(151, 160).map(String), jar)
 		);
 		expect(result).toBeUndefined();
-		expect(toasts(jar)).toEqual([
+		expect(jar.toasts()).toEqual([
 			{ level: 'success', message: 'Applied: 10 members removed from the roster.' }
 		]);
 		expect(await keys()).toEqual([]);
-		expect(((await load(loadEvent(admin))) as { rosterHold: unknown }).rosterHold).toBeNull();
+		expect(((await load(loadAs(admin))) as { rosterHold: unknown }).rosterHold).toBeNull();
 	});
 
 	it('keeps the hold when someone else has gone missing since the page loaded', async () => {
@@ -425,6 +402,6 @@ describe('/admin roster hold', () => {
 			}
 		});
 		expect(await keys()).toEqual(['roster-removal-hold']);
-		expect(toasts(jar)).toEqual([]);
+		expect(jar.toasts()).toEqual([]);
 	});
 });

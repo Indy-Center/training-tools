@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
@@ -7,8 +7,9 @@ import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { identityReads } from '$lib/server/teachers';
 import { IDENTITY_ENV, identityBeside, usersWithInitials } from '$lib/testing/identity';
-import { fakeBoard } from '$lib/testing/jira';
+import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
 import { routeFetch } from '$lib/testing/fetch';
+import { requestOnFile } from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { allowExaminer, CHOOSE_TEACHER, CONFIRM_APPROVAL, examinerChoices } from './allow-examiner';
 import { clearAllowedExaminers } from './examiners';
@@ -27,10 +28,7 @@ const NOW = new Date('2026-11-20T12:00:00Z');
 
 const ENV = {
 	...IDENTITY_ENV,
-	JIRA_BASE_URL: 'https://jira.test',
-	JIRA_PROJECT_KEY: 'TRK',
-	JIRA_USER_EMAIL: 'bot@example.com',
-	JIRA_API_TOKEN: 'token',
+	...JIRA_ENV,
 	VATUSA_API_KEY: 'made-up-key'
 } as unknown as Partial<Env>;
 
@@ -65,13 +63,10 @@ function stub(vatusa = vatusaRecords()) {
 	return { board, vatusa };
 }
 
-const enrollment = async () =>
-	(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, 'exam') }))!;
+const enrollment = () => requestOnFile(db, 'exam');
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'error').mockImplementation(() => {});
 	// Migration 0010 seeds the real teacher roster; start from ours instead.
 	await db.delete(teachersTable);
 	await db.delete(teacherQualificationsTable);
@@ -116,11 +111,6 @@ beforeEach(async () => {
 		jiraIssueKey: 'TRK-1',
 		teacher: 'QX'
 	});
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 const reads = () => identityReads(ENV);
@@ -285,9 +275,7 @@ describe('clearAllowedExaminers', () => {
 		await clearAllowedExaminers(db, 'exam');
 
 		expect((await enrollment()).allowedExaminers).toBeNull();
-		const other = await db.query.enrollmentsTable.findFirst({
-			where: eq(enrollmentsTable.id, 'other')
-		});
+		const other = await requestOnFile(db, 'other');
 		expect(other?.allowedExaminers).toEqual(allowed);
 	});
 });

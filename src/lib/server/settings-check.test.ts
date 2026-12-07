@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { recordAndAlert } from '$lib/server/job-health';
 import { runScheduledJobs, scheduledJobs } from '$lib/server/scheduled';
@@ -56,7 +56,6 @@ describe('the settings job', () => {
 		const bad = { ...good, VATUSA_API_KEY: undefined } as Env;
 		const settings = (env: Env) => scheduledJobs(db, env).slice(0, 1);
 		const run = async (env: Env) => {
-			vi.spyOn(console, 'error').mockImplementation(() => {});
 			await runScheduledJobs(settings(env), (r) => recordAndAlert(db, env, r)).catch(() => {});
 		};
 
@@ -89,7 +88,6 @@ describe('the settings job', () => {
 
 	it('never stops the jobs after it', async () => {
 		const ran: string[] = [];
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const [settings] = scheduledJobs({} as Database, {} as Env);
 		await expect(
 			runScheduledJobs([

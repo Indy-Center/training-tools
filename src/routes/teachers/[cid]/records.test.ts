@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadEvent } from '$lib/testing/event';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { teachersTable, teacherQualificationsTable } from '$lib/db/schema/teachers';
 import { seedGradesheet, seedStudent } from '$lib/testing/seed';
@@ -60,8 +61,6 @@ const seeded = {
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'info').mockImplementation(() => {});
 	await db.delete(teachersTable);
 	await db.insert(teachersTable).values([
 		{ cid: TEACHER, roles: ['MTR'], joinedAt: new Date('2026-02-01T00:00:00Z') },
@@ -76,19 +75,8 @@ beforeEach(async () => {
 		]);
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
-type LoadEvent = Parameters<typeof load>[0];
-
 async function open(cid: string, session: ReturnType<typeof testSession>, env = ENV) {
-	return (await load({
-		locals: { db, session },
-		params: { cid },
-		platform: { env }
-	} as unknown as LoadEvent)) as {
+	return (await load(loadEvent({ db, session, params: { cid }, env }))) as {
 		records: { id: number; student: { name: string } }[] | null;
 		vatusaReadable: boolean;
 	};

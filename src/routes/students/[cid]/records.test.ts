@@ -1,17 +1,12 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { testDb } from '$lib/server/test-db';
+import { loadEvent } from '$lib/testing/event';
 import { IDENTITY_ENV, identityBeside, testSession } from '$lib/testing/identity';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { STUDENT, TEACHER, seedGradesheet, seedStudent } from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { fakeCache } from '$lib/testing/cache';
 import { load } from './+page.server';
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.useRealTimers();
-	vi.restoreAllMocks();
-});
 
 const ADMIN = ['training:admin'];
 const STAFF = ['training:certifications:edit'];
@@ -32,16 +27,18 @@ async function setUp() {
 	const { users } = await seedStudent(db);
 	const ctrs = fakeVatusaRecords(RECORDS);
 	vi.stubGlobal('fetch', identityBeside(ctrs.fetch, { users }).fetch);
-	vi.spyOn(console, 'info').mockImplementation(() => {});
 	return { db, ctrs };
 }
 
 async function run(db: ReturnType<typeof testDb>, viewer: { cid: string; roles?: string[] }) {
-	return (await load({
-		locals: { db, session: testSession({ cid: viewer.cid }, viewer.roles ?? []) },
-		params: { cid: STUDENT.cid },
-		platform: { env: ENV }
-	} as unknown as Parameters<typeof load>[0])) as any;
+	return (await load(
+		loadEvent({
+			db,
+			session: testSession({ cid: viewer.cid }, viewer.roles ?? []),
+			params: { cid: STUDENT.cid },
+			env: ENV
+		})
+	)) as any;
 }
 
 const ids = (data: any) => data.records?.map((record: any) => record.id);
@@ -113,7 +110,6 @@ describe('/students/[cid] training records', () => {
 	it('loads the rest of the page, with no records, when VATUSA is down', async () => {
 		const { db, ctrs } = await setUp();
 		ctrs.answer('list', 'down');
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 
 		const data = await run(db, { cid: VIEWER, roles: ADMIN });
 		expect(data.records).toEqual([]);
@@ -152,7 +148,6 @@ describe('/students/[cid] training records', () => {
 		const { db, ctrs } = await setUp();
 		await seedSecondRequest(db);
 		ctrs.answer('list', 'down');
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 
 		const data = await run(db, { cid: VIEWER, roles: ADMIN });
 		expect(data.vatusaReadable).toBe(false);

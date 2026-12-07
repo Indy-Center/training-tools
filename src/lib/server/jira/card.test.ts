@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { JiraConfig } from './client';
 import { distinctTransitions, fetchCard, fetchTransitions } from './card';
 import { JIRA_FIELDS } from './fields';
@@ -21,10 +21,6 @@ function stubJira(body: unknown, status = 200) {
 	vi.stubGlobal('fetch', fetch);
 	return fetch;
 }
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-});
 
 const transition = (id: string, name: string, to: string) => ({
 	id,

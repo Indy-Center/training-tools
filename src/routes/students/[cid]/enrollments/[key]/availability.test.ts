@@ -1,14 +1,22 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
-import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
-import { CMS_ENV, fakeCms } from '$lib/testing/cms';
+import { fakeCms } from '$lib/testing/cms';
+import { TEST_ENV, formEvent, loadEvent } from '$lib/testing/event';
 import { routeFetch } from '$lib/testing/fetch';
-import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
-import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
+import { identityBeside, testSession, type Reply } from '$lib/testing/identity';
+import { fakeBoard } from '$lib/testing/jira';
 import { fakeLarry } from '$lib/testing/larry';
-import { STUDENT, TEACHER, seedStudent } from '$lib/testing/seed';
+import {
+	ADMIN,
+	COVER,
+	STUDENT,
+	TEACHER,
+	requestOnFile,
+	seedCover,
+	seedStudent,
+	setRequest
+} from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { JIRA_FIELDS, JIRA_NOTIFICATION_OPTIONS } from '$lib/server/jira/fields';
 import { actions, load } from './+page.server';
@@ -21,8 +29,6 @@ import { actions, load } from './+page.server';
  */
 
 const NOW = new Date('2026-11-20T18:00:00Z');
-const COVER = { cid: '1000002', initials: 'CV' };
-const ADMIN = { cid: '3000001', name: 'Pat Admin' };
 
 let db: Database;
 let trk: ReturnType<typeof fakeBoard>;
@@ -33,42 +39,24 @@ let users: Record<string, Reply>;
 
 beforeEach(async () => {
 	vi.useFakeTimers({ toFake: ['Date'], now: NOW });
-	vi.spyOn(console, 'info').mockImplementation(() => {});
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	db = testDb();
 	const seeded = await seedStudent(db, {
 		request: { availability: 'Weekends', notificationPreference: 'discord' }
 	});
-	const cover = await seedStudent(db, {
-		member: null,
-		request: null,
-		teacher: { cid: COVER.cid, initials: COVER.initials },
-		teacherMember: { firstName: 'Kim', lastName: 'Cover' }
-	});
+	const cover = await seedCover(db);
 	users = { ...seeded.users, ...cover.users };
 	trk = fakeBoard({
 		'TRK-1': { status: 'In Training', fields: { [JIRA_FIELDS.availability]: 'Weekends' } }
 	});
 	larry = fakeLarry();
-	env = { ...JIRA_ENV, ...IDENTITY_ENV, ...CMS_ENV, LARRY: larry.binding };
+	env = { ...TEST_ENV, LARRY: larry.binding };
 	vi.stubGlobal(
 		'fetch',
 		identityBeside(routeFetch(trk, fakeVatusaRecords({}), fakeCms()), { users }).fetch
 	);
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.useRealTimers();
-	vi.restoreAllMocks();
-});
-
-const setRequest = (values: Partial<InsertEnrollment>) =>
-	db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, 'req-1'));
-
-const row = async () =>
-	(await db.select().from(enrollmentsTable).where(eq(enrollmentsTable.id, 'req-1')))[0];
+const row = () => requestOnFile(db);
 
 const ADMIN_ROLES = ['training:admin'];
 
@@ -78,27 +66,29 @@ function edit(
 	who: { cid: string; name?: string } = ADMIN,
 	roles: string[] = ADMIN_ROLES
 ): Promise<any> {
-	const body = new FormData();
-	for (const [name, value] of Object.entries({ id: 'req-1', ...fields })) body.set(name, value);
-	return actions.editAvailabilityAndContact!({
-		locals: { db, session: testSession(who, roles) },
-		platform: { env },
-		params: { cid: STUDENT.cid, key: 'TRK-1' },
-		request: new Request('https://training.test/x?/editAvailabilityAndContact', {
-			method: 'POST',
-			body
-		})
-	} as unknown as Parameters<
-		NonNullable<typeof actions.editAvailabilityAndContact>
-	>[0]) as Promise<any>;
+	return actions.editAvailabilityAndContact!(
+		formEvent(
+			{ id: 'req-1', ...fields },
+			{
+				db,
+				session: testSession(who, roles),
+				env,
+				params: { cid: STUDENT.cid, key: 'TRK-1' },
+				url: 'https://training.test/x?/editAvailabilityAndContact'
+			}
+		)
+	) as Promise<any>;
 }
 
 async function page(cid: string, roles: string[]) {
-	return (await load({
-		locals: { db, session: testSession({ cid }, roles) },
-		params: { cid: STUDENT.cid, key: 'TRK-1' },
-		platform: { env }
-	} as unknown as Parameters<typeof load>[0])) as any;
+	return (await load(
+		loadEvent({
+			db,
+			session: testSession({ cid }, roles),
+			params: { cid: STUDENT.cid, key: 'TRK-1' },
+			env
+		})
+	)) as any;
 }
 
 const NEW = { availability: 'Weeknights after 7pm', notificationPreference: 'email' };
@@ -159,7 +149,7 @@ describe('?/editAvailabilityAndContact: who may', () => {
 		});
 
 		it('refuses the older teacher, and lets the one whose CID the request holds save', async () => {
-			await setRequest({ teacherCid: TEACHER.cid });
+			await setRequest(db, { teacherCid: TEACHER.cid });
 
 			expect(await edit(NEW, { cid: OLDER }, [])).toMatchObject({ status: 404 });
 			expect((await row()).availability).toBe('Weekends');
@@ -234,7 +224,7 @@ describe('?/editAvailabilityAndContact: what is saved', () => {
 
 	for (const status of ['waitlist', 'in-training', 'needs-catp'] as const) {
 		it(`saves at ${status}`, async () => {
-			await setRequest({ status });
+			await setRequest(db, { status });
 			trk = fakeBoard({ 'TRK-1': { status: 'In Training' } });
 			vi.stubGlobal('fetch', identityBeside(routeFetch(trk), { users: {} }).fetch);
 
@@ -244,7 +234,7 @@ describe('?/editAvailabilityAndContact: what is saved', () => {
 
 	for (const status of ['rating-exam', 'certification-update', 'completed'] as const) {
 		it(`refuses at ${status} with a 404`, async () => {
-			await setRequest({ status });
+			await setRequest(db, { status });
 
 			expect(await edit(NEW)).toMatchObject({ status: 404 });
 			expect((await row()).availability).toBe('Weekends');
@@ -259,7 +249,7 @@ describe('the page offers it', () => {
 	});
 
 	it('not to another teacher', async () => {
-		await setRequest({ teacher: COVER.initials });
+		await setRequest(db, { teacher: COVER.initials });
 		expect((await page(COVER.cid, [])).mayEditAvailability).toBe(true);
 		expect((await page(TEACHER.cid, [])).mayEditAvailability).toBe(false);
 	});
@@ -279,7 +269,7 @@ describe('the page offers it', () => {
 
 	it('not to staff without admin, and not once training is past', async () => {
 		expect((await page('3000002', ['training:students:manage'])).mayEditAvailability).toBe(false);
-		await setRequest({ status: 'rating-exam' });
+		await setRequest(db, { status: 'rating-exam' });
 		expect((await page('3000001', ADMIN_ROLES)).mayEditAvailability).toBe(false);
 	});
 });

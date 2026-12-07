@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
-import { CMS_ENV, fakeCms } from '$lib/testing/cms';
+import { fakeCms } from '$lib/testing/cms';
+import { loadEvent, thrownBy } from '$lib/testing/event';
 import { routeFetch } from '$lib/testing/fetch';
-import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
-import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
+import { identityBeside, testSession, type Reply } from '$lib/testing/identity';
+import { fakeBoard } from '$lib/testing/jira';
 import { STUDENT, TEACHER, seedGradesheet, seedStudent } from '$lib/testing/seed';
 import { load } from './+page.server';
 
@@ -24,15 +25,10 @@ const UNQUALIFIED = { cid: '1000003', initials: 'UQ' };
 
 let db: Database;
 let cms: ReturnType<typeof fakeCms>;
-const env = { ...IDENTITY_ENV, ...CMS_ENV, ...JIRA_ENV } as unknown as Partial<Env>;
 
 beforeEach(async () => {
 	db = testDb();
 	vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'info').mockImplementation(() => {});
-	vi.spyOn(console, 'log').mockImplementation(() => {});
 	const seeded = await seedStudent(db, {
 		request: { status: 'in-training', editionId: 'x-gc-v1', editionNumber: 1 }
 	});
@@ -49,27 +45,8 @@ beforeEach(async () => {
 	vi.stubGlobal('fetch', identityBeside(routeFetch(cms, trk), { users }).fetch);
 });
 
-afterEach(() => {
-	vi.useRealTimers();
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
 function open(session = ADMIN, key = 'TRK-1'): Promise<any> {
-	return load({
-		locals: { db, session },
-		platform: { env },
-		params: { cid: STUDENT.cid, key }
-	} as unknown as Parameters<typeof load>[0]) as Promise<any>;
-}
-
-async function refusal(promise: Promise<unknown>) {
-	try {
-		await promise;
-	} catch (thrown) {
-		return thrown as { status: number; body?: { message: string } };
-	}
-	throw new Error('expected the load to refuse');
+	return load(loadEvent({ db, session, params: { cid: STUDENT.cid, key } })) as Promise<any>;
 }
 
 /** X-GC-1 below the minimum, then passed on a repeat; and another request's lesson. */
@@ -168,14 +145,14 @@ describe('/students/[cid]/enrollments/[key]/report', () => {
 	])('is a 404 to %s', async (_, session) => {
 		await seedLessons();
 
-		const thrown = await refusal(open(session));
+		const thrown = await thrownBy(open(session));
 
 		expect(thrown.status).toBe(404);
 		expect(thrown.body?.message).toBe('No enrollment in the app for TRK-1.');
 	});
 
 	it('is a 404 for a key that isn’t this controller’s request', async () => {
-		const thrown = await refusal(open(ADMIN, 'TRK-9'));
+		const thrown = await thrownBy(open(ADMIN, 'TRK-9'));
 
 		expect(thrown.status).toBe(404);
 		expect(thrown.body?.message).toBe('No enrollment in the app for TRK-9.');

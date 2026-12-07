@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -21,8 +21,6 @@ let platform: App.Platform;
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	larry = fakeLarry();
 	pending = [];
 	platform = {
@@ -31,8 +29,6 @@ beforeEach(async () => {
 	} as unknown as App.Platform;
 	await db.insert(rosterMembersTable).values(rosterMember({ cid: '1000200' }));
 });
-
-afterEach(() => vi.restoreAllMocks());
 
 const own = {
 	cid: '1000200',

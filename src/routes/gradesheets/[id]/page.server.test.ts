@@ -12,6 +12,7 @@ import { gradesheetsTable } from '$lib/db/schema/gradesheets';
 import { NOTES_LIMIT_BYTES } from '$lib/gradesheet-ctrs';
 import { LESSON_RESULT } from '$lib/lesson-result';
 import type { LessonResult } from '$lib/passing';
+import { loadEvent } from '$lib/testing/event';
 import { testSession } from '$lib/testing/identity';
 import { rosterMember, seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
 import { rosterMembersTable } from '$lib/db/schema/roster';
@@ -41,11 +42,14 @@ type Loaded = {
 let db: Database;
 
 const loadAs = async (cid: string, roles: string[] = [], id = 'sheet-1', query = '') =>
-	(await load({
-		locals: { db, session: testSession({ cid }, roles) },
-		params: { id },
-		url: new URL(`https://training.example.com/gradesheets/${id}${query}`)
-	} as unknown as Parameters<typeof load>[0])) as Loaded;
+	(await load(
+		loadEvent({
+			db,
+			session: testSession({ cid }, roles),
+			params: { id },
+			url: `https://training.example.com/gradesheets/${id}${query}`
+		})
+	)) as Loaded;
 
 /** Another teacher on the roster, with this level on S-GC (none when null). */
 async function teacher(
@@ -273,11 +277,9 @@ describe('/gradesheets/[id]', () => {
 	});
 
 	it('answers 401 with no session', async () => {
-		await expect(
-			load({ locals: { db, session: null }, params: { id: 'sheet-1' } } as unknown as Parameters<
-				typeof load
-			>[0])
-		).rejects.toMatchObject({ status: 401 });
+		await expect(load(loadEvent({ db, params: { id: 'sheet-1' } }))).rejects.toMatchObject({
+			status: 401
+		});
 	});
 
 	it('shows an incomplete gradesheet as Incomplete, with not passed’s badge', async () => {

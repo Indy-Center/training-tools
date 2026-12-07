@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -34,8 +34,6 @@ let refusing: boolean;
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	refusing = false;
 	trk = fakeBoard({ 'TRK-1': { status: 'In Training' } });
 	trk.fail(
@@ -46,11 +44,6 @@ beforeEach(async () => {
 	const vatusa = fakeVatusaRecords({}, { nextId: 70_001 });
 	vi.stubGlobal('fetch', routeFetch(vatusa, trk));
 	await seedStudent(db, { request: { status: 'in-training' } });
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 /** A gradesheet that recommended its student for the rating exam, its move refused once. */

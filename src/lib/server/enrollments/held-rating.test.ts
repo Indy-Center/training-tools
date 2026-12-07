@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -8,7 +8,7 @@ import { rosterMembersTable } from '$lib/db/schema/roster';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { routeFetch } from '$lib/testing/fetch';
 import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
-import { rosterMember } from '$lib/testing/seed';
+import { requestOnFile, rosterMember } from '$lib/testing/seed';
 import { applyCertificationUpdate, completeTraining } from './completion';
 
 /**
@@ -28,8 +28,6 @@ let trk: ReturnType<typeof fakeBoard>;
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'log').mockImplementation(() => {});
 	await db.insert(enrollmentsTable).values({
 		id: 'req-1',
 		cid: CID,
@@ -45,13 +43,7 @@ beforeEach(async () => {
 	vi.stubGlobal('fetch', routeFetch(trk));
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
-const request = async () =>
-	(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, 'req-1') }))!;
+const request = () => requestOnFile(db);
 const certifications = async () =>
 	(await db.select().from(certificationsTable).where(eq(certificationsTable.cid, CID))).map(
 		(row) => row.code

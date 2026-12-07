@@ -4,17 +4,13 @@ import { testDb } from '$lib/server/test-db';
 import { certificationsTable } from '$lib/db/schema/certifications';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { teachersTable } from '$lib/db/schema/teachers';
+import { loadEvent } from '$lib/testing/event';
 import { cookieJar, testSession } from '$lib/testing/identity';
 import { seedGradesheet } from '$lib/testing/seed';
 import { load } from './+layout.server';
 
-type LoadEvent = Parameters<typeof load>[0];
-
 function visit(cookies: Record<string, string> = {}) {
-	return load({
-		locals: { db: testDb(), session: null },
-		cookies: cookieJar(cookies).cookies
-	} as unknown as LoadEvent);
+	return load(loadEvent({ db: testDb(), env: {}, cookies: cookieJar(cookies).cookies }));
 }
 
 describe('the root layout load, on the time zone', () => {
@@ -41,10 +37,14 @@ describe('the root layout load, on whether there are records to link to', () => 
 	const CID = '1000301';
 
 	function visitAs(db: Database) {
-		return load({
-			locals: { db, session: testSession({ cid: CID }) },
-			cookies: cookieJar().cookies
-		} as unknown as LoadEvent);
+		return load(
+			loadEvent({
+				db,
+				session: testSession({ cid: CID }),
+				env: {},
+				cookies: cookieJar().cookies
+			})
+		);
 	}
 
 	it('is false for a member with no gradesheet and no open request', async () => {
@@ -104,10 +104,14 @@ describe('the root layout load, for a teacher whose own request is at Audit', ()
 	});
 
 	function visitAs() {
-		return load({
-			locals: { db, session: testSession({ cid: CID }) },
-			cookies: cookieJar().cookies
-		} as unknown as LoadEvent);
+		return load(
+			loadEvent({
+				db,
+				session: testSession({ cid: CID }),
+				env: {},
+				cookies: cookieJar().cookies
+			})
+		);
 	}
 
 	it('counts the audited course as held, so the site opens on /teach', async () => {

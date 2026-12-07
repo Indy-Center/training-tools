@@ -11,8 +11,10 @@ import type {
 	GradePoint,
 	GradingScale,
 	LessonPlan,
+	LessonPlanTask,
 	Module
 } from '$lib/server/cms/courseware-schema';
+import type { GradeMark } from '$lib/grading';
 import { failWith, type Failure, type FakeService } from './fetch';
 
 export const CMS_URL = 'https://cms.test';
@@ -28,6 +30,24 @@ export function fakeGradePoint(position: number, overrides: Partial<GradePoint> 
 		label: ['Not yet', 'Nearly', 'Steady', 'Sharp'][position - 1] ?? `Point ${position}`,
 		description: `Made-up description of point ${position}.`,
 		number: position,
+		...overrides
+	};
+}
+
+/** A grade point as a gradesheet keeps a mark: `fakeGradePoint`'s position, number and label. */
+export function fakeMark(position: number): Exclude<GradeMark, 'not-observed'> {
+	const { label, number } = fakeGradePoint(position);
+	return { position, number, label };
+}
+
+/** A made-up plan task: graded (it has statements) and required unless told otherwise. */
+export function fakePlanTask(id: string, overrides: Partial<LessonPlanTask> = {}): LessonPlanTask {
+	return {
+		id,
+		task: { id: `cat-${id}`, number: `1.${id}`, name: `Made-up task ${id}` },
+		required: true,
+		statements: { knowledge: 'Knows it.', skill: 'Does it.' },
+		teacherNotes: '',
 		...overrides
 	};
 }

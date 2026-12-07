@@ -1,9 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { loggedRequestEvents } from '$lib/testing/activity';
-import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { claimExam, failExam } from '$lib/server/enrollments/completion';
 import { allowExaminer } from '$lib/server/enrollments/allow-examiner';
 import { clearAllowedExaminers } from '$lib/server/enrollments/examiners';
@@ -11,11 +9,21 @@ import { identityReads } from '$lib/server/teachers';
 import { applyIssueMove } from '$lib/server/enrollments/status-sync';
 import { TEACHER_FIELD, type JiraStatusIssue } from '$lib/server/jira/status';
 import { routeFetch } from '$lib/testing/fetch';
-import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
-import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
+import { TEST_ENV, formEvent, loadEvent } from '$lib/testing/event';
+import { identityBeside, testSession, type Reply } from '$lib/testing/identity';
+import { fakeBoard } from '$lib/testing/jira';
 import { fakeLarry } from '$lib/testing/larry';
-import { STUDENT, TEACHER, seedStudent } from '$lib/testing/seed';
-import { CMS_ENV, fakeCms } from '$lib/testing/cms';
+import {
+	ADMIN,
+	COVER,
+	STUDENT,
+	TEACHER,
+	requestOnFile,
+	seedCover,
+	seedStudent,
+	setRequest
+} from '$lib/testing/seed';
+import { fakeCms } from '$lib/testing/cms';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { actions, load } from './+page.server';
 
@@ -28,15 +36,8 @@ import { actions, load } from './+page.server';
  * evaluator, gave 75%. Every person is made up.
  */
 
-const ADMIN = { cid: '3000001', name: 'Pat Admin' };
-const COVER = { cid: '1000002', initials: 'CV' };
 const NOW = new Date('2026-12-01T15:00:00Z');
-const KEYED = {
-	...IDENTITY_ENV,
-	...CMS_ENV,
-	...JIRA_ENV,
-	VATUSA_API_KEY: 'made-up-key'
-} as unknown as Partial<Env>;
+const KEYED = { ...TEST_ENV, VATUSA_API_KEY: 'made-up-key' } as unknown as Partial<Env>;
 
 let db: Database;
 let board: ReturnType<typeof fakeBoard>;
@@ -46,17 +47,8 @@ let env: Partial<Env>;
 beforeEach(async () => {
 	db = testDb();
 	vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'log').mockImplementation(() => {});
 	const seeded = await seedStudent(db, { request: { status: 'rating-exam' } });
-	const cover = await seedStudent(db, {
-		member: null,
-		request: null,
-		teacher: { cid: COVER.cid, initials: COVER.initials },
-		teacherMember: { firstName: 'Kim', lastName: 'Cover' },
-		qualification: { level: 'evaluator' }
-	});
+	const cover = await seedCover(db, { qualification: { level: 'evaluator' } });
 	const users: Record<string, Reply> = { ...seeded.users, ...cover.users };
 	larry = fakeLarry();
 	env = { ...KEYED, LARRY: larry.binding } as unknown as Partial<Env>;
@@ -70,40 +62,22 @@ beforeEach(async () => {
 	vi.stubGlobal('fetch', identityBeside(routeFetch(fakeCms(), board, vatusa), { users }).fetch);
 });
 
-afterEach(() => {
-	vi.useRealTimers();
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
-const setRequest = (values: Partial<InsertEnrollment>) =>
-	db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, 'req-1'));
-const request = async () =>
-	(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, 'req-1') }))!;
+const request = async () => (await requestOnFile(db))!;
 
 /** A POST to `?/allowExaminer`, by someone holding `roles`. */
 function allow(fields: Record<string, string>, roles: string[] = ['training:admin']): Promise<any> {
-	const body = new FormData();
-	body.set('id', 'req-1');
-	for (const [name, value] of Object.entries(fields)) body.set(name, value);
-	return actions.allowExaminer!({
-		locals: { db, session: testSession(ADMIN, roles) },
-		platform: { env },
-		params: { cid: STUDENT.cid, key: 'TRK-1' },
-		request: new Request(
-			'https://training.test/students/1000100/enrollments/TRK-1?/allowExaminer',
-			{ method: 'POST', body }
+	return actions.allowExaminer!(
+		formEvent(
+			{ id: 'req-1', ...fields },
+			{
+				db,
+				session: testSession(ADMIN, roles),
+				env,
+				params: { cid: STUDENT.cid, key: 'TRK-1' },
+				url: 'https://training.test/students/1000100/enrollments/TRK-1?/allowExaminer'
+			}
 		)
-	} as unknown as Parameters<NonNullable<typeof actions.allowExaminer>>[0]) as Promise<any>;
-}
-
-async function refusal(promise: Promise<unknown>) {
-	try {
-		await promise;
-	} catch (thrown) {
-		return thrown as { status: number; location?: string };
-	}
-	throw new Error('expected the action to refuse');
+	) as Promise<any>;
 }
 
 const OK = { teacher: COVER.cid, approved: 'on' };
@@ -204,7 +178,7 @@ describe('?/allowExaminer', () => {
 
 	it('still says a request that left Rating Exam meanwhile is no longer there', async () => {
 		const read = await request();
-		await setRequest({ status: 'needs-catp' });
+		await setRequest(db, { status: 'needs-catp' });
 		const result = await allowExaminer(env, db, identityReads(env), read, {
 			teacherCid: COVER.cid,
 			confirmed: true,
@@ -230,12 +204,12 @@ describe('?/allowExaminer', () => {
 	});
 
 	it('is refused at any other stage, and at Audit, writing nothing', async () => {
-		await setRequest({ status: 'in-training' });
+		await setRequest(db, { status: 'in-training' });
 		expect(await allow(OK)).toEqual({
 			status: 409,
 			data: { sheetError: 'Allow an examiner is for a request at Rating Exam.' }
 		});
-		await setRequest({ status: 'certification-update' });
+		await setRequest(db, { status: 'certification-update' });
 		expect(await allow(OK)).toEqual({
 			status: 409,
 			data: { sheetError: 'This request is at Audit, so it can only be completed.' }
@@ -246,11 +220,14 @@ describe('?/allowExaminer', () => {
 
 /** The page as someone holding `roles` loads it. */
 async function loadAs(roles: string[] = ['training:admin']): Promise<any> {
-	return load({
-		locals: { db, session: testSession(ADMIN, roles) },
-		platform: { env },
-		params: { cid: STUDENT.cid, key: 'TRK-1' }
-	} as unknown as Parameters<typeof load>[0]);
+	return load(
+		loadEvent({
+			db,
+			session: testSession(ADMIN, roles),
+			env,
+			params: { cid: STUDENT.cid, key: 'TRK-1' }
+		})
+	);
 }
 
 describe('the request page: allowing an examiner', () => {
@@ -270,7 +247,7 @@ describe('the request page: allowing an examiner', () => {
 
 	it('offers nobody else, and nothing off the exam stage', async () => {
 		expect((await loadAs(['training:students:manage'])).allow).toBeNull();
-		await setRequest({ status: 'in-training' });
+		await setRequest(db, { status: 'in-training' });
 		expect((await loadAs()).allow).toBeNull();
 	});
 
@@ -286,7 +263,7 @@ describe('the request page: allowing an examiner', () => {
 			fields: { status: { name: status }, [TEACHER_FIELD]: { value: TEACHER.initials } }
 		});
 		await allow(OK);
-		await setRequest({ reInstructor: COVER.initials });
+		await setRequest(db, { reInstructor: COVER.initials });
 
 		expect(await failExam(db, env, await request(), cover)).toEqual({ ok: true });
 		await applyIssueMove(db, card('Needs CATP'), null, NOW);

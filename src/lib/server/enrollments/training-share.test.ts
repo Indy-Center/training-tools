@@ -1,12 +1,17 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
-import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { testDb } from '$lib/server/test-db';
 import type { CtrsRecord } from '$lib/server/ctrs-records';
 import { gradesheetLink } from '$lib/gradesheet-ctrs';
 import { routeFetch } from '$lib/testing/fetch';
-import { seedGradesheet, seedStudent, STUDENT as SEEDED, TEACHER } from '$lib/testing/seed';
+import {
+	requestOnFile,
+	seedGradesheet,
+	seedStudent,
+	setRequest,
+	STUDENT as SEEDED,
+	TEACHER
+} from '$lib/testing/seed';
 import { fakeVatusaRecords, type SeededRecord } from '$lib/testing/vatusa';
 import { TEACHER_FIELD, type JiraStatusIssue } from '$lib/server/jira/status';
 import { applyIssueMove } from './status-sync';
@@ -283,16 +288,10 @@ describe('readTrainingShares', () => {
 
 	beforeEach(() => {
 		db = testDb();
-		vi.spyOn(console, 'warn').mockImplementation(() => {});
 		vatusa = fakeVatusaRecords({
 			[STUDENT]: [lesson(71_001, AB), lesson(71_002, CD, { duration: '03:00:00' })]
 		});
 		vi.stubGlobal('fetch', routeFetch(vatusa));
-	});
-
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
 	});
 
 	it('reads VATUSA live', async () => {
@@ -466,8 +465,6 @@ describe('saved shares go when the card leaves Rating Exam', () => {
 
 	beforeEach(async () => {
 		db = testDb();
-		vi.spyOn(console, 'error').mockImplementation(() => {});
-		vi.spyOn(console, 'warn').mockImplementation(() => {});
 		await seedStudent(db, { request: { status: 'rating-exam' } });
 		await saveShares(
 			db,
@@ -475,10 +472,6 @@ describe('saved shares go when the card leaves Rating Exam', () => {
 			{ known: true, totalSeconds: 10, byTeacher: new Map([[String(AB), 10]]) },
 			NOW
 		);
-	});
-
-	afterEach(() => {
-		vi.restoreAllMocks();
 	});
 
 	it('stays while the card is read back at Rating Exam', async () => {
@@ -502,15 +495,10 @@ describe('saved shares go when the card leaves Rating Exam', () => {
 	// A training admin's allowance is for this exam alone.
 	describe('and so do the allowed examiners', () => {
 		const allowed = [{ cid: String(AB), by: '3000001', at: NOW.getTime() }];
-		const kept = async () =>
-			(await db.select().from(enrollmentsTable).where(eq(enrollmentsTable.id, 'req-1')))[0]
-				.allowedExaminers;
+		const kept = async () => (await requestOnFile(db)).allowedExaminers;
 
 		beforeEach(async () => {
-			await db
-				.update(enrollmentsTable)
-				.set({ allowedExaminers: allowed })
-				.where(eq(enrollmentsTable.id, 'req-1'));
+			await setRequest(db, { allowedExaminers: allowed });
 		});
 
 		it('stay while the card is read back at Rating Exam', async () => {

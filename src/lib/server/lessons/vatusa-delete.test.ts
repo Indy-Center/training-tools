@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -55,15 +55,9 @@ const voided = (over: Partial<InsertGradesheet> = {}) =>
 beforeEach(async () => {
 	db = testDb();
 	larry = fakeLarry();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
 	vatusa = fakeVatusaRecords({ [STUDENT.cid]: [record()] }, { nextId: 80_000 });
 	vi.stubGlobal('fetch', routeFetch(vatusa));
 	await seedStudent(db, { request: { status: 'in-training' } });
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 describe('deleteVoidedRecord', () => {

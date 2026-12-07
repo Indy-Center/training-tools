@@ -1,12 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
-import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { ownTimelineSteps, type OwnEdition } from '$lib/server/enrollments/own-request';
 import { panelGradesheets } from '$lib/server/training-records';
 import { testSession } from '$lib/testing/identity';
-import { seedGradesheet, seedStudent, STUDENT } from '$lib/testing/seed';
+import { requestOnFile, seedGradesheet, seedStudent, setRequest, STUDENT } from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { filedLessons, getGradesheet, lastLesson, namedLessons } from './gradesheets';
 
@@ -40,19 +38,10 @@ beforeEach(async () => {
 	await seedGradesheet(db, second);
 });
 
-afterEach(() => vi.unstubAllGlobals());
-
-const changeCourse = () =>
-	db
-		.update(enrollmentsTable)
-		.set({ course: 'S-LC', lessonPasses: {} })
-		.where(eq(enrollmentsTable.id, 'req-1'));
+const changeCourse = () => setRequest(db, { course: 'S-LC', lessonPasses: {} });
 
 const timeline = async () => {
-	const [request] = await db
-		.select()
-		.from(enrollmentsTable)
-		.where(eq(enrollmentsTable.id, 'req-1'));
+	const request = await requestOnFile(db);
 	const steps = await ownTimelineSteps(
 		{ VATUSA_API_KEY: 'made-up-key' },
 		db,

@@ -1,13 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
-import { enrollmentsTable } from '$lib/db/schema/enrollments';
+import { describe, expect, it, vi } from 'vitest';
 import { planStandings } from '$lib/passing';
 import { ownTimelineSteps, type OwnEdition } from '$lib/server/enrollments/own-request';
 import { readOwnRecords } from '$lib/server/own-records';
 import { testDb } from '$lib/server/test-db';
 import { panelGradesheets } from '$lib/server/training-records';
 import { testSession } from '$lib/testing/identity';
-import { seedGradesheet, seedStudent, STUDENT } from '$lib/testing/seed';
+import { requestOnFile, seedGradesheet, seedStudent, setRequest, STUDENT } from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { getGradesheet, lastLesson, namedLessons } from './gradesheets';
 
@@ -16,8 +14,6 @@ import { getGradesheet, lastLesson, namedLessons } from './gradesheets';
  * shows `gradesheets.result` as stored, and none judges it again from the
  * lines. In-memory D1; VATUSA faked at `fetch`. Everything is made up.
  */
-
-afterEach(() => vi.unstubAllGlobals());
 
 const ENV = { VATUSA_API_KEY: 'made-up-key' };
 const NOW = new Date('2026-11-20T18:00:00Z');
@@ -102,10 +98,7 @@ describe('each reader that shows a result reads the same value for the same grad
 			['gradesheet:sheet-2', 'Not passed']
 		]);
 
-		const [request] = await db
-			.select()
-			.from(enrollmentsTable)
-			.where(eq(enrollmentsTable.id, 'req-1'));
+		const request = await requestOnFile(db);
 		const steps = await ownTimelineSteps(
 			ENV,
 			db,
@@ -126,14 +119,8 @@ describe('each reader that shows a result reads the same value for the same grad
 
 	it('the timeline lists a plan as passed by the request’s passes, not by its lessons', async () => {
 		const db = await seed();
-		await db
-			.update(enrollmentsTable)
-			.set({ lessonPasses: { 'plan-x-gc-1': 'sheet-1' } })
-			.where(eq(enrollmentsTable.id, 'req-1'));
-		const [request] = await db
-			.select()
-			.from(enrollmentsTable)
-			.where(eq(enrollmentsTable.id, 'req-1'));
+		await setRequest(db, { lessonPasses: { 'plan-x-gc-1': 'sheet-1' } });
+		const request = await requestOnFile(db);
 
 		const steps = await ownTimelineSteps(
 			ENV,

@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { testDb } from '$lib/server/test-db';
+import { loadEvent } from '$lib/testing/event';
 import { testSession } from '$lib/testing/identity';
 import { seedGradesheet, seedStudent, STUDENT } from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
@@ -7,9 +8,7 @@ import type { readOwnRecords } from '$lib/server/own-records';
 import { load as loadList } from './+page.server';
 import { load as loadOne } from './[id]/+page.server';
 
-afterEach(() => vi.unstubAllGlobals());
-
-const platform = { env: { VATUSA_API_KEY: 'made-up-key' } };
+const env = { VATUSA_API_KEY: 'made-up-key' };
 const session = testSession({ cid: STUDENT.cid });
 
 async function setup() {
@@ -22,24 +21,16 @@ async function setup() {
 		]
 	});
 	vi.stubGlobal('fetch', ctrs.fetch);
-	vi.spyOn(console, 'error').mockImplementation(() => {});
 	return { db, ctrs };
 }
 
 const list = async (db: Awaited<ReturnType<typeof setup>>['db'], signedIn = true) =>
-	(await loadList({
-		locals: { db, session: signedIn ? session : null },
-		platform
-	} as unknown as Parameters<typeof loadList>[0])) as unknown as Awaited<
-		ReturnType<typeof readOwnRecords>
-	>;
+	(await loadList(
+		loadEvent({ db, session: signedIn ? session : null, env })
+	)) as unknown as Awaited<ReturnType<typeof readOwnRecords>>;
 
 const one = (db: Awaited<ReturnType<typeof setup>>['db'], id: string) =>
-	loadOne({
-		locals: { db, session },
-		params: { id },
-		platform
-	} as unknown as Parameters<typeof loadOne>[0]);
+	loadOne(loadEvent({ db, session, env, params: { id } }));
 
 describe('/records', () => {
 	it('lists the signed-in student’s records', async () => {

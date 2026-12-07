@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { formEvent, loadEvent } from '$lib/testing/event';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { teachersTable } from '$lib/db/schema/teachers';
 import { FACILITY_ID } from '$lib/config';
@@ -41,7 +42,6 @@ const member = (cid: string, firstName: string, lastName: string) => ({
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
 	vi.stubGlobal(
 		'fetch',
 		fakeIdentity({ users: usersWithInitials({ [TEACHER]: 'WQ', [OTHER]: 'ZD' }) }).fetch
@@ -60,35 +60,31 @@ beforeEach(async () => {
 		]);
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
 const admin = testSession({ cid: ADMIN, name: 'Ada Mins' }, [Role.ADMIN]);
 const self = testSession({ cid: TEACHER, name: 'Wren Quill' });
 
 async function comment(session: ReturnType<typeof testSession>, text: string, cid = TEACHER) {
 	const jar = cookieJar();
-	const result = await actions.comment({
-		locals: { db, session },
-		params: { cid },
-		platform: { env: IDENTITY_ENV },
-		cookies: jar.cookies,
-		request: new Request(`https://training.test/teachers/${cid}?/comment`, {
-			method: 'POST',
-			body: new URLSearchParams({ comment: text })
-		})
-	} as unknown as Parameters<typeof actions.comment>[0]);
+	const result = await actions.comment(
+		formEvent(
+			{ comment: text },
+			{
+				db,
+				session,
+				params: { cid },
+				env: IDENTITY_ENV,
+				cookies: jar.cookies,
+				url: `https://training.test/teachers/${cid}?/comment`
+			}
+		)
+	);
 	return { result, jar };
 }
 
 async function read(session: ReturnType<typeof testSession>) {
-	return (await load({
-		locals: { db, session },
-		params: { cid: TEACHER },
-		platform: { env: IDENTITY_ENV }
-	} as unknown as Parameters<typeof load>[0])) as Exclude<Awaited<ReturnType<typeof load>>, void>;
+	return (await load(
+		loadEvent({ db, session, params: { cid: TEACHER }, env: IDENTITY_ENV })
+	)) as Exclude<Awaited<ReturnType<typeof load>>, void>;
 }
 
 const refused = (promise: Promise<unknown>, status: number) =>
@@ -106,11 +102,9 @@ describe('/teachers/{cid} ?/comment', () => {
 			[ADMIN, 'Steady on the frequency']
 		]);
 
-		const student = (await studentLoad({
-			locals: { db, session: admin },
-			params: { cid: TEACHER },
-			platform: { env: IDENTITY_ENV }
-		} as unknown as Parameters<typeof studentLoad>[0])) as {
+		const student = (await studentLoad(
+			loadEvent({ db, session: admin, params: { cid: TEACHER }, env: IDENTITY_ENV })
+		)) as {
 			timeline: { kind: string; detail: string | null }[];
 		};
 		expect(student.timeline[0]).toMatchObject({

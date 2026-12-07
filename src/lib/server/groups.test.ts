@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { certificationsTable } from '$lib/db/schema/certifications';
 import { teachersTable } from '$lib/db/schema/teachers';
@@ -62,11 +62,6 @@ const TEACHERS: Record<string, Reply> = {
 
 beforeEach(() => {
 	identity(TEACHERS);
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 describe('readGroups', () => {
@@ -232,7 +227,6 @@ describe('readGroups', () => {
 	});
 
 	it('holds every teacher group when one lookup failed, and serves credential groups as usual', async () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		// A removed teacher's lookup: any teacher's failure holds them all.
 		identity({ ...TEACHERS, '1000102': 500 });
 		const { groups } = await readGroups(db, env);
@@ -249,7 +243,6 @@ describe('readGroups', () => {
 	});
 
 	it("holds the newer holder's group while the older holder's lookup is failing", async () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		await addNewerTeacher();
 		identity({
 			...TEACHERS,

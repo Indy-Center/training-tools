@@ -1,13 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
-import { enrollmentsTable } from '$lib/db/schema/enrollments';
+import { describe, expect, it, vi } from 'vitest';
 import { gradesheetLink } from '$lib/gradesheet-ctrs';
 import { testDb } from '$lib/server/test-db';
 import { fakeVatusaRecords, type SeededRecord } from '$lib/testing/vatusa';
-import { seedGradesheet, seedStudent, STUDENT } from '$lib/testing/seed';
+import { requestOnFile, seedGradesheet, seedStudent, STUDENT } from '$lib/testing/seed';
 import { ownTimelineSteps, type OwnEdition } from './own-request';
-
-afterEach(() => vi.unstubAllGlobals());
 
 const ENV = { VATUSA_API_KEY: 'made-up-key' };
 const NOW = new Date('2026-11-20T18:00:00Z');
@@ -31,10 +27,7 @@ async function timeline(records: SeededRecord[], sheet: { vatusaRecordId: number
 	await seedStudent(db, { request: { createdAt: new Date('2026-11-01T12:00:00Z') } });
 	await seedGradesheet(db, { id: 'sheet-1', ...sheet });
 	vi.stubGlobal('fetch', fakeVatusaRecords({ [STUDENT.cid]: records }).fetch);
-	const [request] = await db
-		.select()
-		.from(enrollmentsTable)
-		.where(eq(enrollmentsTable.id, 'req-1'));
+	const request = await requestOnFile(db);
 	const steps = await ownTimelineSteps(ENV, db, request, READ, { examiner: null, next: null }, NOW);
 	return steps.filter((step) => step.key.startsWith('record:'));
 }
@@ -97,10 +90,7 @@ describe('ownTimelineSteps: placing and voiding', () => {
 			voidReason: 'Made-up reason'
 		});
 		vi.stubGlobal('fetch', fakeVatusaRecords({ [STUDENT.cid]: [] }).fetch);
-		const [request] = await db
-			.select()
-			.from(enrollmentsTable)
-			.where(eq(enrollmentsTable.id, 'req-1'));
+		const request = await requestOnFile(db);
 
 		const steps = await ownTimelineSteps(
 			ENV,

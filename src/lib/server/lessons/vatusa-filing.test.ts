@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { eq } from 'drizzle-orm';
@@ -39,15 +39,9 @@ let vatusa: ReturnType<typeof fakeVatusaRecords>;
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
 	vatusa = fakeVatusaRecords({}, { nextId: 70_001 });
 	vi.stubGlobal('fetch', routeFetch(vatusa));
 	await seedStudent(db, { request: { status: 'in-training' } });
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 /** Where the gradesheet stands with VATUSA. */
@@ -380,7 +374,6 @@ describe('alerting the training admins', () => {
 
 	beforeEach(() => {
 		larry = fakeLarry();
-		vi.spyOn(console, 'warn').mockImplementation(() => {});
 	});
 
 	it('alerts once when a gradesheet is still unfiled an hour after it was saved', async () => {

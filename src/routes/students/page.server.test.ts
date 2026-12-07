@@ -5,16 +5,20 @@ import { certificationsTable } from '$lib/db/schema/certifications';
 import { testDb } from '$lib/server/test-db';
 import { rosterMember } from '$lib/testing/seed';
 import { testSession } from '$lib/testing/identity';
+import { loadEvent } from '$lib/testing/event';
 import { load } from './+page.server';
 import { load as redirectLoad } from '../certifications/+page.server';
 
 type Roles = string[];
 
 async function run(db: ReturnType<typeof testDb>, roles: Roles, search = '') {
-	return (await load({
-		locals: { db, session: testSession({ cid: '2000001' }, roles) },
-		url: new URL(`https://training.test/students${search}`)
-	} as unknown as Parameters<typeof load>[0])) as any;
+	return (await load(
+		loadEvent({
+			db,
+			session: testSession({ cid: '2000001' }, roles),
+			url: `https://training.test/students${search}`
+		})
+	)) as any;
 }
 
 const request = (cid: string, over: Record<string, unknown> = {}) => ({

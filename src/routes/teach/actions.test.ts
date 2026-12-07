@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
@@ -7,16 +7,11 @@ import { loggedRequestEvents } from '$lib/testing/activity';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { teacherQualificationsTable, teachersTable } from '$lib/db/schema/teachers';
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
+import { formEvent, loadEvent, TEST_ENV } from '$lib/testing/event';
 import { routeFetch } from '$lib/testing/fetch';
-import {
-	IDENTITY_ENV,
-	identityBeside,
-	testSession,
-	usersWithInitials,
-	type Reply
-} from '$lib/testing/identity';
-import { CMS_ENV, fakeCms } from '$lib/testing/cms';
-import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
+import { identityBeside, testSession, usersWithInitials, type Reply } from '$lib/testing/identity';
+import { fakeCms } from '$lib/testing/cms';
+import { fakeBoard } from '$lib/testing/jira';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { fakeLarry } from '$lib/testing/larry';
 import { rosterMember } from '$lib/testing/seed';
@@ -35,8 +30,6 @@ describeNamedActions('/teach', actions, [
 	'updateProfile'
 ]);
 
-const ENV = { ...JIRA_ENV, ...IDENTITY_ENV, ...CMS_ENV } as unknown as Partial<Env>;
-
 let db: Database;
 
 /** Identity's answer for each teacher: their initials, until a test says otherwise. */
@@ -44,9 +37,6 @@ let users: Record<string, Reply>;
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'log').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	await db.insert(teachersTable).values([
 		{ cid: '1000001', roles: ['INS'] },
 		{ cid: '1000002', roles: ['MTR'] }
@@ -54,11 +44,6 @@ beforeEach(async () => {
 	users = usersWithInitials({ '1000001': 'ST', '1000002': 'OT', '1000003': 'XX' });
 	// Until `fakeTrk()` puts TRK beside it.
 	vi.stubGlobal('fetch', identityBeside(routeFetch(), { users }).fetch);
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 async function addRequest(overrides: Partial<InsertEnrollment> = {}) {
@@ -103,10 +88,9 @@ describe('/teach load: how to reach a student at the rating exam', () => {
 	type Exam = { enrollmentId: string; notificationPreference: string | null };
 
 	async function examFor(cid: string): Promise<Exam | undefined> {
-		const data = (await load({
-			locals: { db, session: testSession({ cid }) },
-			platform: { env: ENV }
-		} as unknown as Parameters<typeof load>[0])) as unknown as { exams: Exam[] };
+		const data = (await load(loadEvent({ db, session: testSession({ cid }) }))) as unknown as {
+			exams: Exam[];
+		};
 		return data.exams.find((exam) => exam.enrollmentId === 'req-1');
 	}
 
@@ -150,19 +134,11 @@ describe('/teach ?/failExam keeps Training Completed', () => {
 
 /** A POST to `?/completeTraining` by the teacher with this CID. */
 function post(cid: string, fields: Record<string, string>) {
-	const body = new FormData();
-	for (const [name, value] of Object.entries(fields)) body.set(name, value);
-	return {
-		locals: {
-			db,
-			session: testSession({ cid, name: 'Sam Teacher' })
-		},
-		request: new Request('https://training.test/teach?/completeTraining', {
-			method: 'POST',
-			body
-		}),
-		platform: { env: ENV }
-	} as unknown as Parameters<typeof actions.completeTraining>[0];
+	return formEvent<Parameters<typeof actions.completeTraining>[0]>(fields, {
+		db,
+		session: testSession({ cid, name: 'Sam Teacher' }),
+		url: 'https://training.test/teach?/completeTraining'
+	});
 }
 
 describe('/teach ?/completeTraining', () => {
@@ -530,9 +506,6 @@ describe('/teach stamps the card with today', () => {
 	beforeEach(() => {
 		vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-22T03:00:00Z') });
 	});
-	afterEach(() => {
-		vi.useRealTimers();
-	});
 
 	it('dates Training Completed today when the teacher marks training complete', async () => {
 		await addRequest();
@@ -823,7 +796,7 @@ describe('/teach ?/releaseExam', () => {
 		examBoard('OT');
 		const larry = fakeLarry();
 		const event = post('1000002', { id: 'req-1', reason: REASON });
-		const withLarry = { ...event, platform: { env: { ...ENV, LARRY: larry.binding } } };
+		const withLarry = { ...event, platform: { env: { ...TEST_ENV, LARRY: larry.binding } } };
 
 		expect(await actions.releaseExam(withLarry as typeof event)).toEqual({
 			flowDone: 'Exam released for Jo Rivera.'
@@ -955,7 +928,7 @@ describe('/teach ?/releaseExam', () => {
 });
 
 describe('/teach, the claim and the result by the 40% rule', () => {
-	const KEYED = { ...ENV, VATUSA_API_KEY: 'made-up-key' } as unknown as Partial<Env>;
+	const KEYED = { ...TEST_ENV, VATUSA_API_KEY: 'made-up-key' } as unknown as Partial<Env>;
 	const OVER = "You gave 60% of their training, so you can't examine.";
 
 	/** A POST to `action` by `cid`, with VATUSA's key set. */

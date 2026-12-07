@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -62,8 +62,6 @@ const stored = async () => (await getGradesheet(db, 'sheet-1'))!;
 beforeEach(async () => {
 	db = testDb();
 	larry = fakeLarry();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	vatusa = fakeVatusaRecords(
 		{
 			[STUDENT.cid]: [
@@ -81,11 +79,6 @@ beforeEach(async () => {
 	);
 	vi.stubGlobal('fetch', routeFetch(vatusa));
 	await seedStudent(db, { request: { status: 'in-training' } });
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 describe('sendCorrection', () => {

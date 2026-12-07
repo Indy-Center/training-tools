@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadEvent } from '$lib/testing/event';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
@@ -19,9 +20,9 @@ let db: Database;
 
 const rows = async () =>
 	(
-		(await load({
-			locals: { db, session: testSession({ cid: '9990001' }, [Role.ADMIN]) }
-		} as unknown as Parameters<typeof load>[0])) as { cardMoves: Record<string, unknown>[] }
+		(await load(
+			loadEvent({ db, session: testSession({ cid: '9990001' }, [Role.ADMIN]), env: {} })
+		)) as { cardMoves: Record<string, unknown>[] }
 	).cardMoves;
 
 /** A gradesheet that recommended its student for the rating exam, whose move Jira refused. */
@@ -40,8 +41,6 @@ beforeEach(async () => {
 	db = testDb();
 	await seedStudent(db, { request: { status: 'in-training' } });
 });
-
-afterEach(() => vi.useRealTimers());
 
 describe('/admin card moves Jira refused', () => {
 	it('lists a move Jira has refused for an hour: student, card, where to, after which plan, since when, and Jira’s words', async () => {

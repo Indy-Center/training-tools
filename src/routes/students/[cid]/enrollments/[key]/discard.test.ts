@@ -1,18 +1,25 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { loggedRequestEvents } from '$lib/testing/activity';
-import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { lessonDraftsTable } from '$lib/db/schema/lessons';
 import { planAsStarted } from '$lib/lesson-draft';
 import { discardDraft, saveDraft, startDraft } from '$lib/server/lessons/drafts';
-import { CMS_ENV, fakeCms, fakeEdition } from '$lib/testing/cms';
+import { fakeCms, fakeEdition } from '$lib/testing/cms';
+import { TEST_ENV, formEvent, loadEvent, thrownBy } from '$lib/testing/event';
 import { routeFetch } from '$lib/testing/fetch';
-import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
-import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
+import { identityBeside, testSession, type Reply } from '$lib/testing/identity';
+import { fakeBoard } from '$lib/testing/jira';
 import { fakeLarry } from '$lib/testing/larry';
-import { STUDENT, TEACHER, seedStudent } from '$lib/testing/seed';
+import {
+	ADMIN,
+	COVER,
+	STUDENT,
+	TEACHER,
+	seedCover,
+	seedStudent,
+	setRequest
+} from '$lib/testing/seed';
 import { actions, load } from './+page.server';
 
 /**
@@ -23,9 +30,6 @@ import { actions, load } from './+page.server';
  * person is made up.
  */
 
-const ADMIN = { cid: '3000001', name: 'Pat Admin' };
-/** A second teacher qualified on the course, with a lesson of their own open. */
-const COVER = { cid: '1000002', initials: 'CV' };
 const NOW = new Date('2026-12-01T15:00:00Z');
 const COMMENT = 'Made-up comment the admin never sees.';
 
@@ -37,38 +41,16 @@ let env: Partial<Env>;
 beforeEach(async () => {
 	db = testDb();
 	vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'log').mockImplementation(() => {});
 	const seeded = await seedStudent(db, {
 		request: { status: 'in-training', editionId: 'x-gc-v1', editionNumber: 1 }
 	});
-	const cover = await seedStudent(db, {
-		member: null,
-		request: null,
-		teacher: { cid: COVER.cid, initials: COVER.initials },
-		teacherMember: { firstName: 'Kim', lastName: 'Cover' }
-	});
+	const cover = await seedCover(db);
 	users = { ...seeded.users, ...cover.users };
 	larry = fakeLarry();
-	env = {
-		...IDENTITY_ENV,
-		...CMS_ENV,
-		...JIRA_ENV,
-		LARRY: larry.binding
-	} as unknown as Partial<Env>;
+	env = { ...TEST_ENV, LARRY: larry.binding } as unknown as Partial<Env>;
 	const trk = fakeBoard({ 'TRK-1': { status: 'In Training' } });
 	vi.stubGlobal('fetch', identityBeside(routeFetch(fakeCms(), trk), { users }).fetch);
 });
-
-afterEach(() => {
-	vi.useRealTimers();
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
-const setRequest = (values: Partial<InsertEnrollment>) =>
-	db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, 'req-1'));
 
 const openIds = async () =>
 	(await db.select({ id: lessonDraftsTable.id }).from(lessonDraftsTable)).map((d) => d.id).sort();
@@ -99,27 +81,18 @@ function discard(
 	roles: string[] = ['training:admin'],
 	by: { cid: string; name: string } = ADMIN
 ): Promise<any> {
-	const body = new FormData();
-	body.set('id', 'req-1');
-	body.set('lesson', lesson);
-	return actions.discardLesson!({
-		locals: { db, session: testSession(by, roles) },
-		platform: { env },
-		params: { cid: STUDENT.cid, key: 'TRK-1' },
-		request: new Request(
-			'https://training.test/students/1000100/enrollments/TRK-1?/discardLesson',
-			{ method: 'POST', body }
+	return actions.discardLesson!(
+		formEvent(
+			{ id: 'req-1', lesson },
+			{
+				db,
+				session: testSession(by, roles),
+				env,
+				params: { cid: STUDENT.cid, key: 'TRK-1' },
+				url: 'https://training.test/students/1000100/enrollments/TRK-1?/discardLesson'
+			}
 		)
-	} as unknown as Parameters<NonNullable<typeof actions.discardLesson>>[0]) as Promise<any>;
-}
-
-async function refusal(promise: Promise<unknown>) {
-	try {
-		await promise;
-	} catch (thrown) {
-		return thrown as { status: number; location?: string };
-	}
-	throw new Error('expected the action to refuse');
+	) as Promise<any>;
 }
 
 const GONE_LESSON = {
@@ -256,7 +229,7 @@ describe('?/discardLesson: a training admin discards an open lesson', () => {
 
 	it('is refused to staff who manage students, and nothing is deleted or told', async () => {
 		const draft = await open();
-		const refused = await refusal(discard(draft.id, ['training:students:manage']));
+		const refused = await thrownBy(discard(draft.id, ['training:students:manage']));
 		expect(refused).toMatchObject({ status: 303, location: '/' });
 		expect(await openIds()).toEqual([draft.id]);
 		expect(larry.direct).toEqual([]);
@@ -264,13 +237,13 @@ describe('?/discardLesson: a training admin discards an open lesson', () => {
 
 	it('is refused at Audit, and on a closed request', async () => {
 		const draft = await open();
-		await setRequest({ status: 'certification-update' });
+		await setRequest(db, { status: 'certification-update' });
 		expect(await discard(draft.id)).toEqual({
 			status: 409,
 			data: { sheetError: 'This request is at Audit, so it can only be completed.' }
 		});
 		// Removed in its restore window: its lessons stay, but nothing is offered on it.
-		await setRequest({ status: 'removed', rosterRemovedAt: NOW });
+		await setRequest(db, { status: 'removed', rosterRemovedAt: NOW });
 		expect(await discard(draft.id)).toEqual({
 			status: 404,
 			data: { sheetError: 'That request is no longer open. Reload the page.' }
@@ -281,11 +254,14 @@ describe('?/discardLesson: a training admin discards an open lesson', () => {
 
 /** The page as someone holding `roles` loads it. */
 async function loadAs(roles: string[] = ['training:admin']): Promise<any> {
-	return load({
-		locals: { db, session: testSession(ADMIN, roles) },
-		platform: { env },
-		params: { cid: STUDENT.cid, key: 'TRK-1' }
-	} as unknown as Parameters<typeof load>[0]);
+	return load(
+		loadEvent({
+			db,
+			session: testSession(ADMIN, roles),
+			env,
+			params: { cid: STUDENT.cid, key: 'TRK-1' }
+		})
+	);
 }
 
 describe('the request page: open lessons', () => {

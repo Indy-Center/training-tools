@@ -23,27 +23,10 @@ import {
 	type FiledLine,
 	type LessonResult
 } from './passing';
-import { FIRST_LESSON, NO_GRADES, type GradeMark, type Grades } from './grading';
-import { fakeGradePoint } from '$lib/testing/cms';
-import type { LessonPlanTask } from '$lib/server/cms/courseware-schema';
-
-/** A made-up plan task: graded (it has statements) and required unless told otherwise. */
-function task(id: string, overrides: Partial<LessonPlanTask> = {}): LessonPlanTask {
-	return {
-		id,
-		task: { id: `cat-${id}`, number: `1.${id}`, name: `Made-up task ${id}` },
-		required: true,
-		statements: { knowledge: 'Knows it.', skill: 'Does it.' },
-		teacherNotes: '',
-		...overrides
-	};
-}
+import { FIRST_LESSON, NO_GRADES, type Grades } from './grading';
+import { fakeMark as point, fakePlanTask as task } from '$lib/testing/cms';
 
 // The four-point scale, its third point the minimum.
-const point = (position: number): GradeMark => {
-	const { label, number } = fakeGradePoint(position);
-	return { position, number, label };
-};
 const MIN = 3;
 const NO = 'not-observed' as const;
 
@@ -690,13 +673,18 @@ describe('outstanding items', () => {
 	});
 });
 
+/** A course of three lesson plans with an exam before the last. */
+const PLANS = [
+	{ id: 'p1', isExam: false },
+	{ id: 'p2', isExam: false },
+	{ id: 'exam', isExam: true },
+	{ id: 'p3', isExam: false }
+];
+/** The same course, ending in a second exam. */
+const PLANS_WITH_FINAL = [...PLANS, { id: 'final-exam', isExam: true }];
+
 describe('the passes that count', () => {
-	const plans = [
-		{ id: 'p1', isExam: false },
-		{ id: 'p2', isExam: false },
-		{ id: 'exam', isExam: true },
-		{ id: 'p3', isExam: false }
-	];
+	const plans = PLANS;
 
 	it('are those on the edition’s lesson plans', () => {
 		expect(countingPasses(plans, ['p1', 'p3'])).toEqual(new Set(['p1', 'p3']));
@@ -739,12 +727,7 @@ describe('the passes that count', () => {
 });
 
 describe('each lesson plan’s standing', () => {
-	const plans = [
-		{ id: 'p1', isExam: false },
-		{ id: 'p2', isExam: false },
-		{ id: 'exam', isExam: true },
-		{ id: 'p3', isExam: false }
-	];
+	const plans = PLANS;
 	/** A lesson with the result its gradesheet stores. */
 	const stored = (filed: FiledLesson, result: LessonResult) => ({ ...filed, result });
 	const rows = (filed: ReturnType<typeof stored>[], passed: string[]) =>
@@ -787,13 +770,7 @@ describe('each lesson plan’s standing', () => {
 });
 
 describe('next', () => {
-	const plans = [
-		{ id: 'p1', isExam: false },
-		{ id: 'p2', isExam: false },
-		{ id: 'exam', isExam: true },
-		{ id: 'p3', isExam: false },
-		{ id: 'final-exam', isExam: true }
-	];
+	const plans = PLANS_WITH_FINAL;
 	const preset = (taught: string, result: Parameters<typeof nextPreset>[2], settled: string[]) =>
 		nextPreset(plans, taught, result, settled)?.id ?? null;
 
@@ -845,13 +822,7 @@ describe('next', () => {
 });
 
 describe('credit, from placing', () => {
-	const plans = [
-		{ id: 'p1', isExam: false },
-		{ id: 'p2', isExam: false },
-		{ id: 'exam', isExam: true },
-		{ id: 'p3', isExam: false },
-		{ id: 'final-exam', isExam: true }
-	];
+	const plans = PLANS_WITH_FINAL;
 
 	it('credits every lesson plan before the one placed at, exams left out', () => {
 		expect(creditedBefore(plans, 'p3')).toEqual(['p1', 'p2']);

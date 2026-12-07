@@ -1,12 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { activityLogTable } from '$lib/db/schema/activity-log';
-import {
-	enrollmentsTable,
-	type Enrollment,
-	type InsertEnrollment
-} from '$lib/db/schema/enrollments';
+import type { Enrollment, InsertEnrollment } from '$lib/db/schema/enrollments';
 import { JIRA_FIELDS, JIRA_NOTIFICATION_OPTIONS } from '$lib/server/jira/fields';
 import { identityReads } from '$lib/server/teachers';
 import { testDb } from '$lib/server/test-db';
@@ -14,7 +10,7 @@ import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside } from '$lib/testing/identity';
 import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
 import { fakeLarry } from '$lib/testing/larry';
-import { seedStudent, TEACHER } from '$lib/testing/seed';
+import { requestOnFile, seedStudent, TEACHER } from '$lib/testing/seed';
 import {
 	AVAILABILITY_CLOSED,
 	availabilitySaved,
@@ -29,14 +25,6 @@ let db: Database;
 
 beforeEach(() => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'log').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 const CARD_STATUS: Record<string, string> = {
@@ -71,8 +59,7 @@ async function setUp(
 	return { trk, larry, env };
 }
 
-const row = async (): Promise<Enrollment> =>
-	(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, 'req-1') }))!;
+const row = (): Promise<Enrollment> => requestOnFile(db);
 
 async function save(
 	env: Partial<Env>,

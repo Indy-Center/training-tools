@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { TrainingRecord } from '$lib/ctrs';
 import { routeFetch } from '$lib/testing/fetch';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
@@ -35,16 +35,6 @@ function vatusa(...args: Parameters<typeof fakeVatusaRecords>) {
 	vi.stubGlobal('fetch', routeFetch(fake));
 	return fake;
 }
-
-beforeEach(() => {
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.useRealTimers();
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
 
 describe('listTrainingRecords', () => {
 	it('reads each record with its duration, notes, score and location', async () => {
@@ -110,24 +100,6 @@ describe('listTrainingRecords', () => {
 		);
 	});
 
-	it('throws VatusaError with VATUSA’s message on a refusal', async () => {
-		vatusa().answer('list', { refuse: 'Forbidden' });
-
-		await expect(listTrainingRecords(LIVE, STUDENT)).rejects.toMatchObject({
-			status: 403,
-			message: 'VATUSA training records: Forbidden'
-		});
-	});
-
-	it('throws, calling nothing, with no key', async () => {
-		const fake = vatusa();
-
-		await expect(listTrainingRecords({}, STUDENT)).rejects.toThrow(
-			'VATUSA training records: VATUSA_API_KEY is not set'
-		);
-		expect(fake.calls).toEqual([]);
-	});
-
 	it('throws VatusaUnreachable when the network fails', async () => {
 		vatusa().answer('list', 'down');
 
@@ -176,11 +148,17 @@ describe('listFacilityRecords', () => {
 		]);
 		expect(fake.sent('facility').map((call) => call.apikey)).toEqual([KEY]);
 	});
+});
 
+// What both reads share: each throws on a refusal, and asks nothing with no key.
+describe.each([
+	['listTrainingRecords', 'list', (env: object) => listTrainingRecords(env, STUDENT)],
+	['listFacilityRecords', 'facility', (env: object) => listFacilityRecords(env)]
+] as const)('%s', (_, verb, read) => {
 	it('throws VatusaError with VATUSA’s message on a refusal', async () => {
-		vatusa().answer('facility', { refuse: 'Forbidden' });
+		vatusa().answer(verb, { refuse: 'Forbidden' });
 
-		await expect(listFacilityRecords(LIVE)).rejects.toMatchObject({
+		await expect(read(LIVE)).rejects.toMatchObject({
 			status: 403,
 			message: 'VATUSA training records: Forbidden'
 		});
@@ -189,9 +167,7 @@ describe('listFacilityRecords', () => {
 	it('throws, calling nothing, with no key', async () => {
 		const fake = vatusa();
 
-		await expect(listFacilityRecords({})).rejects.toThrow(
-			'VATUSA training records: VATUSA_API_KEY is not set'
-		);
+		await expect(read({})).rejects.toThrow('VATUSA training records: VATUSA_API_KEY is not set');
 		expect(fake.calls).toEqual([]);
 	});
 });

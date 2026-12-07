@@ -1,20 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BIO_TIMEOUT_MS, readBio } from './community';
 
 /** The `COMMUNITY` binding, faked at its one method. */
 function bound(getBio: (cid: string) => Promise<string | null>): Partial<Env> {
 	return { COMMUNITY: { getBio } } as unknown as Partial<Env>;
 }
-
-beforeEach(() => {
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.useRealTimers();
-	vi.restoreAllMocks();
-});
 
 describe('readBio', () => {
 	it("gives the member's bio, asked for by their CID", async () => {

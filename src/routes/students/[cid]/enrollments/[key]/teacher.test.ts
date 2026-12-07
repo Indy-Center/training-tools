@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
-import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import type { InsertEnrollment } from '$lib/db/schema/enrollments';
 import { gradesheetsTable } from '$lib/db/schema/gradesheets';
 import { teacherQualificationsTable, teachersTable } from '$lib/db/schema/teachers';
 import { saveShares } from '$lib/server/enrollments/training-share';
@@ -14,7 +14,16 @@ import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
 import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
 import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
-import { STUDENT, TEACHER, seedGradesheet, seedStudent } from '$lib/testing/seed';
+import { formEvent, loadEvent, thrownBy } from '$lib/testing/event';
+import {
+	COVER,
+	STUDENT,
+	TEACHER,
+	seedCover,
+	seedGradesheet,
+	seedStudent,
+	setRequest
+} from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { actions, load } from './+page.server';
 import { load as loadRecords } from './records/+page.server';
@@ -34,8 +43,6 @@ const ENV = {
 	VATUSA_API_KEY: 'made-up-key'
 } as unknown as Record<string, string>;
 const NOW = new Date('2026-11-20T18:00:00Z');
-/** Another active teacher qualified on the course: a cover. */
-const COVER = { cid: '1000002', initials: 'CV' };
 
 /** A record the first gradesheet filed, one VATUSA's form filed, and one at another facility. */
 const RECORDS = {
@@ -52,9 +59,6 @@ let cms: ReturnType<typeof fakeCms>;
 
 beforeEach(async () => {
 	vi.useFakeTimers({ toFake: ['Date'], now: NOW });
-	vi.spyOn(console, 'info').mockImplementation(() => {});
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
 	db = testDb();
 	const seeded = await seedStudent(db, {
 		request: {
@@ -66,12 +70,7 @@ beforeEach(async () => {
 			editionNumber: 1
 		}
 	});
-	const cover = await seedStudent(db, {
-		member: null,
-		request: null,
-		teacher: { cid: COVER.cid, initials: COVER.initials },
-		teacherMember: { firstName: 'Kim', lastName: 'Cover' }
-	});
+	const cover = await seedCover(db);
 	users = {
 		...seeded.users,
 		...cover.users,
@@ -85,48 +84,26 @@ beforeEach(async () => {
 	);
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.useRealTimers();
-	vi.restoreAllMocks();
+/** The request's page as this viewer opens it. */
+const parts = (viewer: string, roles: string[]) => ({
+	db,
+	session: testSession({ cid: viewer }, roles),
+	params: { cid: STUDENT.cid, key: 'TRK-1' },
+	env: ENV
 });
 
-const setRequest = (values: Partial<InsertEnrollment>) =>
-	db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, 'req-1'));
-
 async function run(viewer = TEACHER.cid, roles: string[] = []) {
-	return (await load({
-		locals: { db, session: testSession({ cid: viewer }, roles) },
-		params: { cid: STUDENT.cid, key: 'TRK-1' },
-		platform: { env: ENV }
-	} as unknown as Parameters<typeof load>[0])) as any;
+	return (await load(loadEvent(parts(viewer, roles)))) as any;
 }
 
 /** The request's records page, where its training records are. */
 async function records(viewer = TEACHER.cid, roles: string[] = []) {
-	return (await loadRecords({
-		locals: { db, session: testSession({ cid: viewer }, roles) },
-		params: { cid: STUDENT.cid, key: 'TRK-1' },
-		platform: { env: ENV }
-	} as unknown as Parameters<typeof loadRecords>[0])) as any;
+	return (await loadRecords(loadEvent(parts(viewer, roles)))) as any;
 }
 
 /** The request's report page, where its lesson plans are. */
 async function report(viewer = TEACHER.cid, roles: string[] = []) {
-	return (await loadReport({
-		locals: { db, session: testSession({ cid: viewer }, roles) },
-		params: { cid: STUDENT.cid, key: 'TRK-1' },
-		platform: { env: ENV }
-	} as unknown as Parameters<typeof loadReport>[0])) as any;
-}
-
-async function refusal(promise: Promise<unknown>) {
-	try {
-		await promise;
-	} catch (thrown) {
-		return thrown as { status: number; body?: { message: string } };
-	}
-	throw new Error('expected the load to refuse');
+	return (await loadReport(loadEvent(parts(viewer, roles)))) as any;
 }
 
 describe('who may open a request’s page, as a teacher', () => {
@@ -159,7 +136,7 @@ describe('who may open a request’s page, as a teacher', () => {
 	});
 
 	it('gives the request’s teacher its timeline, a failed exam on its day', async () => {
-		await setRequest({ reFailedOn: '2026-11-02' });
+		await setRequest(db, { reFailedOn: '2026-11-02' });
 		const { timeline } = await run();
 
 		expect(timeline.find((step: { key: string }) => step.key === 'exam-failed')).toMatchObject({
@@ -192,7 +169,7 @@ describe('who may open a request’s page, as a teacher', () => {
 	});
 
 	it('shows the teacher that the student was placed, and where, but not why', async () => {
-		await setRequest({
+		await setRequest(db, {
 			placedPlanId: 'plan-x-gc-2',
 			placedReason: 'Made-up reason for staff.',
 			placedBy: '3000001',
@@ -219,12 +196,12 @@ describe('who may open a request’s page, as a teacher', () => {
 		['Needs CATP', { status: 'needs-catp' }],
 		['Rating Exam', { status: 'rating-exam' }]
 	])('opens at %s', async (_, values) => {
-		await setRequest(values);
+		await setRequest(db, values);
 		expect((await run(COVER.cid)).viewer).toBe('teacher');
 	});
 
 	it('says why an evaluator who gave more than 40% can’t claim, by the saved shares', async () => {
-		await setRequest({ status: 'rating-exam' });
+		await setRequest(db, { status: 'rating-exam' });
 		await db
 			.update(teacherQualificationsTable)
 			.set({ level: 'evaluator' })
@@ -247,7 +224,7 @@ describe('who may open a request’s page, as a teacher', () => {
 	});
 
 	it('offers Release this exam to the examiner on the card, and not to another teacher', async () => {
-		await setRequest({ status: 'rating-exam', reInstructor: COVER.initials });
+		await setRequest(db, { status: 'rating-exam', reInstructor: COVER.initials });
 
 		const examiner = await run(COVER.cid);
 		expect(examiner.offer).toMatchObject({ release: true });
@@ -256,7 +233,7 @@ describe('who may open a request’s page, as a teacher', () => {
 	});
 
 	it('says why the assigned teacher who gave more than 40% can’t claim, as for anyone', async () => {
-		await setRequest({ status: 'rating-exam' });
+		await setRequest(db, { status: 'rating-exam' });
 		await db
 			.update(teacherQualificationsTable)
 			.set({ level: 'evaluator' })
@@ -279,41 +256,44 @@ describe('who may open a request’s page, as a teacher', () => {
 		['a closed request', { status: 'completed' }],
 		['a withdrawn request', { withdrawnAt: new Date('2026-11-15T12:00:00Z') }]
 	])('is a 404 to a teacher at %s', async (_, values) => {
-		await setRequest(values);
+		await setRequest(db, values);
 
-		const thrown = await refusal(run());
+		const thrown = await thrownBy(run());
 		expect(thrown.status).toBe(404);
 		expect(thrown.body?.message).toBe('No enrollment in the app for TRK-1.');
 	});
 
 	it('is a 404 to a teacher not qualified on the course', async () => {
-		await setRequest({ course: 'A-GC' });
+		await setRequest(db, { course: 'A-GC' });
 
-		const thrown = await refusal(run(COVER.cid));
+		const thrown = await thrownBy(run(COVER.cid));
 		expect(thrown.status).toBe(404);
 	});
 
 	it('is a 404 to a teacher on LOA, and to a former teacher', async () => {
 		await db.update(teachersTable).set({ status: 'loa' }).where(eq(teachersTable.cid, COVER.cid));
-		expect((await refusal(run(COVER.cid))).status).toBe(404);
+		expect((await thrownBy(run(COVER.cid))).status).toBe(404);
 
 		await db
 			.update(teachersTable)
 			.set({ status: 'active', removedAt: new Date('2026-11-01T00:00:00Z') })
 			.where(eq(teachersTable.cid, COVER.cid));
-		expect((await refusal(run(COVER.cid))).status).toBe(404);
+		expect((await thrownBy(run(COVER.cid))).status).toBe(404);
 	});
 
 	it('is a 404 to a teacher on their own request', async () => {
-		await setRequest({ cid: COVER.cid });
+		await setRequest(db, { cid: COVER.cid });
 
-		const thrown = await refusal(
+		const thrown = await thrownBy(
 			Promise.resolve(
-				load({
-					locals: { db, session: testSession({ cid: COVER.cid }) },
-					params: { cid: COVER.cid, key: 'TRK-1' },
-					platform: { env: ENV }
-				} as unknown as Parameters<typeof load>[0])
+				load(
+					loadEvent({
+						db,
+						session: testSession({ cid: COVER.cid }),
+						params: { cid: COVER.cid, key: 'TRK-1' },
+						env: ENV
+					})
+				)
 			)
 		);
 		expect(thrown.status).toBe(404);
@@ -328,7 +308,7 @@ describe('who may open a request’s page, as a teacher', () => {
 
 	it('is a 404 to anyone else: other staff, and members', async () => {
 		for (const roles of [['training:certifications:edit'], []]) {
-			const thrown = await refusal(run('1000999', roles));
+			const thrown = await thrownBy(run('1000999', roles));
 			expect(thrown.status).toBe(404);
 			expect(thrown.body?.message).toBe('No enrollment in the app for TRK-1.');
 		}
@@ -406,7 +386,7 @@ describe('what a teacher sees of a gradesheet student', () => {
 			filedAt: new Date('2026-11-13T16:00:00Z'),
 			voidedAt: new Date('2026-11-14T12:00:00Z')
 		});
-		await setRequest({ lessonPasses: { 'plan-x-gc-1': 'sheet-1' } });
+		await setRequest(db, { lessonPasses: { 'plan-x-gc-1': 'sheet-1' } });
 
 		data = await report();
 		expect(data.plans.rows).toEqual([
@@ -513,7 +493,7 @@ describe('what a teacher sees of a gradesheet student', () => {
 			lines: [lineAt(1, 'plan-x-gc-2-t1')],
 			result: 'not-passed'
 		});
-		await setRequest({ nextLessonPlanId: 'plan-x-gc-2' });
+		await setRequest(db, { nextLessonPlanId: 'plan-x-gc-2' });
 
 		expect((await run()).outstanding).toEqual({
 			code: 'X-GC-2',
@@ -540,7 +520,7 @@ describe('what a teacher sees of a gradesheet student', () => {
 		const reasons = async () =>
 			(await run()).outstanding.items.map((i: { reason: string | null }) => i.reason);
 
-		beforeEach(() => setRequest({ nextLessonPlanId: 'plan-x-gc-2' }));
+		beforeEach(() => setRequest(db, { nextLessonPlanId: 'plan-x-gc-2' }));
 
 		it('takes the reason from the newest lesson that graded the task', async () => {
 			await sheet('old', 10, { lines: [below('knowledge')] });
@@ -669,7 +649,7 @@ describe('what a teacher sees of a gradesheet student', () => {
 	});
 
 	it('has no lesson plans for a student without gradesheets', async () => {
-		await setRequest({ editionId: null, editionNumber: null });
+		await setRequest(db, { editionId: null, editionNumber: null });
 		const data = await run();
 
 		expect((await report()).plans).toBeNull();
@@ -694,20 +674,13 @@ function lineAt(position: number, taskId: string) {
 
 /** A POST to one of this page's actions by the person with this CID. */
 function post(name: string, cid: string, fields: Record<string, string>) {
-	const body = new FormData();
-	for (const [field, value] of Object.entries(fields)) body.set(field, value);
-	return {
-		locals: { db, session: testSession({ cid, name: 'Sam Teacher' }) },
+	return formEvent<any>(fields, {
+		db,
+		session: testSession({ cid, name: 'Sam Teacher' }),
 		params: { cid: STUDENT.cid, key: 'TRK-1' },
-		request: new Request(
-			`https://training.test/students/${STUDENT.cid}/enrollments/TRK-1?/${name}`,
-			{
-				method: 'POST',
-				body
-			}
-		),
-		platform: { env: ENV }
-	} as any;
+		url: `https://training.test/students/${STUDENT.cid}/enrollments/TRK-1?/${name}`,
+		env: ENV
+	});
 }
 
 describe('a teacher’s actions from the request’s page, as from /teach', () => {

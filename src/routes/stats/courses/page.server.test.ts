@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadEvent } from '$lib/testing/event';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { CMS_ENV, fakeCms, fakeEdition } from '$lib/testing/cms';
@@ -22,12 +23,6 @@ let db: Database;
 
 beforeEach(() => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 /** A-GC on edition 2, S-LC on edition 1; the other courses have none. */
@@ -56,10 +51,7 @@ type Listed = {
 };
 
 async function open(session = admin) {
-	return (await load({
-		locals: { session, db },
-		platform: { env: CMS_ENV }
-	} as unknown as Parameters<typeof load>[0])) as Listed;
+	return (await load(loadEvent({ db, session, env: CMS_ENV }))) as Listed;
 }
 
 let seeded = 0;

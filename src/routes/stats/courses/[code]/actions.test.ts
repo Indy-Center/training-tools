@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { formEvent, loadEvent } from '$lib/testing/event';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -13,7 +14,6 @@ import { actions, load } from './+page.server';
 
 describeNamedActions('/stats/courses/[code]', actions, ['switch']);
 
-const TOAST_COOKIE = 'centerline-toasts';
 const NOON = new Date('2026-11-20T12:00:00Z');
 const LATER = new Date('2026-11-20T12:30:00Z');
 
@@ -35,13 +35,6 @@ beforeEach(() => {
 	db = testDb();
 	vi.useFakeTimers({ toFake: ['Date'] });
 	vi.setSystemTime(NOON);
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.useRealTimers();
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 /** The CMS holding these editions (A-GC's edition 1 unless given), behind `fetch`. */
@@ -52,12 +45,15 @@ function cmsWith(editions = [edition()]) {
 }
 
 function open(code: string, session = admin, env: object = CMS_ENV) {
-	return load({
-		locals: { session, db },
-		params: { code },
-		platform: { env },
-		url: new URL(`https://training.test/stats/courses/${code}`)
-	} as unknown as Parameters<typeof load>[0]);
+	return load(
+		loadEvent({
+			db,
+			session,
+			params: { code },
+			env,
+			url: `https://training.test/stats/courses/${code}`
+		})
+	);
 }
 
 function flip(
@@ -65,21 +61,15 @@ function flip(
 	on: boolean,
 	{ session = admin, jar = cookieJar(), env = CMS_ENV as object } = {}
 ) {
-	const data = new FormData();
-	if (on) data.set('on', 'on');
-	return actions.switch({
-		locals: { session, db },
-		params: { code },
-		platform: { env },
-		request: { formData: async () => data },
-		cookies: jar.cookies
-	} as unknown as Parameters<typeof actions.switch>[0]);
-}
-
-/** The toasts an action raised, as `<Toaster>` reads them from the cookie. */
-function toasts(jar: ReturnType<typeof cookieJar>) {
-	const last = jar.set.filter((cookie) => cookie.name === TOAST_COOKIE).at(-1);
-	return last ? JSON.parse(last.value) : [];
+	return actions.switch(
+		formEvent(on ? { on: 'on' } : {}, {
+			db,
+			session,
+			params: { code },
+			env,
+			cookies: jar.cookies
+		})
+	);
 }
 
 const rows = () => db.select().from(courseGradesheetsTable);
@@ -188,7 +178,7 @@ describe('/stats/courses/[code] ?/switch', () => {
 				at: NOON
 			})
 		]);
-		expect(toasts(jar)).toEqual([
+		expect(jar.toasts()).toEqual([
 			expect.objectContaining({ level: 'success', message: 'Gradesheets are on for A-GC.' })
 		]);
 	});
@@ -208,7 +198,7 @@ describe('/stats/courses/[code] ?/switch', () => {
 			['9870011', { from: 'off', to: 'on', note: 'A-GC' }],
 			['9870012', { from: 'on', to: 'off', note: 'A-GC' }]
 		]);
-		expect(toasts(jar)).toEqual([
+		expect(jar.toasts()).toEqual([
 			expect.objectContaining({ level: 'success', message: 'Gradesheets are off for A-GC.' })
 		]);
 	});
@@ -238,7 +228,7 @@ describe('/stats/courses/[code] ?/switch', () => {
 		});
 		expect(await rows()).toEqual([]);
 		expect(await logged()).toEqual([]);
-		expect(toasts(jar)).toEqual([]);
+		expect(jar.toasts()).toEqual([]);
 	});
 
 	it('refuses to switch on a course with no published edition', async () => {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -8,13 +8,14 @@ import { teachersTable } from '$lib/db/schema/teachers';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
-import { IDENTITY_ENV, identityBeside, usersWithInitials, type Reply } from '$lib/testing/identity';
+import { identityBeside, usersWithInitials, type Reply } from '$lib/testing/identity';
+import { TEST_ENV } from '$lib/testing/event';
 import { routeFetch } from '$lib/testing/fetch';
-import { fakeBoard, JIRA_ENV, type BoardCard } from '$lib/testing/jira';
+import { fakeBoard, type BoardCard } from '$lib/testing/jira';
 import { fakeLarry } from '$lib/testing/larry';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
-import { CMS_ENV, fakeCms } from '$lib/testing/cms';
-import { seedGradesheet } from '$lib/testing/seed';
+import { fakeCms } from '$lib/testing/cms';
+import { requestOnFile, seedGradesheet } from '$lib/testing/seed';
 import { gradesheetLink } from '$lib/gradesheet-ctrs';
 import { InitialsUnavailable } from '$lib/server/teachers';
 import { checkCtrsRecords } from './ctrs-read-back';
@@ -34,9 +35,6 @@ let cards: { [key: string]: BoardCard };
 beforeEach(async () => {
 	db = testDb();
 	cards = {};
-	vi.spyOn(console, 'log').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'error').mockImplementation(() => {});
 	await db.insert(teachersTable).values([
 		{ cid: '1000800', roles: ['MTR'] },
 		{ cid: '1000900', roles: ['INS'] }
@@ -52,11 +50,6 @@ beforeEach(async () => {
 		facility: 'ZID',
 		data: {} as VatusaRosterMember
 	});
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 /** TRK's name for each status a row here is at. */
@@ -85,8 +78,7 @@ async function addCard(overrides: Partial<InsertEnrollment> & { id: string; cid:
 	});
 }
 
-const row = async (id: string) =>
-	(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, id) }))!;
+const row = (id: string) => requestOnFile(db, id);
 
 type Record = {
 	id: number;
@@ -147,9 +139,7 @@ function fakeEnv({ refuse = false } = {}) {
 	if (refuse) larry.refuse('enqueue');
 	const env = {
 		VATUSA_API_KEY: 'made-up-key',
-		...JIRA_ENV,
-		...IDENTITY_ENV,
-		...CMS_ENV,
+		...TEST_ENV,
 		LARRY: larry.binding
 	} as unknown as Partial<Env>;
 	const sent = () => larry.notices() as { title: string; description: string }[];

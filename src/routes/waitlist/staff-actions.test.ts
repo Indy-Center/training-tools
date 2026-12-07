@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
-import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import type { InsertEnrollment } from '$lib/db/schema/enrollments';
 import { CMS_ENV, CMS_URL, fakeCms } from '$lib/testing/cms';
+import { formEvent, loadEvent } from '$lib/testing/event';
 import { routeFetch } from '$lib/testing/fetch';
 import {
 	IDENTITY_ENV,
@@ -12,7 +12,7 @@ import {
 	testSession,
 	type Reply
 } from '$lib/testing/identity';
-import { seedGradesheet, seedStudent } from '$lib/testing/seed';
+import { ADMIN, requestOnFile, seedGradesheet, seedStudent, setRequest } from '$lib/testing/seed';
 import { actions, load } from './+page.server';
 
 /**
@@ -23,7 +23,6 @@ import { actions, load } from './+page.server';
  */
 
 const ENV = { ...IDENTITY_ENV, ...CMS_ENV } as unknown as Partial<Env>;
-const ADMIN = { cid: '3000001', name: 'Pat Admin' };
 const AT_AUDIT = 'This request is at Audit, so it can only be completed.';
 
 let db: Database;
@@ -33,9 +32,6 @@ let outside: string[];
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'log').mockImplementation(() => {});
 	const seeded = await seedStudent(db, {
 		request: { status: 'in-training', editionId: 'x-gc-v1', editionNumber: 1 }
 	});
@@ -49,17 +45,6 @@ beforeEach(async () => {
 	});
 });
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
-
-const setRequest = (values: Partial<InsertEnrollment>) =>
-	db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, 'req-1'));
-
-const onFile = async () =>
-	(await db.select().from(enrollmentsTable).where(eq(enrollmentsTable.id, 'req-1')))[0];
-
 type Name = keyof typeof actions;
 
 /** A POST to one of the page's actions, by someone holding `roles`. */
@@ -68,13 +53,14 @@ function post(
 	fields: Record<string, string>,
 	roles: string[] = ['training:students:manage']
 ) {
-	const body = new FormData();
-	for (const [name, value] of Object.entries(fields)) body.set(name, value);
-	return actions[action]!({
-		locals: { db, session: testSession(ADMIN, roles) },
-		platform: { env: ENV },
-		request: new Request(`https://training.test/waitlist?/${action}`, { method: 'POST', body })
-	} as unknown as Parameters<NonNullable<(typeof actions)[Name]>>[0]) as Promise<any>;
+	return actions[action]!(
+		formEvent(fields, {
+			db,
+			session: testSession(ADMIN, roles),
+			env: ENV,
+			url: `https://training.test/waitlist?/${action}`
+		})
+	) as Promise<any>;
 }
 
 /** Only identity and the CMS were asked anything: no card, no message. */
@@ -82,7 +68,7 @@ const onlyReads = () =>
 	outside.every((url) => url.startsWith(IDENTITY_URL) || url.startsWith(CMS_URL));
 
 describe('/waitlist: staff actions at Audit', () => {
-	beforeEach(() => setRequest({ status: 'certification-update' }));
+	beforeEach(() => setRequest(db, { status: 'certification-update' }));
 
 	it.each<[Name, Record<string, string>, string]>([
 		['assignVatusa', {}, 'sheetError'],
@@ -97,10 +83,10 @@ describe('/waitlist: staff actions at Audit', () => {
 		['keepInLine', {}, 'sheetError'],
 		['stopKeepingInLine', {}, 'sheetError']
 	])('refuses %s: it can only be completed', async (action, fields, key) => {
-		const before = await onFile();
+		const before = await requestOnFile(db);
 		const result = await post(action, { id: 'req-1', ...fields });
 		expect(result).toEqual({ status: 409, data: { [key]: AT_AUDIT } });
-		expect(await onFile()).toEqual(before);
+		expect(await requestOnFile(db)).toEqual(before);
 		expect(outside.filter((url) => url.includes('jira') || url.includes('larry'))).toEqual([]);
 	});
 
@@ -125,7 +111,7 @@ describe('/waitlist: staff actions at a stage they are not for', () => {
 	});
 
 	it('refuses to change the teacher of a student on the waitlist', async () => {
-		await setRequest({ status: 'waitlist', teacher: null });
+		await setRequest(db, { status: 'waitlist', teacher: null });
 		const result = await post('changeTeacher', { id: 'req-1', teacher: '1000001' });
 		expect(result).toEqual({
 			status: 409,
@@ -140,7 +126,7 @@ describe('/waitlist: staff actions at a stage they are not for', () => {
 		['without gradesheets', { editionId: null, editionNumber: null }],
 		['whose gradesheets have ended', { gradesheetsEndedOn: '2026-11-01' }]
 	])('refuses Change next lesson for a student %s', async (_, values) => {
-		await setRequest(values);
+		await setRequest(db, values);
 		const result = await post('changeNextLesson', { id: 'req-1', plan: 'plan-x-gc-2' });
 		expect(result).toEqual({
 			status: 409,
@@ -148,13 +134,13 @@ describe('/waitlist: staff actions at a stage they are not for', () => {
 				sheetError: 'Change next lesson is for a student in training with gradesheets.'
 			}
 		});
-		expect((await onFile()).nextLessonPlanId).toBeNull();
+		expect((await requestOnFile(db)).nextLessonPlanId).toBeNull();
 	});
 
 	it.each<Name>(['withdrawStudent', 'assignVatusa', 'changeNextLesson'])(
 		'says a closed request (%s) is gone, as today',
 		async (action) => {
-			await setRequest({ status: 'completed' });
+			await setRequest(db, { status: 'completed' });
 			const result = await post(action, { id: 'req-1', plan: 'plan-x-gc-2' });
 			expect(result).toEqual({
 				status: 404,
@@ -171,14 +157,14 @@ describe('/waitlist ?/changeNextLesson', () => {
 			sheetDone:
 				'Jo Rivera’s next lesson is X-GC-2 Made-up lesson X-GC-2. They see it on their page.'
 		});
-		expect((await onFile()).nextLessonPlanId).toBe('plan-x-gc-2');
+		expect((await requestOnFile(db)).nextLessonPlanId).toBe('plan-x-gc-2');
 		expect(onlyReads()).toBe(true);
 	});
 
 	it('sets it even once every lesson plan is passed: any plan that is not the exam', async () => {
-		await setRequest({ lessonPasses: { 'plan-x-gc-1': 's1', 'plan-x-gc-2': 's2' } });
+		await setRequest(db, { lessonPasses: { 'plan-x-gc-1': 's1', 'plan-x-gc-2': 's2' } });
 		await post('changeNextLesson', { id: 'req-1', plan: 'plan-x-gc-1' });
-		expect((await onFile()).nextLessonPlanId).toBe('plan-x-gc-1');
+		expect((await requestOnFile(db)).nextLessonPlanId).toBe('plan-x-gc-1');
 	});
 
 	it.each([
@@ -191,7 +177,7 @@ describe('/waitlist ?/changeNextLesson', () => {
 			status: 400,
 			data: { sheetError: 'Choose a lesson plan that is not the exam.' }
 		});
-		expect((await onFile()).nextLessonPlanId).toBeNull();
+		expect((await requestOnFile(db)).nextLessonPlanId).toBeNull();
 	});
 
 	it('refuses with the CMS’s line while the edition can’t be read', async () => {
@@ -207,7 +193,7 @@ describe('/waitlist ?/changeNextLesson', () => {
 		await expect(
 			post('changeNextLesson', { id: 'req-1', plan: 'plan-x-gc-2' }, ['training:teachers:manage'])
 		).rejects.toMatchObject({ status: 303, location: '/' });
-		expect((await onFile()).nextLessonPlanId).toBeNull();
+		expect((await requestOnFile(db)).nextLessonPlanId).toBeNull();
 	});
 });
 
@@ -219,10 +205,9 @@ type Row = {
 };
 
 async function rows(): Promise<Row[]> {
-	const data = (await load({
-		locals: { db, session: testSession(ADMIN, ['training:students:manage']) },
-		platform: { env: ENV }
-	} as unknown as Parameters<typeof load>[0])) as unknown as { sheet: { rows: Row[] } };
+	const data = (await load(
+		loadEvent({ db, session: testSession(ADMIN, ['training:students:manage']), env: ENV })
+	)) as unknown as { sheet: { rows: Row[] } };
 	return data.sheet.rows;
 }
 
@@ -243,13 +228,13 @@ describe('/waitlist load: a row’s lesson and actions', () => {
 
 	it('marks a lesson they are repeating', async () => {
 		await seedGradesheet(db, { result: 'not-passed' });
-		await setRequest({ nextLessonPlanId: 'plan-x-gc-1' });
+		await setRequest(db, { nextLessonPlanId: 'plan-x-gc-1' });
 		const [row] = await rows();
 		expect(row.lesson).toEqual({ code: 'X-GC-1', repeat: true });
 	});
 
 	it('keeps the status, and offers no Change next lesson, for a student without gradesheets', async () => {
-		await setRequest({ editionId: null, editionNumber: null });
+		await setRequest(db, { editionId: null, editionNumber: null });
 		const [row] = await rows();
 		expect(row.lesson).toBeNull();
 		expect(row.offers.changeNextLesson).toBe(false);
@@ -258,7 +243,7 @@ describe('/waitlist load: a row’s lesson and actions', () => {
 	});
 
 	it('offers a student on the waitlist a teacher, not a change of one', async () => {
-		await setRequest({ status: 'waitlist', teacher: null });
+		await setRequest(db, { status: 'waitlist', teacher: null });
 		const [row] = await rows();
 		expect(row.lesson).toBeNull();
 		expect(row.offers).toMatchObject({

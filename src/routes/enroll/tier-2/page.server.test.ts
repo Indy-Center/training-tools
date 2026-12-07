@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
+import { loadEvent } from '$lib/testing/event';
 import { testSession } from '$lib/testing/identity';
 import { certificationsTable } from '$lib/db/schema/certifications';
 import { rosterMembersTable } from '$lib/db/schema/roster';
@@ -40,12 +41,12 @@ async function hold(code: 'E-RC' | 'T2-CTR', kind: 'certification' | 'endorsemen
 }
 
 const visit = () =>
-	load({
-		locals: {
+	load(
+		loadEvent({
 			db,
 			session: testSession({ cid: CID, name: 'Sam Okoye', rating: 'C1', division: 'USA' })
-		} as unknown as App.Locals
-	} as unknown as Parameters<typeof load>[0]);
+		})
+	);
 
 describe('/enroll/tier-2 load', () => {
 	it('gives the rating and the course link to a rostered member due Tier 2', async () => {

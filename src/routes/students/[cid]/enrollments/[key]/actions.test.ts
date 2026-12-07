@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
@@ -17,7 +17,8 @@ import {
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { Role } from '$lib/utils/permissions';
 import { routeFetch } from '$lib/testing/fetch';
-import { defaultTransitions, fakeBoard } from '$lib/testing/jira';
+import { defaultTransitions, fakeBoard, JIRA_ENV } from '$lib/testing/jira';
+import { formEvent, loadEvent } from '$lib/testing/event';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { saveShares } from '$lib/server/enrollments/training-share';
 import { actions, load } from './+page.server';
@@ -28,13 +29,7 @@ import { actions, load } from './+page.server';
  * at `fetch`.
  */
 
-const env = {
-	JIRA_BASE_URL: 'https://jira.test',
-	JIRA_PROJECT_KEY: 'TRK',
-	JIRA_USER_EMAIL: 'bot@example.com',
-	JIRA_API_TOKEN: 'token',
-	...IDENTITY_ENV
-} as unknown as Partial<Env>;
+const env = { ...JIRA_ENV, ...IDENTITY_ENV } as unknown as Partial<Env>;
 
 const admin = testSession({ cid: '3000001', name: 'Sam Admin' }, [Role.ADMIN]);
 const studentsOnly = testSession({ cid: '3000002', name: 'Sam Admin' }, [Role.STUDENTS]);
@@ -51,10 +46,6 @@ beforeEach(async () => {
 		{ cid: SW, roles: ['INS'] },
 		{ cid: HI, roles: ['INS'] }
 	]);
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'log').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'info').mockImplementation(() => {});
 	await db.insert(rosterMembersTable).values({
 		cid: '1000001',
 		firstName: 'Jo',
@@ -65,11 +56,6 @@ beforeEach(async () => {
 		facility: 'ZID',
 		data: {} as VatusaRosterMember
 	});
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 async function addRow(overrides: Partial<InsertEnrollment> = {}) {
@@ -141,21 +127,17 @@ type EditEvent = Parameters<typeof actions.edit>[0];
 
 function post(
 	fields: Record<string, string>,
-	session: unknown = admin,
+	session: typeof admin | null = admin,
 	withEnv = env,
 	cid = '1000001'
 ) {
-	const body = new FormData();
-	for (const [name, value] of Object.entries(fields)) body.set(name, value);
-	return {
-		locals: { db, session },
+	return formEvent<EditEvent>(fields, {
+		db,
+		session,
+		env: withEnv,
 		params: { cid, key: 'TRK-9001' },
-		request: new Request(`https://training.test/students/${cid}/enrollments/TRK-9001?/edit`, {
-			method: 'POST',
-			body
-		}),
-		platform: { env: withEnv }
-	} as unknown as EditEvent;
+		url: `https://training.test/students/${cid}/enrollments/TRK-9001?/edit`
+	});
 }
 
 const refused = (status: number, editError: string) => ({ status, data: { editError } });
@@ -759,11 +741,14 @@ describe('/students/[cid]/enrollments/[key] ?/edit saves', () => {
 describe('/students/[cid]/enrollments/[key] Enrollment details choices', () => {
 	type LoadEvent = Parameters<typeof load>[0];
 	const loaded = async () =>
-		(await load({
-			locals: { db, session: admin },
-			params: { cid: '1000001', key: 'TRK-9001' },
-			platform: { env }
-		} as unknown as LoadEvent)) as Exclude<Awaited<ReturnType<typeof load>>, void>;
+		(await load(
+			loadEvent<LoadEvent>({
+				db,
+				session: admin,
+				params: { cid: '1000001', key: 'TRK-9001' },
+				env
+			})
+		)) as Exclude<Awaited<ReturnType<typeof load>>, void>;
 
 	it('offers the current stage and each move but Completed, and the RE Instructor options', async () => {
 		await addRow();

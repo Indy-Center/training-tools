@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { testDb } from '$lib/server/test-db';
+import { formEvent, loadEvent } from '$lib/testing/event';
 import { routeFetch } from '$lib/testing/fetch';
 import {
 	cookieJar,
@@ -47,15 +48,6 @@ const VALUES = {
 
 beforeEach(() => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(console, 'log').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.useRealTimers();
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 /** The student and their teacher, TRK and VATUSA beside identity, in `CTRS_SUBMIT` mode. */
@@ -76,31 +68,26 @@ async function setUp(
 	return { trk, ctrs, env };
 }
 
-const TOAST_COOKIE = 'centerline-toasts';
-
 /** The cookies of the last `submit`, for the toast it raised. */
 let jar: ReturnType<typeof cookieJar>;
 
-/** The toasts the last `submit` raised, as `<Toaster>` reads them from the cookie. */
-function toasts() {
-	const last = jar.set.filter((cookie) => cookie.name === TOAST_COOKIE).at(-1);
-	return last ? JSON.parse(last.value) : [];
-}
-
-async function submit(env: Partial<Env>, fields: Record<string, string> = REPORT) {
-	const body = new FormData();
-	for (const [name, value] of Object.entries(fields)) body.set(name, value);
+/** The report for `req-1` sent by this member, the seeded teacher unless another is given. */
+async function submit(
+	env: Partial<Env>,
+	fields: Record<string, string> = REPORT,
+	who = { cid: TEACHER.cid, name: 'Sam Teacher' }
+) {
 	jar = cookieJar();
-	return actions.submit({
-		cookies: jar.cookies,
-		locals: { db, session: testSession({ cid: TEACHER.cid, name: 'Sam Teacher' }) },
-		params: { id: 'req-1' },
-		request: new Request('https://training.test/teach/report/req-1?/submit', {
-			method: 'POST',
-			body
-		}),
-		platform: { env }
-	} as unknown as Parameters<typeof actions.submit>[0]);
+	return actions.submit(
+		formEvent(fields, {
+			db,
+			session: testSession(who),
+			env,
+			params: { id: 'req-1' },
+			cookies: jar.cookies,
+			url: 'https://training.test/teach/report/req-1?/submit'
+		})
+	);
 }
 
 describe('/teach/report/[id] ?/submit', () => {
@@ -110,7 +97,7 @@ describe('/teach/report/[id] ?/submit', () => {
 		const answer = await submit(env).catch((thrown: unknown) => thrown);
 
 		expect(answer).toMatchObject({ status: 303, location: '/teach' });
-		expect(toasts()).toEqual([
+		expect(jar.toasts()).toEqual([
 			expect.objectContaining({
 				level: 'success',
 				message: 'Training report filed with VATUSA (record 7101).'
@@ -144,7 +131,7 @@ describe('/teach/report/[id] ?/submit', () => {
 
 		expect(answer).toMatchObject({ status: 303, location: '/teach' });
 		expect(trk.moves()).toEqual([{ issue: 'TRK-1', id: '1', to: 'Rating Exam' }]);
-		expect(toasts()).toEqual([
+		expect(jar.toasts()).toEqual([
 			expect.objectContaining({
 				level: 'success',
 				message:
@@ -162,7 +149,7 @@ describe('/teach/report/[id] ?/submit', () => {
 		);
 
 		expect(answer).toMatchObject({ status: 303, location: '/teach?card=stuck' });
-		expect(toasts()).toEqual([
+		expect(jar.toasts()).toEqual([
 			expect.objectContaining({ message: 'Training report filed with VATUSA (record 7101).' })
 		]);
 	});
@@ -372,7 +359,7 @@ describe('/teach/report/[id] ?/submit dates the card with the session’s facili
 			status: 303,
 			location: `/teach?card=stuck&evaluate=${STUDENT.cid}`
 		});
-		expect(toasts()).toEqual([
+		expect(jar.toasts()).toEqual([
 			expect.objectContaining({ message: 'Training report filed with VATUSA (record 7101).' })
 		]);
 	});
@@ -411,11 +398,14 @@ describe('/teach/report/[id] for a gradesheet student', () => {
 	}
 
 	const loaded = async (env: Partial<Env>, cid = TEACHER.cid) =>
-		(await load({
-			locals: { db, session: testSession({ cid, name: 'Sam Teacher' }) },
-			params: { id: 'req-1' },
-			platform: { env }
-		} as unknown as Parameters<typeof load>[0])) as { finishChoices: string[] };
+		(await load(
+			loadEvent({
+				db,
+				session: testSession({ cid, name: 'Sam Teacher' }),
+				params: { id: 'req-1' },
+				env
+			})
+		)) as { finishChoices: string[] };
 
 	const STILL_ONE = { lessonPasses: { 'plan-x-gc-1': 'sheet-1' } };
 	const ALL_PASSED = { lessonPasses: { 'plan-x-gc-1': 'sheet-1', 'plan-x-gc-2': 'sheet-2' } };
@@ -469,23 +459,11 @@ describe('/teach/report/[id] for a gradesheet student', () => {
 
 	it('refuses a cover’s Recommend as not theirs, before what is still to pass', async () => {
 		const { trk, ctrs, cms, env } = await setUpGradesheets(STILL_ONE, '1000002');
-		jar = cookieJar();
-		const form = new FormData();
-		for (const [name, value] of Object.entries({ ...REPORT, finish: 'rating-exam' })) {
-			form.set(name, value);
-		}
 
-		const answer = await Promise.resolve(
-			actions.submit({
-				cookies: jar.cookies,
-				locals: { db, session: testSession({ cid: '1000002', name: 'Ola Cover' }) },
-				params: { id: 'req-1' },
-				request: new Request('https://training.test/teach/report/req-1?/submit', {
-					method: 'POST',
-					body: form
-				}),
-				platform: { env }
-			} as unknown as Parameters<typeof actions.submit>[0])
+		const answer = await submit(
+			env,
+			{ ...REPORT, finish: 'rating-exam' },
+			{ cid: '1000002', name: 'Ola Cover' }
 		).catch((thrown: unknown) => thrown);
 
 		expect(answer).toMatchObject({
@@ -539,23 +517,8 @@ describe('/teach/report/[id] a teacher covering', () => {
 		return { trk, ctrs, larry, env };
 	}
 
-	async function submitAs(env: Partial<Env>, fields: Record<string, string> = REPORT) {
-		const body = new FormData();
-		for (const [name, value] of Object.entries(fields)) body.set(name, value);
-		jar = cookieJar();
-		return Promise.resolve(
-			actions.submit({
-				cookies: jar.cookies,
-				locals: { db, session: testSession({ cid: COVER.cid, name: COVER.name }) },
-				params: { id: 'req-1' },
-				request: new Request('https://training.test/teach/report/req-1?/submit', {
-					method: 'POST',
-					body
-				}),
-				platform: { env }
-			} as unknown as Parameters<typeof actions.submit>[0])
-		).catch((thrown: unknown) => thrown);
-	}
+	const submitAs = (env: Partial<Env>, fields: Record<string, string> = REPORT) =>
+		submit(env, fields, { cid: COVER.cid, name: COVER.name }).catch((thrown: unknown) => thrown);
 
 	it('files a report in their own name and tells the assigned teacher who, when, where and the records', async () => {
 		const { ctrs, larry, env } = await setUpCover();

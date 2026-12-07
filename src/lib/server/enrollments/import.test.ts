@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
 import { JIRA_FIELDS } from '$lib/server/jira/fields';
+import { JIRA_ENV } from '$lib/testing/jira';
+import { fakeLarry } from '$lib/testing/larry';
+import { requestOnFile } from '$lib/testing/seed';
 import { importBoardIssues } from './import';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -17,14 +19,6 @@ let db: Database;
 
 beforeEach(() => {
 	db = testDb();
-	vi.spyOn(console, 'log').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'error').mockImplementation(() => {});
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 /** A request the roster removals job took off before it was filed. */
@@ -45,8 +39,7 @@ async function addRemovedUnfiled(overrides: Partial<InsertEnrollment> & { id: st
 	});
 }
 
-const row = async (id: string) =>
-	(await db.query.enrollmentsTable.findFirst({ where: eq(enrollmentsTable.id, id) }))!;
+const row = (id: string) => requestOnFile(db, id);
 
 const rows = async () => db.select().from(enrollmentsTable);
 
@@ -78,20 +71,12 @@ function fakeBoard(issues: ReturnType<typeof card>[]) {
 			return new Response('not found', { status: 404 });
 		})
 	);
-	const sent: { channel: string; title: string; description: string }[] = [];
-	const env = {
-		JIRA_BASE_URL: 'https://jira.test',
-		JIRA_PROJECT_KEY: 'TRK',
-		JIRA_USER_EMAIL: 'bot@example.com',
-		JIRA_API_TOKEN: 'token',
-		LARRY: {
-			enqueue: async (message: any) => {
-				sent.push({ channel: message.channel, ...message.embeds[0] });
-			},
-			enqueueDirect: async () => 'queued'
-		}
-	} as unknown as Partial<Env>;
-	return { env, sent };
+	const larry = fakeLarry();
+	const env = { ...JIRA_ENV, LARRY: larry.binding } as unknown as Partial<Env>;
+	/** Each channel notice larry took: its channel beside its embed. */
+	const sent = () =>
+		larry.channel.map((message) => ({ channel: message.channel, ...message.embeds![0] }));
+	return { env, larry, sent };
 }
 
 describe('importBoardIssues: a hand-filed card for a removed, unfiled request', () => {
@@ -107,7 +92,7 @@ describe('importBoardIssues: a hand-filed card for a removed, unfiled request', 
 		expect(adopted.restoreClosedAt).toEqual(NOW);
 		expect(adopted.restoreClosedReason).toBe('moved-on-board');
 		expect(await rows()).toHaveLength(1);
-		expect(sent).toEqual([]);
+		expect(sent()).toEqual([]);
 	});
 
 	it('leaves the card unlinked once the window has closed, and tells the admins once', async () => {
@@ -123,9 +108,9 @@ describe('importBoardIssues: a hand-filed card for a removed, unfiled request', 
 
 		expect(await rows()).toHaveLength(1);
 		expect((await row('a')).jiraIssueKey).toBeNull();
-		expect(sent).toHaveLength(1);
-		expect(sent[0].channel).toBe('training-admin-alerts');
-		expect(sent[0].description).toContain(
+		expect(sent()).toHaveLength(1);
+		expect(sent()[0].channel).toBe('training-admin-alerts');
+		expect(sent()[0].description).toContain(
 			"TRK-40 matches Jo Rivera's Terminal Radar Control (T-RC) request, which closed after they left the ZID home roster, so the import left it unlinked. Enroll them again, or close the card."
 		);
 	});
@@ -141,10 +126,10 @@ describe('importBoardIssues: a hand-filed card for a removed, unfiled request', 
 		const second = fakeBoard([card('TRK-40'), card('TRK-41')]);
 		await importBoardIssues(db, second.env, NOW);
 
-		expect(first.sent.map((notice) => notice.description)).toEqual([
+		expect(first.sent().map((notice) => notice.description)).toEqual([
 			expect.stringContaining('TRK-40')
 		]);
-		expect(second.sent.map((notice) => notice.description)).toEqual([
+		expect(second.sent().map((notice) => notice.description)).toEqual([
 			expect.stringContaining('TRK-41')
 		]);
 	});
@@ -170,7 +155,7 @@ describe('importBoardIssues: a hand-filed card for a removed, unfiled request', 
 
 		expect((await row('a')).jiraIssueKey).toBeNull();
 		expect(await rows()).toHaveLength(3);
-		expect(sent).toEqual([]);
+		expect(sent()).toEqual([]);
 	});
 
 	it('tells the admins on a later pass when the notice could not be sent', async () => {
@@ -180,15 +165,13 @@ describe('importBoardIssues: a hand-filed card for a removed, unfiled request', 
 			restoreClosedReason: 'expired'
 		});
 		const down = fakeBoard([card('TRK-40')]);
-		(down.env as any).LARRY.enqueue = async () => {
-			throw new Error('queue down');
-		};
+		down.larry.refuse('enqueue', () => true, 'queue down');
 		await importBoardIssues(db, down.env, NOW);
 		const up = fakeBoard([card('TRK-40')]);
 		await importBoardIssues(db, up.env, new Date(NOW.getTime() + DAY));
 
-		expect(down.sent).toEqual([]);
-		expect(up.sent).toHaveLength(1);
+		expect(down.sent()).toEqual([]);
+		expect(up.sent()).toHaveLength(1);
 		expect((await row('a')).jiraIssueKey).toBeNull();
 	});
 
@@ -212,6 +195,6 @@ describe('importBoardIssues: a hand-filed card for a removed, unfiled request', 
 
 		expect((await row('a')).jiraIssueKey).toBeNull();
 		expect((await row('b')).jiraIssueKey).toBe('TRK-40');
-		expect(sent).toEqual([]);
+		expect(sent()).toEqual([]);
 	});
 });
