@@ -14,6 +14,8 @@
  * - Times: a plan's students are those with a lesson on it; a module's or the
  *   course's, those who passed the whole of it: a plan is passed when it is
  *   among the request's kept passes (`passes`), as the request's page reads it.
+ *   The whole is the edition's plans as it is now: a plan taken out keeps its own
+ *   row and counts in no module's or the course's.
  *
  * A "student" is the key each lesson is given: a request for a course's report.
  */
@@ -390,7 +392,9 @@ export function courseReport(
 		};
 	};
 	const timed = (p: { id: string }) => all.some((e) => e.planId === p.id) || plans.has(p.id);
-	const everyPlan = modules.flatMap((m) => m.plans);
+	// The whole course is the edition's plans as it is now: one taken out no longer
+	// counts, in who passed or in the minutes. Without the outline, every plan taught.
+	const everyPlan = modules.flatMap((m) => m.plans).filter((p) => !outline || known.has(p.id));
 	const times: TimeRow[] = [
 		timesOver(label, 0, everyPlan, true),
 		...modules.flatMap((m) => {

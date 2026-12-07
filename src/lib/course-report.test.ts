@@ -426,6 +426,46 @@ describe('times', () => {
 		expect(report.times[0]).toMatchObject({ first: 70, total: 90 });
 	});
 
+	it('leaves a plan taken out of the edition out of the course, keeping its own row', () => {
+		const removed = (student: string, day: number) =>
+			lesson(student, day, [line('t1', grade(3))], {
+				planId: 'plan-x-gc-0',
+				planCode: 'X-GC-0',
+				planTitle: 'Made-up lesson X-GC-0',
+				durationMinutes: 25
+			});
+		const report = courseReport(
+			[
+				// A passed the plan before it was taken out, and both that remain.
+				removed('a', 1),
+				lesson('a', 2, [line('t1', grade(3))], { durationMinutes: 50 }),
+				lessonTwo('a', 3, 30),
+				// B started after: every plan of the edition as it is now, never the removed one.
+				lesson('b', 4, [line('t1', grade(3))], { durationMinutes: 70 }),
+				lessonTwo('b', 5, 40)
+			],
+			outline,
+			{
+				label: 'X-GC',
+				minStudents: 5,
+				passes: {
+					a: ['plan-x-gc-0', 'plan-x-gc-1', 'plan-x-gc-2'],
+					b: ['plan-x-gc-1', 'plan-x-gc-2']
+				}
+			}
+		);
+
+		expect(
+			report.times.map((r) => [r.label, r.depth, r.planned, r.first, r.total, r.students])
+		).toEqual([
+			['X-GC', 0, 120, 95, 95, 2],
+			['Made-up basics', 1, 120, 95, 95, 2],
+			['X-GC-1 Made-up lesson X-GC-1', 2, 60, 60, 60, 2],
+			['X-GC-2 Made-up lesson X-GC-2', 2, 60, 35, 35, 2],
+			['X-GC-0 Made-up lesson X-GC-0', 1, null, 25, 25, 1]
+		]);
+	});
+
 	it('gives no row to a module with only the rating exam', () => {
 		const base = fakeEdition();
 		const examOnly = outlineOf(
