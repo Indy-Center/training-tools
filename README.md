@@ -250,8 +250,9 @@ the rating exam, Needs CATP). **No task information**, teacher notes or
 teacher-only resources reach the page or its data. Beside it: "Your training
 request", "Your teacher" (name, operating initials and pronouns from identity;
 **never a CID**, a card naming its teacher by CID shows none), the availability
-(read only) and Withdraw. On the waitlist the request takes the main column and
-the waitlist panel leads on a phone. Left the home roster, the paused panel alone;
+(read only) and Withdraw. On the waitlist, at the rating exam and at Needs CATP the request
+takes the main column and the status's panel leads on a phone; at the rating exam and Needs CATP
+the last lesson has no panel (it is a line of the request). Left the home roster, the paused panel alone;
 back and not restored, an info bar over it. The lessons come from
 `ownLessons()` in `src/lib/server/enrollments/own-request.ts`: the kept edition
 (`getKeptEdition()`), the gradesheets and `$lib/passing` for next (the one the

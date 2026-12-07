@@ -66,7 +66,17 @@
 	let courseLabel = $derived(course?.label ?? request.course);
 	let weeks = $derived(formatWeeksRange(course?.estimatedWeeks ?? null));
 	let waiting = $derived(flow === 'waitlist');
-	let last = $derived(request.lessons.last);
+	/**
+	 * Waiting, and once the lessons are over (the rating exam, Needs CATP), the request is the
+	 * long panel, so it takes the main column.
+	 */
+	let requestLeads = $derived(
+		flow === 'waitlist' || flow === 'rating-exam' || flow === 'needs-catp'
+	);
+	/** Lessons over, the last one is a line of the request like the rest: no panel of its own. */
+	let last = $derived(
+		flow === 'rating-exam' || flow === 'needs-catp' ? null : request.lessons.last
+	);
 	let next = $derived(flow === 'in-training' ? request.lessons.next : null);
 	/** How staff and examiners reach them, as the sentence says it. */
 	let by = $derived(
@@ -144,12 +154,14 @@
 		action="?/editAvailability"
 		fields={{ id: request.id }}
 	/>
-	<!-- Waiting, the request is the long one, so it takes the main column. On a phone what to know now stays first. -->
-	<div class={['grid items-start gap-6 md:grid-cols-3', waiting && 'md:grid-rows-[auto_1fr]']}>
+	<!-- Where the request leads it takes the main column. On a phone what to know now stays first. -->
+	<div
+		class={['grid items-start gap-6 md:grid-cols-3', requestLeads && 'md:grid-rows-[auto_1fr]']}
+	>
 		<div
 			class={[
 				'flex min-w-0 flex-col gap-6',
-				waiting ? 'md:col-start-3 md:row-start-1' : 'md:col-span-2'
+				requestLeads ? 'md:col-start-3 md:row-start-1' : 'md:col-span-2'
 			]}
 		>
 			<!-- Review the last, then prepare for the next. -->
@@ -278,13 +290,13 @@
 			{/if}
 		</div>
 
-		{#if waiting}
+		{#if requestLeads}
 			<div class="min-w-0 md:col-span-2 md:col-start-1 md:row-span-2 md:row-start-1">
 				{@render requestPanel()}
 			</div>
 		{/if}
-		<div class={['flex min-w-0 flex-col gap-6', waiting && 'md:col-start-3 md:row-start-2']}>
-			{#if !waiting}{@render requestPanel()}{/if}
+		<div class={['flex min-w-0 flex-col gap-6', requestLeads && 'md:col-start-3 md:row-start-2']}>
+			{#if !requestLeads}{@render requestPanel()}{/if}
 			{#if request.teacher}
 				{@const teacher = request.teacher}
 				<Panel title="Your teacher" level={2}>
