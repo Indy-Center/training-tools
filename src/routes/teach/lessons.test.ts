@@ -203,6 +203,21 @@ describe('/teach: a lesson from a student’s row', () => {
 	});
 });
 
+describe('/teach: the next lesson in the library', () => {
+	it('gives the next lesson plan’s page in the library, under the request’s course', async () => {
+		const data = (await load({
+			locals: { db, session: testSession({ cid: TEACHER.cid }) },
+			platform: { env: ENV }
+		} as unknown as Parameters<typeof load>[0])) as unknown as {
+			students: { cid: string; course: string; next: { libraryUrl: string } | null }[];
+		};
+		const row = data.students.find((student) => student.cid === STUDENT.cid)!;
+		expect(row.next?.libraryUrl).toBe(
+			'https://library.flyindycenter.com/courses/X-GC/lesson-plans/plan-x-gc-1'
+		);
+	});
+});
+
 describe('/teach: how to reach a student', () => {
 	type Contact = { cid: string; contactEmail: string | null; contactDiscordId: string | null };
 

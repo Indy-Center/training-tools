@@ -33,6 +33,7 @@
 		choices = [],
 		nextCode = null,
 		links = [],
+		preview = null,
 		variant = 'primary'
 	}: {
 		student: { enrollmentId: string; cid: string; name: string; course: string };
@@ -57,6 +58,8 @@
 		nextCode?: string | null;
 		/** Pages about this student to list behind the arrow, after the actions. */
 		links?: { label: string; href: string }[];
+		/** What they teach next, in the library: a second button, opened in a new tab. */
+		preview?: { label: string; href: string } | null;
 		/** The main button and its arrow: secondary where they are not the page's main action. */
 		variant?: 'primary' | 'secondary';
 	} = $props();
@@ -204,6 +207,11 @@
 		<DropdownMenu label="Actions for {student.name}" text="Actions">
 			{#each rest as entry (entry.label)}{@render item(entry)}{/each}
 		</DropdownMenu>
+	{/if}
+	{#if preview}
+		<Button variant="secondary" href={preview.href} target="_blank" rel="noopener noreferrer"
+			>{preview.label}<span class="sr-only"> (opens in a new tab)</span></Button
+		>
 	{/if}
 </div>
 {#if offer.claimRefused}

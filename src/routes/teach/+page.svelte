@@ -225,6 +225,15 @@
 									offer={student.offer}
 									choices={student.choices}
 									nextCode={student.next?.code ?? null}
+									preview={student.offer.resume
+										? null
+										: student.status === 'rating-exam'
+											? student.examUrl
+												? { label: 'Preview rating exam', href: student.examUrl }
+												: null
+											: student.next
+												? { label: 'Preview next lesson', href: student.next.libraryUrl }
+												: null}
 									links={student.last
 										? [{ label: 'View last gradesheet', href: `/gradesheets/${student.last.id}` }]
 										: []}

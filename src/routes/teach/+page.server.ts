@@ -199,9 +199,13 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 					? {
 							code: standing.lessons.next.code,
 							title: standing.lessons.next.title,
-							repeat: standing.lessons.next.repeat
+							repeat: standing.lessons.next.repeat,
+							// Its page in the library, to look over before teaching it.
+							libraryUrl: standing.lessons.next.libraryUrl
 						}
 					: null,
+				// At the rating exam: the exam's lesson plan in the library.
+				examUrl: standing.lessons.examUrl,
 				last: standing.lessons.last
 					? {
 							id: standing.lessons.last.id,
