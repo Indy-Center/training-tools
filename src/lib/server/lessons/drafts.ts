@@ -245,7 +245,13 @@ export async function fileDraft(
 
 	// Every column in the table's order, as an insert from a select takes them.
 	// An insert from a select takes no column defaults: a new gradesheet is at its first revision.
-	const row: Record<string, unknown> = { revision: 0, ...input.gradesheet, id: input.id };
+	// Test mode is the gradesheet's from here on, whatever the setting is at a later try.
+	const row: Record<string, unknown> = {
+		revision: 0,
+		...input.gradesheet,
+		savedAsTest: !input.vatusaLive,
+		id: input.id
+	};
 	const values = sql.join(
 		Object.entries(getTableColumns(gradesheetsTable)).map(([key, column]) =>
 			row[key] === null || row[key] === undefined ? sql`null` : sql`${sql.param(row[key], column)}`

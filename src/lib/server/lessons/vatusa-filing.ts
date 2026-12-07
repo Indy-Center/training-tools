@@ -5,9 +5,10 @@
  * (`./vatusa-update`, `./corrections`). The record
  * itself is `$lib/gradesheet-ctrs`'s; the calls are `../vatusa-records`'s.
  *
- * A gradesheet is **on VATUSA** once it has VATUSA's record id, and a **test**
- * once VATUSA checked it in test mode (`CTRS_SUBMIT`): a test is never sent
- * later, even once live. One too long for VATUSA is never sent. Any other is
+ * A gradesheet is **on VATUSA** once it has VATUSA's record id. One saved in
+ * test mode (`CTRS_SUBMIT`, kept as `savedAsTest`) is only ever checked by
+ * VATUSA, and is a **test** once that check passes: it is never sent for
+ * real, even once live. One saved live waits while the app is in test mode. One too long for VATUSA is never sent. Any other is
  * waiting, and is tried again with no end.
  *
  * The training admins are alerted once per gradesheet: at once to one too
@@ -22,10 +23,16 @@ import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
 import { gradesheetLink, gradesheetRecord } from '$lib/gradesheet-ctrs';
 import type { Database } from '$lib/server/db';
 import { notify } from '$lib/server/notify';
-import { fileTrainingRecord, findRecordByLink, type RecordsEnv } from '../vatusa-records';
+import {
+	fileTrainingRecord,
+	findRecordByLink,
+	recordsSettings,
+	type RecordsEnv
+} from '../vatusa-records';
 import { alertCardMovesRefused, moveOwedCards, type CardMovesRun } from './card-moves';
 import { getGradesheet, gradesheetStudentNames } from './gradesheets';
 import { notOnVatusaNotice, type NotOnVatusaReason } from './notices';
+import { inTurn } from './turns';
 import {
 	alertDeletesNotDone,
 	deleteOwedRecords,
@@ -85,8 +92,9 @@ export type FilingRun = {
 };
 
 /**
- * The 10-minute job: try the gradesheets not on VATUSA, oldest saved first, at
- * most ten a run, with no end. Each is searched for first, by its link among
+ * The 10-minute job: try the gradesheets not on VATUSA, at most ten a run,
+ * each run starting where the last stopped (`inTurn()`), with no end. Each
+ * is searched for first, by its link among
  * the student's records, so one VATUSA filed without answering is never filed
  * twice: found, its id is kept and nothing is sent; while the search fails, it
  * waits. Null when there was nothing to try.
@@ -104,7 +112,7 @@ export async function sendUnfiledGradesheets(
 
 	const run: FilingRun = { filed: 0, found: 0, tests: 0, waiting: 0 };
 	let tries = 0;
-	for (const { id } of unfiled) {
+	for (const { id } of inTurn(unfiled, now, TRIES_A_RUN)) {
 		if (tries >= TRIES_A_RUN) break;
 		const sheet = await getGradesheet(db, id);
 		if (!sheet) continue;
@@ -255,6 +263,14 @@ const notOnVatusa = and(
 	isNull(gradesheetsTable.voidedAt)
 )!;
 
+/**
+ * Written with a record id that has just landed. A gradesheet voided while
+ * its filing was in flight may already have been read as never filed
+ * (`vatusaGoneAt`); VATUSA holds the record after all, so the delete is owed
+ * again (`./vatusa-delete`).
+ */
+const STILL_THERE = { vatusaGoneAt: null };
+
 const notUnderWay = (now: Date) =>
 	or(
 		isNull(gradesheetsTable.vatusaLastTriedAt),
@@ -283,6 +299,14 @@ async function attempt(
 		return { tried: false, result: { outcome: 'too-long', by: filing.tooLongBy } };
 	}
 
+	// The gradesheet's own mode, kept when it was saved. One saved live is not
+	// sent while the app is in test mode: VATUSA would only check it, and it
+	// would then count as a test for good.
+	const mode = sheet.savedAsTest ? 'test' : 'live';
+	if (mode === 'live' && recordsSettings(env).mode === 'test') {
+		return { tried: false, result: { outcome: 'waiting', message: sheet.vatusaMessage } };
+	}
+
 	// Taken in one statement, so two tries at once can't both send it.
 	const taken = await db
 		.update(gradesheetsTable)
@@ -303,7 +327,8 @@ async function attempt(
 		return { tried: true, result: { outcome: 'waiting', message } as const };
 	};
 
-	if (search) {
+	// A test was never filed, so there is nothing of it to find.
+	if (search && mode === 'live') {
 		let record;
 		try {
 			record = await findRecordByLink(env, sheet.cid, gradesheetLink(sheet.id));
@@ -315,6 +340,7 @@ async function attempt(
 			await keep({
 				vatusaRecordId: record.id,
 				vatusaMessage: null,
+				...STILL_THERE,
 				...(sheet.revision > 0 ? { vatusaUpdateSince: now } : {})
 			});
 			return { tried: true, found: true, result: { outcome: 'filed', id: record.id } };
@@ -325,7 +351,8 @@ async function attempt(
 		env,
 		filing.studentCid,
 		filing.instructorCid,
-		filing.record
+		filing.record,
+		mode
 	);
 	switch (answer.outcome) {
 		case 'filed': {
@@ -338,6 +365,7 @@ async function attempt(
 				.set({
 					vatusaRecordId: answer.id,
 					vatusaMessage: null,
+					...STILL_THERE,
 					vatusaUpdateSince: sql`case when ${unchanged} then ${gradesheetsTable.vatusaUpdateSince} else coalesce(${gradesheetsTable.vatusaUpdateSince}, ${now.getTime()}) end`
 				})
 				.where(eq(gradesheetsTable.id, sheet.id));

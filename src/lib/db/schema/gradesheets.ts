@@ -162,6 +162,12 @@ export const gradesheetsTable = sqliteTable(
 		nextPlanTitle: text('next_plan_title'),
 
 		filedAt: integer('filed_at', { mode: 'timestamp_ms' }).notNull(),
+		/**
+		 * Whether it was saved in test mode (`CTRS_SUBMIT`), decided once, when it
+		 * is saved: a test is only ever checked by VATUSA and never moves a card,
+		 * even once the app is live, and one saved live is never turned into a test.
+		 */
+		savedAsTest: integer('saved_as_test', { mode: 'boolean' }).notNull().default(false),
 
 		/**
 		 * Where it stands with VATUSA, written only by

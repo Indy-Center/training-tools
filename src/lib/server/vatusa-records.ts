@@ -193,6 +193,7 @@ function holdsLink(notes: string, link: string): boolean {
  * File a session in VATUSA's training records, in `instructorCid`'s name. The
  * key must be the student's home facility's, or one they visit.
  *
+ * `mode` is the Worker's setting unless given (a gradesheet keeps its own).
  * Filed means a 2xx, `data.status` "OK" and an id. In test mode it is sent
  * with `test=1`, and an OK, with or without an id, is `test`. Anything else is
  * refused, with VATUSA's message where it gave one.
@@ -201,11 +202,11 @@ export async function fileTrainingRecord(
 	env: RecordsEnv,
 	studentCid: string,
 	instructorCid: string,
-	record: TrainingRecord
+	record: TrainingRecord,
+	mode: 'live' | 'test' = recordsSettings(env).mode
 ): Promise<FileResult> {
 	const apiKey = apiKeyOf(env);
 	if (!apiKey) return { outcome: 'no-key' };
-	const { mode } = recordsSettings(env);
 
 	const query = new URLSearchParams({ apikey: apiKey });
 	if (mode === 'test') query.set('test', '1');

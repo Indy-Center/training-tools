@@ -156,6 +156,59 @@ describe('a stopped move', () => {
 	});
 });
 
+describe('movesWaitingOn', () => {
+	it('is the request’s owed move when a pass on any lesson plan is lost, not only its own', async () => {
+		// The move is owed by the gradesheet on X-GC-1; the pass lost is another plan’s.
+		await owed();
+
+		expect(await movesWaitingOn(db, 'req-1', ['plan-x-gc-2'])).toEqual(['sheet-1']);
+	});
+
+	it('is none when no pass is lost, or the move is another request’s', async () => {
+		await owed();
+
+		expect(await movesWaitingOn(db, 'req-1', [])).toEqual([]);
+		expect(await movesWaitingOn(db, 'req-2', ['plan-x-gc-1'])).toEqual([]);
+	});
+});
+
+describe('a gradesheet saved in test mode', () => {
+	it('is marked a test by the job once live, and its card never moves', async () => {
+		await owed({ savedAsTest: true, cardRefusedAt: null, cardMessage: null });
+
+		await moveOwedCards(db, ENV, LATER);
+
+		expect(trk.calls).toEqual([]);
+		expect((await sheet()).cardTestAt).toEqual(LATER);
+		expect(await moveOwedCards(db, ENV, LATEST)).toBeNull();
+	});
+});
+
+describe('the moves a run takes', () => {
+	it('gets to a newer move however many older ones Jira keeps refusing', async () => {
+		// Eleven requests whose moves Jira refuses, saved before the one it would take.
+		for (let n = 1; n <= 11; n++) {
+			await seedStudent(db, {
+				member: { cid: `20000${String(n).padStart(2, '0')}` },
+				request: { id: `stuck-${n}`, jiraIssueKey: `TRK-9${n}`, status: 'in-training' }
+			});
+			await seedGradesheet(db, {
+				id: `stuck-${n}`,
+				enrollmentId: `stuck-${n}`,
+				endsCourse: 'rating-exam',
+				filedAt: new Date(SAVED.getTime() - n * 60_000)
+			});
+		}
+		await owed({ filedAt: SAVED, cardRefusedAt: null, cardMessage: null });
+
+		// Two runs of the cron, ten minutes apart: between them every move has its turn.
+		await moveOwedCards(db, ENV, LATER);
+		await moveOwedCards(db, ENV, LATEST);
+
+		expect((await sheet()).cardMovedAt).not.toBeNull();
+	});
+});
+
 describe('runGradesheetFiling', () => {
 	it('retries the card moves owed, and counts them', async () => {
 		await owed();

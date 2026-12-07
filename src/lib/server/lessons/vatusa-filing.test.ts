@@ -80,6 +80,25 @@ describe('sendGradesheet', () => {
 		expect(await standing()).toEqual({ id: 70_001, test: null, first: SAVED, message: null });
 	});
 
+	it('owes the delete again when it was voided, and read as never filed, while the send was in flight', async () => {
+		await seedGradesheet(db);
+		const inner = routeFetch(vatusa);
+		vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+			// A void lands after the gradesheet was read, and its delete finds no record yet.
+			await db
+				.update(gradesheetsTable)
+				.set({ voidedAt: SAVED, vatusaGoneAt: SAVED })
+				.where(eq(gradesheetsTable.id, 'sheet-1'));
+			return inner(...args);
+		});
+
+		await sendGradesheet(db, LIVE, 'sheet-1', SAVED);
+
+		const sheet = (await getGradesheet(db, 'sheet-1'))!;
+		expect(sheet.vatusaRecordId).toBe(70_001);
+		expect(sheet.vatusaGoneAt).toBeNull();
+	});
+
 	it('marks the record behind when it was corrected while the first send was in flight', async () => {
 		await seedGradesheet(db);
 		const inner = routeFetch(vatusa);
@@ -317,24 +336,37 @@ describe('the filing job', () => {
 		expect((await standing()).first).toEqual(LATER);
 	});
 
-	it('tries the oldest ten in a run, and the rest in the next', async () => {
+	it('tries ten in a run, and the rest in the next', async () => {
 		for (let n = 1; n <= 12; n++) {
 			await seedGradesheet(db, {
 				id: `sheet-${n}`,
-				// Seeded newest first: the order is by when each was saved.
 				filedAt: new Date(SAVED.getTime() - n * 60_000)
 			});
 		}
 
 		expect((await sendUnfiledGradesheets(db, LIVE, LATER))?.filed).toBe(10);
-		expect((await standing('sheet-1')).id).toBeNull();
-		expect((await standing('sheet-2')).id).toBeNull();
-		expect((await standing('sheet-12')).id).toBe(70_001);
-		expect((await standing('sheet-3')).id).toBe(70_010);
-
 		expect((await sendUnfiledGradesheets(db, LIVE, LATER))?.filed).toBe(2);
 		expect(await sendUnfiledGradesheets(db, LIVE, LATER)).toBeNull();
 		expect(vatusa.sent('file')).toHaveLength(12);
+	});
+
+	it('gets to a newer gradesheet however many older ones VATUSA keeps refusing', async () => {
+		// Eleven for a student VATUSA refuses every time, all saved before the one it would take.
+		for (let n = 1; n <= 11; n++) {
+			await seedGradesheet(db, {
+				id: `stuck-${n}`,
+				cid: '1000777',
+				filedAt: new Date(SAVED.getTime() - n * 60_000)
+			});
+		}
+		await seedGradesheet(db, { filedAt: SAVED });
+		vatusa.answer('file', { refuse: 'Made-up refusal' }, '1000777');
+
+		// Two runs of the cron, ten minutes apart: between them every gradesheet has its turn.
+		await sendUnfiledGradesheets(db, LIVE, LATER);
+		await sendUnfiledGradesheets(db, LIVE, new Date(LATER.getTime() + 10 * 60_000));
+
+		expect((await standing('sheet-1')).id).not.toBeNull();
 	});
 
 	it('passes over a gradesheet too long for VATUSA without spending a try on it', async () => {
@@ -484,7 +516,7 @@ describe('alerting the training admins', () => {
 	});
 
 	it('never alerts for a test, however old', async () => {
-		await seedGradesheet(db);
+		await seedGradesheet(db, { savedAsTest: true });
 		await sendGradesheet(db, TEST, 'sheet-1', SAVED);
 
 		expect(await runGradesheetFiling(db, withLarry(), new Date(SAVED.getTime() + 5 * HOUR))).toBe(
@@ -517,7 +549,7 @@ describe('alerting the training admins', () => {
 
 describe('test mode', () => {
 	it('has VATUSA check it, files nothing, and marks it as a test', async () => {
-		await seedGradesheet(db);
+		await seedGradesheet(db, { savedAsTest: true });
 
 		expect(await sendGradesheet(db, TEST, 'sheet-1', SAVED)).toEqual({ outcome: 'test' });
 
@@ -527,7 +559,7 @@ describe('test mode', () => {
 	});
 
 	it('never sends a test later, even once live', async () => {
-		await seedGradesheet(db);
+		await seedGradesheet(db, { savedAsTest: true });
 		await sendGradesheet(db, TEST, 'sheet-1', SAVED);
 
 		expect(await sendUnfiledGradesheets(db, LIVE, LATER)).toBeNull();
@@ -537,9 +569,46 @@ describe('test mode', () => {
 		expect(vatusa.records(STUDENT.cid)).toEqual([]);
 	});
 
-	it('marks a gradesheet the job checks in test mode, and keeps a refusal waiting', async () => {
+	it('only checks one saved as a test whose check failed, once the app is live', async () => {
+		await seedGradesheet(db, { savedAsTest: true });
+		// Saved in test mode with no key set, so VATUSA never checked it.
+		const noKey = { CTRS_SUBMIT: 'test' };
+		expect((await sendGradesheet(db, noKey, 'sheet-1', SAVED)).outcome).toBe('waiting');
+
+		expect(await sendUnfiledGradesheets(db, LIVE, LATER)).toEqual({
+			filed: 0,
+			found: 0,
+			tests: 1,
+			waiting: 0
+		});
+
+		// Never searched for, never sent for real.
+		expect(vatusa.calls.map((call) => call.verb)).toEqual(['file']);
+		expect(vatusa.sent('file').map((call) => call.test)).toEqual([true]);
+		expect(vatusa.records(STUDENT.cid)).toEqual([]);
+		expect((await standing()).test).toEqual(LATER);
+	});
+
+	it('holds one saved live while the app is in test mode, and files it once live', async () => {
 		await seedGradesheet(db);
-		await seedGradesheet(db, { id: 'sheet-2', cid: '1000777', filedAt: SAVED });
+
+		expect((await sendGradesheet(db, TEST, 'sheet-1', SAVED)).outcome).toBe('waiting');
+		expect(await sendUnfiledGradesheets(db, TEST, LATER)).toBeNull();
+		expect(vatusa.calls).toEqual([]);
+		expect((await standing()).test).toBeNull();
+
+		expect((await sendUnfiledGradesheets(db, LIVE, LATER))?.filed).toBe(1);
+		expect(vatusa.sent('file').map((call) => call.test)).toEqual([false]);
+	});
+
+	it('marks a gradesheet the job checks in test mode, and keeps a refusal waiting', async () => {
+		await seedGradesheet(db, { savedAsTest: true });
+		await seedGradesheet(db, {
+			id: 'sheet-2',
+			cid: '1000777',
+			filedAt: SAVED,
+			savedAsTest: true
+		});
 		vatusa.answer('file', { refuse: 'Made-up refusal' }, '1000777');
 
 		expect(await sendUnfiledGradesheets(db, TEST, LATER)).toEqual({

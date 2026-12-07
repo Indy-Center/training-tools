@@ -10,15 +10,16 @@
  * pass it waited on stops it). It is done once Jira takes it, or once the card is read as
  * no longer In Training (an admin moved it, or the request left), whoever
  * the card's teacher is by then. Test mode (`CTRS_SUBMIT`) moves nothing:
- * one saved in test mode is marked as a test and never moved later, and the
- * job moves nothing while in test mode.
+ * one saved in test mode (`savedAsTest`) is marked as a test and never moved
+ * later, and the job moves nothing while in test mode, so one saved live
+ * waits until the app is live again.
  *
  * A refusal keeps when Jira first refused and its latest message. One Jira
  * has refused for an hour while the card is still In Training is **refused**
  * (`cardMovesRefused`): Health (`/admin`) lists it, and the training admins
  * are alerted to it once.
  */
-import { and, asc, eq, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { gradesheetsTable, type Gradesheet } from '$lib/db/schema/gradesheets';
 import { advancedTo } from '$lib/mark-training-complete';
 import type { Database } from '$lib/server/db';
@@ -29,6 +30,7 @@ import { getPeople } from '$lib/server/roster';
 import { recordsSettings } from '../vatusa-records';
 import { getGradesheet } from './gradesheets';
 import { cardMoveRefusedNotice } from './notices';
+import { inTurn } from './turns';
 
 /** How many owed moves one run of the job tries. */
 const MOVES_A_RUN = 10;
@@ -66,26 +68,22 @@ export function owesCardMove(
 }
 
 /**
- * The gradesheets of a request whose owed card move waits on a pass of one of
- * these lesson plans: read before a correction or void is saved, so a void's
- * own gradesheet is still among them.
+ * The gradesheets of a request whose owed card move waits on a pass a
+ * correction or void is about to take away (`lost`, by lesson plan): read
+ * before it is saved, so a void's own gradesheet is still among them. A move
+ * ends the course, so it waits on every lesson plan's pass, not only its own
+ * gradesheet's: any pass lost stops every move the request still owes.
  */
 export async function movesWaitingOn(
 	db: Database,
 	enrollmentId: string,
-	planIds: readonly string[]
+	lost: readonly string[]
 ): Promise<string[]> {
-	if (planIds.length === 0) return [];
+	if (lost.length === 0) return [];
 	const waiting = await db
 		.select({ id: gradesheetsTable.id })
 		.from(gradesheetsTable)
-		.where(
-			and(
-				owing,
-				eq(gradesheetsTable.enrollmentId, enrollmentId),
-				inArray(gradesheetsTable.lessonPlanId, [...planIds])
-			)
-		);
+		.where(and(owing, eq(gradesheetsTable.enrollmentId, enrollmentId)));
 	return waiting.map(({ id }) => id);
 }
 
@@ -100,8 +98,9 @@ export async function stopCardMoves(db: Database, ids: readonly string[], now: D
 }
 
 /**
- * Move the card for a gradesheet just saved: in test mode, mark it as a
- * test and move nothing; otherwise try once, as the job does.
+ * Move the card for a gradesheet just saved: one saved in test mode is
+ * marked as a test and moves nothing; otherwise try once, as the job does.
+ * One saved live is left owed while the app is in test mode.
  */
 export async function moveCardForGradesheet(
 	db: Database,
@@ -111,16 +110,14 @@ export async function moveCardForGradesheet(
 ): Promise<CardMove> {
 	const sheet = await getGradesheet(db, id);
 	if (!sheet || !owesCardMove(sheet)) return { outcome: 'none' };
-	if (recordsSettings(env).mode === 'test') {
-		await keep(db, sheet.id, { cardTestAt: now });
-		return { outcome: 'test' };
-	}
+	if (!sheet.savedAsTest && recordsSettings(env).mode === 'test') return { outcome: 'none' };
 	return attempt(db, env, sheet, now);
 }
 
 /**
- * The job's part: try the moves owed, oldest saved first, at most ten a run.
- * Null when there was nothing to try, and always in test mode.
+ * The job's part: try the moves owed, at most ten a run, each run starting
+ * where the last stopped (`inTurn()`). Null when there was nothing to try,
+ * and always in test mode.
  */
 export async function moveOwedCards(
 	db: Database,
@@ -128,12 +125,12 @@ export async function moveOwedCards(
 	now: Date
 ): Promise<CardMovesRun | null> {
 	if (recordsSettings(env).mode === 'test') return null;
-	const owed = await db
+	const queue = await db
 		.select()
 		.from(gradesheetsTable)
 		.where(owing)
-		.orderBy(asc(gradesheetsTable.filedAt), asc(gradesheetsTable.id))
-		.limit(MOVES_A_RUN);
+		.orderBy(asc(gradesheetsTable.filedAt), asc(gradesheetsTable.id));
+	const owed = inTurn(queue, now, MOVES_A_RUN).slice(0, MOVES_A_RUN);
 	if (owed.length === 0) return null;
 
 	const run: CardMovesRun = { moved: 0, settled: 0, refused: 0 };
@@ -241,6 +238,11 @@ async function attempt(
 ): Promise<CardMove> {
 	const to = sheet.endsCourse;
 	if (to === null) return { outcome: 'none' };
+	// Saved in test mode: marked, and never moved, whatever the mode is now.
+	if (sheet.savedAsTest) {
+		await keep(db, sheet.id, { cardTestAt: now });
+		return { outcome: 'test' };
+	}
 
 	const request = await getEnrollment(db, sheet.enrollmentId);
 	if (!request || request.status !== 'in-training') {

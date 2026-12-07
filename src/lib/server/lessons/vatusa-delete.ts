@@ -33,6 +33,7 @@ import {
 } from '../vatusa-records';
 import { getGradesheet, gradesheetStudentNames } from './gradesheets';
 import { deleteNotDoneNotice } from './notices';
+import { inTurn } from './turns';
 
 /** How many owed deletes one run of the job tries. */
 const DELETES_A_RUN = 10;
@@ -138,8 +139,8 @@ export async function deleteVoidedRecord(
 }
 
 /**
- * The job's part: delete the records voided gradesheets owe, oldest void
- * first, at most ten a run. Null when there was nothing to try, and always in
+ * The job's part: delete the records voided gradesheets owe, at most ten a
+ * run, each run starting where the last stopped (`inTurn()`). Null when there was nothing to try, and always in
  * test mode.
  */
 export async function deleteOwedRecords(
@@ -148,12 +149,12 @@ export async function deleteOwedRecords(
 	now: Date
 ): Promise<DeletesRun | null> {
 	if (recordsSettings(env as RecordsEnv).mode === 'test') return null;
-	const due = await db
+	const queue = await db
 		.select({ id: gradesheetsTable.id })
 		.from(gradesheetsTable)
 		.where(owed)
-		.orderBy(asc(gradesheetsTable.voidedAt), asc(gradesheetsTable.id))
-		.limit(DELETES_A_RUN);
+		.orderBy(asc(gradesheetsTable.voidedAt), asc(gradesheetsTable.id));
+	const due = inTurn(queue, now, DELETES_A_RUN).slice(0, DELETES_A_RUN);
 	if (due.length === 0) return null;
 
 	const run: DeletesRun = { deleted: 0, gone: 0, waiting: 0 };
@@ -167,28 +168,36 @@ export async function deleteOwedRecords(
 }
 
 /**
- * Alert the training admins to each delete still owed an hour after the
- * void, once per gradesheet, with VATUSA's message. One whose notice larry
- * didn't take is left unmarked, so the next run tries again. Never in test
- * mode, where the delete can't be made. How many were told of.
+ * The voided gradesheets whose delete is still owed an hour after the void,
+ * oldest void first: what Health (`/admin`) lists and the alert tells. None
+ * in test mode, where the delete can't be made.
+ */
+export async function deletesNotDone(
+	db: Database,
+	env: Partial<Env> | undefined,
+	now: Date
+): Promise<Gradesheet[]> {
+	if (recordsSettings(env as RecordsEnv).mode === 'test') return [];
+	return db
+		.select()
+		.from(gradesheetsTable)
+		.where(and(owed, lte(gradesheetsTable.voidedAt, new Date(now.getTime() - OWED_ALERT_MS))))
+		.orderBy(asc(gradesheetsTable.voidedAt), asc(gradesheetsTable.id));
+}
+
+/**
+ * Alert the training admins to each delete in `deletesNotDone`, once per
+ * gradesheet, with VATUSA's message. One whose notice larry didn't take is
+ * left unmarked, so the next run tries again. How many were told of.
  */
 export async function alertDeletesNotDone(
 	db: Database,
 	env: Partial<Env> | undefined,
 	now: Date
 ): Promise<number> {
-	if (recordsSettings(env as RecordsEnv).mode === 'test') return 0;
-	const late = await db
-		.select()
-		.from(gradesheetsTable)
-		.where(
-			and(
-				owed,
-				isNull(gradesheetsTable.vatusaDeleteAlertedAt),
-				lte(gradesheetsTable.voidedAt, new Date(now.getTime() - OWED_ALERT_MS))
-			)
-		)
-		.orderBy(asc(gradesheetsTable.voidedAt), asc(gradesheetsTable.id));
+	const late = (await deletesNotDone(db, env, now)).filter(
+		(sheet) => sheet.vatusaDeleteAlertedAt === null
+	);
 	const nameOf = await gradesheetStudentNames(db, late);
 	let alerted = 0;
 	for (const sheet of late) {

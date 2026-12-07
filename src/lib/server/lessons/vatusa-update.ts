@@ -33,6 +33,7 @@ import { listTrainingRecords, recordsSettings, updateTrainingRecord } from '../v
 import type { RecordsEnv } from '../vatusa-records';
 import { getGradesheet, gradesheetStudentNames } from './gradesheets';
 import { recordMissingNotice, updateNotOnVatusaNotice } from './notices';
+import { inTurn } from './turns';
 
 /** How many corrections one run of the job sends. */
 const SENDS_A_RUN = 10;
@@ -180,7 +181,10 @@ export async function stillAsSent(db: Database, sent: Gradesheet): Promise<SQL> 
 /** What a run of the job did with the corrections owed. */
 export type UpdatesRun = { updated: number; missing: number; waiting: number };
 
-/** The job's part: send the corrections VATUSA is behind on, oldest first, at most ten a run. */
+/**
+ * The job's part: send the corrections VATUSA is behind on, at most ten a
+ * run, each run starting where the last stopped (`inTurn()`).
+ */
 export async function sendOwedUpdates(
 	db: Database,
 	env: Partial<Env> | undefined,
@@ -192,9 +196,8 @@ export async function sendOwedUpdates(
 		.select({ id: gradesheetsTable.id })
 		.from(gradesheetsTable)
 		.where(behind)
-		.orderBy(asc(gradesheetsTable.vatusaUpdateSince), asc(gradesheetsTable.id))
-		.limit(SENDS_A_RUN);
-	for (const { id } of owed) {
+		.orderBy(asc(gradesheetsTable.vatusaUpdateSince), asc(gradesheetsTable.id));
+	for (const { id } of inTurn(owed, now, SENDS_A_RUN).slice(0, SENDS_A_RUN)) {
 		const sent = await sendCorrection(db, env, id, now);
 		if (sent.outcome === 'updated') run.updated++;
 		else if (sent.outcome === 'missing') run.missing++;
@@ -204,26 +207,36 @@ export async function sendOwedUpdates(
 }
 
 /**
- * Alert the training admins to each correction VATUSA has not taken an hour
- * after it was saved, once per gradesheet. One whose notice larry didn't take
- * is left unmarked, so the next run tries again. How many were told of.
+ * The gradesheets whose correction VATUSA has not taken an hour after it was
+ * saved, the longest behind first: what Health (`/admin`) lists and the alert
+ * tells.
+ */
+export async function updatesNotOnVatusa(db: Database, now: Date): Promise<Gradesheet[]> {
+	return db
+		.select()
+		.from(gradesheetsTable)
+		.where(
+			and(
+				behind,
+				lte(gradesheetsTable.vatusaUpdateSince, new Date(now.getTime() - BEHIND_ALERT_MS))
+			)
+		)
+		.orderBy(asc(gradesheetsTable.vatusaUpdateSince), asc(gradesheetsTable.id));
+}
+
+/**
+ * Alert the training admins to each correction in `updatesNotOnVatusa`, once
+ * per gradesheet. One whose notice larry didn't take is left unmarked, so the
+ * next run tries again. How many were told of.
  */
 export async function alertUpdatesNotOnVatusa(
 	db: Database,
 	env: Partial<Env> | undefined,
 	now: Date
 ): Promise<number> {
-	const due = await db
-		.select()
-		.from(gradesheetsTable)
-		.where(
-			and(
-				behind,
-				isNull(gradesheetsTable.vatusaUpdateAlertedAt),
-				lte(gradesheetsTable.vatusaUpdateSince, new Date(now.getTime() - BEHIND_ALERT_MS))
-			)
-		)
-		.orderBy(asc(gradesheetsTable.vatusaUpdateSince), asc(gradesheetsTable.id));
+	const due = (await updatesNotOnVatusa(db, now)).filter(
+		(sheet) => sheet.vatusaUpdateAlertedAt === null
+	);
 	const nameOf = await gradesheetStudentNames(db, due);
 	let alerted = 0;
 	for (const sheet of due) {

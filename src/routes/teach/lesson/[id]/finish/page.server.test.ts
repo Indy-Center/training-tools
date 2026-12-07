@@ -339,6 +339,8 @@ describe('/teach/lesson/[id]/finish file', () => {
 				nextPlanCode: 'X-GC-1',
 				nextPlanTitle: 'Made-up lesson X-GC-1',
 				filedAt: NOW,
+				// No `CTRS_SUBMIT` in this env: saved in test mode.
+				savedAsTest: true,
 				// Tried at once; there is no VATUSA key here.
 				vatusaRecordId: null,
 				vatusaTestAt: null,
