@@ -6,6 +6,7 @@ import type { Comment } from '$lib/db/schema/comments';
 import type { Enrollment } from '$lib/db/schema/enrollments';
 import type { Gradesheet } from '$lib/db/schema/gradesheets';
 import { RESULT_BADGE } from '$lib/lesson-result';
+import type { ExamStatus, TrainingRecordRow } from '$lib/training-records';
 import { getComments } from '$lib/server/comments';
 import { teacherQualificationsTable, type TeacherQualification } from '$lib/db/schema/teachers';
 import {
@@ -314,6 +315,43 @@ export function buildTimeline(input: {
 		...(input.comments ?? []).map(fromComment),
 		...(input.student ? fromStudent(input.student) : [])
 	].sort((a, b) => b.at.getTime() - a.at.getTime());
+}
+
+/** An exam's line, by what VATUSA's record says of it. */
+const EXAM_LINE: Record<ExamStatus, string> = {
+	passed: 'Rating exam passed',
+	failed: 'Rating exam not passed',
+	recommended: 'Recommended for the rating exam'
+};
+
+const dayOf = (at: Date) => at.toISOString().slice(0, 10);
+
+/**
+ * A student's log with their training records in it: a line for each session
+ * VATUSA holds that no gradesheet stands for (a gradesheet's lesson has its
+ * line already), and one for each exam a record carries. `records` are the
+ * ones the page lists, so the log shows no record its reader may not read. An
+ * exam the log already has on that day, from the request's own dates, is not
+ * said twice. Pure.
+ */
+export function withRecords<T extends TimelineEntry>(
+	entries: readonly T[],
+	records: readonly TrainingRecordRow[]
+): (T | TimelineEntry)[] {
+	const said = new Set(entries.map((entry) => `${entry.title} ${dayOf(entry.at)}`));
+	const added: TimelineEntry[] = [];
+	for (const record of records) {
+		const at = new Date(record.at);
+		if (Number.isNaN(at.getTime())) continue;
+		const where = [record.location, `with ${record.instructor}`].filter(Boolean).join(' ');
+		const line = (title: string, detail: string) =>
+			added.push({ at, kind: 'request', title, detail, actor: null, tag: null, flag: null });
+		if (!record.lesson) line(`Training session: ${record.position}`, where);
+		if (record.exam && !said.has(`${EXAM_LINE[record.exam]} ${dayOf(at)}`)) {
+			line(EXAM_LINE[record.exam], `${record.position} · ${where}`);
+		}
+	}
+	return [...entries, ...added].sort((a, b) => b.at.getTime() - a.at.getTime());
 }
 
 /**

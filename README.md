@@ -913,7 +913,12 @@ a lesson voided, and where the request stands or how it ended on
 "Moved to Audit", "Course completed", "Removed from training", "Withdrew from
 training"). So every student has them with no backfill and a line follows its
 date. A request keeps only where it stands now: stages it passed through
-before, and a change of teacher, have no line. `/teachers/{cid}` has none of
+before, and a change of teacher, have no line. The page then adds its training records (`withRecords()`): a
+"Training session" line for each session VATUSA holds that no gradesheet
+stands for, and a line for each exam a record carries (passed, not passed,
+recommended), unless the Log already says it that day. Only records the
+reader may read are added, and none when VATUSA can't be read.
+`/teachers/{cid}` has none of
 these. On `/students/{cid}` the Log sits under Enrollments. The
 student's own `/` never reads `activity_log`. A refused action logs nothing.
 

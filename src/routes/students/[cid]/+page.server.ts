@@ -6,6 +6,7 @@ import { setCertification, toggleEndorsement } from '$lib/server/certifications'
 import { toastFromServer } from '@indy-center/centerline-svelte';
 import { addComment, maySeeComments } from '$lib/server/comments';
 import { mayOpenStudentPage, readStudentPage } from '$lib/server/student-page';
+import { withRecords } from '$lib/server/timeline';
 import { requestReads } from '$lib/server/teachers';
 import { findCredential, isCertificationCode, requirementText } from '$lib/certifications';
 import type { Actions, PageServerLoad } from './$types';
@@ -42,7 +43,13 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
 		now: new Date(),
 		gradesheets: await panelGradesheets(locals.db, session, { cid: params.cid })
 	});
-	return { ...data, records: records.records, vatusaReadable: records.readable };
+	// The Log is everything on their CID: the sessions and exams among those records too.
+	return {
+		...data,
+		timeline: withRecords(data.timeline, records.records),
+		records: records.records,
+		vatusaReadable: records.readable
+	};
 };
 
 export const actions: Actions = {

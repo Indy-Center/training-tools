@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ActivityLogEntry } from '$lib/db/schema/activity-log';
 import type { Certification } from '$lib/db/schema/certifications';
 import type { TeacherQualification } from '$lib/db/schema/teachers';
-import { buildTimeline, describeActivity, type StudentHistory } from './timeline';
+import { buildTimeline, describeActivity, withRecords, type StudentHistory } from './timeline';
 
 const t = (iso: string) => new Date(iso);
 
@@ -251,6 +251,41 @@ describe('buildTimeline', () => {
 		expect(titles('withdrawn', { withdrawnAt: t('2026-10-03T00:00:00Z') })[0]).toEqual([
 			'Withdrew from training',
 			'2026-10-03'
+		]);
+	});
+
+	it('adds VATUSA’s other sessions and exams to a student’s log, saying no exam twice', () => {
+		const record = (more: object) =>
+			({
+				at: '2026-11-18T18:07:00Z',
+				position: 'IND_GND',
+				exam: null,
+				instructor: 'Tess Teacher',
+				location: 'Sweatbox',
+				lesson: null,
+				...more
+			}) as never;
+		const log = buildTimeline({
+			activity: [],
+			qualifications: [],
+			certifications: [],
+			student: { requests: [request({ reFailedOn: '2026-11-01' })], lessons: [] }
+		});
+
+		const entries = withRecords(log, [
+			record({}),
+			// A gradesheet's record: its lesson has a line already.
+			record({ lesson: { id: 'g1' } }),
+			record({ at: '2026-11-01T20:00:00Z', exam: 'failed' }),
+			record({ at: '2026-11-25T20:00:00Z', exam: 'passed', lesson: { id: 'g2' } })
+		]);
+
+		expect(entries.map((e) => [e.title, e.detail])).toEqual([
+			['Rating exam passed', 'IND_GND · Sweatbox with Tess Teacher'],
+			['Training session: IND_GND', 'Sweatbox with Tess Teacher'],
+			['Training session: IND_GND', 'Sweatbox with Tess Teacher'],
+			['Rating exam not passed', null],
+			['Requested training', null]
 		]);
 	});
 
