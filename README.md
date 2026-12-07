@@ -1851,9 +1851,17 @@ in `vatusa-records.ts`.
   try may still be under way.
 - **Too long** (over 65,535 bytes): never sent, and it takes none of the run's
   ten tries.
-- **Test mode** (`CTRS_SUBMIT` other than `live`): VATUSA checks it and files
-  nothing, and the gradesheet is marked as a test (`vatusa_test_at`). A test is
-  never sent later, even once `CTRS_SUBMIT` is `live`. Nobody is alerted to one.
+- **Test mode** (`CTRS_SUBMIT` other than `live`) is decided once, when the
+  gradesheet is saved (`saved_as_test`): VATUSA checks it and files nothing,
+  and the gradesheet is marked as a test (`vatusa_test_at`). One saved as a
+  test is only ever checked, even by a retry once `CTRS_SUBMIT` is `live`, and
+  one saved live waits, unsent, while the app is in test mode. Nobody is
+  alerted to a test.
+- **Each queue takes turns** (`inTurn()` in `./turns.ts`): a run starts where
+  the last one stopped, so gradesheets, corrections, card moves or deletes
+  that keep being refused never hold up the ones behind them.
+- **A filing that lands after a void** (the void found no record yet) makes
+  the delete owed again (`vatusa_gone_at` is cleared), so the record goes.
 - **The training admins are alerted once per gradesheet**
   (`alertGradesheetsNotOnVatusa()`, `vatusa_alerted_at`), by the same job after
   its tries (`runGradesheetFiling()`): to one still unfiled an hour after it
@@ -1881,9 +1889,9 @@ Rating Exam or Audit, dated the lesson's facility day from its Zulu start.
   (`card_moved_at`) or the card is read as no longer In Training (an admin
   moved it, or the request closed), which ends it with nothing moved. It moves
   it whoever the card's teacher is by then.
-- **Test mode** moves nothing: a gradesheet saved then is marked
-  (`card_test_at`) and never moved later, and the job moves nothing while in
-  test mode.
+- **Test mode** moves nothing: a gradesheet saved then (`saved_as_test`) is
+  marked (`card_test_at`) and never moved later, whenever its move is first
+  tried, and the job moves nothing while in test mode.
 - **Refused for an hour** (from `card_refused_at`) while the card is still read
   as In Training: `cardMovesRefused()` is the one list, which Health shows.
   After moving, the job alerts the training admins once per gradesheet
@@ -1942,8 +1950,12 @@ says what its reader may do there.
 - **What:** the start, duration, position, each task's grade, reason and
   comment, and the general comments, under Finish's rules (`checkFinish()`)
   and over the gradesheet's own copied tasks, scale and minimum, never the
-  CMS's. Its student, lesson plan, where it was taught, next lesson plan and
-  card are not changed. Notes over VATUSA's limit are refused as at Finish.
+  CMS's; and where it was taught, its scenario and its difficulty, under
+  Setup's rules (`checkPlace()`), from the gradesheet's edition as it is now.
+  What it already has always stands, and one not taught in the classroom can't
+  be set to Classroom ("It can't be set back to Classroom: VATUSA can't take
+  that change."). Its student, lesson plan, next lesson plan and card are not
+  changed. Notes over VATUSA's limit are refused as at Finish.
 - **Previewed as saved:** the result shown, and whether the request has the
   plan passed afterwards ("Only this lesson passed {plan}…", `passChange()`),
   are worked out with the request's `lesson_passes` (`rejudged()`), as the
@@ -1969,8 +1981,8 @@ says what its reader may do there.
   met, and a repeat of a plan still passed stays neutral. A pass another
   gradesheet earned stays, whatever this correction does to that lesson's
   result (see "One source for a result" below). The request's next lesson plan doesn't change, and the page
-  says so. A card move owed for a plan whose pass is lost (`rejudged()`'s
-  `lost`) is stopped (`card_stopped_at`, `stopCardMoves()`): never retried, off
+  says so. When any pass is lost (`rejudged()`'s `lost`), every card move the
+  request still owes is stopped (`card_stopped_at`, `stopCardMoves()`): never retried, off
   Health's list, and the page adds "The card move waiting on this pass is
   stopped." The student is told, as for filing, that it was corrected.
 - **VATUSA** (`./vatusa-update.ts`): once a gradesheet has VATUSA's record
@@ -2012,7 +2024,7 @@ its record is `./vatusa-delete.ts`.
   repeat check and every route that reads filed lessons never see it, and the
   student's last lesson skips it. The request's next lesson plan doesn't
   change, and the page says so. Its card move stops (`owesCardMove()`), and so
-  does any move owed for a plan whose pass is lost, with "The card move waiting
+  does every move the request still owes when any pass is lost, with "The card move waiting
   on this pass is stopped."
 - **VATUSA's record is deleted** at once and, while that fails, by the
   `gradesheet filing` job (`deleteVoidedRecord()`): the student's records are
@@ -2470,6 +2482,13 @@ something in it.
   when the lesson was, and opens the gradesheet. A row goes when the gradesheet
   is filed or marked as a test. The summary has one line for the panel,
   whatever it lists.
+- **Corrections not on VATUSA** (`id="corrections"`) and **Voided gradesheets
+  still on VATUSA** (`id="deletes"`). A correction VATUSA hasn't taken an hour
+  after it was saved (`updatesNotOnVatusa()`), and a voided gradesheet whose
+  record VATUSA still holds an hour after the void (`deletesNotDone()`), as
+  the training admins are alerted: the student, the lesson plan, "Corrected
+  (or Voided) {time}; retried every 10 minutes", VATUSA's message, and **Open
+  gradesheet**. A row goes when VATUSA takes it. One summary line each.
 - **Card moves Jira refused** (`id="card-moves"`). The card moves gradesheets
   owe that Jira has refused for an hour, as the training admins are alerted
   (`cardMovesRefused()`): the student, the card's key, "To {column}, after
