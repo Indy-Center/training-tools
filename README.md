@@ -2319,8 +2319,9 @@ passed, it moves the card as the table says, after VATUSA has accepted the
 record. The examiner then fills in VATUSA's evaluation form and, for a pass,
 submits the promotion there; `/teach` links to the form on a claimed exam and
 again after the report. For a result filed on VATUSA's own site, the examiner
-on the card has **Passed** and **Not passed** beside the exam on `/teach`
-(decisions/0038), each behind a dialog that says no training report is filed
+on the card has **Passed** and **Not passed** on `/teach`, behind the arrow of
+the exam's VATUSA evaluation form button: a backup, since the `ctrs records`
+job below reads the result from VATUSA (decisions/0038). Each is behind a dialog that says no training report is filed
 (Not passed in the red danger style, with focus on Cancel). They make the same
 moves as the report, and the card comment says no training report was filed
 through the app.

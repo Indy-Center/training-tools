@@ -177,14 +177,34 @@
 	{#if offer.claim}
 		<Button {busy} onclick={claim}>Claim this exam</Button>
 	{/if}
-	{#if offer.evaluation}
-		<Button href={vatusaEvaluationUrl(student.cid)} target="_blank" rel="noopener noreferrer"
-			>VATUSA evaluation form</Button
+	<!--
+		The result is read from VATUSA by the `ctrs records` job once the form is
+		filed, so Passed and Not passed are the backup, behind the form's arrow.
+	-->
+	{#snippet results()}
+		<DropdownMenuItem onclick={() => result('passed')} disabled={busy}>Passed</DropdownMenuItem>
+		<DropdownMenuItem onclick={() => result('not-passed')} disabled={busy}
+			>Not passed</DropdownMenuItem
 		>
-	{/if}
-	{#if offer.result}
-		<Button variant="secondary" {busy} onclick={() => result('passed')}>Passed</Button>
-		<Button variant="secondary" {busy} onclick={() => result('not-passed')}>Not passed</Button>
+	{/snippet}
+	{#if offer.evaluation}
+		<div class="flex">
+			<Button
+				class={offer.result ? 'rounded-r-none' : undefined}
+				href={vatusaEvaluationUrl(student.cid)}
+				target="_blank"
+				rel="noopener noreferrer">VATUSA evaluation form</Button
+			>
+			{#if offer.result}
+				<DropdownMenu label="Record {student.name}’s exam result here" attached>
+					{@render results()}
+				</DropdownMenu>
+			{/if}
+		</div>
+	{:else if offer.result}
+		<DropdownMenu label="Record {student.name}’s exam result" text="Record result">
+			{@render results()}
+		</DropdownMenu>
 	{/if}
 	{#if main}
 		<div class="flex">
