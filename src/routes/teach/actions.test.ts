@@ -29,7 +29,8 @@ describeNamedActions('/teach', actions, [
 	'completeExam',
 	'completeTraining',
 	'failExam',
-	'releaseExam'
+	'releaseExam',
+	'updateProfile'
 ]);
 
 const ENV = { ...JIRA_ENV, ...IDENTITY_ENV, ...CMS_ENV } as unknown as Partial<Env>;

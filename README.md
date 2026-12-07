@@ -187,7 +187,13 @@ and `ZID:MTR` roles, not from an identity role. `/teachers` needs
 `training:teachers:manage` (implied by `training:admin`). On `/teachers/{cid}`
 a teacher may view their own page and edit only their availability and slots;
 status and qualifications are for training admins, and initials are set by the
-teacher on their Indy Center profile, not here. Granting the role
+teacher on their Indy Center profile, not here. `/teach` is where a teacher
+does that: its "Availability and slots" panel has an Edit dialog (slots,
+availability, message to students) that saves through the same
+`saveTeacherProfile()` as `/teachers/{cid}`, and under their students it shows
+the training records they filed and their own Log, as that page does. No link
+leads a teacher to their own `/teachers/{cid}`; it still opens for them.
+Granting the role
 needs no identity code change — it is one row in identity's `user_roles`. Its
 `user_id` is identity's own `users.id`, not the CID, and `granted_at` is in
 milliseconds.

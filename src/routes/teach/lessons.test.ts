@@ -9,9 +9,15 @@ import type { LessonResult } from '$lib/passing';
 import { startDraft } from '$lib/server/lessons/drafts';
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { routeFetch } from '$lib/testing/fetch';
-import { IDENTITY_ENV, identityBeside, testSession, type Reply } from '$lib/testing/identity';
+import {
+	cookieJar,
+	IDENTITY_ENV,
+	identityBeside,
+	testSession,
+	type Reply
+} from '$lib/testing/identity';
 import { seedGradesheet, seedStudent, STUDENT, TEACHER } from '$lib/testing/seed';
-import { load } from './+page.server';
+import { actions, load } from './+page.server';
 
 /**
  * `/teach`'s Teach and Resume on a student's row, on the in-memory D1 with
@@ -200,6 +206,76 @@ describe('/teach: a lesson from a student’s row', () => {
 			NOW
 		);
 		expect(await rowFor()).toEqual({ teach: true, resume: null });
+	});
+});
+
+describe('/teach: their own details', () => {
+	type Own = {
+		teacher: {
+			studentSlots: number | null;
+			availability: string | null;
+			studentMessage: string | null;
+		};
+		records: unknown[];
+		timeline: { title: string }[];
+	};
+
+	const own = async (cid = TEACHER.cid) =>
+		(await load({
+			locals: { db, session: testSession({ cid }) },
+			platform: { env: ENV }
+		} as unknown as Parameters<typeof load>[0])) as unknown as Own;
+
+	async function save(fields: Record<string, string>, cid = TEACHER.cid) {
+		const jar = cookieJar();
+		const result = await actions.updateProfile({
+			locals: { db, session: testSession({ cid }) },
+			platform: { env: ENV },
+			cookies: jar.cookies,
+			request: new Request('https://training.test/teach?/updateProfile', {
+				method: 'POST',
+				body: new URLSearchParams(fields)
+			})
+		} as unknown as Parameters<typeof actions.updateProfile>[0]);
+		return { result, toasts: jar.set.map((cookie) => decodeURIComponent(cookie.value)) };
+	}
+
+	it('saves their slots, availability and message, and shows them and the change in their Log', async () => {
+		const { result, toasts } = await save({
+			studentSlots: '3',
+			availability: 'Weeknights',
+			studentMessage: 'Book with me.'
+		});
+		expect(result).toEqual({ profileSaved: true });
+		expect(toasts.join()).toContain('Availability and slots saved.');
+
+		const page = await own();
+		expect(page.teacher).toMatchObject({
+			studentSlots: 3,
+			availability: 'Weeknights',
+			studentMessage: 'Book with me.'
+		});
+		expect(page.timeline.map((entry) => entry.title)).toContain('Availability changed');
+		expect(page.records).toEqual([]);
+	});
+
+	it('returns a refused field’s error, with no toast', async () => {
+		const { result, toasts } = await save({
+			studentSlots: '99',
+			availability: '',
+			studentMessage: ''
+		});
+		expect(result).toMatchObject({
+			status: 400,
+			data: { profileErrors: { studentSlots: expect.any(String) } }
+		});
+		expect(toasts).toEqual([]);
+	});
+
+	it('sends someone who is not a teacher home, and saves nothing', async () => {
+		await expect(
+			save({ studentSlots: '3', availability: 'Any', studentMessage: '' }, STUDENT.cid)
+		).rejects.toMatchObject({ status: 303, location: '/' });
 	});
 });
 

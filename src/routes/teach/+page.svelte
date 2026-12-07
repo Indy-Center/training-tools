@@ -1,17 +1,26 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
+	import type { SubmitFunction } from '@sveltejs/kit';
 	import {
 		Alert,
 		Badge,
 		Button,
 		DescriptionList,
 		EmptyState,
+		Field,
+		Input,
 		Link,
 		Member,
+		Modal,
 		PageHeader,
 		Panel,
+		Textarea,
 		Time
 	} from '@indy-center/centerline-svelte';
+	import Timeline from '$lib/components/Timeline.svelte';
+	import TrainingRecords from '$lib/components/TrainingRecords.svelte';
+	import { AVAILABILITY_MAX_LENGTH } from '$lib/enrollment';
 	import StudentControls from '$lib/components/teachers/StudentControls.svelte';
 	import TeacherResourceIcon from '$lib/components/teachers/TeacherResourceIcon.svelte';
 	import { studentLink } from '$lib/card-page';
@@ -19,9 +28,31 @@
 	import { notificationLabel, STATUS_COLORS, STATUS_LABELS } from '$lib/enrollment-status';
 	import { RESULT_WORDS } from '$lib/lesson-result';
 	import { CMS_UNREADABLE } from '$lib/gradesheets-switch';
-	import { QUALIFICATION_LEVEL_LABELS, TEACHER_STATUS_LABELS } from '$lib/teachers';
+	import {
+		MAX_STUDENT_SLOTS,
+		QUALIFICATION_LEVEL_LABELS,
+		STUDENT_MESSAGE_MAX_LENGTH,
+		TEACHER_STATUS_LABELS
+	} from '$lib/teachers';
 
 	let { data, form } = $props();
+
+	/** Edit availability and slots: open, and being saved. */
+	let editing = $state(false);
+	let saving = $state(false);
+
+	const savingProfile: SubmitFunction = () => {
+		saving = true;
+		return async ({ result, update }) => {
+			// Keep what was typed when the save is refused; close when it is saved.
+			await update({ reset: false });
+			saving = false;
+			if (result.type === 'success') editing = false;
+		};
+	};
+
+	const profileError = (field: 'studentSlots' | 'availability' | 'studentMessage') =>
+		(form as { profileErrors?: Partial<Record<string, string>> } | null)?.profileErrors?.[field];
 
 	/** Set by the report form when it sends someone back here: `stuck` when the card didn't move. */
 	const card = $derived(page.url.searchParams.get('card'));
@@ -46,9 +77,6 @@
 <PageHeader title="Teach" class="mb-6">
 	{#snippet actions()}
 		<Button variant="secondary" href="/teach/students">Teach another student</Button>
-		<Button variant="secondary" href="/teachers/{data.teacher.cid}">
-			Edit availability and slots
-		</Button>
 	{/snippet}
 </PageHeader>
 
@@ -283,10 +311,19 @@
 				{/if}
 			</Panel>
 		{/if}
+
+		<!-- What `/teachers/[cid]` shows them of their own: the records they filed, and their Log. -->
+		<TrainingRecords
+			records={data.records}
+			readable={data.vatusaReadable}
+			person="student"
+			empty="No training records filed on VATUSA."
+		/>
+		<Timeline entries={data.timeline} names={data.names} />
 	</div>
 
 	<div class="flex min-w-0 flex-col gap-6">
-		<Panel title="Slots" level={2}>
+		<Panel title="Availability and slots" level={2}>
 			<DescriptionList>
 				<div>
 					<dt>Status</dt>
@@ -310,7 +347,78 @@
 					<dt>Availability</dt>
 					<dd class="whitespace-pre-line">{data.teacher.availability ?? 'Not set'}</dd>
 				</div>
+				<div>
+					<dt>Message to students</dt>
+					<dd class="whitespace-pre-line">{data.teacher.studentMessage ?? 'Not set'}</dd>
+				</div>
 			</DescriptionList>
+			<div class="mt-4">
+				<Button variant="secondary" onclick={() => (editing = true)}>Edit</Button>
+			</div>
+
+			<!-- Their own details, saved here: the same form and save as `/teachers/[cid]`. -->
+			<Modal bind:open={editing} title="Edit availability and slots">
+				<form
+					id="own-profile"
+					method="POST"
+					action="?/updateProfile"
+					novalidate
+					use:enhance={savingProfile}
+					class="flex flex-col gap-4"
+				>
+					{#if form?.profileError}
+						<Alert level="danger">{form.profileError}</Alert>
+					{/if}
+					<Field id="studentSlots" label="Student slots" error={profileError('studentSlots')}>
+						{#snippet children(control)}
+							<Input
+								{...control}
+								name="studentSlots"
+								type="number"
+								min="0"
+								max={MAX_STUDENT_SLOTS}
+								step="1"
+								value={data.teacher.studentSlots ?? ''}
+								placeholder="Not set"
+								class="max-w-32"
+							/>
+						{/snippet}
+					</Field>
+					<Field id="availability" label="Availability" error={profileError('availability')}>
+						{#snippet children(control)}
+							<Textarea
+								{...control}
+								name="availability"
+								rows={4}
+								maxlength={AVAILABILITY_MAX_LENGTH}
+								placeholder="e.g. Weeknights after 7pm Eastern, most Sundays"
+								value={data.teacher.availability ?? ''}
+							/>
+						{/snippet}
+					</Field>
+					<Field
+						id="studentMessage"
+						label="Message to students"
+						hint="Sent to each new student in Discord when you are paired: a booking link, how you like to work, anything they should know."
+						error={profileError('studentMessage')}
+					>
+						{#snippet children(control)}
+							<Textarea
+								{...control}
+								name="studentMessage"
+								rows={3}
+								maxlength={STUDENT_MESSAGE_MAX_LENGTH}
+								placeholder="e.g. Book a session with me at https://…"
+								value={data.teacher.studentMessage ?? ''}
+							/>
+						{/snippet}
+					</Field>
+				</form>
+				{#snippet actions()}
+					<Button variant="secondary" onclick={() => (editing = false)}>Cancel</Button>
+					<Button type="submit" form="own-profile" busy={saving} busyLabel="Saving">Save</Button>
+				{/snippet}
+			</Modal>
 		</Panel>
 
 		<Panel title="Your qualifications" level={2}>

@@ -9,9 +9,9 @@ import { getPeople, namesFor } from '$lib/server/roster';
 import { getTimeline } from '$lib/server/timeline';
 import { readTeacherRecordsPanel, teacherPanelGradesheets } from '$lib/server/training-records';
 import { notifyInBackground } from '$lib/server/notify';
+import { saveTeacherProfile } from '$lib/server/teachers/save-profile';
 import {
 	assignmentsFor,
-	capacityNotice,
 	checkTeacherDropdowns,
 	getAssignedEnrollments,
 	getCurrentQualifications,
@@ -32,7 +32,6 @@ import {
 	allowedLevels,
 	automaticLevel,
 	initialsNotice,
-	validateTeacherProfile,
 	type QualificationLevel,
 	type TeacherStatus
 } from '$lib/teachers';
@@ -185,42 +184,7 @@ export const actions: Actions = {
 	updateProfile: async (event) => {
 		const { session } = access(event);
 		const { teacher } = await loadTeacher(event, canManageTeachers(session.roles));
-
-		if (teacher.removedAt !== null) {
-			return fail(400, { profileError: 'No longer on the teacher roster.' });
-		}
-
-		const data = await event.request.formData();
-		const validation = validateTeacherProfile({
-			availability: data.get('availability') ?? '',
-			studentSlots: data.get('studentSlots') ?? '',
-			studentMessage: data.get('studentMessage') ?? ''
-		});
-		if (!validation.ok) return fail(400, { profileErrors: validation.errors });
-
-		let changes;
-		try {
-			changes = await updateTeacherProfile(
-				event.locals.db,
-				teacher,
-				validation.values,
-				session.user.cid
-			);
-		} catch (err) {
-			console.error('[training-tools] updateTeacherProfile failed', err);
-			return fail(500, { profileError: 'Could not save. Try again.' });
-		}
-
-		const people = await getPeople(event.locals.db);
-		const notice = capacityNotice({
-			teacher: teacherLabel(teacher, people.get(teacher.cid)),
-			changedBy: displayName(session.user),
-			changes
-		});
-		if (notice) notifyInBackground(event.platform, notice);
-
-		toastFromServer(event.cookies, 'success', 'Availability and slots saved.');
-		return { profileSaved: true };
+		return saveTeacherProfile(event, teacher, session.user);
 	},
 
 	/**

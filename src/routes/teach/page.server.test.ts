@@ -28,7 +28,15 @@ vi.mock('$lib/server/lessons/drafts', () => ({ teacherDrafts: vi.fn(async () => 
 vi.mock('$lib/server/roster', () => ({
 	getPeople: vi.fn(async () => new Map()),
 	getRosterEmails: vi.fn(async () => new Map()),
-	getRosterDiscordIds: vi.fn(async () => new Map())
+	getRosterDiscordIds: vi.fn(async () => new Map()),
+	namesFor: vi.fn(() => ({}))
+}));
+
+// Their own Log and filed records have their tests on a real database (`own-page.test.ts`).
+vi.mock('$lib/server/timeline', () => ({ getTimeline: vi.fn(async () => []) }));
+vi.mock('$lib/server/training-records', () => ({
+	teacherPanelGradesheets: vi.fn(async () => []),
+	readTeacherRecordsPanel: vi.fn(async () => ({ records: [], readable: true }))
 }));
 
 // The shares the CTRS read-back saved, by request id: none unless a test sets them.

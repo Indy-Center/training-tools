@@ -1,7 +1,10 @@
 import { redirect } from '@sveltejs/kit';
 import { canManageTeachers } from '$lib/utils/permissions';
 import { requireSession } from '$lib/server/guards';
-import { getPeople, getRosterDiscordIds, getRosterEmails } from '$lib/server/roster';
+import { getPeople, getRosterDiscordIds, getRosterEmails, namesFor } from '$lib/server/roster';
+import { getTimeline } from '$lib/server/timeline';
+import { readTeacherRecordsPanel, teacherPanelGradesheets } from '$lib/server/training-records';
+import { saveTeacherProfile } from '$lib/server/teachers/save-profile';
 import { getTeacherResources } from '$lib/server/cms/teacher-resources';
 import { getEnrollment } from '$lib/server/enrollments';
 import {
@@ -62,7 +65,7 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 		return [];
 	});
 
-	const [enrollments, people, qualifications, emails, discordIds, drafts, sharesOf] =
+	const [enrollments, people, qualifications, emails, discordIds, drafts, sharesOf, timeline, own] =
 		await Promise.all([
 			getAssignedEnrollments(locals.db),
 			getPeople(locals.db),
@@ -71,7 +74,18 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 			getRosterDiscordIds(locals.db),
 			teacherDrafts(locals.db, teacher.cid),
 			// The 40% rule, as the CTRS read-back last saved it.
-			listedShares(locals.db)
+			listedShares(locals.db),
+			// Their own Log, as `/teachers/[cid]` shows it to them: no comments,
+			// which are about the person and never theirs to read.
+			getTimeline(locals.db, teacher.cid, { comments: false, examiner: true }),
+			// The training records they filed; their gradesheets alone when VATUSA
+			// can't be read (`vatusaReadable` below).
+			teacherPanelGradesheets(locals.db, session, teacher.cid).then((gradesheets) =>
+				readTeacherRecordsPanel(locals.db, platform?.env, teacher.cid, {
+					now: new Date(),
+					gradesheets
+				})
+			)
 		]);
 	const draftFor = new Map(drafts.map((draft) => [draft.enrollmentId, draft]));
 
@@ -163,8 +177,17 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 			status: teacher.status,
 			initials: teacher.initials,
 			availability: teacher.availability,
+			studentMessage: teacher.studentMessage,
+			studentSlots: teacher.studentSlots,
 			roles: teacher.roles
 		},
+		records: own.records,
+		vatusaReadable: own.readable,
+		timeline,
+		names: namesFor(
+			timeline.map((entry) => entry.actor),
+			people
+		),
 		slots: slotSummary({
 			status: teacher.status,
 			studentSlots: teacher.studentSlots,
@@ -248,5 +271,18 @@ export const actions: Actions = {
 	 * Each row's actions, from the student-actions module: Mark training
 	 * complete, Claim, Passed and Not passed.
 	 */
-	...teacherActions
+	...teacherActions,
+
+	/** Their own availability, slots and message to students. */
+	updateProfile: async (event) => {
+		const session = requireSession(event.locals);
+		const { teacher } = await readActiveTeacher(
+			event.locals.db,
+			requestReads(event),
+			session.user.cid
+		);
+		// Not on the teacher roster: `/teach` is not theirs, and nor is this.
+		if (!teacher) redirect(303, '/');
+		return saveTeacherProfile(event, teacher, session.user);
+	}
 };
