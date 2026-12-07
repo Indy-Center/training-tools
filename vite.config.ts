@@ -44,6 +44,8 @@ function markdown(): Plugin {
 export default defineConfig({
 	plugins: [tailwindcss(), sveltekit(), markdown()],
 	test: {
-		include: ['src/**/*.{test,spec}.{js,ts}']
+		include: ['src/**/*.{test,spec}.{js,ts}'],
+		// A quiet console, and stubs, spies and fake timers put back after each test.
+		setupFiles: ['src/lib/testing/setup.ts']
 	}
 });

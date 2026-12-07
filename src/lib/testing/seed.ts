@@ -11,7 +11,7 @@ import {
 	teachersTable,
 	type InsertTeacher
 } from '$lib/db/schema/teachers';
-import type { InferInsertModel } from 'drizzle-orm';
+import { eq, type InferInsertModel } from 'drizzle-orm';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { CREDENTIAL_CODES } from '$lib/certifications';
 import { usersWithInitials, type Reply } from './identity';
@@ -132,6 +132,45 @@ export async function seedStudent(
 		? usersWithInitials({ [teacher.cid]: initials })
 		: {};
 	return { member, teacher, teacherMember, qualification, request, users };
+}
+
+/** A training admin, for `testSession(ADMIN, ['training:admin'])`. On no roster. */
+export const ADMIN = { cid: '3000001', name: 'Pat Admin' };
+
+/** A second teacher, who covers: not the one on the seeded request. */
+export const COVER = { cid: '1000002', firstName: 'Kim', lastName: 'Cover', initials: 'CV' };
+
+/**
+ * `COVER` on the roster and on staff, qualified on S-GC as a teacher unless
+ * `qualification` says otherwise (`null` for none). Returns identity's `users`
+ * for them, to spread beside `seedStudent()`'s.
+ */
+export async function seedCover(
+	db: Database,
+	overrides: {
+		initials?: string | null;
+		teacher?: Partial<InsertTeacher>;
+		qualification?: Partial<InsertQualification> | null;
+	} = {}
+) {
+	const { initials = COVER.initials, teacher, qualification } = overrides;
+	return seedStudent(db, {
+		member: null,
+		request: null,
+		teacher: { ...teacher, cid: COVER.cid, initials },
+		teacherMember: { firstName: COVER.firstName, lastName: COVER.lastName },
+		qualification
+	});
+}
+
+/** Change the seeded request (`req-1` unless another id is given). */
+export function setRequest(db: Database, values: Partial<InsertEnrollment>, id = 'req-1') {
+	return db.update(enrollmentsTable).set(values).where(eq(enrollmentsTable.id, id));
+}
+
+/** The request as the database holds it now (`req-1` unless another id is given). */
+export async function requestOnFile(db: Database, id = 'req-1') {
+	return (await db.select().from(enrollmentsTable).where(eq(enrollmentsTable.id, id)))[0];
 }
 
 /** The second teacher of a pair: the same operating initials as `TEACHER`, a newer holder. */
