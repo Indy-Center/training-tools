@@ -4,9 +4,13 @@ import {
 	correctedLines,
 	correctionGrades,
 	checkCorrection,
+	checkPlace,
+	correctionPlan,
 	gradesFromForm,
+	scenarioChosen,
 	type CorrectionSheet
 } from './gradesheet-correction';
+import { locationsOf, type SetupPlan } from './lesson-setup';
 
 const point = (position: number) => ({
 	position,
@@ -54,8 +58,26 @@ const sheet = (
 	minimum: scale[2],
 	scale,
 	startedAt: new Date('2026-11-10T15:00:00Z'),
+	location: 'classroom',
+	scenarioName: null,
+	difficulty: null,
 	...over
 });
+
+/** The plan as the edition has it: taught anywhere, on two scenarios. */
+const editionPlan: Pick<SetupPlan, 'locations' | 'scenarios'> = {
+	locations: [],
+	scenarios: [
+		{ id: 's1', name: 'A quiet morning', description: '', difficulties: ['easy'] },
+		{ id: 's2', name: 'A busy evening', description: '', difficulties: ['easy', 'hard'] }
+	]
+};
+const inSweatbox = sheet([], {
+	location: 'sweatbox',
+	scenarioName: 'A quiet morning',
+	difficulty: 'easy'
+});
+const unchanged = { location: 'sweatbox', scenario: 's1', difficulty: '' };
 
 const NOW = new Date('2026-11-12T12:00:00Z');
 const fields = {
@@ -250,6 +272,147 @@ describe('checkCorrection', () => {
 				now: NOW
 			});
 			expect(low).toMatchObject({ ok: true, result: 'not-passed', outstanding: 2 });
+		});
+	});
+});
+
+describe('correctionPlan', () => {
+	it('offers the plan’s places without the classroom, for a lesson taught elsewhere', () => {
+		const plan = correctionPlan(inSweatbox, editionPlan);
+		expect(locationsOf(plan)).toEqual(['sweatbox', 'live']);
+		expect(plan.scenarios.map((s) => s.id)).toEqual(['s1', 's2']);
+		expect(scenarioChosen(inSweatbox, plan)).toBe('s1');
+	});
+
+	it('offers a classroom lesson every place the plan has', () => {
+		expect(locationsOf(correctionPlan(sheet([]), editionPlan))).toEqual([
+			'sweatbox',
+			'live',
+			'classroom'
+		]);
+	});
+
+	it('keeps the place and the scenario the gradesheet has when the plan has lost them', () => {
+		const retired = { ...inSweatbox, scenarioName: 'A retired one', difficulty: 'hard' as const };
+		const plan = correctionPlan(retired, { locations: ['live'], scenarios: [] });
+		expect(locationsOf(plan)).toEqual(['sweatbox', 'live']);
+		expect(plan.scenarios).toEqual([
+			{ id: 'kept', name: 'A retired one', description: '', difficulties: ['hard'] }
+		]);
+		expect(scenarioChosen(retired, plan)).toBe('kept');
+	});
+
+	it('offers only what the gradesheet has when the edition can’t be read', () => {
+		const plan = correctionPlan(inSweatbox, null);
+		expect(locationsOf(plan)).toEqual(['sweatbox']);
+		expect(plan.scenarios.map((s) => s.name)).toEqual(['A quiet morning']);
+	});
+});
+
+describe('checkPlace', () => {
+	const plan = correctionPlan(inSweatbox, editionPlan);
+
+	it('keeps what the gradesheet has when nothing is changed, or no place is sent', () => {
+		const kept = { location: 'sweatbox', scenarioName: 'A quiet morning', difficulty: 'easy' };
+		expect(checkPlace(inSweatbox, plan, unchanged)).toEqual({ ok: true, place: kept });
+		expect(checkPlace(inSweatbox, plan, { location: '', scenario: 's1', difficulty: '' })).toEqual({
+			ok: true,
+			place: kept
+		});
+	});
+
+	it('refuses a lesson taught elsewhere set back to the classroom', () => {
+		expect(checkPlace(inSweatbox, plan, { ...unchanged, location: 'classroom' })).toEqual({
+			ok: false,
+			problems: { location: "It can't be set back to Classroom: VATUSA can't take that change." }
+		});
+	});
+
+	it('moves a classroom lesson to the live network, with no scenario', () => {
+		const taught = sheet([]);
+		expect(
+			checkPlace(taught, correctionPlan(taught, editionPlan), {
+				location: 'live',
+				scenario: '',
+				difficulty: ''
+			})
+		).toEqual({ ok: true, place: { location: 'live', scenarioName: null, difficulty: null } });
+	});
+
+	it('drops the scenario and difficulty of a lesson moved out of the sweatbox', () => {
+		expect(
+			checkPlace(inSweatbox, plan, { location: 'live', scenario: 's1', difficulty: '' })
+		).toEqual({ ok: true, place: { location: 'live', scenarioName: null, difficulty: null } });
+	});
+
+	it('asks what setup asks of a change: where, a scenario in the sweatbox, a difficulty when it has several', () => {
+		const taught = sheet([]);
+		const offered = correctionPlan(taught, editionPlan);
+		const problems = (fields: Parameters<typeof checkPlace>[2]) => {
+			const checked = checkPlace(taught, offered, fields);
+			return checked.ok ? {} : checked.problems;
+		};
+		expect(problems({ location: 'nowhere', scenario: '', difficulty: '' })).toEqual({
+			location: 'Choose where.'
+		});
+		expect(problems({ location: 'sweatbox', scenario: '', difficulty: '' })).toEqual({
+			scenario: 'Choose a scenario.'
+		});
+		expect(problems({ location: 'sweatbox', scenario: 's2', difficulty: '' })).toEqual({
+			difficulty: 'Choose a difficulty.'
+		});
+	});
+
+	it('takes another scenario by its name, its one difficulty without asking', () => {
+		const busy = {
+			ok: true,
+			place: { location: 'sweatbox', scenarioName: 'A busy evening', difficulty: 'hard' }
+		};
+		expect(
+			checkPlace(inSweatbox, plan, { ...unchanged, scenario: 's2', difficulty: 'hard' })
+		).toEqual(busy);
+		const evening = { ...inSweatbox, scenarioName: 'A busy evening', difficulty: 'hard' as const };
+		expect(checkPlace(evening, plan, { ...unchanged, scenario: 's1' })).toEqual({
+			ok: true,
+			place: { location: 'sweatbox', scenarioName: 'A quiet morning', difficulty: 'easy' }
+		});
+		// The same scenario at another difficulty.
+		expect(
+			checkPlace(evening, plan, { location: 'sweatbox', scenario: 's2', difficulty: 'easy' })
+		).toMatchObject({ place: { scenarioName: 'A busy evening', difficulty: 'easy' } });
+	});
+});
+
+describe('checkCorrection, where it was taught', () => {
+	const input = (place: Parameters<typeof checkPlace>[2]) => {
+		const s = { ...inSweatbox, lines: [line(1, point(3))] };
+		return {
+			sheet: s,
+			others: [],
+			passes: {},
+			fields,
+			place: { ...place, plan: correctionPlan(s, editionPlan) },
+			positions: ['ZID_GND'],
+			now: NOW
+		};
+	};
+
+	it('carries a change that passes', () => {
+		const check = checkCorrection(input({ location: 'live', scenario: '', difficulty: '' }));
+		expect(check.ok).toBe(true);
+		expect(check.place).toEqual({ location: 'live', scenarioName: null, difficulty: null });
+	});
+
+	it('refuses one that does not, with its line, and keeps what the gradesheet has', () => {
+		const check = checkCorrection(input({ ...unchanged, location: 'classroom' }));
+		expect(check.ok).toBe(false);
+		expect(check.problems.location).toBe(
+			"It can't be set back to Classroom: VATUSA can't take that change."
+		);
+		expect(check.place).toEqual({
+			location: 'sweatbox',
+			scenarioName: 'A quiet morning',
+			difficulty: 'easy'
 		});
 	});
 });

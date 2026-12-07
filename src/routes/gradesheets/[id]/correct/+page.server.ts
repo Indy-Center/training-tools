@@ -5,13 +5,16 @@ import {
 	correctionGrades,
 	correctedLines,
 	checkCorrection,
-	gradesFromForm
+	correctionPlan,
+	gradesFromForm,
+	scenarioChosen
 } from '$lib/gradesheet-correction';
 import { gradesheetRecord, tooLongMessage } from '$lib/gradesheet-ctrs';
 import { hm } from '$lib/lesson-draft';
 import { positionChoices } from '$lib/lesson-finish';
+import { setupPlans, type SetupPlan } from '$lib/lesson-setup';
 import { CmsError } from '$lib/server/cms';
-import { getCatalogue } from '$lib/server/cms/courseware';
+import { getCatalogue, getEdition } from '$lib/server/cms/courseware';
 import { getEnrollment } from '$lib/server/enrollments';
 import { requireSession } from '$lib/server/guards';
 import {
@@ -33,7 +36,9 @@ import type { Actions, PageServerLoad, RequestEvent } from './$types';
 /**
  * Correcting a gradesheet (`/gradesheets/[id]/correct`): who may is
  * `correctionAccess`, and every rule is Finish's, over the gradesheet's own
- * copied tasks, scale and minimum (`$lib/gradesheet-correction`). A member who
+ * copied tasks, scale and minimum (`$lib/gradesheet-correction`); where it was
+ * taught, its scenario and difficulty are setup's, over its edition's plan,
+ * and never back to the classroom. A member who
  * may not and isn't its teacher gets a 404; its teacher, when it is too late,
  * is sent back to the gradesheet, which says why.
  *
@@ -64,6 +69,28 @@ async function positionsFor(
 	return positions.includes(sheet.position) ? positions : [sheet.position, ...positions];
 }
 
+/**
+ * Where the lesson may be said to have been taught, and on which scenario
+ * (`correctionPlan()`): from the gradesheet's edition as it is now, since a
+ * gradesheet copies neither. `unreadable` when the edition can't be read or
+ * no longer has the plan: only what the gradesheet has is offered then.
+ */
+async function placesFor(
+	event: Pick<RequestEvent, 'locals' | 'platform'>,
+	sheet: Gradesheet,
+	now: Date
+): Promise<{ plan: SetupPlan; unreadable: boolean }> {
+	let found: SetupPlan | null = null;
+	try {
+		const edition = await getEdition(event.platform?.env, event.locals.db, sheet.editionId, now);
+		found = (edition ? setupPlans(edition) : []).find((p) => p.id === sheet.lessonPlanId) ?? null;
+	} catch (err) {
+		if (!(err instanceof CmsError)) throw err;
+		console.error('[training-tools] the edition could not be read for a correction:', err.message);
+	}
+	return { plan: correctionPlan(sheet, found), unreadable: found === null };
+}
+
 async function open(event: Pick<RequestEvent, 'locals' | 'params'>) {
 	const session = requireSession(event.locals);
 	const sheet = await getGradesheet(event.locals.db, event.params.id);
@@ -82,11 +109,12 @@ export const load: PageServerLoad = async (event) => {
 	const request = await getEnrollment(db, sheet.enrollmentId);
 	// A course the request has left: corrected alone, so no other lesson to preview against.
 	const left = request ? leftCourse(sheet, request) : false;
-	const [people, filed, stored, positions] = await Promise.all([
+	const [people, filed, stored, positions, places] = await Promise.all([
 		getPeople(db),
 		left ? [] : filedLessons(db, sheet.enrollmentId),
 		storedGradesheets(db, sheet.enrollmentId),
-		positionsFor(event, sheet, new Date())
+		positionsFor(event, sheet, new Date()),
+		placesFor(event, sheet, new Date())
 	]);
 	const grades = correctionGrades(sheet.lines);
 
@@ -104,9 +132,14 @@ export const load: PageServerLoad = async (event) => {
 			scale: sheet.scale,
 			startedAt: sheet.startedAt,
 			duration: hm(sheet.durationMinutes),
+			location: sheet.location,
+			scenarioName: sheet.scenarioName,
+			difficulty: sheet.difficulty,
 			position: sheet.position,
 			generalComments: sheet.generalComments
 		},
+		/** Where it may be taught and on what, the scenario it has, and whether the edition was read. */
+		places: { ...places, scenario: scenarioChosen(sheet, places.plan) },
 		grades,
 		filed,
 		/** The request's passes, so the preview judges the lessons as saving does. */
@@ -159,6 +192,12 @@ export const actions: Actions = {
 				position: text('position'),
 				generalComments: text('generalComments').trim()
 			},
+			place: {
+				plan: (await placesFor(event, sheet, now)).plan,
+				location: text('location'),
+				scenario: text('scenario'),
+				difficulty: text('difficulty')
+			},
 			positions: await positionsFor(event, sheet, now),
 			now
 		});
@@ -174,6 +213,7 @@ export const actions: Actions = {
 			lines: correctedLines(sheet, grades, check.earlier, check.metBy),
 			startedAt: check.startedAt,
 			durationMinutes: check.durationMinutes,
+			...check.place,
 			position: text('position'),
 			generalComments: text('generalComments').trim(),
 			result: next.results[sheet.id] ?? check.result

@@ -143,6 +143,9 @@ describe('saveCorrection', () => {
 			],
 			startedAt: new Date('2026-11-10T16:00:00Z'),
 			durationMinutes: 45,
+			location: 'classroom' as const,
+			scenarioName: null as string | null,
+			difficulty: null as 'easy' | 'medium' | 'hard' | null,
 			position: 'ZID_TWR',
 			generalComments: 'Changed.',
 			result: 'not-passed' as const
@@ -208,6 +211,58 @@ describe('saveCorrection', () => {
 		await saveCorrection(db, change({ results: { 'sheet-2': 'neutral' } }), NOW);
 		expect((await load('sheet-2')).result).toBe('neutral');
 		expect((await load('sheet-2')).revision).toBe(0);
+	});
+
+	it('saves where it was taught, its scenario and its difficulty', async () => {
+		await seedGradesheet(db);
+		const { values } = change();
+
+		await saveCorrection(
+			db,
+			change({
+				values: {
+					...values,
+					location: 'sweatbox',
+					scenarioName: 'A quiet morning',
+					difficulty: 'easy'
+				}
+			}),
+			NOW
+		);
+		expect(await load()).toMatchObject({
+			revision: 1,
+			location: 'sweatbox',
+			scenarioName: 'A quiet morning',
+			difficulty: 'easy'
+		});
+
+		// Out of the sweatbox, the scenario and difficulty are cleared.
+		await saveCorrection(
+			db,
+			change({
+				revision: 1,
+				enrollment: { lessonPasses: {}, revision: 1 },
+				values: { ...values, location: 'live' }
+			}),
+			NOW
+		);
+		expect(await load()).toMatchObject({
+			revision: 2,
+			location: 'live',
+			scenarioName: null,
+			difficulty: null
+		});
+	});
+
+	it('marks VATUSA as behind for a corrected place as for any other field', async () => {
+		await seedGradesheet(db, { vatusaRecordId: 70_001, location: 'live' });
+		const { values } = change();
+		await saveCorrection(
+			db,
+			change({ values: { ...values, location: 'sweatbox' }, vatusaOwed: true }),
+			NOW
+		);
+		expect(await load()).toMatchObject({ location: 'sweatbox', vatusaUpdateSince: NOW });
 	});
 
 	it('marks VATUSA as behind only when asked', async () => {

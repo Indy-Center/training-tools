@@ -116,7 +116,15 @@ export async function gradesheetActions(
 /** What a correction saves on the gradesheet. */
 export type CorrectedValues = Pick<
 	Gradesheet,
-	'lines' | 'startedAt' | 'durationMinutes' | 'position' | 'generalComments' | 'result'
+	| 'lines'
+	| 'startedAt'
+	| 'durationMinutes'
+	| 'location'
+	| 'scenarioName'
+	| 'difficulty'
+	| 'position'
+	| 'generalComments'
+	| 'result'
 >;
 
 /**

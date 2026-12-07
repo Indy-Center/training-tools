@@ -5,6 +5,7 @@
 		Alert,
 		Breadcrumbs,
 		Button,
+		ChoiceCard,
 		Combobox,
 		DateTimeInput,
 		Field,
@@ -18,8 +19,15 @@
 		Time
 	} from '@indy-center/centerline-svelte';
 	import { REASONS, REASON_LABELS, isBelowMinimum, type Grades } from '$lib/grading';
-	import { checkCorrection, gradesFromForm } from '$lib/gradesheet-correction';
+	import {
+		CLASSROOM_REFUSED,
+		PLACE_UNREADABLE,
+		checkCorrection,
+		gradesFromForm
+	} from '$lib/gradesheet-correction';
 	import { shownLines } from '$lib/db/schema/gradesheets';
+	import type { LessonLocationCode } from '$lib/db/schema/lessons';
+	import { LOCATION_LABELS, locationsOf } from '$lib/lesson-setup';
 	import { noLongerMet } from '$lib/no-longer-met';
 	import { passChange } from '$lib/passing';
 	import type { ToFix } from '$lib/lesson-finish';
@@ -43,6 +51,31 @@
 	let position = $state<string | null>(untrack(() => sheet.position));
 	let generalComments = $state(untrack(() => sheet.generalComments));
 
+	// Where it was taught, as setup asks it of a new lesson.
+	const plan = $derived(data.places.plan);
+	const places = $derived(locationsOf(plan));
+	let location = $state<LessonLocationCode>(untrack(() => sheet.location));
+	let scenarioId = $state(untrack(() => data.places.scenario));
+	let difficulty = $state<string>(untrack(() => sheet.difficulty ?? ''));
+	const sweatbox = $derived(location === 'sweatbox' && plan.scenarios.length > 0);
+	const scenario = $derived(plan.scenarios.find((s) => s.id === scenarioId) ?? null);
+	const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+	/** Back where it was, it has the scenario it had; elsewhere the scenario is chosen again. */
+	function chooseLocation(where: LessonLocationCode) {
+		location = where;
+		if (where !== 'sweatbox') chooseScenario('');
+		else if (where === sheet.location) chooseScenario(data.places.scenario);
+		else chooseScenario(plan.scenarios.length === 1 ? plan.scenarios[0].id : '');
+	}
+
+	/** The scenario it had keeps its difficulty; another's is chosen. */
+	function chooseScenario(id: string) {
+		scenarioId = id;
+		difficulty =
+			location === sheet.location && id === data.places.scenario ? (sheet.difficulty ?? '') : '';
+	}
+
 	/** What the form holds, read as the action reads it. */
 	const grades = $derived.by((): Grades => {
 		const body = new FormData();
@@ -64,6 +97,7 @@
 				position: position ?? '',
 				generalComments
 			},
+			place: { plan, location, scenario: scenarioId, difficulty },
 			positions: data.positions,
 			now: new Date()
 		})
@@ -143,6 +177,57 @@
 				</ul>
 				{#if toFix.length > shown}<p class="mt-1">and {toFix.length - shown} more</p>{/if}
 			</Alert>
+		{/if}
+
+		{#if data.places.unreadable}
+			<Alert level="info">{PLACE_UNREADABLE}</Alert>
+		{/if}
+		{#if places.length > 1}
+			<Fieldset
+				legend="Where"
+				inline
+				hint={sheet.location === 'classroom' ? undefined : CLASSROOM_REFUSED}
+				error={problems.location}
+			>
+				{#each places as place (place)}
+					<Radio
+						label={LOCATION_LABELS[place]}
+						name="location"
+						value={place}
+						group={location}
+						onchange={() => chooseLocation(place)}
+					/>
+				{/each}
+			</Fieldset>
+		{:else}
+			<input type="hidden" name="location" value={location} />
+		{/if}
+
+		{#if sweatbox}
+			<Fieldset legend="Scenario" required error={problems.scenario}>
+				<div class="grid gap-3 sm:grid-cols-2">
+					{#each plan.scenarios as s (s.id)}
+						<ChoiceCard
+							type="radio"
+							label={s.name}
+							name="scenario"
+							value={s.id}
+							group={scenarioId}
+							onchange={() => chooseScenario(s.id)}
+							class="not-last:mb-0!"
+						>
+							{s.description}
+						</ChoiceCard>
+					{/each}
+				</div>
+			</Fieldset>
+			{#if scenario && scenario.difficulties.length > 1}
+				<Fieldset legend="Difficulty" inline required error={problems.difficulty}>
+					{#each scenario.difficulties as level (level)}
+						<Radio label={cap(level)} name="difficulty" value={level} bind:group={difficulty} />
+					{/each}
+				</Fieldset>
+			{/if}
 		{/if}
 
 		<!-- overflow-visible: Centerline's Combobox draws its list inside the panel, which clips it. Drop

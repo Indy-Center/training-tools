@@ -8,7 +8,7 @@ import { teacherQualificationsTable } from '$lib/db/schema/teachers';
 import { CORRECTION_CLOSED, CORRECTION_LATER_FILED } from '$lib/server/lessons/corrections';
 import { noLongerMet, type LessonNames } from '$lib/no-longer-met';
 import type { FiledLesson } from '$lib/passing';
-import { CMS_ENV, fakeCms } from '$lib/testing/cms';
+import { CMS_ENV, fakeCms, fakeEdition, fakeLessonPlan } from '$lib/testing/cms';
 import { answerOf, formEvent, loadEvent } from '$lib/testing/event';
 import { routeFetch } from '$lib/testing/fetch';
 import { testSession } from '$lib/testing/identity';
@@ -703,6 +703,193 @@ describe('/gradesheets/[id]/correct save', () => {
 			'Pick the position the lesson was worked on.'
 		]);
 		expect((await stored()).revision).toBe(0);
+	});
+
+	describe('where it was taught', () => {
+		/** X-GC-1 taught anywhere, on a scenario of one difficulty and one of two. */
+		const SCENARIOS = fakeLessonPlan('X-GC-1').scenarios;
+		const busy = {
+			...SCENARIOS[0],
+			id: 'plan-x-gc-1-s2',
+			name: 'A busy evening',
+			events: (['easy', 'hard'] as const).map((difficulty, n) => ({
+				...SCENARIOS[0].events[0],
+				id: `plan-x-gc-1-s2-e${n}`,
+				difficulty
+			}))
+		};
+		let cms: ReturnType<typeof fakeCms>;
+		type Refused = { status: number; problems: Record<string, string> };
+
+		beforeEach(() => {
+			const base = fakeEdition();
+			const plans = base.modules[0].lessonPlans;
+			cms = fakeCms({
+				editions: [
+					fakeEdition({
+						modules: [
+							{
+								...base.modules[0],
+								lessonPlans: [
+									fakeLessonPlan('X-GC-1', { scenarios: [SCENARIOS[0], busy] }),
+									...plans.slice(1)
+								]
+							}
+						]
+					})
+				]
+			});
+			vi.stubGlobal('fetch', routeFetch(cms, vatusa));
+		});
+
+		it('opens with the plan’s places, less the classroom for a lesson taught elsewhere, and its scenarios', async () => {
+			await sheetOne({ location: 'sweatbox', scenarioName: 'A busy evening', difficulty: 'hard' });
+			const data = (await open(TEACHER.cid)) as {
+				sheet: { location: string; scenarioName: string; difficulty: string };
+				places: {
+					plan: { locations: string[]; scenarios: { id: string }[] };
+					scenario: string;
+					unreadable: boolean;
+				};
+			};
+			expect(data.sheet).toMatchObject({
+				location: 'sweatbox',
+				scenarioName: 'A busy evening',
+				difficulty: 'hard'
+			});
+			expect(data.places.plan.locations).toEqual(['live', 'sweatbox']);
+			expect(data.places.plan.scenarios.map((s) => s.id)).toEqual([
+				'plan-x-gc-1-s1',
+				'plan-x-gc-1-s2'
+			]);
+			expect(data.places).toMatchObject({ scenario: 'plan-x-gc-1-s2', unreadable: false });
+		});
+
+		it('moves a classroom lesson to the live network', async () => {
+			await sheetOne();
+			expect(await save(TEACHER.cid, { ...FIELDS, location: 'live' })).toMatchObject({
+				status: 303
+			});
+			expect(await stored()).toMatchObject({
+				revision: 1,
+				correctedByCid: TEACHER.cid,
+				location: 'live',
+				scenarioName: null,
+				difficulty: null
+			});
+		});
+
+		it('moves it to the sweatbox on a scenario, taking its one difficulty', async () => {
+			await sheetOne();
+			await save(TEACHER.cid, { ...FIELDS, location: 'sweatbox', scenario: 'plan-x-gc-1-s1' });
+			expect(await stored()).toMatchObject({
+				revision: 1,
+				location: 'sweatbox',
+				scenarioName: 'A quiet morning',
+				difficulty: 'easy'
+			});
+		});
+
+		it('changes the scenario and the difficulty of a sweatbox lesson', async () => {
+			await sheetOne({ location: 'sweatbox', scenarioName: 'A quiet morning', difficulty: 'easy' });
+			const sent = { ...FIELDS, location: 'sweatbox', scenario: 'plan-x-gc-1-s2' };
+			await save(TEACHER.cid, { ...sent, difficulty: 'hard' });
+			expect(await stored()).toMatchObject({
+				revision: 1,
+				scenarioName: 'A busy evening',
+				difficulty: 'hard'
+			});
+
+			await save(TEACHER.cid, { ...sent, revision: '1', difficulty: 'easy' });
+			expect(await stored()).toMatchObject({
+				revision: 2,
+				scenarioName: 'A busy evening',
+				difficulty: 'easy'
+			});
+		});
+
+		it('refuses a lesson taught elsewhere set back to the classroom, and saves nothing', async () => {
+			await sheetOne({ location: 'live' });
+			const result = (await save(TEACHER.cid, { ...FIELDS, location: 'classroom' })) as Refused;
+			expect(result.status).toBe(400);
+			expect(result.problems).toEqual({
+				location: "It can't be set back to Classroom: VATUSA can't take that change."
+			});
+			expect(await stored()).toMatchObject({ revision: 0, location: 'live' });
+		});
+
+		it('asks what setup asks: where, a scenario in the sweatbox, a difficulty when it has several', async () => {
+			await sheetOne();
+			const problems = async (form: Record<string, string>) =>
+				((await save(TEACHER.cid, { ...FIELDS, ...form })) as Refused).problems;
+			expect(await problems({ location: 'nowhere' })).toEqual({ location: 'Choose where.' });
+			expect(await problems({ location: 'sweatbox' })).toEqual({
+				scenario: 'Choose a scenario.'
+			});
+			expect(await problems({ location: 'sweatbox', scenario: 'plan-x-gc-1-s2' })).toEqual({
+				difficulty: 'Choose a difficulty.'
+			});
+			expect(await stored()).toMatchObject({ revision: 0, location: 'classroom' });
+		});
+
+		it('keeps a place and a scenario the plan no longer has, through a correction of something else', async () => {
+			await sheetOne({ location: 'sweatbox', scenarioName: 'A retired one', difficulty: 'medium' });
+			await save(TEACHER.cid, {
+				...FIELDS,
+				location: 'sweatbox',
+				scenario: 'kept',
+				generalComments: 'Changed.'
+			});
+			expect(await stored()).toMatchObject({
+				revision: 1,
+				generalComments: 'Changed.',
+				location: 'sweatbox',
+				scenarioName: 'A retired one',
+				difficulty: 'medium'
+			});
+		});
+
+		it('offers only what it has while the edition can’t be read, and still saves the rest', async () => {
+			await sheetOne({ location: 'live' });
+			cms.fail();
+			const data = (await open(TEACHER.cid)) as {
+				places: { plan: { locations: string[] }; unreadable: boolean };
+			};
+			expect(data.places).toMatchObject({ plan: { locations: ['live'] }, unreadable: true });
+
+			const refused = (await save(TEACHER.cid, { ...FIELDS, location: 'sweatbox' })) as Refused;
+			expect(refused.problems).toEqual({ location: 'Choose where.' });
+			await save(TEACHER.cid, { ...FIELDS, location: 'live', generalComments: 'Changed.' });
+			expect(await stored()).toMatchObject({ location: 'live', generalComments: 'Changed.' });
+		});
+
+		it('sends VATUSA the corrected place and scenario', async () => {
+			live();
+			await sheetOne({ vatusaRecordId: RECORD, location: 'sweatbox' });
+
+			await save(TEACHER.cid, { ...FIELDS, location: 'live' });
+			expect(vatusa.sent('update')[0].form).toMatchObject({ location: '1' });
+			expect(await stored()).toMatchObject({ location: 'live', vatusaUpdateSince: null });
+
+			await save(TEACHER.cid, {
+				...FIELDS,
+				revision: '1',
+				location: 'sweatbox',
+				scenario: 'plan-x-gc-1-s2',
+				difficulty: 'hard'
+			});
+			const form = vatusa.sent('update')[1].form as Record<string, string>;
+			expect(form.location).toBe('2');
+			expect(form.notes).toContain('A busy evening, hard');
+		});
+
+		it('leaves a corrected place owed to VATUSA when it refuses', async () => {
+			live();
+			await sheetOne({ vatusaRecordId: RECORD, location: 'sweatbox' });
+			vatusa.answer('update', { refuse: 'Made-up refusal' });
+			await save(TEACHER.cid, { ...FIELDS, location: 'live' });
+			expect(await stored()).toMatchObject({ location: 'live', vatusaUpdateSince: NOW });
+		});
 	});
 
 	it('refuses notes too long for VATUSA, without trimming them', async () => {
