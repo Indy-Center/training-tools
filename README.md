@@ -881,9 +881,8 @@ registered client `training-api`, with one token for them all. It gives their
 preferred name, initials and pronouns (pronouns for their students' `/`), and tells a teacher identity doesn't know (a 404:
 they have never signed in to an identity app) from one it couldn't be asked
 about. With no `IDENTITY_API_CLIENT_SECRET`, or the token refused, that is all of
-them. Nothing is written to identity. In the app only `readTeachers()` calls it
-(see [Teachers](#teachers)); the one other caller is `npm run initials:compare`,
-run by hand. Nothing else asks identity about another member.
+them. Nothing is written to identity. Only `readTeachers()` calls it
+(see [Teachers](#teachers)). Nothing else asks identity about another member.
 
 ### Timelines and the activity log
 
@@ -2854,40 +2853,6 @@ this app holds, and the difference; site rows it cannot map (a code this app
 does not have, such as `APP-SOLO`, or a user with no CID) are listed at the end.
 The comparison itself is `src/lib/credential-comparison.ts`, tested on made-up
 rows.
-
-### Comparing initials with identity, before deploying
-
-The migration that drops `teachers.initials` (`0030`) throws this app's copy of
-every teacher's initials away: from then on they are identity's (see
-[Teachers](#teachers)). **Before that migration reaches production**, which is
-before the change is merged to `main`, run:
-
-```bash
-npx wrangler login                                       # once
-IDENTITY_API_CLIENT_SECRET=... npm run initials:compare
-```
-
-It lists every teacher, former ones included, whose pair here is not what
-identity holds: a different pair there, a member identity doesn't know (they
-have never signed in to an identity app), or none there. Fix each one in
-identity, or have the teacher set the pair on their profile, and run it again
-until it says there is nothing to fix; it exits 1 while there is. Three more
-lists are for information only, since nobody on them loses a pair: a teacher
-with a pair in identity and none here, one identity doesn't know who has none
-here, and one with none in either. A teacher it could not ask identity about
-is listed apart: run it again.
-
-It needs a Cloudflare login on this app's account with read access to
-`training-db` (`wrangler login`, or `CLOUDFLARE_API_TOKEN` with D1 read) and the
-secret of identity's `training-api` client. It is read-only: one SELECT through
-`wrangler d1 execute --remote`, and the same `lookUpTeachers()` the app uses
-(one token, then a `GET /api/users/{cid}` each). It prints CIDs and initials,
-never names. `--local` reads local D1 state instead, on a database that still
-has the column. The script is `scripts/compare-initials.ts`, run through
-`vite-node` so it can import the app's lookup; what it does is
-`src/lib/server/teachers/compare-initials.ts` and
-`src/lib/initials-comparison.ts`, tested on made-up rows. All three, and the
-npm script, go once the column has gone from production.
 
 ## Tests
 

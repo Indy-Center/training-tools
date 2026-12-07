@@ -17,7 +17,6 @@
 		"db:migrate:local": "wrangler d1 migrations apply training-db --local",
 		"db:migrate": "wrangler d1 migrations apply training-db --remote",
 		"cf-typegen": "wrangler types ./src/worker-configuration.d.ts",
-		"initials:compare": "vite-node scripts/compare-initials.ts",
 		"deploy": "npm run build && wrangler deploy"
 	},
 	"dependencies": {
