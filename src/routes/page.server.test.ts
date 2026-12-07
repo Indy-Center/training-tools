@@ -195,6 +195,24 @@ describe('/ as a home controller whose restore window expired', () => {
 		form.set('notificationPreference', 'discord');
 		form.set('availability', 'Evenings');
 		form.set('agreed', 'on');
+		// No Discord account linked in identity: refused, naming the field.
+		expect(
+			await actions.enroll({
+				locals: locals(),
+				request: new Request('https://training.test/?/enroll', { method: 'POST', body: form }),
+				platform: undefined
+			} as unknown as EnrollEvent)
+		).toMatchObject({
+			status: 400,
+			data: {
+				errors: {
+					notificationPreference:
+						'Link a Discord account on your Indy Center profile first, or choose Email.'
+				}
+			}
+		});
+
+		form.set('notificationPreference', 'email');
 		await expect(
 			actions.enroll({
 				locals: locals(),

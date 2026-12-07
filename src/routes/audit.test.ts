@@ -59,7 +59,11 @@ async function requestFor(fields: Partial<InsertEnrollment> & { id: string; cour
 }
 
 const locals = () =>
-	({ db, session: testSession({ cid: CID, name: 'Lee Sample', division: 'USA' }) }) as App.Locals;
+	({
+		db,
+		// A Discord account linked in identity, so Discord may be chosen at enrolling.
+		session: testSession({ cid: CID, name: 'Lee Sample', division: 'USA', discordId: '4242' })
+	}) as App.Locals;
 
 type LoadEvent = Parameters<typeof load>[0];
 type Data = Exclude<Awaited<ReturnType<typeof load>>, void>;

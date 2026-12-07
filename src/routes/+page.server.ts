@@ -257,7 +257,22 @@ export const actions: Actions = {
 			});
 		}
 
-		const validation = validateEnrollment(input);
+		let validation = validateEnrollment(input);
+		// A Discord message needs an account to send it to: identity's, linked on
+		// their profile. The form disables the choice; a POST can still carry it.
+		if (
+			validation.ok &&
+			validation.values.notificationPreference === 'discord' &&
+			!session.user.discordId
+		) {
+			validation = {
+				ok: false,
+				errors: {
+					notificationPreference:
+						'Link a Discord account on your Indy Center profile first, or choose Email.'
+				}
+			};
+		}
 
 		// Checked here rather than relying on the checkbox's `required`, for the
 		// same reason the rest of the form is: the browser attribute is a

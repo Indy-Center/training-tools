@@ -245,27 +245,18 @@
 			<Fieldset legend="Contact by" error={form?.errors?.notificationPreference} required>
 				{#each NOTIFICATION_PREFERENCES as value (value)}
 					<Radio
-						label={NOTIFICATION_LABELS[value]}
+						label={value === 'email' && contact.email
+							? `${NOTIFICATION_LABELS[value]} (${contact.email})`
+							: NOTIFICATION_LABELS[value]}
 						name="notificationPreference"
 						{value}
 						group={values?.notificationPreference}
 						id={contactControlId(value)}
+						disabled={value === 'discord' && !contact.discordLinked}
 					>
-						<!-- Where each would reach them, so a choice that can't is seen before it is made. -->
-						{#if value === 'email'}
-							{#if contact.email}
-								To {contact.email}, the address on your VATSIM account.
-							{:else}
-								We don’t hold an email address for you yet.
-							{/if}
-						{:else if contact.discordLinked}
-							To the Discord account linked on your Indy Center profile.
-						{:else}
-							<span class="text-warning">
-								You have no Discord account linked, so a message can’t reach you.
-								<Link href={PROFILE_URL}>Link one on your Indy Center profile</Link>, or choose
-								Email.
-							</span>
+						<!-- Not theirs to choose until identity holds an account; the action refuses it too. -->
+						{#if value === 'discord' && !contact.discordLinked}
+							<Link href={PROFILE_URL}>Link Discord on your profile</Link> to choose this.
 						{/if}
 					</Radio>
 				{/each}
