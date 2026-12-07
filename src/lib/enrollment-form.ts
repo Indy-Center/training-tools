@@ -1,5 +1,6 @@
 import { NOTIFICATION_PREFERENCES } from '$lib/db/schema/enrollments';
 import type { EnrollmentErrors } from '$lib/enrollment';
+import { textOf } from '$lib/form-text';
 import { loginUrl } from '$lib/identity-links';
 import { academyExamFor } from '$lib/vatusa-academy';
 
@@ -114,10 +115,7 @@ export function browserDraftStorage(): DraftStorage | null {
 
 /** The answers in a submitted form, as the action reads them. */
 export function enrollDraftFrom(data: FormData): EnrollDraft {
-	const text = (name: string) => {
-		const value = data.get(name);
-		return typeof value === 'string' ? value : '';
-	};
+	const text = textOf(data);
 	return {
 		course: text('course'),
 		availability: text('availability'),

@@ -12,6 +12,7 @@ import {
 	type Grades,
 	type Reason
 } from '$lib/grading';
+import { textOf } from '$lib/form-text';
 import {
 	hiddenLines,
 	notObservedLine,
@@ -71,10 +72,7 @@ export function correctionGrades(lines: Gradesheet['lines']): Grades {
  */
 export function gradesFromForm(sheet: CorrectionSheet, form: FormData): Grades {
 	const grades: Grades = { marks: {}, reasons: {}, comments: {} };
-	const text = (name: string) => {
-		const value = form.get(name);
-		return typeof value === 'string' ? value : '';
-	};
+	const text = textOf(form);
 	for (const line of shownLines(sheet.lines)) {
 		const given = text(`mark-${line.taskId}`);
 		let mark: GradeMark | null = null;

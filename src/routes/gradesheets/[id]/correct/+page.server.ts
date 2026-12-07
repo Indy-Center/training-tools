@@ -1,5 +1,6 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Gradesheet } from '$lib/db/schema/gradesheets';
+import { textOf } from '$lib/form-text';
 import {
 	correctionGrades,
 	correctedLines,
@@ -136,10 +137,7 @@ export const actions: Actions = {
 		}
 		const { db } = event.locals;
 		const form = await event.request.formData();
-		const text = (name: string) => {
-			const value = form.get(name);
-			return typeof value === 'string' ? value : '';
-		};
+		const text = textOf(form);
 		if (Number(text('revision')) !== sheet.revision) return fail(409, { error: CORRECTION_STALE });
 
 		const request = await getEnrollment(db, sheet.enrollmentId);

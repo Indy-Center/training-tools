@@ -1,5 +1,6 @@
 import { error, fail } from '@sveltejs/kit';
 import { shownLines } from '$lib/db/schema/gradesheets';
+import { textOf } from '$lib/form-text';
 import { getEnrollment } from '$lib/server/enrollments';
 import { requireSession } from '$lib/server/guards';
 import { movesWaitingOn, stopCardMoves } from '$lib/server/lessons/card-moves';
@@ -184,10 +185,7 @@ export const actions: Actions = {
 		if (!enrollment) error(404, 'Not found');
 
 		const form = await request.formData();
-		const text = (name: string) => {
-			const value = form.get(name);
-			return typeof value === 'string' ? value : '';
-		};
+		const text = textOf(form);
 		if (sheet.voidedAt || Number(text('revision')) !== sheet.revision) {
 			return fail(409, { error: CORRECTION_STALE });
 		}

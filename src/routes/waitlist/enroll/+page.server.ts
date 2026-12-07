@@ -2,6 +2,7 @@ import { fail } from '@sveltejs/kit';
 import { asc, isNull } from 'drizzle-orm';
 import { COURSES, courseName, findCourse, isEnrollableCourseCode } from '$lib/courses';
 import { NOTIFICATION_PREFERENCES, type NotificationPreference } from '$lib/db/schema/enrollments';
+import { textOf } from '$lib/form-text';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { AVAILABILITY_MAX_LENGTH } from '$lib/enrollment';
 import { enrolWarnings } from '$lib/enrol-warnings';
@@ -84,10 +85,8 @@ export const actions: Actions = {
 	enroll: async ({ locals, request, platform }) => {
 		const session = requireRole(locals, canManageStudents);
 		const form = await request.formData();
-		const text = (name: string) => {
-			const value = form.get(name);
-			return typeof value === 'string' ? value.trim() : '';
-		};
+		const typed = textOf(form);
+		const text = (name: string) => typed(name).trim();
 		const values = {
 			cid: text('cid'),
 			course: text('course'),

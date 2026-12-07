@@ -2,6 +2,7 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { STATUS_LABELS } from '$lib/enrollment-status';
+import { textOf } from '$lib/form-text';
 import type { InsertGradesheet } from '$lib/db/schema/gradesheets';
 import { gradesheetRecord, tooLongMessage } from '$lib/gradesheet-ctrs';
 import type { LessonDraft } from '$lib/db/schema/lessons';
@@ -222,10 +223,7 @@ export const actions: Actions = {
 
 		const { draft, request } = await openDraft(event);
 		const form = await event.request.formData();
-		const text = (name: string) => {
-			const value = form.get(name);
-			return typeof value === 'string' ? value : '';
-		};
+		const text = textOf(form);
 		// A status change doesn't move the request's revision, so the request is
 		// compared with the status Finish was opened at (sent back as `status`).
 		// First, so a moved request wins over every refusal or confirm below. A
