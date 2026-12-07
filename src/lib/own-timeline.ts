@@ -141,9 +141,10 @@ export function stepWords(key: keyof typeof WORDS, state: TimelineState): string
 /**
  * The request's steps, first to last: joined; VATUSA's written course where
  * the course has one; Teacher assigned; the lessons (or one Training step);
- * at Needs CATP the exam not passed, on the card's RE Failed day when it has
- * one, and the plan being put together; the rating exam where the course
- * has one; Course complete.
+ * the exam not passed, on the card's RE Failed day when it has one; the
+ * Corrective Action Training Plan, being put together at Needs CATP and done
+ * once they are recommended again; the rating exam where the course has one;
+ * Course complete.
  */
 export function ownTimeline(input: TimelineInput): TimelineStep[] {
 	// Needs CATP is further training: it sits on the training step.
@@ -204,8 +205,13 @@ export function ownTimeline(input: TimelineInput): TimelineStep[] {
 			})
 		);
 	}
-	// The plan is put together while Needs CATP.
-	if (catp) steps.push(step('catp', 'Corrective Action Training Plan', 'current'));
+	// The plan is put together while Needs CATP. A failed exam goes there, so once they are
+	// recommended again the plan stays, done, between that exam and the next. The card keeps no
+	// day for it.
+	const recommendedAgain = input.reFailedOn !== null && !catp && input.status !== 'in-training';
+	if (catp || recommendedAgain) {
+		steps.push(step('catp', 'Corrective Action Training Plan', catp ? 'current' : 'done'));
+	}
 
 	// A course with an optional exam shows it only once it is in one.
 	if (afterTraining(input.course) === 'rating-exam' || input.status === 'rating-exam') {

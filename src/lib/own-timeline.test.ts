@@ -256,9 +256,28 @@ describe('ownTimeline, the request’s own steps', () => {
 		}
 	});
 
-	it('at Rating Exam puts the failed exam line between training and the exam', () => {
+	it('keeps the plan, done, between the failed exam and the next once they are recommended again', () => {
+		for (const status of ['rating-exam', 'certification-update', 'audit', 'completed']) {
+			const keys = shape({ status, reFailedOn: '2026-11-18' });
+			const failed = keys.indexOf('exam-failed:unmet');
+			expect(keys[failed + 1], status).toBe('catp:done');
+			expect(keys[failed + 2], status).toMatch(/^exam:/);
+		}
 		const steps = ownTimeline({ ...base, status: 'rating-exam', reFailedOn: '2026-11-18' });
-		expect(steps.map((s) => s.key).slice(-3)).toEqual(['exam-failed', 'exam', 'complete']);
+		expect(steps.find((s) => s.key === 'catp')).toMatchObject({
+			label: 'Corrective Action Training Plan',
+			date: null
+		});
+	});
+
+	it('has no plan step without a failed exam, or back in training after one', () => {
+		expect(shape({ status: 'rating-exam', reFailedOn: null })).not.toContain('catp:done');
+		expect(shape({ status: 'in-training', reFailedOn: '2026-11-18' })).not.toContain('catp:done');
+	});
+
+	it('at Rating Exam puts the failed exam line and the plan between training and the exam', () => {
+		const steps = ownTimeline({ ...base, status: 'rating-exam', reFailedOn: '2026-11-18' });
+		expect(steps.map((s) => s.key).slice(-4)).toEqual(['exam-failed', 'catp', 'exam', 'complete']);
 		expect(steps.find((s) => s.key === 'exam-failed')).toMatchObject({
 			label: 'Rating exam not passed',
 			said: 'not passed',

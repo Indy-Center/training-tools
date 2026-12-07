@@ -267,7 +267,7 @@ example "Teacher assignment", "Waiting for a teacher assignment", "Teacher
 assigned"); the
 edition's lesson plans, or one Training step; "Rating exam not passed"
 (`unmet`, said "not passed", on the card's `RE Failed` day) whenever the card has one, kept once
-the exam is later passed; at Needs CATP the plan being put together; the rating exam; "Course complete". Plans are listed when the request
+the exam is later passed; the Corrective Action Training Plan, being put together at Needs CATP and `done` after a failed exam once they are recommended again (Rating Exam and later; it has no date); the rating exam; "Course complete". Plans are listed when the request
 has a kept edition, or on the waitlist of a course switched on (its current
 edition); the CMS down with no copy gives the Training step. Each lesson is a
 line by its start, with a "Gradesheet" link: `done` passed, `unmet` not passed
