@@ -22,6 +22,7 @@ import { saveShares } from '$lib/server/enrollments/training-share';
 import { fakeVatusaRecords, type SeededRecord } from '$lib/testing/vatusa';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { actions, load } from './+page.server';
+import { load as loadRecords } from './records/+page.server';
 import { load as redirectLoad } from '../../../../admin/cards/[issueKey]/+page.server';
 
 /**
@@ -86,15 +87,20 @@ async function run(
 		roles = ADMIN,
 		cid = STUDENT.cid as string,
 		key = 'TRK-1',
-		env = ENV as Record<string, string>
+		env = ENV as Record<string, string>,
+		page = load as (event: never) => unknown
 	} = {}
 ) {
-	return (await load({
+	return (await page({
 		locals: { db, session: testSession({ cid: VIEWER }, roles) },
 		params: { cid, key },
 		platform: { env }
-	} as unknown as Parameters<typeof load>[0])) as any;
+	} as never)) as any;
 }
+
+/** The request's records page, where its training records are. */
+const runRecords = (db: ReturnType<typeof testDb>, options: Parameters<typeof run>[1] = {}) =>
+	run(db, { ...options, page: loadRecords as (event: never) => unknown });
 
 async function refusal(promise: Promise<unknown>) {
 	try {
@@ -196,21 +202,40 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 
 	it('narrows the records to the request: its days, its positions, Indy Center', async () => {
 		const { db } = await setUp();
-		const data = await run(db, { roles: ['training:students:manage'] });
+		const data = await runRecords(db, { roles: ['training:students:manage'] });
 
 		expect(data.records.map((record: any) => record.id)).toEqual([71]);
 		expect(data.lead).toEqual({ types: ['DEL', 'GND'], from: '2026-10-01', to: null });
 	});
 
-	it('loads the rest of the page, with no records, when VATUSA is down', async () => {
+	it('loads both pages, with no records, when VATUSA is down', async () => {
 		const { db, ctrs } = await setUp();
 		ctrs.answer('list', 'down');
 
-		const data = await run(db);
+		const data = await runRecords(db);
 		expect(data.records).toEqual([]);
 		expect(data.vatusaReadable).toBe(false);
 		expect(data.lead).toBeNull();
 		expect(data.request.key).toBe('TRK-1');
+		// The request's page still has its timeline, without the lines VATUSA's records give.
+		const page = await run(db);
+		expect(page.request.key).toBe('TRK-1');
+		expect(page.timeline.at(-1)).toMatchObject({ key: 'complete' });
+	});
+
+	it('gives the request’s page no records: they are its records page’s', async () => {
+		const { db } = await setUp();
+		const data = await run(db);
+
+		expect(data).not.toHaveProperty('records');
+		expect(data).not.toHaveProperty('lead');
+	});
+
+	it('is a 404 on the records page for a key that isn’t this controller’s, and to anyone who may not open the request', async () => {
+		const { db } = await setUp();
+
+		expect((await refusal(runRecords(db, { cid: '1999999' }))).status).toBe(404);
+		expect((await refusal(runRecords(db, { roles: [] }))).status).toBe(404);
 	});
 
 	it('still lists the gradesheets when VATUSA is down, not saying whether VATUSA holds them', async () => {
@@ -223,7 +248,7 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 		});
 		ctrs.answer('list', 'down');
 
-		const data = await run(db);
+		const data = await runRecords(db);
 		expect(data.vatusaReadable).toBe(false);
 		expect(
 			data.records.map((record: any) => [record.key, record.score, record.lesson.filed])
@@ -336,10 +361,10 @@ describe('/students/[cid]/enrollments/[key] load', () => {
 	it('shows other facilities’ records on the request’s positions to a training admin only', async () => {
 		const { db } = await setUp();
 
-		const admin = await run(db);
+		const admin = await runRecords(db);
 		expect(admin.records.map((record: any) => record.id)).toEqual([74, 71]);
 
-		const staff = await run(db, { roles: ['training:students:manage'] });
+		const staff = await runRecords(db, { roles: ['training:students:manage'] });
 		expect(staff.records.map((record: any) => record.id)).toEqual([71]);
 	});
 

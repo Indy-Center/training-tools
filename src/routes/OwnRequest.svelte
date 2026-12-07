@@ -12,7 +12,6 @@
 		Link,
 		Member,
 		Panel,
-		Steps,
 		Time,
 		confirmAction
 	} from '@indy-center/centerline-svelte';
@@ -21,7 +20,7 @@
 	import { findCourse, formatWeeksRange } from '$lib/courses';
 	import { hm } from '$lib/lesson-draft';
 	import { libraryCourseUrl, type OutlineTitle, type OwnLessons } from '$lib/own-request';
-	import { formatCardDate } from '$lib/format';
+	import RequestTimeline from '$lib/components/RequestTimeline.svelte';
 	import type { TimelineStep } from '$lib/own-timeline';
 	import { RATING_EXAMS } from '$lib/teachers';
 	import type { CredentialCode } from '$lib/certifications';
@@ -89,19 +88,6 @@
 	let rating = $derived(RATING_EXAMS[request.course as CredentialCode] ?? null);
 
 	const nameOf = (person: Person | null) => person?.name ?? person?.initials ?? null;
-
-	// The request's steps, a line per lesson among them. Each date is a facility day, the same in
-	// every zone, written as text: Steps can't take a `Time` per step from a list.
-	let steps = $derived(
-		request.timeline.map(({ label, state, said, date, detail, link }) => ({
-			label,
-			state,
-			said,
-			date: date ? formatCardDate(date, 'long') : null,
-			detail,
-			link
-		}))
-	);
 
 	let withdrawWarning = $derived(
 		waiting
@@ -351,17 +337,18 @@
 {/if}
 
 {#snippet requestPanel()}
-	<Panel title="Your training request" level={2}>
-		<Badge size="sm">{courseLabel}</Badge>
-		{#if course}
-			<p class="mt-2 mb-4 text-sm text-muted-foreground">
-				{course.description}{#if weeks && (flow === 'in-training' || flow === 'waitlist')}{' '}About
-					{weeks}, at one lesson a week.{/if}
-			</p>
-		{/if}
-		<Steps {steps} aria-label="Your training request" />
-		<p class="mt-5 border-t border-border pt-4 text-sm">
-			<Link href="/records">All your training records</Link>
-		</p>
-	</Panel>
+	<RequestTimeline
+		title="Your training request"
+		course={courseLabel}
+		steps={request.timeline}
+		records={{ href: '/records', text: 'All your training records' }}
+		about={course ? aboutCourse : undefined}
+	/>
+{/snippet}
+
+{#snippet aboutCourse()}
+	<p class="mt-2 mb-4 text-sm text-muted-foreground">
+		{course?.description}{#if weeks && (flow === 'in-training' || flow === 'waitlist')}{' '}About
+			{weeks}, at one lesson a week.{/if}
+	</p>
 {/snippet}

@@ -2,7 +2,8 @@ import { desc, eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { teachersTable } from '$lib/db/schema/teachers';
-import { enrollmentPagePath } from '$lib/card-page';
+import { enrollmentPagePath, requestRecordsPath } from '$lib/card-page';
+import { requestTimeline } from '$lib/server/enrollment-page';
 import { findCourse } from '$lib/courses';
 import {
 	CERTIFICATIONS,
@@ -105,7 +106,9 @@ export async function readStudentPage(
 	db: Database,
 	reads: IdentityReads,
 	session: Session,
-	cid: string
+	cid: string,
+	/** For each request's timeline: the Worker's settings (the CMS, VATUSA) and the time. */
+	{ env, now = new Date() }: { env?: Partial<Env>; now?: Date } = {}
 ) {
 	const opened = await openStudent(db, session, cid);
 	if (!opened) return null;
@@ -158,6 +161,32 @@ export async function readStudentPage(
 				: null
 	}));
 
+	// Each request the viewer may open, as its own page's Timeline panel draws it, newest first.
+	const requestTimelines = await Promise.all(
+		requests
+			.filter((request) => request.jiraIssueKey && viewer.mayOpen(request))
+			.map(async (request) => {
+				const examiner = teacherNamed(request, 'examiner', teachers);
+				return {
+					key: request.jiraIssueKey!,
+					course: findCourse(request.course)?.label ?? request.course,
+					status: request.status,
+					href: enrollmentPagePath(cid, request.jiraIssueKey!),
+					records: requestRecordsPath(cid, request.jiraIssueKey!),
+					steps: await requestTimeline(
+						db,
+						env,
+						request,
+						session,
+						request.reInstructor
+							? (examiner && people.get(examiner.cid)?.name) || request.reInstructor
+							: null,
+						now
+					)
+				};
+			})
+	);
+
 	const about: Membership = !member
 		? 'Not on the roster'
 		: member.membership === 'home'
@@ -179,6 +208,8 @@ export async function readStudentPage(
 		// A teachers row, current or former, for someone who may open `/teachers/[cid]`.
 		teacherPage: Boolean(teacherRow),
 		enrollments,
+		/** The timeline of each request the viewer may open (`requestTimeline()`), newest first. */
+		requestTimelines,
 		// Certifications, roster moves and teaching history, in one list.
 		timeline,
 		// Whether the timeline takes comments; the entries are already in it.

@@ -11,6 +11,11 @@ export function enrollmentPagePath(cid: string, issueKey: string): string {
 	return `/students/${encodeURIComponent(cid)}/enrollments/${encodeURIComponent(issueKey)}`;
 }
 
+/** The request's training records page, under its own. */
+export function requestRecordsPath(cid: string, issueKey: string): string {
+	return `${enrollmentPagePath(cid, issueKey)}/records`;
+}
+
 /**
  * Where a student's name leads a teacher: the request's page, or the
  * controller's page (`/students/{cid}`) for a request with no card yet.

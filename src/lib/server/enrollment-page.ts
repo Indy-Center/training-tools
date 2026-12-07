@@ -3,6 +3,7 @@ import type { Database } from '$lib/server/db';
 import { gradesheetsTable, shownLines, type GradesheetLine } from '$lib/db/schema/gradesheets';
 import { isGrade, type Reason } from '$lib/grading';
 import { CLOSED_ENROLLMENT_STATUSES, type Enrollment } from '$lib/db/schema/enrollments';
+import { requestRecordsPath } from '$lib/card-page';
 import { findCourse } from '$lib/courses';
 import { notificationLabel } from '$lib/enrollment-status';
 import { isGradesheetStudent } from '$lib/gradesheet-student';
@@ -62,40 +63,34 @@ export async function readEnrollmentPage(
 	const closed = (CLOSED_ENROLLMENT_STATUSES as readonly string[]).includes(enrollment.status);
 	const lessons = await namedLessons(db, enrollment.id);
 	const filed = lessons.filter((lesson) => lesson.voided === null);
-	// Every gradesheet of the request, for Training records, each linked for whoever may read it.
-	const gradesheets = await panelGradesheets(db, session, { enrollmentId: enrollment.id });
 
-	const [card, people, teachersRead, sheet, records, plans, identity, placing, shares] =
-		await Promise.all([
-			admin ? loadCardPage(db, env, enrollment) : Promise.resolve(null),
-			getPeople(db),
-			// Identity is asked only when the card names someone.
-			enrollment.teacher || enrollment.reInstructor
-				? readTeachers(db, reads)
-				: Promise.resolve(null),
-			// Staff's actions are the sheet's, on a request the sheet lists, with
-			// Change next lesson's choices read for this request alone.
-			admin && !closed
-				? getWaitlistSheet(db, reads, (row) =>
-						row.id === enrollment.id
-							? staffLessons(env, db, row, now)
-							: Promise.resolve({ lesson: null, choices: [] })
-					)
-				: Promise.resolve([]),
-			readRecordsPanel(db, env, cid, { otherFacilities, now, gradesheets }),
-			// Lesson plans themselves are the report page's (`readLessonPlans()`).
-			lessonPlans(env, db, enrollment, filed, null, now),
-			reads.lookUp([cid]).then((answers) => {
-				const answer = answers.get(cid);
-				return {
-					pronouns: typeof answer === 'object' ? answer.pronouns : null,
-					failed: answer === 'failed'
-				};
-			}),
-			admin && !closed ? staffPlacing(env, db, enrollment, now) : Promise.resolve(null),
-			// Who taught them: the 40% rule's shares, a training admin's, as they see other facilities' records.
-			otherFacilities ? readTrainingShares(db, env ?? {}, enrollment) : Promise.resolve(null)
-		]);
+	const [card, people, teachersRead, sheet, plans, identity, placing, shares] = await Promise.all([
+		admin ? loadCardPage(db, env, enrollment) : Promise.resolve(null),
+		getPeople(db),
+		// Identity is asked only when the card names someone.
+		enrollment.teacher || enrollment.reInstructor ? readTeachers(db, reads) : Promise.resolve(null),
+		// Staff's actions are the sheet's, on a request the sheet lists, with
+		// Change next lesson's choices read for this request alone.
+		admin && !closed
+			? getWaitlistSheet(db, reads, (row) =>
+					row.id === enrollment.id
+						? staffLessons(env, db, row, now)
+						: Promise.resolve({ lesson: null, choices: [] })
+				)
+			: Promise.resolve([]),
+		// Lesson plans themselves are the report page's (`readLessonPlans()`).
+		lessonPlans(env, db, enrollment, filed, null, now),
+		reads.lookUp([cid]).then((answers) => {
+			const answer = answers.get(cid);
+			return {
+				pronouns: typeof answer === 'object' ? answer.pronouns : null,
+				failed: answer === 'failed'
+			};
+		}),
+		admin && !closed ? staffPlacing(env, db, enrollment, now) : Promise.resolve(null),
+		// Who taught them: the 40% rule's shares, a training admin's, as they see other facilities' records.
+		otherFacilities ? readTrainingShares(db, env ?? {}, enrollment) : Promise.resolve(null)
+	]);
 
 	const teachers = teachersRead?.teachers ?? [];
 	const pronouns = identity.pronouns;
@@ -126,34 +121,15 @@ export async function readEnrollmentPage(
 			: null;
 	// Open lessons are a training admin's to see and discard.
 	const open = viewer === 'admin' ? await openLessons(db, enrollment, people, plans.codeOf) : [];
-	const narrowed = narrowToRequest(records.records, enrollment, now, otherFacilities);
 	const examiner = nameOf(enrollment.reInstructor, teacherNamed(enrollment, 'examiner', teachers));
-	// The request's steps as the student sees them on `/`, at every status. A gradesheet is linked
-	// when the viewer may read it; a record's page is the student's own, so none is linked.
-	const readable = new Set(gradesheets.filter((sheet) => sheet.linked).map((sheet) => sheet.id));
-	const timeline = (
-		await ownTimelineSteps(
-			env,
-			db,
-			enrollment,
-			await ownEdition(env, db, enrollment, now),
-			{ examiner, next: plans.next },
-			now
-		)
-	).map((step) => ({
-		...step,
-		link:
-			step.key.startsWith('lesson:') && readable.has(step.key.slice('lesson:'.length))
-				? step.link
-				: null
-	}));
+	const timeline = await requestTimeline(db, env, enrollment, session, examiner, now);
 
 	return {
 		viewer,
 		/**
-		 * The request's timeline: its steps as the student's own page shows them
-		 * (`ownTimeline()`), a closed request's too, with "Rating exam not
-		 * passed" on the card's RE Failed day.
+		 * The request's timeline (`requestTimeline()`): its steps as the
+		 * student's own page shows them, a closed request's too, with "Rating
+		 * exam not passed" on the card's RE Failed day.
 		 */
 		timeline,
 		/** Identity couldn't be read: the page says names are shown as initials. */
@@ -250,10 +226,75 @@ export async function readEnrollmentPage(
 		openLessons: open,
 		/** What is outstanding on the next lesson, when it is a repeat; null otherwise. */
 		outstanding: plans.outstanding,
-		vatusaKeySet: Boolean(env?.VATUSA_API_KEY?.trim()),
-		/** The request's records and every gradesheet of it; the gradesheets alone when VATUSA can't be read. */
+		vatusaKeySet: Boolean(env?.VATUSA_API_KEY?.trim())
+	};
+}
+
+/**
+ * A request's timeline for staff and teachers (the request's page, the
+ * student's page): its steps as the student's own `/` draws them
+ * (`ownTimelineSteps()`), at every status. A gradesheet is linked when
+ * `session` may read it. A record no gradesheet filed links to the request's
+ * records page, where it is listed: `/records/{id}` is the student's own.
+ * `examiner` is who examines them, by name, as the caller shows them.
+ */
+export async function requestTimeline(
+	db: Database,
+	env: Partial<Env> | undefined,
+	enrollment: Enrollment,
+	session: NonNullable<App.Locals['session']>,
+	examiner: string | null,
+	now: Date
+) {
+	const read = await ownEdition(env, db, enrollment, now);
+	const [{ next }, gradesheets] = await Promise.all([
+		ownLessons(db, enrollment, read),
+		panelGradesheets(db, session, { enrollmentId: enrollment.id })
+	]);
+	const readable = new Set(gradesheets.filter((sheet) => sheet.linked).map((sheet) => sheet.id));
+	const records = enrollment.jiraIssueKey
+		? requestRecordsPath(enrollment.cid, enrollment.jiraIssueKey)
+		: null;
+	const steps = await ownTimelineSteps(env, db, enrollment, read, { examiner, next }, now);
+	return steps.map((step) => ({
+		...step,
+		link: step.key.startsWith('lesson:')
+			? readable.has(step.key.slice('lesson:'.length))
+				? step.link
+				: null
+			: step.key.startsWith('record:') && records
+				? { href: records, text: 'Training records' }
+				: null
+	}));
+}
+
+/**
+ * The Training records panel of a request's records page
+ * (`/students/[cid]/enrollments/[key]/records`): VATUSA's records narrowed to
+ * the request (`narrowToRequest()`) with every gradesheet of it among them,
+ * each linked for `session` as `gradesheetReader()` says. Only a training
+ * admin sees other facilities' records. The gradesheets alone, and no lead,
+ * when VATUSA can't be read.
+ */
+export async function readRequestRecords(
+	db: Database,
+	env: Partial<Env> | undefined,
+	enrollment: Enrollment,
+	viewer: PageViewer,
+	session: NonNullable<App.Locals['session']>,
+	now: Date
+) {
+	const otherFacilities = viewer === 'admin';
+	const gradesheets = await panelGradesheets(db, session, { enrollmentId: enrollment.id });
+	const records = await readRecordsPanel(db, env, enrollment.cid, {
+		otherFacilities,
+		now,
+		gradesheets
+	});
+	const narrowed = narrowToRequest(records.records, enrollment, now, otherFacilities);
+	return {
 		records: narrowed.records,
-		/** Whether VATUSA could be read: without it, no record but the gradesheets, and no lead. */
+		/** Whether VATUSA could be read. */
 		vatusaReadable: records.readable,
 		lead: records.readable ? narrowed.lead : null
 	};

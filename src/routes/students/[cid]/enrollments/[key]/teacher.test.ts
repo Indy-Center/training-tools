@@ -17,6 +17,7 @@ import { JIRA_ENV, fakeBoard } from '$lib/testing/jira';
 import { STUDENT, TEACHER, seedGradesheet, seedStudent } from '$lib/testing/seed';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { actions, load } from './+page.server';
+import { load as loadRecords } from './records/+page.server';
 import { load as loadReport } from './report/+page.server';
 
 /**
@@ -101,6 +102,15 @@ async function run(viewer = TEACHER.cid, roles: string[] = []) {
 	} as unknown as Parameters<typeof load>[0])) as any;
 }
 
+/** The request's records page, where its training records are. */
+async function records(viewer = TEACHER.cid, roles: string[] = []) {
+	return (await loadRecords({
+		locals: { db, session: testSession({ cid: viewer }, roles) },
+		params: { cid: STUDENT.cid, key: 'TRK-1' },
+		platform: { env: ENV }
+	} as unknown as Parameters<typeof loadRecords>[0])) as any;
+}
+
 /** The request's report page, where its lesson plans are. */
 async function report(viewer = TEACHER.cid, roles: string[] = []) {
 	return (await loadReport({
@@ -157,10 +167,13 @@ describe('who may open a request’s page, as a teacher', () => {
 			state: 'unmet',
 			date: '2026-11-02'
 		});
-		// A record's page is the student's own: no link to one here.
-		for (const step of timeline) {
-			if (step.link) expect(step.link.href).toMatch(/^\/gradesheets\//);
-		}
+		// A record no gradesheet filed links to the request's records page: `/records/{id}` is the
+		// student's own.
+		const record = timeline.find((step: { key: string }) => step.key === 'record:82');
+		expect(record.link).toEqual({
+			href: `/students/${STUDENT.cid}/enrollments/TRK-1/records`,
+			text: 'Training records'
+		});
 	});
 
 	it('shows a teacher no one’s open lessons: those are a training admin’s to see', async () => {
@@ -420,7 +433,7 @@ describe('what a teacher sees of a gradesheet student', () => {
 			lines: [{ ...lineAt(3, 'plan-x-gc-1-t1'), mark: 'not-observed' }],
 			result: 'incomplete'
 		});
-		const data = await run();
+		const data = await records();
 
 		const plan = (await report()).plans.rows[0];
 		expect(plan).toMatchObject({ code: 'X-GC-1', lessons: 1, standing: 'incomplete' });
@@ -444,7 +457,7 @@ describe('what a teacher sees of a gradesheet student', () => {
 			lines: [lineAt(1, 'plan-x-gc-1-t1')],
 			result: 'not-passed'
 		});
-		const data = await run();
+		const data = await records();
 
 		expect((await report()).plans.rows[0]).toMatchObject({
 			code: 'X-GC-1',
@@ -589,7 +602,7 @@ describe('what a teacher sees of a gradesheet student', () => {
 
 	it('shows a gradesheet’s record as its lesson, and no other facility’s records', async () => {
 		await seedGradesheet(db, { vatusaRecordId: 81 });
-		const data = await run();
+		const data = await records();
 
 		expect(data.records.map((record: any) => record.id)).toEqual([82, 81]);
 		expect(data.records.find((record: any) => record.id === 81).lesson).toEqual({
@@ -606,7 +619,7 @@ describe('what a teacher sees of a gradesheet student', () => {
 
 	it('badges a lesson stored Already passed in grey', async () => {
 		await seedGradesheet(db, { vatusaRecordId: 81, result: 'neutral' });
-		const data = await run();
+		const data = await records();
 
 		expect(data.records.find((record: any) => record.id === 81).lesson.result).toEqual({
 			label: 'Already passed',
@@ -628,7 +641,7 @@ describe('what a teacher sees of a gradesheet student', () => {
 			voidedAt: new Date('2026-11-13T18:00:00Z')
 		});
 
-		const data = await run();
+		const data = await records();
 		expect(
 			data.records.map((record: any) => [
 				record.key,
