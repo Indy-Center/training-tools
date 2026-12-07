@@ -171,6 +171,7 @@
 							issueKey={request.key}
 							course={request.course}
 							card={data.card}
+							held={data.heldRating}
 							stages={data.stages}
 							examiners={data.examiners}
 							removalReasons={data.removalReasons}

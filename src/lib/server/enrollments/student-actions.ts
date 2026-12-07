@@ -9,8 +9,11 @@ import type { CourseEdition } from '$lib/server/cms/courseware';
 import {
 	afterTrainingOptions,
 	canCompleteTraining,
+	holdsExamRating,
+	NO_EXAM_FOR_A_HOLDER,
 	type AfterTraining
 } from '$lib/course-completion';
+import { heldRating } from './held-rating';
 import { examResultNote } from '$lib/exam-result';
 import { isGradesheetStudent } from '$lib/gradesheet-student';
 import { mayTeachLesson } from '$lib/lesson-setup';
@@ -246,7 +249,9 @@ export function reportRole(
  * started; otherwise Teach when they may teach the student a lesson
  * (`mayTeachLesson`: the assigned teacher, or anyone covering). Mark training
  * complete and Change next lesson wait on the student's `standing`, from
- * `courseStanding()`; neither is offered without it.
+ * `courseStanding()`; neither is offered without it. Where Mark training
+ * complete leads depends on the rating the student holds (`held`, from
+ * `heldRating()`), so whoever gives a standing gives that too.
  *
  * Who may record the exam is decided here and nowhere else: `result` (Passed
  * and Not passed) and `evaluation` are `mayRecordExam()`'s answer, the
@@ -259,7 +264,8 @@ export async function teacherOffers(
 	levels: Levels,
 	shares: TrainingShares,
 	draft: OpenDraft | null = null,
-	standing: Standing = UNREAD
+	standing: Standing = UNREAD,
+	held: number | null = null
 ): Promise<TeacherOffers> {
 	const result = (await mayRecordExam(request, teacher, levels, shares)).ok;
 	const claim = await mayClaimExam(request, teacher, levels, shares);
@@ -270,7 +276,7 @@ export async function teacherOffers(
 		report: reportRole(request, teacher, levels) !== null,
 		completeTraining:
 			canCompleteTraining(request, teacher) && standing.courseEnds
-				? afterTrainingOptions(request.course)
+				? afterTrainingOptions(request.course, held)
 				: null,
 		claim: claim.ok,
 		claimRefused: examRefusal(claim),
@@ -439,14 +445,15 @@ export async function teacherOnRequest(
 	const { teacher } = await readActiveTeacher(db, reads, viewerCid);
 	if (!teacher) return null;
 
-	const [drafts, standing, saved] = await Promise.all([
+	const [drafts, standing, saved, held] = await Promise.all([
 		teacherDrafts(db, teacher.cid),
 		courseStanding(env, db, enrollment, now),
-		readSavedShares(db, enrollment)
+		readSavedShares(db, enrollment),
+		heldRating(db, enrollment.cid)
 	]);
 	const draft = drafts.find((row) => row.enrollmentId === enrollment.id) ?? null;
 	return {
-		offer: await teacherOffers(enrollment, teacher, levels, saved.shares, draft, standing),
+		offer: await teacherOffers(enrollment, teacher, levels, saved.shares, draft, standing, held),
 		choices: standing.choices,
 		nextCode: standing.next,
 		editsAvailability: mayEditAvailabilityAndContact(enrollment, { admin: false, teacher })
@@ -594,11 +601,15 @@ export const teacherActions = {
 		// Only a course with a choice sends one; anything it does not allow is
 		// refused, so a standard course cannot be steered past its exam from here.
 		const next = form.get('next');
-		const options = afterTrainingOptions(enrollment.course);
+		const held = await heldRating(event.locals.db, enrollment.cid);
+		const options = afterTrainingOptions(enrollment.course, held);
 		const to = options.find((option) => option === next);
 		// Not theirs at all is the 403 the step would give, before the choice is judged.
 		if (next !== null && !to) {
-			return fail(canCompleteTraining(enrollment, actor) ? 400 : 403, { flowError: NOT_YOURS });
+			if (!canCompleteTraining(enrollment, actor)) return fail(403, { flowError: NOT_YOURS });
+			// The page they chose on was read before the student earned the rating.
+			const holder = next === 'rating-exam' && holdsExamRating(enrollment.course, held);
+			return fail(400, { flowError: holder ? NO_EXAM_FOR_A_HOLDER : NOT_YOURS });
 		}
 
 		const result = await completeTraining(event.locals.db, event.platform?.env, enrollment, actor, {

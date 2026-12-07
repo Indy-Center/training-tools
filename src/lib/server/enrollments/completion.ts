@@ -7,7 +7,9 @@ import {
 	credentialChangeFor,
 	formatHold,
 	holdLabels,
+	holdsExamRating,
 	missingEvidence,
+	NO_EXAM_FOR_A_HOLDER,
 	type AfterTraining,
 	type CompletionEvidence,
 	type CredentialChange
@@ -34,6 +36,7 @@ import {
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import { syncEnrollmentIssue } from './status-sync';
 import { holdExaminerCid } from './held-cids';
+import { heldRating } from './held-rating';
 import { announceArrivals } from './announce';
 import { announcePairings } from './pairings';
 import { notify } from '$lib/server/notify';
@@ -303,9 +306,10 @@ export type StepOptions = {
  * The teacher marks the training complete.
  *
  * Stamps `Training Completed` with `on`, then moves the card: to Rating Exam
- * when the course ends in one, otherwise straight to Audit. Where a course
+ * when the course ends in one and the student doesn't already hold its rating
+ * (`heldRating()`, read now), otherwise straight to Audit. Where a course
  * allows either (`afterTrainingOptions()`), `to` is the teacher's choice and is
- * required.
+ * required. A rating exam asked for a student who holds the rating is refused.
  *
  * `on` is a facility day, `YYYY-MM-DD`: a training report's session day,
  * today for `/teach`'s button, a CTRS record's day for the read-back.
@@ -328,10 +332,15 @@ export async function completeTraining(
 	const notYet = await courseEndRefusal(env, db, enrollment, now);
 	if (notYet) return { ok: false, ...notYet };
 
-	const options = afterTrainingOptions(enrollment.course);
+	const held = await heldRating(db, enrollment.cid);
+	const options = afterTrainingOptions(enrollment.course, held);
 	const chosen = to ?? (options.length === 1 ? options[0] : undefined);
 	if (!chosen || !options.includes(chosen)) {
-		return { ok: false, message: 'Choose whether this training ends in a rating exam.' };
+		const holder = to === 'rating-exam' && holdsExamRating(enrollment.course, held);
+		return {
+			ok: false,
+			message: holder ? NO_EXAM_FOR_A_HOLDER : 'Choose whether this training ends in a rating exam.'
+		};
 	}
 
 	const next = chosen === 'rating-exam' ? RATING_EXAM_STATUS : CERTIFICATION_UPDATE_STATUS;
@@ -663,7 +672,12 @@ export async function applyCertificationUpdate(
 
 	// Throws when Jira cannot be reached: the pass logs it and tries again.
 	const evidence = await fetchCardEvidence(config, enrollment.jiraIssueKey);
-	const missing = missingEvidence(enrollment.course, evidence);
+	// A student who holds the rating sat no exam: the card owes no RE field.
+	const missing = missingEvidence(
+		enrollment.course,
+		evidence,
+		await heldRating(db, enrollment.cid)
+	);
 	if (missing.length > 0) {
 		await holdCertification(db, env, enrollment, missing);
 		return { change: null, stamped: false, missing };

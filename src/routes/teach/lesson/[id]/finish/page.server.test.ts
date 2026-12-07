@@ -1331,6 +1331,26 @@ describe('/teach/lesson/[id]/finish ending the course', () => {
 		expect(await request()).toMatchObject({ status: 'rating-exam', nextLessonPlanId: null });
 	});
 
+	it('ends the course at Audit for a student who already holds the rating, with no exam offered', async () => {
+		vi.setSystemTime(new Date('2026-11-21T03:00:00Z'));
+		await db
+			.update(rosterMembersTable)
+			.set({ rating: 2, ratingShort: 'S1' })
+			.where(eq(rosterMembersTable.cid, STUDENT.cid));
+		const id = await lastLesson();
+		const data = (await loadAs(TEACHER.cid, id)) as Loaded & { endings: string[] };
+		expect(data.endings).toEqual(['certification-update']);
+
+		expect(await filing(TEACHER.cid, id, { ...END, next: 'end:training-complete' })).toMatchObject({
+			status: 303
+		});
+
+		expect((await sheets())[0]).toMatchObject({ endsCourse: 'certification-update' });
+		expect(vatusa.sent('file')[0].form).toMatchObject({ ots_status: '0' });
+		expect(trk.moves()).toEqual([expect.objectContaining({ issue: 'TRK-1', to: 'Audit' })]);
+		expect(await request()).toMatchObject({ status: 'certification-update' });
+	});
+
 	it('marks training complete on a course with no exam: ots_status 0, and the card to Audit', async () => {
 		vi.setSystemTime(new Date('2026-11-21T03:00:00Z'));
 		await db.update(enrollmentsTable).set({ course: 'A-GC' });

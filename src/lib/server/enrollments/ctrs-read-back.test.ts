@@ -452,6 +452,48 @@ describe('the ctrs records job, In Training half', () => {
 		expect((await row('1')).status).toBe('rating-exam');
 	});
 
+	// A-LC examines for S2, VATSIM's rating 3.
+	const onRoster = (cid: string, rating: number, ratingShort: string) =>
+		db.insert(rosterMembersTable).values({
+			cid,
+			firstName: 'Jo',
+			lastName: 'Rivera',
+			rating,
+			ratingShort,
+			membership: 'home',
+			facility: 'ZID',
+			data: {} as VatusaRosterMember
+		});
+
+	it("moves the teacher's Recommend for a student who already holds the rating to Audit, with the same date and comment", async () => {
+		await addTraining({ id: '1', cid: '1000001' });
+		await onRoster('1000001', 3, 'S2');
+		const jira = fakeServices({ '1000001': [recommend()] });
+		const { env } = fakeEnv();
+
+		const result = await checkCtrsRecords(db, env, NOW);
+
+		expect(result.inTraining).toEqual({ checked: 1, moved: 1, told: 0, errors: 0 });
+		expect(jira.moves()).toEqual([expect.objectContaining({ issue: 'TRK-1', to: 'Audit' })]);
+		expect(jira.writes('TRK-1')).toContainEqual({ [JIRA_FIELDS.trainingCompleted]: '2026-10-25' });
+		expect(jira.comments('TRK-1')).toContain(
+			"Recommended for a rating exam: CTRS record 501 of 2026-10-25, filed by Casey Dunn (1000900), found in VATUSA's records. (through training.flyindycenter.com)"
+		);
+		expect((await row('1')).status).toBe('certification-update');
+	});
+
+	it("moves the teacher's Recommend for a student below the rating to Rating Exam", async () => {
+		await addTraining({ id: '1', cid: '1000001' });
+		await onRoster('1000001', 2, 'S1');
+		const jira = fakeServices({ '1000001': [recommend()] });
+		const { env } = fakeEnv();
+
+		await checkCtrsRecords(db, env, NOW);
+
+		expect(jira.moves()).toEqual([expect.objectContaining({ issue: 'TRK-1', to: 'Rating Exam' })]);
+		expect((await row('1')).status).toBe('rating-exam');
+	});
+
 	it("tells once, and doesn't move, when another instructor filed it", async () => {
 		await addTraining({ id: '1', cid: '1000001', teacher: 'AB' });
 		const jira = fakeServices({ '1000001': [recommend()] });

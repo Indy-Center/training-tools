@@ -12,6 +12,7 @@ import {
 	type TeacherActor
 } from '$lib/server/enrollments';
 import { tellCoverReport } from '$lib/server/enrollments/cover-report';
+import { heldRating } from '$lib/server/enrollments/held-rating';
 import { reportResult, reportRole } from '$lib/server/enrollments/student-actions';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import { logOnRequest } from '$lib/server/activity';
@@ -77,7 +78,11 @@ async function reporting(event: Pick<RequestEvent, 'locals' | 'params' | 'platfo
 
 	// Theirs to end, and then only once the course may end: a gradesheet
 	// student's every lesson plan passed. The tick is hidden until it may.
-	const finish = finishChoices(enrollment, teacher);
+	const finish = finishChoices(
+		enrollment,
+		teacher,
+		await heldRating(event.locals.db, enrollment.cid)
+	);
 	const notYet =
 		finish.length > 0
 			? await courseEndRefusal(event.platform?.env, event.locals.db, enrollment, now)

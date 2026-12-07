@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
-import { afterTrainingOptions } from '$lib/course-completion';
+import { afterTrainingOptions, holdsExamRating } from '$lib/course-completion';
 import { COURSES } from '$lib/courses';
 import { examResultOf } from '$lib/ctrs';
 import type { Database } from '$lib/server/db';
@@ -16,6 +16,7 @@ import { studentGradesheets } from '$lib/server/lessons/gradesheets';
 import { notify, type Notice } from '$lib/server/notify';
 import { saveShares, sharesOf, type TrainingShares } from './training-share';
 import { completeExam, completeTraining, failExam, plansToPass, type Actor } from './completion';
+import { heldRating } from './held-rating';
 import {
 	decideRatingExam,
 	decideRecommend,
@@ -57,7 +58,7 @@ export type CtrsHalfResult = {
 export type CtrsInTrainingResult = {
 	/** Cards whose student's records were read. */
 	checked: number;
-	/** Cards moved to Rating Exam on a Recommend. */
+	/** Cards moved on a Recommend: to Rating Exam, or to Audit for a holder of the rating. */
 	moved: number;
 	/** Training admins told about a Recommend that moved nothing. */
 	told: number;
@@ -83,7 +84,8 @@ export const IN_TRAINING_BATCH = 20;
 
 /** The courses whose training can end in a rating exam: the only ones a Recommend moves. */
 const COURSES_WITH_AN_EXAM = COURSES.map((course) => course.code).filter((code) =>
-	afterTrainingOptions(code).includes('rating-exam')
+	// Whoever holds what: nobody's rating takes a course off this list.
+	afterTrainingOptions(code, null).includes('rating-exam')
 );
 
 /**
@@ -292,8 +294,11 @@ async function readBackRecommends(run: Run): Promise<CtrsInTrainingResult> {
 			} else if (decision.action === 'act') {
 				const { record, instructorCid, completedOn } = decision;
 				const found = await foundIn(run.db, record, completedOn, instructorCid);
+				// A student who already holds the rating has no exam to be recommended
+				// for: the same date and comment, and the card goes to Audit.
+				const holder = holdsExamRating(card.course, await heldRating(run.db, card.cid));
 				const step = await completeTraining(run.db, run.env, card, BY, {
-					to: 'rating-exam',
+					to: holder ? 'certification-update' : 'rating-exam',
 					on: completedOn,
 					now: run.now,
 					comment: `Recommended for a rating exam: ${found}`,

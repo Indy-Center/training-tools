@@ -28,6 +28,8 @@ const base: TimelineInput = {
 	teacherAssignedOn: '2026-10-01',
 	reFailedOn: null,
 	examiner: null,
+	examinerNamed: false,
+	heldRating: null,
 	plans: null,
 	lessons: [],
 	passed: [],
@@ -377,6 +379,33 @@ describe('ownTimeline, the request’s own steps', () => {
 			'exam:done',
 			'complete:current'
 		]);
+	});
+});
+
+describe('ownTimeline, for a student who already holds the rating', () => {
+	const keys = (input: Partial<TimelineInput>) =>
+		ownTimeline({ ...base, ...input }).map((step) => step.key);
+
+	it('shows no exam step to a holder in training', () => {
+		expect(keys({ heldRating: 2 })).not.toContain('exam');
+		expect(keys({ course: 'E-RC', heldRating: 11 })).not.toContain('exam');
+	});
+
+	it('shows it to a student below the rating, or with no rating read', () => {
+		expect(keys({ heldRating: 1 })).toContain('exam');
+		expect(keys({ heldRating: null })).toContain('exam');
+	});
+
+	it('keeps it for a holder whose request is at the exam', () => {
+		expect(keys({ status: 'rating-exam', heldRating: 2 })).toContain('exam');
+	});
+
+	// Passing the exam is what gave them the rating: the step stays, done.
+	it('keeps it once the exam was sat, though they now hold the rating', () => {
+		const sat = shape({ status: 'certification-update', examinerNamed: true, heldRating: 2 });
+		expect(sat).toContain('exam:done');
+		const failed = keys({ status: 'needs-catp', reFailedOn: '2026-11-18', heldRating: 2 });
+		expect(failed).toContain('exam');
 	});
 });
 

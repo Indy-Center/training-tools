@@ -15,18 +15,18 @@ describe('afterTraining', () => {
 	// The four courses that end in a VATSIM rating exam.
 	it('sends the rating-exam courses to the exam', () => {
 		for (const course of ['S-GC', 'A-LC', 'T-RC', 'E-RC']) {
-			expect(afterTraining(course)).toBe('rating-exam');
+			expect(afterTraining(course, null)).toBe('rating-exam');
 		}
 	});
 
 	it('sends the rest straight to the certification update', () => {
-		expect(afterTraining('A-GC')).toBe('certification-update');
-		expect(afterTraining('S-LC')).toBe('certification-update');
+		expect(afterTraining('A-GC', null)).toBe('certification-update');
+		expect(afterTraining('S-LC', null)).toBe('certification-update');
 	});
 
 	it('has an answer for every course on the form', () => {
 		for (const course of COURSES) {
-			expect(['rating-exam', 'certification-update']).toContain(afterTraining(course.code));
+			expect(['rating-exam', 'certification-update']).toContain(afterTraining(course.code, null));
 		}
 	});
 });
@@ -108,7 +108,7 @@ describe('credentialChangeFor', () => {
 			action: 'none',
 			reason: 'no-credential'
 		});
-		expect(afterTraining('CUSTOM')).toBe('certification-update');
+		expect(afterTraining('CUSTOM', null)).toBe('certification-update');
 	});
 });
 
@@ -156,52 +156,85 @@ describe('canCompleteTraining', () => {
 });
 
 describe('holdWarning', () => {
+	it('warns of no hold for an exam a holder of the rating never sits', () => {
+		const trained = {
+			trainingCompleted: '2026-10-01',
+			reFailed: null,
+			reInstructor: null,
+			reCompleted: null
+		};
+		expect(holdWarning('S-GC', trained, 2)).toBeNull();
+		expect(holdWarning('S-GC', trained, 1)).toBe(
+			'This card will be held: missing RE Instructor, RE Completed.'
+		);
+	});
+
 	it('names what a card sent to Audit with these values would lack', () => {
 		expect(
-			holdWarning('T-RC', {
-				trainingCompleted: null,
-				reFailed: null,
-				reInstructor: 'HI',
-				reCompleted: '2026-10-05'
-			})
+			holdWarning(
+				'T-RC',
+				{
+					trainingCompleted: null,
+					reFailed: null,
+					reInstructor: 'HI',
+					reCompleted: '2026-10-05'
+				},
+				null
+			)
 		).toBe('This card will be held: missing Training Completed.');
 		expect(
-			holdWarning('S-GC', {
-				trainingCompleted: '2026-10-01',
-				reFailed: null,
-				reInstructor: null,
-				reCompleted: null
-			})
+			holdWarning(
+				'S-GC',
+				{
+					trainingCompleted: '2026-10-01',
+					reFailed: null,
+					reInstructor: null,
+					reCompleted: null
+				},
+				null
+			)
 		).toBe('This card will be held: missing RE Instructor, RE Completed.');
 	});
 
 	it('says nothing for a card that has it all', () => {
 		expect(
-			holdWarning('A-GC', {
-				trainingCompleted: '2026-10-01',
-				reFailed: null,
-				reInstructor: null,
-				reCompleted: null
-			})
+			holdWarning(
+				'A-GC',
+				{
+					trainingCompleted: '2026-10-01',
+					reFailed: null,
+					reInstructor: null,
+					reCompleted: null
+				},
+				null
+			)
 		).toBeNull();
 	});
 
 	it('names a Training Completed that is not after the form’s RE Failed', () => {
 		expect(
-			holdWarning('S-GC', {
-				trainingCompleted: '2026-10-20',
-				reFailed: '2026-11-02',
-				reInstructor: 'HI',
-				reCompleted: '2026-10-05'
-			})
+			holdWarning(
+				'S-GC',
+				{
+					trainingCompleted: '2026-10-20',
+					reFailed: '2026-11-02',
+					reInstructor: 'HI',
+					reCompleted: '2026-10-05'
+				},
+				null
+			)
 		).toBe('This card will be held: missing Training Completed (after the failed exam).');
 		expect(
-			holdWarning('S-GC', {
-				trainingCompleted: '2026-11-10',
-				reFailed: '2026-11-02',
-				reInstructor: 'HI',
-				reCompleted: '2026-10-05'
-			})
+			holdWarning(
+				'S-GC',
+				{
+					trainingCompleted: '2026-11-10',
+					reFailed: '2026-11-02',
+					reInstructor: 'HI',
+					reCompleted: '2026-10-05'
+				},
+				null
+			)
 		).toBeNull();
 	});
 });
@@ -220,46 +253,70 @@ describe('missingEvidence', () => {
 
 		it('asks for Training Completed dated again, for each course kind', () => {
 			for (const course of ['S-GC', 'A-GC']) {
-				expect(missingEvidence(course, { ...failed, trainingCompleted: '2026-10-20' })).toEqual([
-					'training-completed-since-fail'
-				]);
+				expect(
+					missingEvidence(course, { ...failed, trainingCompleted: '2026-10-20' }, null)
+				).toEqual(['training-completed-since-fail']);
 			}
 		});
 
 		it('wants it after RE Failed, not on the same day', () => {
-			expect(missingEvidence('S-GC', { ...failed, trainingCompleted: '2026-11-02' })).toEqual([
-				'training-completed-since-fail'
-			]);
+			expect(missingEvidence('S-GC', { ...failed, trainingCompleted: '2026-11-02' }, null)).toEqual(
+				['training-completed-since-fail']
+			);
 		});
 
 		it('is not held for training once Training Completed is later', () => {
-			expect(missingEvidence('S-GC', { ...failed, trainingCompleted: '2026-11-10' })).toEqual([]);
+			expect(missingEvidence('S-GC', { ...failed, trainingCompleted: '2026-11-10' }, null)).toEqual(
+				[]
+			);
 		});
 
 		it('reports only training-completed when it is missing outright', () => {
-			expect(missingEvidence('S-GC', { ...failed, trainingCompleted: null })).toEqual([
+			expect(missingEvidence('S-GC', { ...failed, trainingCompleted: null }, null)).toEqual([
 				'training-completed'
 			]);
 		});
 
 		it('is unchanged with RE Failed empty', () => {
 			for (const course of COURSES) {
-				expect(missingEvidence(course.code, { ...none, reFailed: null })).toEqual(
-					missingEvidence(course.code, none)
+				expect(missingEvidence(course.code, { ...none, reFailed: null }, null)).toEqual(
+					missingEvidence(course.code, none, null)
 				);
 			}
 		});
 	});
 
+	describe('for a student who already holds the rating', () => {
+		const trained = { ...none, trainingCompleted: '2026-10-01' };
+
+		it('lacks nothing with only Training Completed', () => {
+			expect(missingEvidence('S-GC', trained, 2)).toEqual([]);
+			expect(missingEvidence('E-RC', trained, 11)).toEqual([]);
+		});
+
+		it('still lacks the two RE fields for someone below the rating', () => {
+			expect(missingEvidence('A-LC', trained, 2)).toEqual(['re-instructor', 're-completed']);
+		});
+
+		it('still asks for Training Completed, dated after a failed exam', () => {
+			expect(missingEvidence('S-GC', none, 2)).toEqual(['training-completed']);
+			expect(missingEvidence('S-GC', { ...trained, reFailed: '2026-11-02' }, 2)).toEqual([
+				'training-completed-since-fail'
+			]);
+			const again = { ...trained, trainingCompleted: '2026-11-10', reFailed: '2026-11-02' };
+			expect(missingEvidence('S-GC', again, 2)).toEqual([]);
+		});
+	});
+
 	it('asks every course for Training Completed', () => {
 		for (const course of COURSES) {
-			expect(missingEvidence(course.code, none)).toContain('training-completed');
+			expect(missingEvidence(course.code, none, null)).toContain('training-completed');
 		}
 	});
 
 	it('asks the rating-exam courses for an examiner and RE Completed too', () => {
 		for (const course of ['S-GC', 'A-LC', 'T-RC', 'E-RC']) {
-			expect(missingEvidence(course, none)).toEqual([
+			expect(missingEvidence(course, none, null)).toEqual([
 				'training-completed',
 				're-instructor',
 				're-completed'
@@ -270,30 +327,34 @@ describe('missingEvidence', () => {
 	// A-GC and S-LC have no exam, so nothing about one can hold them.
 	it('asks the courses with no exam for nothing more', () => {
 		for (const course of ['A-GC', 'S-LC']) {
-			expect(missingEvidence(course, none)).toEqual(['training-completed']);
-			expect(missingEvidence(course, { ...none, trainingCompleted: '2026-10-01' })).toEqual([]);
+			expect(missingEvidence(course, none, null)).toEqual(['training-completed']);
+			expect(missingEvidence(course, { ...none, trainingCompleted: '2026-10-01' }, null)).toEqual(
+				[]
+			);
 		}
 	});
 
 	// The mistake this exists for: an exam course dragged past its exam.
 	it('holds an exam course that has its training date but no exam', () => {
-		expect(missingEvidence('S-GC', { ...none, trainingCompleted: '2026-10-01' })).toEqual([
+		expect(missingEvidence('S-GC', { ...none, trainingCompleted: '2026-10-01' }, null)).toEqual([
 			're-instructor',
 			're-completed'
 		]);
 	});
 
 	it('names each missing field on its own', () => {
-		expect(missingEvidence('T-RC', { ...full, reCompleted: null })).toEqual(['re-completed']);
-		expect(missingEvidence('T-RC', { ...full, reInstructor: null })).toEqual(['re-instructor']);
-		expect(missingEvidence('T-RC', { ...full, trainingCompleted: null })).toEqual([
+		expect(missingEvidence('T-RC', { ...full, reCompleted: null }, null)).toEqual(['re-completed']);
+		expect(missingEvidence('T-RC', { ...full, reInstructor: null }, null)).toEqual([
+			're-instructor'
+		]);
+		expect(missingEvidence('T-RC', { ...full, trainingCompleted: null }, null)).toEqual([
 			'training-completed'
 		]);
 	});
 
 	it('finds nothing missing on a complete card, for every course', () => {
 		for (const course of COURSES) {
-			expect(missingEvidence(course.code, full)).toEqual([]);
+			expect(missingEvidence(course.code, full, null)).toEqual([]);
 		}
 	});
 });
@@ -317,15 +378,56 @@ describe('formatHold and holdLabels', () => {
 describe('afterTrainingOptions', () => {
 	it('gives the six standard courses exactly one way on', () => {
 		for (const course of ['S-GC', 'A-LC', 'T-RC', 'E-RC']) {
-			expect(afterTrainingOptions(course)).toEqual(['rating-exam']);
+			expect(afterTrainingOptions(course, null)).toEqual(['rating-exam']);
 		}
 		for (const course of ['A-GC', 'S-LC']) {
-			expect(afterTrainingOptions(course)).toEqual(['certification-update']);
+			expect(afterTrainingOptions(course, null)).toEqual(['certification-update']);
 		}
 	});
 
 	// Only the teacher knows whether what they taught needs examining.
 	it('leaves Custom Training to the teacher', () => {
-		expect(afterTrainingOptions('CUSTOM')).toEqual(['rating-exam', 'certification-update']);
+		expect(afterTrainingOptions('CUSTOM', null)).toEqual(['rating-exam', 'certification-update']);
+	});
+});
+
+describe('a student who already holds the rating', () => {
+	// VATSIM's rating ids: OBS 1, S1 2, S2 3, S3 4, C1 5, C3 7, SUP 11, ADM 12.
+	const EXAMS = [
+		{ course: 'S-GC', below: 1, exam: 2, above: 3 },
+		{ course: 'A-LC', below: 2, exam: 3, above: 4 },
+		{ course: 'T-RC', below: 3, exam: 4, above: 5 },
+		{ course: 'E-RC', below: 4, exam: 5, above: 7 }
+	];
+
+	it('skips the exam at or above its rating, and as a supervisor', () => {
+		for (const { course, exam, above } of EXAMS) {
+			for (const held of [exam, above, 11, 12]) {
+				expect(afterTraining(course, held)).toBe('certification-update');
+				expect(afterTrainingOptions(course, held)).toEqual(['certification-update']);
+			}
+		}
+	});
+
+	it('sits the exam below its rating, or with no rating read', () => {
+		for (const { course, below } of EXAMS) {
+			for (const held of [below, null]) {
+				expect(afterTraining(course, held)).toBe('rating-exam');
+				expect(afterTrainingOptions(course, held)).toEqual(['rating-exam']);
+			}
+		}
+	});
+
+	it('leaves Custom Training to the teacher whatever is held', () => {
+		for (const held of [null, 1, 5, 11]) {
+			expect(afterTrainingOptions('CUSTOM', held)).toEqual(['rating-exam', 'certification-update']);
+		}
+	});
+
+	it('changes nothing for the courses with no exam', () => {
+		for (const course of ['A-GC', 'S-LC']) {
+			expect(afterTrainingOptions(course, 1)).toEqual(['certification-update']);
+			expect(afterTrainingOptions(course, 5)).toEqual(['certification-update']);
+		}
 	});
 });

@@ -23,6 +23,8 @@
 		issueKey: string;
 		course: string;
 		card: Pick<Card, 'status' | 'reInstructor' | 'dates'>;
+		/** The student's roster rating id, or null: a holder of the course's rating owes no exam. */
+		held: number | null;
 		/** The card's stage and each move Jira offers it, Completed left out. */
 		stages: StageChoice[];
 		/** RE Instructor's options (Jira's select options). */
@@ -35,7 +37,8 @@
 		row: WaitlistRow | null;
 	};
 
-	let { issueKey, course, card, stages, examiners, removalReasons, error, row }: Props = $props();
+	let { issueKey, course, card, held, stages, examiners, removalReasons, error, row }: Props =
+		$props();
 
 	// Course: changed through Change course's action and rules, not the card form's save.
 	const courseState = $derived(courseField(row?.offers ?? null));
@@ -75,12 +78,16 @@
 
 	const warning = $derived(
 		chosen?.audit
-			? holdWarning(course, {
-					trainingCompleted: values.dates.trainingCompleted || null,
-					reFailed: values.dates.reFailed || null,
-					reCompleted: values.dates.reCompleted || null,
-					reInstructor: values.examiner || null
-				})
+			? holdWarning(
+					course,
+					{
+						trainingCompleted: values.dates.trainingCompleted || null,
+						reFailed: values.dates.reFailed || null,
+						reCompleted: values.dates.reCompleted || null,
+						reInstructor: values.examiner || null
+					},
+					held
+				)
 			: null
 	);
 </script>

@@ -275,7 +275,7 @@ example "Teacher assignment", "Waiting for a teacher assignment", "Teacher
 assigned"); the
 edition's lesson plans, or one Training step; "Rating exam not passed"
 (`unmet`, said "not passed", on the card's `RE Failed` day) whenever the card has one, kept once
-the exam is later passed; the Corrective Action Training Plan, being put together at Needs CATP and `done` after a failed exam once they are recommended again (Rating Exam and later; it has no date); the rating exam; "Course complete". Plans are listed when the request
+the exam is later passed; the Corrective Action Training Plan, being put together at Needs CATP and `done` after a failed exam once they are recommended again (Rating Exam and later; it has no date); the rating exam, unless they already hold its rating and never sat it (see [The end of a course](#the-end-of-a-course)); "Course complete". Plans are listed when the request
 has a kept edition, or on the waitlist of a course switched on (its current
 edition); the CMS down with no copy gives the Training step. Each lesson is a
 line by its start, with a "Gradesheet" link: `done` passed, `unmet` not passed
@@ -2252,17 +2252,17 @@ teacher roster, not the student, Teacher or Teacher and Evaluator on the course,
 any teacher for Custom Training), asked when staff give a student a teacher and
 whenever a teacher reaches a student (`mayOpenRequest()`).
 
-| Step                        | Who                                                                                    | What happens on the card                                                                    |
-| --------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Training report, ticked     | the teacher on the card (`/teach/report`)                                              | `Training Completed` dated; moved to Rating Exam, or — for a course with no exam — to Audit |
-| Mark training complete      | the teacher on the card, at In Training (`/teach`)                                     | the same, with no training report filed                                                     |
-| Claim this exam             | any evaluator on that course except the student's teacher (`/teach`)                   | they become its `RE Instructor`                                                             |
-| Release this exam           | that examiner (`/teach`, the request's page), or a training admin (the request's page) | `RE Instructor` cleared, the reason in the card's note; still at Rating Exam                |
-| Training report: passed     | that examiner (`/teach/report`)                                                        | `RE Completed` dated; moved to Audit                                                        |
-| Training report: not passed | that examiner (`/teach/report`)                                                        | moved to Needs CATP; `Training Completed` kept                                              |
-| Passed / Not passed         | that examiner (`/teach`)                                                               | the same, with no training report filed                                                     |
-| _(automatic)_               | the app                                                                                | the certification is applied; `Certificate Updated` dated                                   |
-| Audit complete              | a training admin (`/admin/audit`)                                                      | moved to Completed                                                                          |
+| Step                        | Who                                                                                    | What happens on the card                                                                                                       |
+| --------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Training report, ticked     | the teacher on the card (`/teach/report`)                                              | `Training Completed` dated; moved to Rating Exam, or — for a course with no exam, or a student who holds its rating — to Audit |
+| Mark training complete      | the teacher on the card, at In Training (`/teach`)                                     | the same, with no training report filed                                                                                        |
+| Claim this exam             | any evaluator on that course except the student's teacher (`/teach`)                   | they become its `RE Instructor`                                                                                                |
+| Release this exam           | that examiner (`/teach`, the request's page), or a training admin (the request's page) | `RE Instructor` cleared, the reason in the card's note; still at Rating Exam                                                   |
+| Training report: passed     | that examiner (`/teach/report`)                                                        | `RE Completed` dated; moved to Audit                                                                                           |
+| Training report: not passed | that examiner (`/teach/report`)                                                        | moved to Needs CATP; `Training Completed` kept                                                                                 |
+| Passed / Not passed         | that examiner (`/teach`)                                                               | the same, with no training report filed                                                                                        |
+| _(automatic)_               | the app                                                                                | the certification is applied; `Certificate Updated` dated                                                                      |
+| Audit complete              | a training admin (`/admin/audit`)                                                      | moved to Completed                                                                                                             |
 
 TRK's status for a finished course waiting on the TA is **Audit** (Certification
 Update until 2026-10-06). The app's own name for it is still
@@ -2280,6 +2280,25 @@ already been done. Reload the page.", 403); they may still release the exam.
 
 Four courses end in a rating exam — S-GC, A-LC, T-RC, E-RC (`RATING_EXAMS`).
 A-GC and S-LC do not, and go straight to Audit.
+
+**A student who already holds the rating skips the exam.** Each exam examines
+for a VATSIM rating (S-GC S1, A-LC S2, T-RC S3, E-RC C1), and a student who
+holds that rating or a higher one (SUP and ADM included) has nothing to be
+examined for: an S1 taking S-GC goes straight to Audit when their training is
+marked complete. Held is the rating on their active row of the roster mirror
+(`heldRating()` in `$lib/server/enrollments/held-rating.ts`); someone off the
+active roster, or whose row can't be read, holds nothing and sits the exam.
+`afterTraining()` and `afterTrainingOptions()` in `course-completion.ts` take
+that rating beside the course, and every place that ends training asks them:
+Mark training complete, the training report's tick, Finish, and a Recommend read
+from VATUSA. The rating is read when the step is taken and never stored, so a
+student who earns it later is a holder from then on. A rating exam posted for a
+holder is refused: "They already hold the rating this course examines for, so
+there is no rating exam." Custom Training is unchanged: its teacher still
+chooses. A request already at Rating Exam stays there, with its claim, release
+and result as before, whatever the student holds. The student's timeline shows
+the rating exam step only if they don't hold the rating, or the request is or
+was at the exam (at Rating Exam, or with `RE Instructor` or `RE Failed` on it).
 
 **A teacher ends training** with the training report's tick box, or with
 **Mark training complete** beside the student on `/teach` (decisions/0038), for
@@ -2356,7 +2375,8 @@ on a course that can end in a rating exam, the least recently checked first
 It takes ZID's latest Recommend (`ots_status` 3) on the course's position type
 dated on or after the day the card reached In Training. If the record's
 instructor is the card's teacher (initials or CID), the card is marked training
-complete and moves to Rating Exam, with `Training Completed` set to the record's
+complete and moves to Rating Exam (to Audit, for a student who already holds the
+rating), with `Training Completed` set to the record's
 session day and a comment giving the record's id, date and filer. Anyone else's
 Recommend, one that names no instructor, or a card with no teacher, moves
 nothing: the training admins are told, once per record (`ctrs_notice`, as above),
@@ -2388,7 +2408,10 @@ pass; `enrollments.certification_applied_at` is what makes it happen once.
 
 **But only if the card shows the course was finished.** Before granting anything
 the app reads the card: every course needs `Training Completed`, and the four
-that end in a rating exam also need `RE Instructor` and `RE Completed`. A card
+that end in a rating exam also need `RE Instructor` and `RE Completed`, unless
+the student holds the exam's rating now (above): they sat no exam, so the check
+asks for no RE field and lets them through, and Edit card warns of no hold for
+one. A card
 with an `RE Failed` date also needs `Training Completed` **after** it (shown as
 `Training Completed (after the failed exam)`); a missing `Training Completed`
 is reported alone. A card

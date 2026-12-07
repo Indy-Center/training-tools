@@ -39,6 +39,7 @@ import { gradesheetsTable } from '$lib/db/schema/gradesheets';
 import { filedBy } from '$lib/server/own-records';
 import { eq } from 'drizzle-orm';
 import { getKeptEdition } from './edition';
+import { heldRating } from './held-rating';
 
 export type OwnRequestPeople = {
 	/** `bio` is community-website's, null when they have none or it can't be read. */
@@ -176,6 +177,9 @@ export async function ownLessons(
  * VATUSA's records fill in training with no lesson plan; when VATUSA can't be
  * read those lines are left out and nothing else.
  *
+ * The rating exam step follows the rating the student holds now
+ * (`heldRating()`): a holder who never sat the exam sees none.
+ *
  * Each lesson carries its stored result and whether it was voided (`voided`);
  * the plans passed are the request's (`lessonPasses`), and the plans the
  * latest placing credited (`creditedPlanIds`) are given as credited.
@@ -195,6 +199,7 @@ export async function ownTimelineSteps(
 		| 'vatusaCompletedOn'
 		| 'teacherAssignedOn'
 		| 'reFailedOn'
+		| 'reInstructor'
 		| 'lessonPasses'
 		| 'creditedPlanIds'
 	>,
@@ -215,6 +220,7 @@ export async function ownTimelineSteps(
 					: readRecords(env, db, request.cid, now)
 			])
 		: [[], null];
+	const held = await heldRating(db, request.cid);
 
 	return ownTimeline({
 		course: request.course,
@@ -227,6 +233,8 @@ export async function ownTimelineSteps(
 		// The day a closed request closed; an open one's steps don't read it.
 		closedOn: request.statusSince ? toFacilityDate(request.statusSince) : null,
 		examiner: shown.examiner,
+		examinerNamed: Boolean(request.reInstructor?.trim()),
+		heldRating: held,
 		plans,
 		lessons: lessons.map((lesson) => ({
 			...lesson,

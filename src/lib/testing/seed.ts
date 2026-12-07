@@ -39,7 +39,7 @@ export function rosterMember(overrides: Partial<InsertMember> & { cid: string })
 }
 
 /**
- * A student with a request: the student on the roster, the teacher on the
+ * A student with a request: the student on the roster as an OBS, the teacher on the
  * roster and on staff, the teacher's qualification on the request's course,
  * and the request (`req-1`, card `TRK-1`, In Training, taught by `ST`); no
  * qualification for Custom Training unless one is given. Each
@@ -70,6 +70,9 @@ export async function seedStudent(
 					cid: STUDENT.cid,
 					firstName: STUDENT.firstName,
 					lastName: STUDENT.lastName,
+					// An observer: the S-GC request's rating exam is theirs to sit.
+					rating: 1,
+					ratingShort: 'OBS',
 					...overrides.member
 				});
 	const request =

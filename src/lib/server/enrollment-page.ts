@@ -10,6 +10,7 @@ import { isGradesheetStudent } from '$lib/gradesheet-student';
 import { outstandingOn, passedOf, planStandings } from '$lib/passing';
 import { teacherNamed } from '$lib/teachers';
 import { loadCardPage } from '$lib/server/enrollments/card-page';
+import { heldRating } from '$lib/server/enrollments/held-rating';
 import { stageChoices } from '$lib/server/enrollments/edit-card';
 import { ownEdition, ownLessons, ownTimelineSteps } from '$lib/server/enrollments/own-request';
 import { openLessons, staffLessons, staffPlacing } from '$lib/server/enrollments/student-actions';
@@ -163,6 +164,8 @@ export async function readEnrollmentPage(
 		jiraUrl: card?.jiraUrl ?? null,
 		/** The card as Jira has it now; null when it couldn't be read (`jiraError`), and for a teacher. */
 		card: card?.card ?? null,
+		/** The student's roster rating (`heldRating()`), for Edit card's hold warning; null for a teacher. */
+		heldRating: admin ? await heldRating(db, cid) : null,
 		jiraError: card?.jiraError ?? null,
 		// Enrollment details' choices: the card's stage and each move but
 		// Completed, and RE Instructor's options.

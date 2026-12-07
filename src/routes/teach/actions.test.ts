@@ -19,6 +19,8 @@ import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { fakeLarry } from '$lib/testing/larry';
+import { rosterMember } from '$lib/testing/seed';
+import { rosterMembersTable } from '$lib/db/schema/roster';
 import { fakeVatusaRecords } from '$lib/testing/vatusa';
 import { saveShares } from '$lib/server/enrollments/training-share';
 import { actions, load } from './+page.server';
@@ -292,6 +294,64 @@ describe('/teach ?/completeTraining', () => {
 
 		expect(result).toEqual({ flowDone: 'Training marked complete for Jo Rivera.' });
 		expect(trk.moves()).toEqual([{ issue: 'TRK-1', id: '2', to: 'Audit' }]);
+	});
+});
+
+describe('/teach ?/completeTraining for a student who may already hold the rating', () => {
+	const onRoster = (member: Partial<ReturnType<typeof rosterMember>>) =>
+		db.insert(rosterMembersTable).values(rosterMember({ cid: '1000100', ...member }));
+
+	it('moves an S1 on S-GC straight to Audit, writing no RE field', async () => {
+		await addRequest();
+		await onRoster({ rating: 2, ratingShort: 'S1' });
+		const trk = fakeTrk();
+
+		const result = await actions.completeTraining(post('1000001', { id: 'req-1' }));
+
+		expect(result).toEqual({ flowDone: 'Training marked complete for Jo Rivera.' });
+		expect(trk.moves()).toEqual([{ issue: 'TRK-1', id: '2', to: 'Audit' }]);
+		const written = trk.writes().flatMap((fields) => Object.keys(fields));
+		// At Audit the certification is applied at once: nothing held it for an exam.
+		expect(written).toEqual([JIRA_FIELDS.trainingCompleted, JIRA_FIELDS.certificateUpdated]);
+	});
+
+	it('moves an OBS on S-GC to Rating Exam', async () => {
+		await addRequest();
+		await onRoster({ rating: 1, ratingShort: 'OBS' });
+		const trk = fakeTrk();
+
+		await actions.completeTraining(post('1000001', { id: 'req-1' }));
+
+		expect(trk.moves()).toEqual([{ issue: 'TRK-1', id: '1', to: 'Rating Exam' }]);
+	});
+
+	it('moves a student no longer on the active roster to Rating Exam', async () => {
+		await addRequest();
+		await onRoster({ rating: 2, ratingShort: 'S1', removedAt: new Date('2026-11-01T00:00:00Z') });
+		const trk = fakeTrk();
+
+		await actions.completeTraining(post('1000001', { id: 'req-1' }));
+
+		expect(trk.moves()).toEqual([{ issue: 'TRK-1', id: '1', to: 'Rating Exam' }]);
+	});
+
+	it('refuses a rating exam posted for a holder, and leaves the card alone', async () => {
+		await addRequest();
+		await onRoster({ rating: 3, ratingShort: 'S2' });
+		const trk = fakeTrk();
+
+		const result = await actions.completeTraining(
+			post('1000001', { id: 'req-1', next: 'rating-exam' })
+		);
+
+		expect(result).toMatchObject({
+			status: 400,
+			data: {
+				flowError:
+					'They already hold the rating this course examines for, so there is no rating exam.'
+			}
+		});
+		expect(trk.calls).toEqual([]);
 	});
 });
 

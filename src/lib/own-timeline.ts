@@ -83,6 +83,10 @@ export type TimelineInput = {
 	closedOn?: string | null;
 	/** Who examines them, by name, at the rating exam. */
 	examiner: string | null;
+	/** Whether the request names an examiner (`RE Instructor`): it is or was at its exam. */
+	examinerNamed: boolean;
+	/** The rating id on the student's active roster row, or null (`heldRating()`). */
+	heldRating: number | null;
 	/** The edition's lesson plans; null for one Training step. */
 	plans: readonly TimelinePlan[] | null;
 	/** Every gradesheet filed for the request, voided ones too. */
@@ -148,8 +152,9 @@ export function stepWords(key: keyof typeof WORDS, state: TimelineState): string
  * the course has one; Teacher assigned; the lessons (or one Training step);
  * the exam not passed, on the card's RE Failed day when it has one; the
  * Corrective Action Training Plan, being put together at Needs CATP and done
- * once they are recommended again; the rating exam where the course has one;
- * Course complete.
+ * once they are recommended again; the rating exam where the course has one
+ * and the student doesn't already hold its rating, or the request is or was
+ * at the exam; Course complete.
  */
 export function ownTimeline(input: TimelineInput): TimelineStep[] {
 	// A request that ended early keeps what happened and how it ended; how far it had got isn't kept.
@@ -229,8 +234,10 @@ export function ownTimeline(input: TimelineInput): TimelineStep[] {
 		steps.push(step('catp', 'Corrective Action Training Plan', catp ? 'current' : 'done'));
 	}
 
-	// A course with an optional exam shows it only once it is in one.
-	if (afterTraining(input.course) === 'rating-exam' || input.status === 'rating-exam') {
+	// A course with an optional exam shows it only once it is in one. A student who already holds
+	// the rating skips the exam, so they see it only if this request is or was at it.
+	const atExam = input.status === 'rating-exam' || input.examinerNamed || input.reFailedOn !== null;
+	if (afterTraining(input.course, input.heldRating) === 'rating-exam' || atExam) {
 		const exam = stage('rating-exam');
 		steps.push(
 			step('exam', 'Rating exam', exam, {

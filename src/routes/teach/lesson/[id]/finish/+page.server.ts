@@ -33,6 +33,7 @@ import {
 	type AfterTraining
 } from '$lib/course-completion';
 import { teacherNamed } from '$lib/teachers';
+import { heldRating } from '$lib/server/enrollments/held-rating';
 import { presetPosition } from '$lib/server/lessons/position';
 import { getPeople } from '$lib/server/roster';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
@@ -111,7 +112,7 @@ async function finishing(
 
 /**
  * How the course may end at Finish (decisions/0049): `courseEndings`, its
- * places after training; `endings`, those the teacher finishing may choose,
+ * places after training, by the rating the student holds; `endings`, those the teacher finishing may choose,
  * which is all of them for the assigned teacher while the request is In
  * Training and none for anyone else; and for a cover, the assigned teacher's
  * name, to be told who can. Whether everything is passed is `checkFinish`'s.
@@ -128,7 +129,10 @@ async function whoEnds(
 	endings: AfterTraining[];
 	assignedTeacher: string | null;
 }> {
-	const courseEndings = afterTrainingOptions(request.course);
+	const courseEndings = afterTrainingOptions(
+		request.course,
+		await heldRating(event.locals.db, request.cid)
+	);
 	const none = { courseEndings, endings: [], assignedTeacher: null };
 	if (request.status !== 'in-training') return none;
 

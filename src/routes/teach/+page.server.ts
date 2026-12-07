@@ -22,6 +22,7 @@ import {
 	teacherActions,
 	teacherOffers
 } from '$lib/server/enrollments/student-actions';
+import { heldRatings } from '$lib/server/enrollments/held-rating';
 import { isGradesheetStudent } from '$lib/gradesheet-student';
 import { QUALIFICATION_CREDENTIALS, slotSummary } from '$lib/teachers';
 import { teacherDrafts } from '$lib/server/lessons/drafts';
@@ -123,6 +124,9 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 		)
 	);
 
+	// What each student holds: a holder of their course's rating skips its exam.
+	const ratings = await heldRatings(locals.db);
+
 	// What the student-actions module offers on each row.
 	const offers = new Map(
 		await Promise.all(
@@ -136,7 +140,8 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 							levels,
 							sharesOf(enrollment),
 							draftFor.get(enrollment.id) ?? null,
-							standings.get(enrollment.id)
+							standings.get(enrollment.id),
+							ratings.get(enrollment.cid) ?? null
 						)
 					] as const
 			)

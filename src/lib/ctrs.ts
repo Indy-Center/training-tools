@@ -169,10 +169,17 @@ export function otsChoices(examiner: boolean) {
 
 /**
  * How this teacher may end the training with a report: nothing unless it is
- * theirs to end, one way for a standard course, either for Custom Training.
+ * theirs to end, one way for a standard course (by the rating the student
+ * holds, `held`), either for Custom Training.
  */
-export function finishChoices(enrollment: Reportable, teacher: Reporter): AfterTraining[] {
-	return canCompleteTraining(enrollment, teacher) ? afterTrainingOptions(enrollment.course) : [];
+export function finishChoices(
+	enrollment: Reportable,
+	teacher: Reporter,
+	held: number | null
+): AfterTraining[] {
+	return canCompleteTraining(enrollment, teacher)
+		? afterTrainingOptions(enrollment.course, held)
+		: [];
 }
 
 const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');

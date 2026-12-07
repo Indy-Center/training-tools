@@ -46,19 +46,25 @@ describe('otsChoices', () => {
 
 describe('finishChoices', () => {
 	it('is where the course goes next, for the teacher whose training it is', () => {
-		expect(finishChoices(enrollment, teacher)).toEqual(['rating-exam']);
-		expect(finishChoices({ ...enrollment, course: 'A-GC' }, teacher)).toEqual([
+		expect(finishChoices(enrollment, teacher, null)).toEqual(['rating-exam']);
+		expect(finishChoices({ ...enrollment, course: 'A-GC' }, teacher, null)).toEqual([
 			'certification-update'
 		]);
-		expect(finishChoices({ ...enrollment, course: 'CUSTOM' }, teacher)).toEqual([
+		expect(finishChoices({ ...enrollment, course: 'CUSTOM' }, teacher, null)).toEqual([
 			'rating-exam',
 			'certification-update'
 		]);
 	});
 
+	it('skips the exam for a student who already holds its rating', () => {
+		// T-RC examines for S3, VATSIM's rating 4.
+		expect(finishChoices(enrollment, teacher, 4)).toEqual(['certification-update']);
+		expect(finishChoices(enrollment, teacher, 3)).toEqual(['rating-exam']);
+	});
+
 	it('is nothing once training is over, or for someone else', () => {
-		expect(finishChoices({ ...enrollment, status: 'rating-exam' }, teacher)).toEqual([]);
-		expect(finishChoices({ ...enrollment, teacher: 'ZZ' }, teacher)).toEqual([]);
+		expect(finishChoices({ ...enrollment, status: 'rating-exam' }, teacher, null)).toEqual([]);
+		expect(finishChoices({ ...enrollment, teacher: 'ZZ' }, teacher, null)).toEqual([]);
 	});
 });
 
