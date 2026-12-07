@@ -105,24 +105,33 @@
 						<!-- The row never wraps: its button keeps the right edge, and the text beside it wraps. -->
 						<li class="flex items-start justify-between gap-x-4 px-4 py-3">
 							<div class="flex min-w-0 flex-1 flex-col gap-1">
-								<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-									<span class="text-muted-foreground">{@render day(record)}</span>
+								<!-- One run of text, not a row: a badge follows the last word of a title that wraps. -->
+								<div>
+									<span class="mr-2 whitespace-nowrap text-muted-foreground"
+										>{@render day(record)}</span
+									>
 									{#if record.lesson}
 										<span class="font-semibold">
 											<span class="font-mono text-sm">{record.lesson.plan}</span>
 											{record.lesson.title}
 										</span>
 										{#if record.lesson.voided}
-											<Badge size="sm" variant="gray">Voided</Badge>
+											<span class="ml-1 inline-flex align-middle">
+												<Badge size="sm" variant="gray">Voided</Badge>
+											</span>
 										{:else if record.lesson.result}
-											<Badge size="sm" variant={record.lesson.result.variant}>
-												{record.lesson.result.label}
-											</Badge>
+											<span class="ml-1 inline-flex align-middle">
+												<Badge size="sm" variant={record.lesson.result.variant}>
+													{record.lesson.result.label}
+												</Badge>
+											</span>
 										{/if}
 									{:else}
 										<span class="font-mono">{record.position}</span>
 									{/if}
-									{@render exam(record)}
+									{#if record.exam}
+										<span class="ml-1 inline-flex align-middle">{@render exam(record)}</span>
+									{/if}
 								</div>
 								<Text size="small">
 									{[
