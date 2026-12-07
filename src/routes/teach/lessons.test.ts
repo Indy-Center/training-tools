@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import { rosterMembersTable } from '$lib/db/schema/roster';
 import { RESULT_WORDS } from '$lib/lesson-result';
 import type { LessonResult } from '$lib/passing';
 import { startDraft } from '$lib/server/lessons/drafts';
@@ -199,6 +200,36 @@ describe('/teach: a lesson from a student’s row', () => {
 			NOW
 		);
 		expect(await rowFor()).toEqual({ teach: true, resume: null });
+	});
+});
+
+describe('/teach: how to reach a student', () => {
+	type Contact = { cid: string; contactEmail: string | null; contactDiscordId: string | null };
+
+	async function contactFor(preference: 'discord' | 'email' | null) {
+		await setRequest({ notificationPreference: preference });
+		await db
+			.update(rosterMembersTable)
+			.set({ email: 'student@example.test', data: { discord_id: '123456789012345678' } as never })
+			.where(eq(rosterMembersTable.cid, STUDENT.cid));
+		const data = (await load({
+			locals: { db, session: testSession({ cid: TEACHER.cid }) },
+			platform: { env: ENV }
+		} as unknown as Parameters<typeof load>[0])) as unknown as { students: Contact[] };
+		const row = data.students.find((student) => student.cid === STUDENT.cid)!;
+		return { email: row.contactEmail, discord: row.contactDiscordId };
+	}
+
+	it('gives their Discord id when they asked for Discord, and no address', async () => {
+		expect(await contactFor('discord')).toEqual({ email: null, discord: '123456789012345678' });
+	});
+
+	it('gives their address when they asked for email, and no Discord id', async () => {
+		expect(await contactFor('email')).toEqual({ email: 'student@example.test', discord: null });
+	});
+
+	it('gives neither when they chose no means', async () => {
+		expect(await contactFor(null)).toEqual({ email: null, discord: null });
 	});
 });
 

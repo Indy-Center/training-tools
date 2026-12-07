@@ -156,62 +156,86 @@
 									{STATUS_LABELS[student.status] ?? student.status}
 								</Badge>
 							</div>
-							{#if student.availability}
-								<p class="mt-1 text-sm whitespace-pre-line text-muted-foreground">
-									{student.availability}
-								</p>
-							{/if}
-							{#if student.notificationPreference}
-								<p class="mt-1 text-sm text-muted-foreground">
-									Preferred contact: {notificationLabel(student.notificationPreference)}
-									{#if student.contactEmail}
-										·
-										<Link href="mailto:{student.contactEmail}">{student.contactEmail}</Link>
-									{/if}
-								</p>
-							{/if}
-							{#if student.gradesheets}
-								<DescriptionList class="mt-3">
-									{#if student.offer.resume}
-										<div>
-											<dt>Open</dt>
-											<dd>{student.offer.resume.code ?? 'A lesson'}, not filed</dd>
-										</div>
-									{:else if student.status === 'rating-exam'}
-										<div>
-											<dt>Next</dt>
-											<dd>Rating exam. Lessons may still be taught as practice.</dd>
-										</div>
-									{:else if student.next}
-										<div>
-											<dt>Next</dt>
-											<dd>
-												{student.next.code}
-												{student.next.title}
-												{#if student.next.repeat}<Badge size="sm" variant="orange">Repeat</Badge
-													>{/if}
-											</dd>
-										</div>
-									{:else if student.unreadable}
-										<div>
-											<dt>Next</dt>
-											<dd>{CMS_UNREADABLE}</dd>
-										</div>
-									{/if}
-									{#if student.last}
-										<div>
-											<dt>Last</dt>
-											<dd>
-												{student.last.code}
-												<Time value={student.last.on} show="date" />, {RESULT_WORDS[
-													student.last.result
-												]}.
-												<Link href="/gradesheets/{student.last.id}">Gradesheet</Link>
-											</dd>
-										</div>
-									{/if}
-								</DescriptionList>
-							{/if}
+							<!--
+								Their lessons on the left and when and how to reach them on the right,
+								each always in its own column; one under the other on a phone.
+							-->
+							<div class="mt-2 grid gap-x-6 gap-y-1 empty:hidden sm:grid-cols-2">
+								{#if student.availability || student.notificationPreference}
+									<div class="flex min-w-0 flex-col gap-1 sm:col-start-2 sm:row-start-1 sm:pt-3">
+										{#if student.availability}
+											<p class="text-sm whitespace-pre-line text-muted-foreground">
+												{student.availability}
+											</p>
+										{/if}
+										{#if student.notificationPreference}
+											<p class="text-sm text-muted-foreground">
+												Preferred contact:
+												{#if student.contactDiscordId}
+													<Link
+														href="https://discord.com/users/{student.contactDiscordId}"
+														target="_blank"
+														rel="noopener noreferrer"
+														>{notificationLabel(student.notificationPreference)}<span
+															class="sr-only"
+														>
+															(opens in a new tab)</span
+														></Link
+													>
+												{:else}
+													{notificationLabel(student.notificationPreference)}
+												{/if}
+												{#if student.contactEmail}
+													·
+													<Link href="mailto:{student.contactEmail}">{student.contactEmail}</Link>
+												{/if}
+											</p>
+										{/if}
+									</div>
+								{/if}
+								{#if student.gradesheets}
+									<DescriptionList class="min-w-0 sm:col-start-1 sm:row-start-1">
+										{#if student.offer.resume}
+											<div>
+												<dt>Open</dt>
+												<dd>{student.offer.resume.code ?? 'A lesson'}, not filed</dd>
+											</div>
+										{:else if student.status === 'rating-exam'}
+											<div>
+												<dt>Next</dt>
+												<dd>Rating exam. Lessons may still be taught as practice.</dd>
+											</div>
+										{:else if student.next}
+											<div>
+												<dt>Next</dt>
+												<dd>
+													{student.next.code}
+													{student.next.title}
+													{#if student.next.repeat}<Badge size="sm" variant="orange">Repeat</Badge
+														>{/if}
+												</dd>
+											</div>
+										{:else if student.unreadable}
+											<div>
+												<dt>Next</dt>
+												<dd>{CMS_UNREADABLE}</dd>
+											</div>
+										{/if}
+										{#if student.last}
+											<div>
+												<dt>Last</dt>
+												<dd>
+													{student.last.code}
+													<Time value={student.last.on} show="date" />, {RESULT_WORDS[
+														student.last.result
+													]}.
+													<Link href="/gradesheets/{student.last.id}">Gradesheet</Link>
+												</dd>
+											</div>
+										{/if}
+									</DescriptionList>
+								{/if}
+							</div>
 							<div class="mt-3">
 								<StudentControls
 									{student}

@@ -1192,7 +1192,9 @@ Chips along the top switch a status off, and a dropdown narrows to one course.
 **Contact** is a way to reach the student by the means they chose: their email
 address, or for Discord a link to their Discord profile (`discord.com/users/<id>`,
 where Message opens a DM), from the Discord id VATUSA has linked to them in its
-roster record. Where we hold neither, it names the means alone.
+roster record. Where we hold neither, it names the means alone. `/teach` gives
+a teacher the same for each of their own students, under the student's
+availability.
 
 What staff do from a row:
 

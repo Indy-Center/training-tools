@@ -1,7 +1,7 @@
 import { redirect } from '@sveltejs/kit';
 import { canManageTeachers } from '$lib/utils/permissions';
 import { requireSession } from '$lib/server/guards';
-import { getPeople, getRosterEmails } from '$lib/server/roster';
+import { getPeople, getRosterDiscordIds, getRosterEmails } from '$lib/server/roster';
 import { getTeacherResources } from '$lib/server/cms/teacher-resources';
 import { getEnrollment } from '$lib/server/enrollments';
 import {
@@ -62,15 +62,17 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 		return [];
 	});
 
-	const [enrollments, people, qualifications, emails, drafts, sharesOf] = await Promise.all([
-		getAssignedEnrollments(locals.db),
-		getPeople(locals.db),
-		getCurrentQualifications(locals.db, teacher.cid),
-		getRosterEmails(locals.db),
-		teacherDrafts(locals.db, teacher.cid),
-		// The 40% rule, as the CTRS read-back last saved it.
-		listedShares(locals.db)
-	]);
+	const [enrollments, people, qualifications, emails, discordIds, drafts, sharesOf] =
+		await Promise.all([
+			getAssignedEnrollments(locals.db),
+			getPeople(locals.db),
+			getCurrentQualifications(locals.db, teacher.cid),
+			getRosterEmails(locals.db),
+			getRosterDiscordIds(locals.db),
+			teacherDrafts(locals.db, teacher.cid),
+			// The 40% rule, as the CTRS read-back last saved it.
+			listedShares(locals.db)
+		]);
 	const draftFor = new Map(drafts.map((draft) => [draft.enrollmentId, draft]));
 
 	// The gradesheet Finish has just filed (`?filed=`), for its own teacher only.
@@ -184,6 +186,11 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 				contactEmail:
 					enrollment.notificationPreference === 'email'
 						? (emails.get(enrollment.cid) ?? null)
+						: null,
+				// The same for Discord: the id VATUSA holds, to open a message to them.
+				contactDiscordId:
+					enrollment.notificationPreference === 'discord'
+						? (discordIds.get(enrollment.cid) ?? null)
 						: null,
 				offer,
 				// A gradesheet student's lessons; a student without gradesheets has none.
