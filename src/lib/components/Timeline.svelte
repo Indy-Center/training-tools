@@ -7,6 +7,7 @@
 		EmptyState,
 		Field,
 		Icon,
+		Link,
 		Panel,
 		Text,
 		Textarea,
@@ -119,6 +120,8 @@
 									<span class="font-medium">
 										{(entry.actor && names[entry.actor]) || entry.actor} commented
 									</span>
+								{:else if entry.href}
+									<Link href={entry.href}>{entry.title}</Link>
 								{:else}
 									<span>{entry.title}</span>
 								{/if}

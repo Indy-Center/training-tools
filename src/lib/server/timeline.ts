@@ -9,6 +9,7 @@ import { RESULT_BADGE } from '$lib/lesson-result';
 import type { ExamStatus, TrainingRecordRow } from '$lib/training-records';
 import { getComments } from '$lib/server/comments';
 import { teacherQualificationsTable, type TeacherQualification } from '$lib/db/schema/teachers';
+import { enrollmentPagePath } from '$lib/card-page';
 import { STATUS_LABELS } from '$lib/enrollment-status';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import {
@@ -54,6 +55,8 @@ export type TimelineEntry = {
 	tag: string | null;
 	/** Something a training admin should look at. */
 	flag: string | null;
+	/** Where the title leads: a lesson's gradesheet, a request's page. */
+	href?: string;
 };
 
 const GRANT_BASIS_LABELS: Record<string, string> = {
@@ -211,6 +214,8 @@ export type StudentHistory = {
 	requests: readonly Pick<
 		Enrollment,
 		| 'id'
+		| 'cid'
+		| 'jiraIssueKey'
 		| 'course'
 		| 'status'
 		| 'createdAt'
@@ -224,6 +229,7 @@ export type StudentHistory = {
 	>[];
 	lessons: readonly Pick<
 		Gradesheet,
+		| 'id'
 		| 'enrollmentId'
 		| 'planCode'
 		| 'planTitle'
@@ -251,7 +257,7 @@ function fromStudent(history: StudentHistory): TimelineEntry[] {
 		tag: string,
 		title: string,
 		at: Date,
-		more: Partial<Pick<TimelineEntry, 'day' | 'detail' | 'actor'>> = {}
+		more: Partial<Pick<TimelineEntry, 'day' | 'detail' | 'actor' | 'href'>> = {}
 	) =>
 		entries.push({
 			at,
@@ -263,24 +269,29 @@ function fromStudent(history: StudentHistory): TimelineEntry[] {
 			flag: null,
 			...more
 		});
-	const onDay = (tag: string, title: string, day: string | null) => {
-		if (day) line(tag, title, new Date(`${day}T12:00:00Z`), { day: true });
-	};
 
 	for (const request of history.requests) {
 		const { course } = request;
+		// Each of a request's lines leads to its page, once it has a card to have one.
+		const href = request.jiraIssueKey
+			? enrollmentPagePath(request.cid, request.jiraIssueKey)
+			: undefined;
+		const onDay = (title: string, day: string | null) => {
+			if (day) line(course, title, new Date(`${day}T12:00:00Z`), { day: true, href });
+		};
 		// Latest first, so lines on one day read newest first as the rest of the log does.
 		const standing = request.status === 'waitlist' ? null : statusLine(request.status);
 		const since = request.status === 'withdrawn' ? request.withdrawnAt : request.statusSince;
 		if (standing && (since ?? request.statusSince)) {
-			line(course, standing, (since ?? request.statusSince)!);
+			line(course, standing, (since ?? request.statusSince)!, { href });
 		}
-		onDay(course, 'Rating exam not passed', request.reFailedOn);
-		onDay(course, 'Teacher assigned', request.teacherAssignedOn);
-		onDay(course, 'VATUSA Academy course passed', request.vatusaCompletedOn);
-		onDay(course, 'VATUSA Academy course assigned', request.vatusaAssignedOn);
+		onDay('Rating exam not passed', request.reFailedOn);
+		onDay('Teacher assigned', request.teacherAssignedOn);
+		onDay('VATUSA Academy course passed', request.vatusaCompletedOn);
+		onDay('VATUSA Academy course assigned', request.vatusaAssignedOn);
 		line(course, 'Requested training', request.createdAt, {
-			detail: request.enrolledBy ? `Enrolled by ${request.enrolledBy}` : null
+			detail: request.enrolledBy ? `Enrolled by ${request.enrolledBy}` : null,
+			href
 		});
 	}
 
@@ -289,17 +300,24 @@ function fromStudent(history: StudentHistory): TimelineEntry[] {
 		const tag = courseOf.get(lesson.enrollmentId);
 		if (!tag) continue;
 		const plan = `${lesson.planCode} ${lesson.planTitle}`;
+		// A lesson's lines lead to its gradesheet.
+		const href = `/gradesheets/${lesson.id}`;
 		line(tag, `Lesson: ${plan}`, lesson.startedAt, {
 			detail: RESULT_BADGE[lesson.result].label,
-			actor: lesson.teacherCid
+			actor: lesson.teacherCid,
+			href
 		});
 		if (lesson.correctedAt) {
 			line(tag, `Lesson corrected: ${plan}`, lesson.correctedAt, {
-				actor: lesson.correctedByCid
+				actor: lesson.correctedByCid,
+				href
 			});
 		}
 		if (lesson.voidedAt) {
-			line(tag, `Lesson voided: ${plan}`, lesson.voidedAt, { actor: lesson.voidedByCid });
+			line(tag, `Lesson voided: ${plan}`, lesson.voidedAt, {
+				actor: lesson.voidedByCid,
+				href
+			});
 		}
 	}
 	return entries;
@@ -332,9 +350,24 @@ export function buildTimeline(input: {
 	reasons?: boolean;
 }): TimelineEntry[] {
 	// A course's switch is logged under the admin who changed it, and is not their history.
+	// A logged line about a request leads to that request's page: their newest
+	// on the course it is tagged with, which is the one it happened on unless
+	// they have trained on the course twice.
+	const pages = new Map<string, string>();
+	for (const request of [...(input.student?.requests ?? [])].sort(
+		(a, b) => a.createdAt.getTime() - b.createdAt.getTime()
+	)) {
+		if (request.jiraIssueKey) {
+			pages.set(request.course, enrollmentPagePath(request.cid, request.jiraIssueKey));
+		}
+	}
 	const logged = input.activity
 		.filter((row) => !row.event.startsWith('course.'))
-		.map((row) => fromActivity(row, input.reasons ?? false));
+		.map((row) => fromActivity(row, input.reasons ?? false))
+		.map((entry) => {
+			const href = entry.kind === 'request' && entry.tag ? pages.get(entry.tag) : undefined;
+			return href ? { ...entry, href } : entry;
+		});
 	return [
 		...logged,
 		...fromQualifications(input.qualifications),

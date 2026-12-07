@@ -24,6 +24,8 @@ function request(
 ): StudentHistory['requests'][number] {
 	return {
 		id: 'req-1',
+		cid: '1000100',
+		jiraIssueKey: null,
 		course: 'S-GC',
 		status: 'in-training',
 		createdAt: t('2026-09-01T12:00:00Z'),
@@ -204,6 +206,7 @@ describe('buildTimeline', () => {
 				],
 				lessons: [
 					{
+						id: 'g1',
 						enrollmentId: 'req-1',
 						planCode: 'X-GC-1',
 						planTitle: 'Finding your way around',
@@ -269,6 +272,42 @@ describe('buildTimeline', () => {
 			['Teacher assigned', 'KT', '7', 'S-GC'],
 			['VATUSA Academy course assigned', null, null, 'S-GC']
 		]);
+	});
+
+	it('links a lesson to its gradesheet, and a request’s lines to its page once it has a card', () => {
+		const lesson = {
+			id: 'g1',
+			enrollmentId: 'req-1',
+			planCode: 'X-GC-1',
+			planTitle: 'Finding your way around',
+			teacherCid: '9',
+			startedAt: t('2026-09-12T15:00:00Z'),
+			result: 'passed' as const,
+			voidedAt: null,
+			voidedByCid: null,
+			correctedAt: null,
+			correctedByCid: null
+		};
+		const links = (jiraIssueKey: string | null) =>
+			buildTimeline({
+				activity: [
+					activity({
+						id: 'p',
+						event: 'request.placed',
+						detail: { course: 'S-GC' },
+						at: t('2026-09-11T00:00:00Z')
+					}),
+					// Not about a request: no link, whatever its tag.
+					activity({ id: 'j', at: t('2026-08-01T00:00:00Z') })
+				],
+				qualifications: [],
+				certifications: [],
+				student: { requests: [request({ jiraIssueKey })], lessons: [lesson] }
+			}).map((e) => e.href ?? null);
+
+		const page = '/students/1000100/enrollments/TRK-7';
+		expect(links('TRK-7')).toEqual(['/gradesheets/g1', page, page, null]);
+		expect(links(null)).toEqual(['/gradesheets/g1', null, null, null]);
 	});
 
 	it('says where an open request stands, and when a withdrawn one was withdrawn', () => {
