@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { consolidationRequirement } from './consolidation';
-import { divergesFromSuggestion, resolvePlacement } from './course-placement';
+import { resolvePlacement } from './course-placement';
 
 describe('resolvePlacement', () => {
 	it('starts a controller with nothing at simple ground', () => {
@@ -96,26 +96,5 @@ describe('resolvePlacement', () => {
 			if (placement.suggested === null) continue;
 			expect(placement.reason.length).toBeGreaterThan(0);
 		}
-	});
-});
-
-describe('divergesFromSuggestion', () => {
-	it('flags a choice that differs from the suggestion', () => {
-		expect(divergesFromSuggestion(resolvePlacement({ held: [] }), 'E-RC')).toBe(true);
-	});
-
-	it('does not flag a choice that matches', () => {
-		expect(divergesFromSuggestion(resolvePlacement({ held: [] }), 'S-GC')).toBe(false);
-	});
-
-	// Nothing to diverge from, so nothing to tell staff about.
-	it('does not flag anything when we had no suggestion', () => {
-		expect(divergesFromSuggestion({ suggested: null, reason: '', options: [] }, 'E-RC')).toBe(
-			false
-		);
-	});
-
-	it('does not flag a missing choice', () => {
-		expect(divergesFromSuggestion(resolvePlacement({ held: [] }), null)).toBe(false);
 	});
 });

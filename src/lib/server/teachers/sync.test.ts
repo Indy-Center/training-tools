@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { teachersTable, type Teacher, type TeacherQualification } from '$lib/db/schema/teachers';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { activityLogTable } from '$lib/db/schema/activity-log';
@@ -7,6 +7,7 @@ import { FACILITY_ID } from '$lib/config';
 import { testDb } from '$lib/server/test-db';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { IDENTITY_ENV, fakeIdentity, usersWithInitials } from '$lib/testing/identity';
+import { fakeLarry } from '$lib/testing/larry';
 import { InitialsUnavailable } from './initials';
 import { planTeacherRoster, syncTeacherRoster, type RosterFacts } from './sync';
 
@@ -365,11 +366,6 @@ describe('planTeacherRoster — six months away', () => {
 });
 
 describe('syncTeacherRoster — initials are identity’s, and only read', () => {
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
-	});
-
 	/**
 	 * Four mentors on file, the first three still mentors on the roster and the
 	 * fourth no longer one. Student 9 is on a card naming `EF`.
@@ -407,13 +403,11 @@ describe('syncTeacherRoster — initials are identity’s, and only read', () =>
 		return db;
 	}
 
+	/** larry, and `sent`: every channel message it is handed, as they arrive. */
 	function larry() {
-		const sent: { title: string }[] = [];
-		const env = {
-			...IDENTITY_ENV,
-			LARRY: { enqueue: async (message: any) => void sent.push(message.embeds[0]) }
-		} as unknown as Partial<Env>;
-		return { env, sent };
+		const fake = fakeLarry();
+		const env = { ...IDENTITY_ENV, LARRY: fake.binding } as unknown as Partial<Env>;
+		return { env, sent: fake.channel };
 	}
 
 	it('makes no write to identity, and asks it nothing on a run with nothing to tell', async () => {
@@ -435,7 +429,7 @@ describe('syncTeacherRoster — initials are identity’s, and only read', () =>
 
 		expect(await syncTeacherRoster(db, env, NOW)).toMatchObject({ left: 1 });
 
-		expect(sent.map((notice) => notice.title)).toEqual([
+		expect(sent.map((message) => message.embeds?.[0].title)).toEqual([
 			'Jo 4 (EF) has left the teacher roster with students assigned'
 		]);
 		expect(
@@ -451,7 +445,6 @@ describe('syncTeacherRoster — initials are identity’s, and only read', () =>
 	] as const)(
 		'stops with nothing written when identity %s, and the next run does it',
 		async (_, reply) => {
-			vi.spyOn(console, 'error').mockImplementation(() => {});
 			const db = await mentors();
 			// Not the leaver's own lookup: any teacher's failure stops the run.
 			vi.stubGlobal(

@@ -3,7 +3,7 @@
   anything course-specific in $lib/courses.ts instead.
 -->
 
-## What happens after you submit
+### What happens after you submit
 
 1. **You join the waitlist.** Your request goes straight onto the training
    team's board.

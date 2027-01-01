@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
-import { afterTrainingOptions } from '$lib/course-completion';
+import { afterTrainingOptions, holdsExamRating } from '$lib/course-completion';
 import { COURSES } from '$lib/courses';
 import { examResultOf } from '$lib/ctrs';
 import type { Database } from '$lib/server/db';
@@ -10,9 +10,13 @@ import { issueUrl, resolveJiraConfig, type JiraConfig } from '$lib/server/jira/c
 import { findSelectOption, updateIssueFields } from '$lib/server/jira/progress';
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import { recordFacilityDay, type CtrsRecord } from '$lib/server/ctrs-records';
-import { fetchCtrsRecords } from '$lib/server/vatusa';
+import { listTrainingRecords, recordHoldsLink } from '$lib/server/vatusa-records';
+import { gradesheetLink } from '$lib/gradesheet-ctrs';
+import { studentGradesheets } from '$lib/server/lessons/gradesheets';
 import { notify, type Notice } from '$lib/server/notify';
-import { completeExam, completeTraining, failExam } from './completion';
+import { saveShares, sharesOf, type TrainingShares } from './training-share';
+import { completeExam, completeTraining, failExam, plansToPass, type Actor } from './completion';
+import { heldRating } from './held-rating';
 import {
 	decideRatingExam,
 	decideRecommend,
@@ -21,7 +25,9 @@ import {
 	type RosterTeacher
 } from './ctrs-decisions';
 import {
+	ctrsGradesheetRecommendNotice,
 	ctrsNoInstructorNotice,
+	ctrsOverShareNotice,
 	ctrsRecommendNotice,
 	ctrsTeacherRecordNotice,
 	ctrsUnclearCourseNotice,
@@ -52,7 +58,7 @@ export type CtrsHalfResult = {
 export type CtrsInTrainingResult = {
 	/** Cards whose student's records were read. */
 	checked: number;
-	/** Cards moved to Rating Exam on a Recommend. */
+	/** Cards moved on a Recommend: to Rating Exam, or to Audit for a holder of the rating. */
 	moved: number;
 	/** Training admins told about a Recommend that moved nothing. */
 	told: number;
@@ -78,11 +84,15 @@ export const IN_TRAINING_BATCH = 20;
 
 /** The courses whose training can end in a rating exam: the only ones a Recommend moves. */
 const COURSES_WITH_AN_EXAM = COURSES.map((course) => course.code).filter((code) =>
-	afterTrainingOptions(code).includes('rating-exam')
+	// Whoever holds what: nobody's rating takes a course off this list.
+	afterTrainingOptions(code, null).includes('rating-exam')
 );
 
-/** Who a step taken from the read-back is by. The comment replaces the note that names them. */
-const BY = "VATUSA's CTRS records";
+/**
+ * Who a step taken from the read-back is by: a record, already judged by
+ * `./ctrs-decisions.ts`. The comment replaces the note that names them.
+ */
+const BY: Actor = { kind: 'ctrs-record', name: "VATUSA's CTRS records" };
 
 /** Statuses at which a card is open for the Custom Training rule (0038). */
 const OPEN_FOR_CUSTOM = ['in-training', 'rating-exam'] as const;
@@ -168,12 +178,18 @@ async function readBackRatingExams(run: Run): Promise<CtrsHalfResult> {
 	for (const card of cards) {
 		result.checked += 1;
 		try {
-			const records = await readRecords(run, card);
-			const decision = decideRatingExam({
+			const all = await listRecords(run, card);
+			// Every record counts towards the shares, a gradesheet's lessons too; read
+			// here once, saved, and judged by.
+			const shares = await sharesOf(run.db, card, all);
+			await saveTeachersShares(run, card, shares);
+			const records = await withoutGradesheets(run, card, all);
+			const decision = await decideRatingExam({
 				card,
 				records,
 				teachers: run.teachers,
-				otherOpenCards: hasOtherOpenCard(run, card)
+				otherOpenCards: hasOtherOpenCard(run, card),
+				shares
 			});
 			if (decision.action === 'tell') {
 				if (await tell(run, card, decision)) result.told += 1;
@@ -195,7 +211,7 @@ async function actOnExam(
 	card: Enrollment,
 	decision: Extract<RatingExamDecision, { action: 'act' }>
 ): Promise<'passed' | 'failed' | 'errors'> {
-	const { db, env, config, now } = run;
+	const { db, env, config } = run;
 	const { record, examiner, instructorCid, examinedOn } = decision;
 	const issueKey = card.jiraIssueKey!;
 	let line: string | null = null;
@@ -226,15 +242,14 @@ async function actOnExam(
 	if (decision.result === 'passed') {
 		const step = await completeExam(db, env, card, BY, {
 			comment: comment(`Rating exam passed: ${found}`),
-			completedOn: examinedOn,
-			now,
+			on: examinedOn,
 			reads: run.reads
 		});
 		return step.ok ? 'passed' : 'errors';
 	}
 	const step = await failExam(db, env, card, BY, {
 		comment: comment(`Rating exam not passed: ${found}`),
-		completedOn: examinedOn,
+		on: examinedOn,
 		reads: run.reads
 	});
 	return step.ok ? 'failed' : 'errors';
@@ -267,7 +282,7 @@ async function readBackRecommends(run: Run): Promise<CtrsInTrainingResult> {
 	for (const card of cards) {
 		result.checked += 1;
 		try {
-			const records = await readRecords(run, card);
+			const records = await withoutGradesheets(run, card, await listRecords(run, card));
 			const decision = decideRecommend({
 				card,
 				records,
@@ -279,10 +294,14 @@ async function readBackRecommends(run: Run): Promise<CtrsInTrainingResult> {
 			} else if (decision.action === 'act') {
 				const { record, instructorCid, completedOn } = decision;
 				const found = await foundIn(run.db, record, completedOn, instructorCid);
-				const step = await completeTraining(run.db, run.env, card, BY, 'rating-exam', {
-					comment: `Recommended for a rating exam: ${found}`,
-					completedOn,
+				// A student who already holds the rating has no exam to be recommended
+				// for: the same date and comment, and the card goes to Audit.
+				const holder = holdsExamRating(card.course, await heldRating(run.db, card.cid));
+				const step = await completeTraining(run.db, run.env, card, BY, {
+					to: holder ? 'certification-update' : 'rating-exam',
+					on: completedOn,
 					now: run.now,
+					comment: `Recommended for a rating exam: ${found}`,
 					reads: run.reads
 				});
 				if (step.ok) result.moved += 1;
@@ -312,12 +331,54 @@ async function readBackRecommends(run: Run): Promise<CtrsInTrainingResult> {
 }
 
 /** The student's records. Throws on a VATUSA error, which the caller counts for this card. */
-async function readRecords(run: Run, card: Enrollment): Promise<CtrsRecord[]> {
+async function listRecords(run: Run, card: Enrollment): Promise<CtrsRecord[]> {
 	try {
-		return await fetchCtrsRecords(run.env, card.cid);
+		return await listTrainingRecords(run.env, card.cid);
 	} catch (err) {
 		throw new Error(`could not read the CTRS records for ${card.jiraIssueKey}`, { cause: err });
 	}
+}
+
+/**
+ * Save each teacher's share of a Rating Exam student's training, for `/teach`'s
+ * list and the live checks when VATUSA can't be read (the 40% rule,
+ * `./training-share.ts`). A save that fails is logged and doesn't stop the
+ * card being read back.
+ */
+async function saveTeachersShares(
+	run: Run,
+	card: Enrollment,
+	shares: TrainingShares
+): Promise<void> {
+	try {
+		await saveShares(run.db, card, shares, run.now);
+	} catch (err) {
+		console.error(
+			'[training-tools] ctrs records: could not save shares for',
+			card.jiraIssueKey,
+			err
+		);
+	}
+}
+
+/**
+ * The student's records, less those a gradesheet filed: its own steps moved
+ * the card (`$lib/server/lessons/card-moves.ts`). One is known by the id kept
+ * on the gradesheet, or by the gradesheet's link in its notes before that id
+ * is kept.
+ */
+async function withoutGradesheets(
+	run: Run,
+	card: Enrollment,
+	records: CtrsRecord[]
+): Promise<CtrsRecord[]> {
+	const sheets = await studentGradesheets(run.db, card.cid);
+	if (sheets.length === 0) return records;
+	const ids = new Set(sheets.flatMap((sheet) => sheet.vatusaRecordId ?? []));
+	const links = sheets.map((sheet) => gradesheetLink(sheet.id));
+	return records.filter(
+		(record) => !ids.has(record.id) && !links.some((link) => recordHoldsLink(record, link))
+	);
 }
 
 /** Whether a Custom Training card's student had another card open In Training or at Rating Exam. */
@@ -360,7 +421,7 @@ async function tell(run: Run, card: Enrollment, decision: TellDecision): Promise
 async function noticeFor(
 	run: Run,
 	card: Enrollment,
-	{ reason, record, instructorCid }: TellDecision
+	{ reason, record, instructorCid, percent }: TellDecision
 ): Promise<Notice> {
 	const request = {
 		name: card.submittedName,
@@ -380,9 +441,24 @@ async function noticeFor(
 	};
 
 	if (reason === 'unclear-course') return ctrsUnclearCourseNotice(request, about);
+	if (reason === 'gradesheets') {
+		const outstanding = await plansToPass(run.env, run.db, card, run.now);
+		// Nobody is told yet: the next run asks again.
+		if (outstanding === 'unreadable') {
+			throw new Error(`the edition could not be read for ${card.jiraIssueKey}`);
+		}
+		return ctrsGradesheetRecommendNotice(request, {
+			...about,
+			filedBy: instructorCid && ((await rosterName(run.db, instructorCid)) ?? instructorCid),
+			stillToPass: (outstanding ?? []).map((plan) => plan.code)
+		});
+	}
 	if (instructorCid === null) return ctrsNoInstructorNotice(request, about);
 
 	const filedBy = (await rosterName(run.db, instructorCid)) ?? instructorCid;
+	if (reason === 'over') {
+		return ctrsOverShareNotice(request, { ...about, filedBy, percent: percent! });
+	}
 	return reason === 'teacher'
 		? ctrsTeacherRecordNotice(request, { ...about, filedBy })
 		: ctrsRecommendNotice(request, { ...about, filedBy });

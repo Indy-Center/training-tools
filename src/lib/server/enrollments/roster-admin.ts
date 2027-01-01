@@ -1,10 +1,12 @@
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
+import { logOnRequest } from '$lib/server/activity';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { isInRestoreWindow } from '$lib/roster-removal';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import { notify } from '$lib/server/notify';
+import { deleteClosedDrafts } from '$lib/server/lessons/drafts';
 import { memberName } from '$lib/server/roster';
 import {
 	INITIALS_UNAVAILABLE,
@@ -130,6 +132,9 @@ export async function closeRequestForGood(
 		)
 		.returning();
 	if (!closed) return { ok: false, status: 409, message: NOT_IN_WINDOW };
+	// Closed for good: its lesson drafts go with it.
+	await deleteClosedDrafts(db, closed.id);
+	await logOnRequest(db, closed, 'request.closed', { at: now });
 
 	const name = await studentName(db, closed);
 	await notify(
@@ -196,6 +201,7 @@ export async function keepRequestInLine(
 		if (after?.rosterRemovedAt) return { ok: false, status: 409, message: ALREADY_REMOVED };
 		return { ok: false, status: 409, message: 'That request is already kept in line.' };
 	}
+	await logOnRequest(db, request, 'request.kept-in-line', { at: now });
 	return { ok: true, message: `${name} kept in line while they are off the home roster.` };
 }
 
@@ -217,6 +223,7 @@ export async function stopKeepingRequestInLine(
 		.where(and(eq(enrollmentsTable.id, id), isNotNull(enrollmentsTable.keptInLineAt)))
 		.returning({ id: enrollmentsTable.id });
 	if (!stopped) return { ok: false, status: 409, message: 'That request is not kept in line.' };
+	await logOnRequest(db, request, 'request.keep-ended', { at: now });
 
 	return { ok: true, message: `${await studentName(db, request)} is no longer kept in line.` };
 }

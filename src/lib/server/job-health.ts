@@ -1,7 +1,6 @@
 import { eq, sql } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { jobHealthTable, type JobHealth } from '$lib/db/schema/job-health';
-import { SITE_URL } from '$lib/config';
 import { notify, type Notice } from '$lib/server/notify';
 
 /** The Jira webhook's row. Not a cron job, but it reports the same way. */
@@ -81,7 +80,6 @@ export function jobAlert(run: JobRun, failuresBefore: number): Notice | null {
 			title: `Background job failing: ${run.name}`,
 			summary:
 				'Its last run failed. It is tried again on every run; you will hear again when it recovers, not before.',
-			link: `${SITE_URL}/admin`,
 			fields: [{ label: 'Error', value: errorMessage(run.error) }]
 		};
 	}
@@ -90,8 +88,7 @@ export function jobAlert(run: JobRun, failuresBefore: number): Notice | null {
 		return {
 			audience: 'tech-team',
 			title: `Background job recovered: ${run.name}`,
-			summary: `Working again after ${failuresBefore} failed ${failuresBefore === 1 ? 'run' : 'runs'}.`,
-			link: `${SITE_URL}/admin`
+			summary: `Working again after ${failuresBefore} failed ${failuresBefore === 1 ? 'run' : 'runs'}.`
 		};
 	}
 

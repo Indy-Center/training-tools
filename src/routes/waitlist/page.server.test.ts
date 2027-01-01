@@ -23,9 +23,12 @@ vi.mock('$lib/server/enrollments/waitlist', () => ({
 
 vi.mock('$lib/server/enrollments', () => ({
 	getEnrollment: vi.fn(),
-	getOwnOpenEnrollment: vi.fn(async () => null),
 	getWaitlistPosition: vi.fn(),
 	getWaitlistStats: vi.fn(async () => [])
+}));
+
+vi.mock('$lib/server/enrollments/own-standing', () => ({
+	getOwnStanding: vi.fn(async () => ({ open: null, held: [], heldForNext: [], finished: null }))
 }));
 
 const { load } = await import('./+page.server');

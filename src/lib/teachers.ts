@@ -12,6 +12,7 @@
  */
 import { CREDENTIALS, findCredential, type CredentialCode } from './certifications';
 import { FACILITY_ID, RATING_S3 } from './config';
+import { findCourse } from './courses';
 import { AVAILABILITY_MAX_LENGTH } from './enrollment';
 
 /**
@@ -66,8 +67,8 @@ export const QUALIFICATION_CREDENTIALS = CREDENTIALS;
 
 /** The two kinds of credential, as a list of qualifications heads them. */
 export const CREDENTIAL_KIND_HEADINGS = [
-	{ kind: 'certification', title: 'Certifications', classes: 'text-sky-300' },
-	{ kind: 'endorsement', title: 'Endorsements', classes: 'text-purple-300' }
+	{ kind: 'certification', title: 'Certifications' },
+	{ kind: 'endorsement', title: 'Endorsements' }
 ] as const;
 
 /**
@@ -254,15 +255,6 @@ export function slotSummary(input: {
  */
 export type SlotsTone = 'room' | 'full' | 'over' | 'closed' | 'unset';
 
-/** One colour per tone, so every view that shows slots agrees. */
-export const SLOTS_TONE_CLASSES: Record<SlotsTone, string> = {
-	room: 'text-yellow-400',
-	full: 'text-green-400',
-	over: 'text-red-400',
-	closed: 'text-gray-400',
-	unset: 'text-gray-400'
-};
-
 /** How full a teacher is. LOA comes first: their slots are not open, whatever the count. */
 export function slotsTone(
 	slots: Pick<SlotSummary, 'total' | 'used'>,
@@ -272,15 +264,6 @@ export function slotsTone(
 	if (slots.total === null) return 'unset';
 	if (slots.used === slots.total) return 'full';
 	return slots.used > slots.total ? 'over' : 'room';
-}
-
-/**
- * Operating initials as stored: two letters, upper case. Returns null for
- * anything else rather than guessing at what was meant.
- */
-export function normalizeInitials(input: string | null | undefined): string | null {
-	const value = (input ?? '').trim().toUpperCase();
-	return /^[A-Z]{2}$/.test(value) ? value : null;
 }
 
 /** Where a controller sets their operating initials: their Indy Center profile. */
@@ -391,11 +374,95 @@ export function jiraOptionValue(teacher: { cid: string; initials: string | null 
 	return teacher.initials ?? teacher.cid;
 }
 
+/** A request's `Teacher` as the card names them, and the CID the app holds behind the name. */
+export type TeacherName = { teacher: string | null; teacherCid: string | null };
+
+/** A request's `RE Instructor` as the card names them, and the CID the app holds behind the name. */
+export type ExaminerName = { reInstructor: string | null; reInstructorCid: string | null };
+
 /**
- * Whether an enrollment's `teacher` (the TRK `Teacher` value) means this
- * teacher. Matches initials or CID, so students assigned while a teacher had
- * no initials still show up after they get some. Case-insensitive, because
+ * Whether a request is this person's, as its teacher or as its examiner: the
+ * one place that says whose a card is. Every check of it asks here.
+ *
+ * Where the request holds a CID behind the name (the app wrote the name, or
+ * the read-back resolved it), that CID alone decides: initials can be changed
+ * in identity, and two teachers can hold one pair, so the name on the card
+ * says nothing then, not even when it no longer matches the holder's pair.
+ * Where none is held (a value typed on the board by hand, a request from
+ * before the CIDs were kept), the card's value decides, by initials or CID
+ * (`isAssignedTo()`). A card that names nobody is nobody's.
+ */
+export function isTheirs(
+	request: TeacherName,
+	as: 'teacher',
+	person: { cid: string; initials: string | null }
+): boolean;
+export function isTheirs(
+	request: ExaminerName,
+	as: 'examiner',
+	person: { cid: string; initials: string | null }
+): boolean;
+export function isTheirs(
+	request: Partial<TeacherName & ExaminerName>,
+	as: 'teacher' | 'examiner',
+	person: { cid: string; initials: string | null }
+): boolean {
+	const value = (as === 'teacher' ? request.teacher : request.reInstructor) ?? null;
+	const held = (as === 'teacher' ? request.teacherCid : request.reInstructorCid) ?? null;
+	if (!value?.trim()) return false;
+	if (held) return held === person.cid;
+	return isAssignedTo(value, person);
+}
+
+/**
+ * The CID to judge a card read live by. What a request holds is behind the
+ * name our row has: it stands while the card still shows that value, and a
+ * card that shows another now is judged by its value alone (null).
+ */
+export function heldBehind(
+	live: string | null | undefined,
+	row: string | null,
+	held: string | null
+): string | null {
+	const shown = live?.trim().toUpperCase();
+	return shown && shown === row?.trim().toUpperCase() ? held : null;
+}
+
+/**
+ * The teacher a request names, as its teacher or its examiner: the one
+ * `isTheirs()` says it is. By the held CID where there is one (nobody when
+ * that teacher isn't among `teachers`), else as `findTeacher()` reads the
+ * card's value.
+ */
+export function teacherNamed<
+	T extends { cid: string; initials: string | null; removedAt: Date | null }
+>(request: TeacherName, as: 'teacher', teachers: readonly T[]): T | null;
+export function teacherNamed<
+	T extends { cid: string; initials: string | null; removedAt: Date | null }
+>(request: ExaminerName, as: 'examiner', teachers: readonly T[]): T | null;
+export function teacherNamed<
+	T extends { cid: string; initials: string | null; removedAt: Date | null }
+>(
+	request: Partial<TeacherName & ExaminerName>,
+	as: 'teacher' | 'examiner',
+	teachers: readonly T[]
+): T | null {
+	const value = (as === 'teacher' ? request.teacher : request.reInstructor) ?? null;
+	const held = (as === 'teacher' ? request.teacherCid : request.reInstructorCid) ?? null;
+	if (!value?.trim()) return null;
+	if (held) return teachers.find((teacher) => teacher.cid === held) ?? null;
+	return findTeacher(value, teachers);
+}
+
+/**
+ * Whether a TRK `Teacher` or `RE Instructor` value means this teacher, by the
+ * value alone. Matches initials or CID, so students assigned while a teacher
+ * had no initials still show up after they get some. Case-insensitive, because
  * the board is edited by hand.
+ *
+ * Whose a request is is `isTheirs()`, which asks this only where the request
+ * holds no CID. Called directly only for a value that belongs to no request's
+ * held CID: the board's dropdown options, a card read live.
  */
 export function isAssignedTo(
 	enrollmentTeacher: string | null,
@@ -421,6 +488,55 @@ export function findTeacher<
 		matches.sort((a, b) => b.removedAt!.getTime() - a.removedAt!.getTime())[0] ??
 		null
 	);
+}
+
+/**
+ * Whether a teacher's qualifications let them take a student on a course:
+ * Teacher, or Teacher and Evaluator. Custom Training has no qualification of
+ * its own, so any teacher may be given it.
+ */
+export function mayTeach(course: string, levels: ReadonlyMap<string, string> | undefined): boolean {
+	if (findCourse(course)?.examOptional) return true;
+	const level = levels?.get(course);
+	return level === 'teacher' || level === 'evaluator';
+}
+
+/** Why a teacher may not teach a student: off the roster or on LOA, the student themselves, or unqualified. */
+export type TeachRefusal = 'unavailable' | 'self' | 'not-qualified';
+
+/**
+ * Who may teach a student on a course, the one rule: a teacher on the roster
+ * and active (not on LOA), who is not the student, and who may teach the
+ * course (`mayTeach`). Null when they may. Giving a student a teacher asks it,
+ * and so does every teacher reaching a student (`mayOpenRequest`).
+ */
+export function teachRefusal(
+	student: { cid: string; course: string },
+	teacher: { cid: string; status: string; removedAt: Date | null },
+	levels: ReadonlyMap<string, string> | undefined
+): TeachRefusal | null {
+	if (teacher.removedAt !== null || teacher.status !== 'active') return 'unavailable';
+	if (student.cid === teacher.cid) return 'self';
+	if (!mayTeach(student.course, levels)) return 'not-qualified';
+	return null;
+}
+
+/**
+ * Whether this teacher may open a student's request: they may teach its
+ * student (`teachRefusal`), and it is at In Training, Rating Exam or Needs
+ * CATP and not withdrawn.
+ *
+ * The one rule for a teacher reaching a student, whoever the card names: any
+ * teacher who may teach the course may cover.
+ */
+export function mayOpenRequest(
+	request: { cid: string; course: string; status: string; withdrawnAt?: Date | null },
+	teacher: { cid: string; status: string; removedAt: Date | null },
+	levels: ReadonlyMap<string, QualificationLevel>
+): boolean {
+	if (request.withdrawnAt) return false;
+	if (!(ASSIGNED_STATUSES as readonly string[]).includes(request.status)) return false;
+	return teachRefusal(request, teacher, levels) === null;
 }
 
 /** Guards against a typo like 30 for 3; no real teacher is near it. */

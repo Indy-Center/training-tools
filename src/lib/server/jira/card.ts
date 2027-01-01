@@ -1,12 +1,13 @@
 import { CARD_DATE_FIELDS, type Card, type CardDateKey } from '$lib/card-page';
 import { jiraRequest, type JiraConfig } from './client';
 import { JIRA_FIELDS } from './fields';
-import { parseJiraTimestamp, RE_INSTRUCTOR_FIELD, TEACHER_FIELD, textareaText } from './status';
+import { RE_INSTRUCTOR_FIELD, TEACHER_FIELD } from './status';
 
 /**
- * One TRK card as a training admin sees it on `/admin/cards/{key}`: where it
- * is, who is on it, its dates, the moves Jira offers it now and its latest
- * comments. Every read is live; nothing here is kept on our row.
+ * One TRK card as a training admin sees it on its request's page
+ * (`/students/{cid}/enrollments/{key}`): where it is, who is on it, its dates
+ * and the moves Jira offers it now. Every read is live; nothing here is kept
+ * on our row.
  *
  * See decisions/0040-admins-act-in-the-app-the-board-stays.md
  */
@@ -101,52 +102,4 @@ export async function fetchTransitions(
 		{ method: 'GET' }
 	);
 	return distinctTransitions(transitions ?? []);
-}
-
-export type CardComment = {
-	id: string;
-	/** Jira's display name for whoever wrote it. The app's own are the API account. */
-	author: string | null;
-	/** Jira's timestamp, e.g. `2026-10-02T10:00:00.000-0400`. */
-	created: string | null;
-	text: string;
-};
-
-type JiraComment = {
-	id?: string;
-	author?: { displayName?: string } | null;
-	created?: string;
-	body?: unknown;
-};
-
-/** A comment's time, for ordering; one Jira gave none sorts last. */
-const time = (created: string | null) => parseJiraTimestamp(created)?.getTime() ?? 0;
-
-/** How many comments the card page shows. */
-export const LATEST_COMMENTS = 5;
-
-/**
- * The card's newest comments, newest first, as plain text. Asked of Jira
- * newest first, and sorted again here so the order does not rest on it.
- * Throws JiraError.
- */
-export async function fetchLatestComments(
-	config: JiraConfig,
-	issueKey: string
-): Promise<CardComment[]> {
-	const { comments } = await jiraRequest<{ comments?: JiraComment[] }>(
-		config,
-		`/issue/${encodeURIComponent(issueKey)}/comment?orderBy=-created&maxResults=${LATEST_COMMENTS}`,
-		{ method: 'GET' }
-	);
-
-	return (comments ?? [])
-		.map((comment) => ({
-			id: comment.id ?? '',
-			author: comment.author?.displayName?.trim() || null,
-			created: comment.created ?? null,
-			text: textareaText(comment.body) ?? ''
-		}))
-		.sort((a, b) => time(b.created) - time(a.created))
-		.slice(0, LATEST_COMMENTS);
 }

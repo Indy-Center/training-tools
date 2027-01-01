@@ -103,6 +103,8 @@ export type TeacherWithInitials = Omit<Teacher, 'initials'> & {
 	sharedInitials: SharedInitials | null;
 	/** Identity's preferred name, for their room. */
 	preferredName: string | null;
+	/** Identity's pronouns, for their students; null when not set or not read. */
+	pronouns: string | null;
 };
 
 export type TeachersRead = {
@@ -165,7 +167,8 @@ export async function readTeachers(db: Database, reads: IdentityReads): Promise<
 				initials,
 				labelInitials: row.removedAt === null ? initials : pair,
 				sharedInitials: held,
-				preferredName: identity(row.cid)?.preferredName ?? null
+				preferredName: identity(row.cid)?.preferredName ?? null,
+				pronouns: identity(row.cid)?.pronouns ?? null
 			};
 		}),
 		unknown: rows.filter((row) => answers.get(row.cid) === 'unknown').map((row) => row.cid),

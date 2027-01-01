@@ -6,6 +6,12 @@ import { COURSE_CODES } from '$lib/courses';
 export type Enrollment = InferSelectModel<typeof enrollmentsTable>;
 export type InsertEnrollment = InferInsertModel<typeof enrollmentsTable>;
 
+/**
+ * A teacher a training admin allowed to examine this request, over 40% of the
+ * training or not: their CID, who allowed them (a CID) and when (epoch ms).
+ */
+export type AllowedExaminer = { cid: string; by: string; at: number };
+
 /** How the student wants training staff to reach them. */
 export const NOTIFICATION_PREFERENCES = ['discord', 'email'] as const;
 export type NotificationPreference = (typeof NOTIFICATION_PREFERENCES)[number];
@@ -132,6 +138,12 @@ export const enrollmentsTable = sqliteTable(
 		agreedTermsVersion: text('agreed_terms_version'),
 
 		/**
+		 * Who enrolled the student, by name, when staff did it for them; null for
+		 * the student's own. Kept so the card says so however late it is filed.
+		 */
+		enrolledBy: text('enrolled_by'),
+
+		/**
 		 * The course we suggested, when it differs from the one they chose.
 		 *
 		 * Null when they took the suggestion, or when we had none. Only the
@@ -160,6 +172,17 @@ export const enrollmentsTable = sqliteTable(
 		 * examines. Null until staff assign someone.
 		 */
 		reInstructor: text('re_instructor'),
+		/**
+		 * The CID behind `teacher` and `reInstructor`, held when this app wrote the
+		 * name on the card: an assignment or a change of teacher, and an exam's
+		 * claim. Initials aren't unique, so the CID says whose the card is where
+		 * one is held. Cleared when the app takes the name off (a release) and by
+		 * a change of course. Null for a name typed on the board, and for requests
+		 * from before the columns. See
+		 * `$lib/server/enrollments/held-cids.ts`.
+		 */
+		teacherCid: text('teacher_cid'),
+		reInstructorCid: text('re_instructor_cid'),
 		/**
 		 * The VATUSA written course for this rating: the day it was assigned and
 		 * the day it was passed, as the TRK card holds them (`YYYY-MM-DD`; Jira's
@@ -250,6 +273,83 @@ export const enrollmentsTable = sqliteTable(
 		 */
 		ctrsCheckedAt: integer('ctrs_checked_at', { mode: 'timestamp' }),
 
+		/**
+		 * The course edition this request's student is taught and graded on: the
+		 * CMS's id for it, and its number. Kept the first time the card is read as
+		 * In Training with a teacher while the course is switched on for
+		 * gradesheets, and never changed or cleared after. Having one is what makes
+		 * the student a gradesheet student (`isGradesheetStudent()` in
+		 * `$lib/gradesheet-student.ts`). See `$lib/server/enrollments/edition.ts`.
+		 */
+		editionId: text('edition_id'),
+		editionNumber: integer('edition_number'),
+		/**
+		 * Set while the request is owed an edition: the read that should have kept
+		 * one marks it, and it is cleared in the write that keeps the edition. The
+		 * `owed editions` job fills those the CMS could not be read for.
+		 */
+		editionOwedAt: integer('edition_owed_at', { mode: 'timestamp' }),
+		/**
+		 * The day a teacher was assigned (`YYYY-MM-DD`): the card's `Teacher
+		 * Assigned`, read with the rest of the card, or the facility day the card
+		 * was seen to move into In Training when the card's was empty then. The
+		 * first value is kept. Null for a row closed before it was ever read.
+		 */
+		teacherAssignedOn: text('teacher_assigned_on'),
+		/**
+		 * The facility day (`YYYY-MM-DD`) the card was first read at Needs CATP.
+		 * Gradesheets end for this request then, for good.
+		 */
+		gradesheetsEndedOn: text('gradesheets_ended_on'),
+		/**
+		 * The card's `RE Failed` (`YYYY-MM-DD`): the day of the latest failed
+		 * rating exam, as each read of the card has it. The student's timeline
+		 * shows it at Needs CATP.
+		 */
+		reFailedOn: text('re_failed_on'),
+		/**
+		 * The lesson plans this request's student has passed, by plan id, each
+		 * with the id of the gradesheet that earned it (`standing()` in
+		 * `$lib/passing`). Recorded when a lesson is filed and kept: a pass is
+		 * never taken away by a later filing. Null until a lesson is filed. Which
+		 * of them count is `countingPasses()`'s to say.
+		 */
+		lessonPasses: text('lesson_passes', { mode: 'json' }).$type<Record<string, string>>(),
+		/**
+		 * The student's next lesson plan, by its id in the kept edition, as the
+		 * teacher who last filed a lesson chose it at Finish. Null until then, or
+		 * when none was chosen.
+		 */
+		nextLessonPlanId: text('next_lesson_plan_id'),
+		/**
+		 * **Placing** (`$lib/server/enrollments/placing.ts`): the lesson plan of the
+		 * kept edition staff last placed the student at, why (staff only), who
+		 * placed them (a CID) and when. Null until placed. Placing again replaces
+		 * all four.
+		 */
+		placedPlanId: text('placed_plan_id'),
+		placedReason: text('placed_reason'),
+		placedBy: text('placed_by'),
+		placedAt: integer('placed_at', { mode: 'timestamp' }),
+		/**
+		 * The lesson plans the latest placing credited, by id: every one of the
+		 * edition before the plan placed at that is not an exam. Credited plans
+		 * count as settled beside `lessonPasses`, which placing never touches.
+		 */
+		creditedPlanIds: text('credited_plan_ids', { mode: 'json' }).$type<string[]>(),
+		/**
+		 * The teachers a training admin allowed to examine at Rating Exam
+		 * (`mayExamine()` in `$lib/server/enrollments/examiners.ts`, decisions/0049),
+		 * each with who and when. Null or empty when none. Cleared when the card
+		 * leaves Rating Exam (`clearAllowedExaminers()`).
+		 */
+		allowedExaminers: text('allowed_examiners', { mode: 'json' }).$type<AllowedExaminer[]>(),
+		/**
+		 * The request's revision, moved on by one with each placing. A placing
+		 * carries the revision it was made from and is refused when it has moved.
+		 */
+		revision: integer('revision').notNull().default(0),
+
 		createdAt: integer('created_at', { mode: 'timestamp' })
 			.notNull()
 			.default(sql`(unixepoch())`),
@@ -283,7 +383,7 @@ export const enrollmentsTable = sqliteTable(
 		 *
 		 * The request is **in its restore window** while `rosterRemovedAt` is set
 		 * and `restoreClosedAt` is null. It still counts as open then, so the
-		 * student cannot file another (`getOpenEnrollment()`). Not served by RPC.
+		 * student cannot file another (`ownStanding()`). Not served by RPC.
 		 */
 		rosterRemovedAt: integer('roster_removed_at', { mode: 'timestamp' }),
 		rosterRemovedFrom: text('roster_removed_from', { enum: ROSTER_REMOVABLE_STATUSES }),

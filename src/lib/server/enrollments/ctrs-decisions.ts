@@ -13,7 +13,10 @@ import {
 	recordFacilityDay,
 	type CtrsRecord
 } from '$lib/server/ctrs-records';
-import { isAssignedTo } from '$lib/teachers';
+import { isGradesheetStudent } from '$lib/gradesheet-student';
+import { isTheirs } from '$lib/teachers';
+import { mayExamine } from './examiners';
+import type { TrainingShares } from './training-share';
 
 /**
  * What the CTRS read-back does with a card, given ZID's records for its student.
@@ -41,20 +44,32 @@ type Tell<Reason> = {
 	reason: Reason;
 	record: CtrsRecord;
 	instructorCid: string | null;
+	/** The instructor's share of the training, for `over`. */
+	percent?: number;
 };
 
 /** As much of a request as the Rating Exam rule reads. */
 export type ExamCard = Pick<
 	Enrollment,
-	'course' | 'teacher' | 'reInstructor' | 'statusSince' | 'ctrsNotice'
->;
+	| 'cid'
+	| 'course'
+	| 'teacher'
+	| 'teacherCid'
+	| 'reInstructor'
+	| 'reInstructorCid'
+	| 'statusSince'
+	| 'ctrsNotice'
+> &
+	Partial<Pick<Enrollment, 'allowedExaminers'>>;
 
 /**
- * `teacher`: filed by the student's teacher. `no-instructor`: VATUSA names
- * nobody, so who examined can't be checked. `unclear-course`: Custom Training
- * with another open card.
+ * `teacher`: filed by the student's teacher, where the shares can't be told.
+ * `over`: filed by someone who gave more than 40% of the training (the
+ * decision carries their `percent`). `no-instructor`: VATUSA names nobody, so
+ * who examined can't be checked. `unclear-course`: Custom Training with
+ * another open card.
  */
-export type RatingExamTellReason = 'teacher' | 'no-instructor' | 'unclear-course';
+export type RatingExamTellReason = 'teacher' | 'over' | 'no-instructor' | 'unclear-course';
 
 export type RatingExamDecision =
 	| { action: 'nothing' }
@@ -127,25 +142,33 @@ function tellOnce<Reason extends string>(
  *   card (`otherOpenCards` false). Otherwise the course is unclear: told.
  * - A record that names no instructor moves nothing: whether the examiner was
  *   the teacher can't be checked. Told.
- * - A record whose instructor is the student's teacher on the card moves
- *   nothing (0021: the examiner is never the teacher): told.
+ * - A record whose instructor may not examine moves nothing (decisions/0049,
+ *   the 40% rule, by `shares`: the read-back's own read of the records): one
+ *   who gave more than 40% of the training, or, where that can't be told, the
+ *   student's teacher on the card. Told.
  * - Each record is told once: not again while `ctrsNotice` holds its id. A
  *   Custom Training card never acts on a record whose id it holds.
  */
-export function decideRatingExam(input: {
+export async function decideRatingExam(input: {
 	card: ExamCard;
 	records: readonly CtrsRecord[];
 	teachers: readonly RosterTeacher[];
 	otherOpenCards: boolean;
-}): RatingExamDecision {
-	const { card, records, teachers, otherOpenCards } = input;
+	shares: TrainingShares;
+}): Promise<RatingExamDecision> {
+	const { card, records, teachers, otherOpenCards, shares } = input;
 	const found = match(card, records, teachers, [OTS_PASSED, OTS_NOT_PASSED]);
 	if (!found) return NOTHING;
 	const { record, instructor } = found;
 
 	if (card.course === 'CUSTOM' && otherOpenCards) return tellOnce(found, 'unclear-course');
 	if (!instructor) return tellOnce(found, 'no-instructor');
-	if (isAssignedTo(card.teacher, instructor)) return tellOnce(found, 'teacher');
+	const answer = await mayExamine(card, { part: 'teacher-only', teacher: instructor }, shares);
+	if (!answer.ok) {
+		if (answer.reason !== 'over') return tellOnce(found, 'teacher');
+		const told = tellOnce(found, 'over');
+		return told.action === 'tell' ? { ...told, percent: answer.percent } : told;
+	}
 
 	const onCard = card.reInstructor?.trim();
 	const examiner: ExamExaminer = !onCard
@@ -157,7 +180,7 @@ export function decideRatingExam(input: {
 					VATUSA_EXAMINER
 				]
 			}
-		: isAssignedTo(onCard, instructor)
+		: isTheirs(card, 'examiner', instructor)
 			? { kind: 'same' }
 			: { kind: 'named', examiner: onCard };
 
@@ -173,14 +196,25 @@ export function decideRatingExam(input: {
 }
 
 /** As much of a request as the In Training rule reads. */
-export type RecommendCard = Pick<Enrollment, 'course' | 'teacher' | 'statusSince' | 'ctrsNotice'>;
+export type RecommendCard = Pick<
+	Enrollment,
+	| 'course'
+	| 'teacher'
+	| 'teacherCid'
+	| 'statusSince'
+	| 'ctrsNotice'
+	| 'editionId'
+	| 'gradesheetsEndedOn'
+>;
 
 /**
- * `not-teacher`: filed by someone else. `no-instructor`: VATUSA names nobody.
- * `no-teacher`: the card has no teacher. `unclear-course`: Custom Training with
- * another open card.
+ * `gradesheets`: the student is on gradesheets, whose course only their
+ * teacher ends, here. `not-teacher`: filed by someone else. `no-instructor`:
+ * VATUSA names nobody. `no-teacher`: the card has no teacher.
+ * `unclear-course`: Custom Training with another open card.
  */
-export type RecommendTellReason = 'not-teacher' | 'no-instructor' | 'no-teacher' | 'unclear-course';
+export type RecommendTellReason =
+	'gradesheets' | 'not-teacher' | 'no-instructor' | 'no-teacher' | 'unclear-course';
 
 export type RecommendDecision =
 	| { action: 'nothing' }
@@ -199,9 +233,16 @@ export type RecommendDecision =
  *
  * - Matched as for the exam half: the course's position type, or any type for
  *   Custom Training while it is the student's only open card.
+ * - A gradesheet student's Recommend moves nothing, whoever filed it: their
+ *   course ends only from here, once every lesson plan is passed
+ *   (decisions/0049). Told. After their gradesheets ended (Needs CATP), the
+ *   rest holds as for anyone.
  * - Only the card's own teacher's Recommend moves it. A record by anyone else,
  *   by nobody VATUSA names, or on a card with no teacher, is told.
  * - Each record is told once: not again while `ctrsNotice` holds its id.
+ *
+ * Records a gradesheet filed are left out before this is asked
+ * (`./ctrs-read-back.ts`).
  */
 export function decideRecommend(input: {
 	card: RecommendCard;
@@ -214,10 +255,13 @@ export function decideRecommend(input: {
 	if (!found) return NOTHING;
 	const { record, instructor } = found;
 
+	if (isGradesheetStudent(card) && card.gradesheetsEndedOn === null) {
+		return tellOnce(found, 'gradesheets');
+	}
 	if (card.course === 'CUSTOM' && otherOpenCards) return tellOnce(found, 'unclear-course');
 	if (!card.teacher?.trim()) return tellOnce(found, 'no-teacher');
 	if (!instructor) return tellOnce(found, 'no-instructor');
-	if (!isAssignedTo(card.teacher, instructor)) return tellOnce(found, 'not-teacher');
+	if (!isTheirs(card, 'teacher', instructor)) return tellOnce(found, 'not-teacher');
 
 	return {
 		action: 'act',

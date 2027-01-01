@@ -18,6 +18,8 @@ export type User = {
 	/** Their VATSIM email. */
 	email: string | null;
 	operatingInitials: string | null;
+	/** The Discord account they linked on their Indy Center profile, by its id. */
+	discordId: string | null;
 };
 
 export type Session = {
@@ -50,9 +52,14 @@ const RATING_IDS = new Map([
 	['ADM', 12]
 ]);
 
+/** VATSIM's id for a rating code such as `S2`, or null for one it doesn't know. */
+export function ratingId(code: string): number | null {
+	return RATING_IDS.get(code) ?? null;
+}
+
 /** VATSIM's id for their rating, or null when it is unknown. */
 export function atcRatingId(user: User): number | null {
-	return RATING_IDS.get(user.rating ?? '') ?? null;
+	return ratingId(user.rating ?? '');
 }
 
 /** True when VATSIM places them in the VATUSA division. False when it didn't say. */

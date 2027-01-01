@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildDirectMessage, buildMessage } from './message';
 import {
 	notify,
@@ -19,8 +19,6 @@ const notice: Notice = {
 	summary: 'For your information.',
 	fields: [{ label: 'Teacher', value: 'Jo Rivera (JR)' }]
 };
-
-afterEach(() => vi.restoreAllMocks());
 
 describe('buildMessage', () => {
 	it("goes to the audience's channel on Larry", () => {
@@ -77,7 +75,6 @@ describe('buildMessage', () => {
 
 describe('notify', () => {
 	it('skips quietly when there is no Larry binding', async () => {
-		vi.spyOn(console, 'warn').mockImplementation(() => {});
 		expect(await notify({}, notice)).toBe('skipped');
 	});
 
@@ -92,7 +89,6 @@ describe('notify', () => {
 
 	// A notification must never be why a save fails.
 	it('never throws, whatever Larry does', async () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const refusing = {
 			LARRY: { enqueue: vi.fn().mockRejectedValue(new Error('Unknown channel')) }
 		};
@@ -139,14 +135,12 @@ describe('notifyDirect', () => {
 
 	// larry throws when identity or VATUSA cannot be asked about the CID.
 	it('reports a failure rather than throwing', async () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const enqueueDirect = vi.fn().mockRejectedValue(new Error('identity is down'));
 
 		expect(await notifyDirect(env({ enqueueDirect }), STUDENT, message)).toBe('failed');
 	});
 
 	it('skips quietly when there is no Larry binding', async () => {
-		vi.spyOn(console, 'warn').mockImplementation(() => {});
 		expect(await notifyDirect({}, STUDENT, message)).toBe('skipped');
 	});
 });
@@ -176,7 +170,6 @@ describe('notifyTracked', () => {
 
 	// It still has to arrive; it just cannot be changed afterwards.
 	it('queues it instead when it cannot be posted now, with no message to track', async () => {
-		vi.spyOn(console, 'warn').mockImplementation(() => {});
 		const send = vi.fn().mockRejectedValue(new Error('rate limited'));
 		const enqueue = vi.fn().mockResolvedValue(undefined);
 
@@ -188,7 +181,6 @@ describe('notifyTracked', () => {
 	});
 
 	it('skips quietly when there is no Larry binding', async () => {
-		vi.spyOn(console, 'warn').mockImplementation(() => {});
 		expect(await notifyTracked({}, notice)).toEqual({ outcome: 'skipped', messageId: null });
 	});
 });
@@ -221,8 +213,6 @@ describe('notifyEdit and notifyDelete', () => {
 
 	// A Larry that is still on 1.1.0 has neither method.
 	it('reports a failure rather than throwing when Larry cannot do it', async () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
-
 		expect(await notifyEdit(env({}), '555', notice)).toBe('failed');
 		expect(await notifyDelete(env({}), 'instructors', '555')).toBe('failed');
 	});

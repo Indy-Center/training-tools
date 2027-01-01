@@ -1,4 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Database } from '$lib/server/db';
+import { formEvent, loadEvent } from '$lib/testing/event';
+import { testDb } from '$lib/server/test-db';
+import { certificationsTable } from '$lib/db/schema/certifications';
+import { enrollmentsTable, type InsertEnrollment } from '$lib/db/schema/enrollments';
+import { cookieJar, identityBeside, testSession } from '$lib/testing/identity';
+import { routeFetch } from '$lib/testing/fetch';
+import { fakeBoard, JIRA_ENV } from '$lib/testing/jira';
+import { seedStudent } from '$lib/testing/seed';
 import { describeNamedActions } from '$lib/testing/named-actions';
 import { Role } from '$lib/utils/permissions';
 import { actions, load } from './+page.server';
@@ -21,5 +30,182 @@ describe('/admin/audit access', () => {
 	it('checks again in the action', async () => {
 		const event = { locals: notAdmin } as unknown as Parameters<typeof actions.complete>[0];
 		await expect(async () => actions.complete(event)).rejects.toMatchObject(home);
+	});
+});
+
+const APPLIED = new Date('2026-11-28T17:00:00Z');
+const admin = testSession({ cid: '9990002', name: 'Rae Auditor' }, [Role.ADMIN]);
+
+let db: Database;
+
+beforeEach(() => {
+	db = testDb();
+});
+
+/** Avery Quill's A-GC request, at Audit with its certification applied unless told otherwise. */
+async function waiting(request: Partial<InsertEnrollment> = {}) {
+	await seedStudent(db, {
+		member: { cid: '1000200', firstName: 'Avery', lastName: 'Quill' },
+		request: {
+			id: 'req-7',
+			cid: '1000200',
+			course: 'A-GC',
+			status: 'certification-update',
+			teacher: 'ST',
+			reInstructor: null,
+			submittedName: 'Avery Quill',
+			jiraIssueKey: 'TRK-70',
+			certificationAppliedAt: APPLIED,
+			...request
+		}
+	});
+}
+
+function complete(id: string, jar = cookieJar()) {
+	return formEvent<Parameters<typeof actions.complete>[0]>(
+		{ id },
+		{ db, session: admin, env: JIRA_ENV, cookies: jar.cookies }
+	);
+}
+
+describe('/admin/audit load', () => {
+	it('lists each waiting request with what the student now holds', async () => {
+		await waiting({ jiraIssueKey: null, reInstructor: 'EX' });
+		await db.insert(certificationsTable).values([
+			{ id: 'c1', cid: '1000200', code: 'S-GC', kind: 'certification', grantBasis: 'manual' },
+			{ id: 'c2', cid: '1000200', code: 'A-GC', kind: 'certification', grantBasis: 'manual' },
+			{ id: 'c3', cid: '1000200', code: 'T2-CTR', kind: 'endorsement', grantBasis: 'manual' },
+			{ id: 'c4', cid: '1000200', code: 'S-LC', kind: 'endorsement', grantBasis: 'manual' }
+		]);
+
+		const data = await load(loadEvent({ db, session: admin, env: {} }));
+
+		expect(data).toEqual({
+			requests: [
+				{
+					id: 'req-7',
+					cid: '1000200',
+					issueKey: null,
+					name: 'Avery Quill',
+					course: 'A-GC',
+					teacher: 'ST',
+					examiner: 'EX',
+					certification: 'A-GC',
+					endorsements: ['S-LC', 'T2-CTR'],
+					appliedAt: APPLIED,
+					missing: []
+				}
+			]
+		});
+	});
+
+	it('still lists a request at Audit when its student has a newer one open', async () => {
+		await waiting({ jiraIssueKey: null });
+		await db.insert(enrollmentsTable).values({
+			id: 'req-8',
+			cid: '1000200',
+			course: 'S-LC',
+			status: 'waitlist',
+			submittedName: 'Avery Quill',
+			createdAt: new Date('2026-11-29T12:00:00Z')
+		});
+
+		const data = await load(loadEvent({ db, session: admin, env: {} }));
+
+		expect(data).toMatchObject({ requests: [{ id: 'req-7' }] });
+		expect((data as { requests: unknown[] }).requests).toHaveLength(1);
+	});
+
+	it('names what a held card lacks, with nothing applied and nothing held', async () => {
+		await waiting({
+			certificationAppliedAt: null,
+			certificationHold: 'training-completed,re-instructor'
+		});
+
+		const data = await load(loadEvent({ db, session: admin, env: {} }));
+
+		expect(data).toEqual({
+			requests: [
+				expect.objectContaining({
+					id: 'req-7',
+					issueKey: 'TRK-70',
+					certification: null,
+					endorsements: [],
+					appliedAt: null,
+					missing: ['Training Completed', 'RE Instructor']
+				})
+			]
+		});
+	});
+});
+
+describe('/admin/audit ?/complete', () => {
+	it('moves the card to Completed and says so in a toast', async () => {
+		await waiting();
+		const trk = fakeBoard({ 'TRK-70': { status: 'Audit' } });
+		vi.stubGlobal('fetch', identityBeside(routeFetch(trk)).fetch);
+		const jar = cookieJar();
+
+		const result = await actions.complete(complete('req-7', jar));
+
+		expect(result).toBeUndefined();
+		expect(trk.moves()).toEqual([{ issue: 'TRK-70', id: '16', to: 'Completed' }]);
+		expect(jar.toasts()).toEqual([
+			expect.objectContaining({ level: 'success', message: 'Audit complete for Avery Quill.' })
+		]);
+	});
+
+	it('refuses a request no longer waiting', async () => {
+		await waiting({ status: 'completed' });
+
+		expect(await actions.complete(complete('req-7'))).toMatchObject({
+			status: 409,
+			data: { auditError: 'That request is no longer waiting for an audit.' }
+		});
+	});
+
+	it('refuses a held request, naming what the card lacks', async () => {
+		await waiting({
+			certificationAppliedAt: null,
+			certificationHold: 'training-completed,re-completed'
+		});
+
+		expect(await actions.complete(complete('req-7'))).toMatchObject({
+			status: 409,
+			data: {
+				auditError:
+					'The certification for this request is on hold: the card is missing Training Completed, RE Completed.'
+			}
+		});
+	});
+
+	it('refuses before the certification is applied, pointing at Health', async () => {
+		await waiting({ certificationAppliedAt: null });
+
+		expect(await actions.complete(complete('req-7'))).toMatchObject({
+			status: 409,
+			data: {
+				auditError:
+					'The certification for this request has not been applied yet. It is retried every 10 minutes; if it stays like this, check Health.'
+			}
+		});
+	});
+
+	it("passes on Jira's refusal and raises no toast", async () => {
+		await waiting();
+		const trk = fakeBoard({ 'TRK-70': { status: 'Audit' } });
+		trk.refuseMoves();
+		vi.stubGlobal('fetch', identityBeside(routeFetch(trk)).fetch);
+		const jar = cookieJar();
+
+		expect(await actions.complete(complete('req-7', jar))).toMatchObject({
+			status: 502,
+			data: {
+				auditError:
+					'Jira would not accept that for TRK-70, so nothing has changed. A training admin can see why on the card.'
+			}
+		});
+		expect(trk.moves()).toEqual([]);
+		expect(jar.toasts()).toEqual([]);
 	});
 });

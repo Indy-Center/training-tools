@@ -1,0 +1,1 @@
+ALTER TABLE `gradesheets` ADD `vatusa_alerted_at` integer;

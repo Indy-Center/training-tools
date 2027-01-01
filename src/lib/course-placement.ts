@@ -152,15 +152,6 @@ function suggestPlacement(input: PlacementInput): Omit<Placement, 'options'> {
 	};
 }
 
-/** Whether the student picked something other than what we suggested. */
-export function divergesFromSuggestion(
-	placement: Placement,
-	chosen: string | null | undefined
-): boolean {
-	if (!placement.suggested || !chosen) return false;
-	return placement.suggested !== chosen;
-}
-
 /** Human label for a course code, for the divergence note sent to staff. */
 export function credentialName(code: string): string {
 	return findCredential(code)?.name ?? code;

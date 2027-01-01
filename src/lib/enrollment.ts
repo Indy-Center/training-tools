@@ -12,6 +12,28 @@ import { NOTIFICATION_PREFERENCES, type NotificationPreference } from '$lib/db/s
 /** Long enough for "weeknights after 7pm eastern, most weekends", short enough to stay a Jira field. */
 export const AVAILABILITY_MAX_LENGTH = 1000;
 
+/**
+ * The statuses a request's availability can be edited at: from the waitlist until
+ * training ends. Paused or closed requests are never offered it.
+ */
+export const AVAILABILITY_STATUSES = ['waitlist', 'in-training', 'needs-catp'] as const;
+
+export function mayEditAvailability(request: { status: string }): boolean {
+	return (AVAILABILITY_STATUSES as readonly string[]).includes(request.status);
+}
+
+/** What someone typed as their availability: trimmed, required, at most 1,000 characters. */
+export function validateAvailability(
+	input: unknown
+): { ok: true; value: string } | { ok: false; error: string } {
+	const value = typeof input === 'string' ? input.trim() : '';
+	if (!value) return { ok: false, error: 'Tell us roughly when you are available to train.' };
+	if (value.length > AVAILABILITY_MAX_LENGTH) {
+		return { ok: false, error: `Keep this under ${AVAILABILITY_MAX_LENGTH} characters.` };
+	}
+	return { ok: true, value };
+}
+
 export type EnrollmentInput = {
 	course?: unknown;
 	notificationPreference?: unknown;
@@ -46,12 +68,9 @@ export function validateEnrollment(input: EnrollmentInput): EnrollmentValidation
 		errors.notificationPreference = 'Choose how training staff should contact you.';
 	}
 
-	const availability = typeof input.availability === 'string' ? input.availability.trim() : '';
-	if (!availability) {
-		errors.availability = 'Tell us roughly when you are available to train.';
-	} else if (availability.length > AVAILABILITY_MAX_LENGTH) {
-		errors.availability = `Keep this under ${AVAILABILITY_MAX_LENGTH} characters.`;
-	}
+	const typed = validateAvailability(input.availability);
+	const availability = typed.ok ? typed.value : '';
+	if (!typed.ok) errors.availability = typed.error;
 
 	if (Object.keys(errors).length > 0) return { ok: false, errors };
 

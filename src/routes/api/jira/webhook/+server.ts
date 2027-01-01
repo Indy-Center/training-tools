@@ -6,6 +6,7 @@ import {
 	dateCardMove,
 	applyPendingCertificationUpdates,
 	clearReturnedExaminers,
+	keepOwedEdition,
 	processRosterRemovals,
 	syncEnrollmentIssue
 } from '$lib/server/enrollments';
@@ -46,7 +47,7 @@ import type { RequestHandler } from './$types';
  *
  * The 10-minute sweep catches anything that runs out of retries.
  *
- * Each verified delivery is also recorded for `/admin`, off the response path.
+ * Each verified delivery is also recorded in `job_health`, off the response path.
  * Unverified requests are not: the endpoint is public, and a row anyone can
  * write to says nothing about whether Jira is reaching us.
  * See decisions/0014-enrollment-status-from-jira.md
@@ -95,13 +96,25 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 		let outcome: string;
 
 		if (delivery.issue) {
-			const applied = await applyIssueMove(locals.db, delivery.issue, delivery.observedAt);
+			const applied = await applyIssueMove(
+				locals.db,
+				delivery.issue,
+				delivery.observedAt,
+				new Date(),
+				identityReads(env)
+			);
 			outcome = applied.outcome;
 			// A card seen to change status gets the dates the move calls for. Off
 			// the response path, like everything else that calls Jira.
 			platform?.ctx?.waitUntil(dateCardMove(env, delivery.issue, applied.moved));
 			// A new teacher or status can change the student's groups: larry is told now.
 			if (applied.regrouped) platform?.ctx?.waitUntil(syncMembers(env, [applied.regrouped]));
+			// A first assignment on a gradesheets course keeps the course's current
+			// edition. Off the response path: it reads the CMS, and the cron fills
+			// what this leaves owed.
+			if (applied.owesEdition) {
+				platform?.ctx?.waitUntil(keepOwedEdition(env, locals.db, applied.owesEdition, new Date()));
+			}
 		} else {
 			const result = await syncEnrollmentIssue(locals.db, env, delivery.key);
 			if (!result.ok) {
@@ -126,9 +139,10 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 		// "failed" for the same delivery, and the tech team is told when the
 		// webhook starts failing, not at every card moved while it does.
 		const delivered = { ok: true, summary: { issue: delivery.key, outcome } } as const;
-		// A delivery that changed no card asks identity nothing, so it can't say
-		// initials are readable again: a failure recorded for that stands, and
-		// this delivery goes unrecorded, until a card's change reads them.
+		// A delivery that changed no card runs none of the passes that need every
+		// teacher's initials, so it can't say they are readable again: a failure
+		// recorded for that stands, and this delivery goes unrecorded, until a
+		// card's change reads them.
 		if (outcome !== 'updated') record(delivered, { keepsFailure: isInitialsUnavailableError });
 
 		// A card that has just reached Certification Update — by any hand — gets

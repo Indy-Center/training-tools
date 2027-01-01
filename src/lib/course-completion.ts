@@ -5,11 +5,11 @@
  * Pure, like `$lib/training-flow.ts`, so every rule is testable without Jira or
  * a database. The Jira writes are in `$lib/server/enrollments/completion.ts`.
  *
- *   In Training ──teacher: training complete──┬─(course has a rating exam)─> Rating Exam
+ *   In Training ──teacher: training complete──┬─(rating exam, rating not held)> Rating Exam
  *        ▲                                    │                                   │
  *        │                                    │        examiner: claim, then passed │ not passed
  *        │                                    │                                   │      │
- *        │                                    └─(no exam)──> Certification Update <┘      ▼
+ *        │                                    └─(otherwise)> Certification Update <┘      ▼
  *        │                                                          │                Needs CATP
  *        │                                         certification applied automatically    │
  *        │                                                          │                     │
@@ -20,40 +20,49 @@
  */
 import { canHold, findCredential, highestCertification } from './certifications';
 import { findCourse } from './courses';
-import { hasEvaluation, isAssignedTo, type QualificationLevel } from './teachers';
+import { hasEvaluation, isTheirs, RATING_EXAMS } from './teachers';
+import { ratingId } from './user';
 
 export type AfterTraining = 'rating-exam' | 'certification-update';
 
-/** Where a course goes when its teacher marks the training complete. */
-export function afterTraining(course: string): AfterTraining {
-	return hasEvaluation(course) ? 'rating-exam' : 'certification-update';
+/**
+ * Whether a student already holds the rating a course's exam examines for.
+ *
+ * `held` is the VATSIM rating id on their active roster row
+ * (`heldRating()` in `$lib/server/enrollments/held-rating`), or null when they
+ * have no such row or it couldn't be read: that is not held. A rating above
+ * the exam's holds it too, SUP and ADM among them. Never true for a course
+ * with no rating exam of its own, Custom Training included.
+ */
+export function holdsExamRating(course: string, held: number | null): boolean {
+	const examined = ratingId(RATING_EXAMS[course as keyof typeof RATING_EXAMS] ?? '');
+	return examined !== null && held !== null && held >= examined;
+}
+
+/** What a teacher is told who asks for a rating exam for a student `holdsExamRating()`. */
+export const NO_EXAM_FOR_A_HOLDER =
+	'They already hold the rating this course examines for, so there is no rating exam.';
+
+/**
+ * Where a course goes when its teacher marks the training complete: to its
+ * rating exam, unless it has none or the student already holds the rating.
+ */
+export function afterTraining(course: string, held: number | null): AfterTraining {
+	return hasEvaluation(course) && !holdsExamRating(course, held)
+		? 'rating-exam'
+		: 'certification-update';
 }
 
 /**
  * Everywhere a course may go when its teacher marks the training complete.
  *
- * One answer for the six standard courses. Two for a course whose exam is
- * optional (Custom Training): the teacher chooses, because only they know
- * whether what they taught needs examining.
+ * One answer for the six standard courses, by what the student holds. Two for
+ * a course whose exam is optional (Custom Training): the teacher chooses,
+ * because only they know whether what they taught needs examining.
  */
-export function afterTrainingOptions(course: string): AfterTraining[] {
+export function afterTrainingOptions(course: string, held: number | null): AfterTraining[] {
 	if (findCourse(course)?.examOptional) return ['rating-exam', 'certification-update'];
-	return [afterTraining(course)];
-}
-
-/**
- * Whether someone with these qualifications may examine a course.
- *
- * For a standard course, they must be an evaluator on that course. A course
- * with an optional exam has no qualification of its own, so anyone who
- * evaluates any course may examine it.
- */
-export function evaluatesCourse(
-	course: string,
-	levels: ReadonlyMap<string, QualificationLevel>
-): boolean {
-	if (findCourse(course)?.examOptional) return [...levels.values()].includes('evaluator');
-	return levels.get(course) === 'evaluator';
+	return [afterTraining(course, held)];
 }
 
 export type CredentialChange =
@@ -126,13 +135,18 @@ export type CardEvidence = {
  * What a card at Certification Update still lacks, for its course.
  *
  * Every course needs `Training Completed`. The four that end in a rating exam
- * also need an examiner and `RE Completed`. A card that reached Certification
- * Update without them was dragged there — past the exam, or before the training
- * was done — and certifying from it would grant something nobody earned. Every
- * step taken through this app writes its field before it moves the card, so a
- * card moved here never lacks one.
+ * also need an examiner and `RE Completed`, unless the student already holds
+ * the rating (`held`, as `holdsExamRating()` takes it) and so sat no exam. A
+ * card that reached Certification Update without them was dragged there — past
+ * the exam, or before the training was done — and certifying from it would
+ * grant something nobody earned. Every step taken through this app writes its
+ * field before it moves the card, so a card moved here never lacks one.
  */
-export function missingEvidence(course: string, card: CardEvidence): CompletionEvidence[] {
+export function missingEvidence(
+	course: string,
+	card: CardEvidence,
+	held: number | null
+): CompletionEvidence[] {
 	const missing: CompletionEvidence[] = [];
 
 	if (!card.trainingCompleted) missing.push('training-completed');
@@ -141,7 +155,7 @@ export function missingEvidence(course: string, card: CardEvidence): CompletionE
 	else if (card.reFailed && card.trainingCompleted <= card.reFailed) {
 		missing.push('training-completed-since-fail');
 	}
-	if (afterTraining(course) === 'rating-exam') {
+	if (afterTraining(course, held) === 'rating-exam') {
 		if (!card.reInstructor) missing.push('re-instructor');
 		if (!card.reCompleted) missing.push('re-completed');
 	}
@@ -155,8 +169,12 @@ export function missingEvidence(course: string, card: CardEvidence): CompletionE
  * A warning only — the admin may still save, and the hold then works as usual
  * (decisions/0024), releasing itself once the fields are filled.
  */
-export function holdWarning(course: string, card: CardEvidence): string | null {
-	const missing = missingEvidence(course, card);
+export function holdWarning(
+	course: string,
+	card: CardEvidence,
+	held: number | null
+): string | null {
+	const missing = missingEvidence(course, card, held);
 	if (missing.length === 0) return null;
 	const labels = missing.map((key) => COMPLETION_EVIDENCE_LABELS[key]);
 	return `This card will be held: missing ${labels.join(', ')}.`;
@@ -186,6 +204,8 @@ type Request = {
 	status: string;
 	/** TRK's `Teacher` value. */
 	teacher: string | null;
+	/** The CID held behind `teacher`, when the app knows whose name it is. */
+	teacherCid: string | null;
 	/** TRK's `RE Instructor` value. */
 	reInstructor: string | null;
 };
@@ -205,47 +225,8 @@ export function canCompleteTraining(request: Request, teacher: Teacher): boolean
 	return (
 		request.status === 'in-training' &&
 		!isOwn(request, teacher) &&
-		isAssignedTo(request.teacher, teacher)
+		isTheirs(request, 'teacher', teacher)
 	);
 }
 
-/**
- * The rating exam is an independent check of the training, so the teacher who
- * gave it can never be the one who examines it — whatever they are qualified
- * for, and whoever is on the card.
- */
-function taughtThem(request: Request, teacher: Teacher): boolean {
-	return isAssignedTo(request.teacher, teacher);
-}
-
-/**
- * Anyone qualified to evaluate the course may claim an exam nobody has claimed
- * yet, unless they taught the student. Claiming puts them on the card as its
- * RE Instructor.
- */
-export function canClaimExam(
-	request: Request,
-	teacher: Teacher,
-	levels: ReadonlyMap<string, QualificationLevel>
-): boolean {
-	return (
-		request.status === 'rating-exam' &&
-		!request.reInstructor &&
-		!isOwn(request, teacher) &&
-		!taughtThem(request, teacher) &&
-		evaluatesCourse(request.course, levels)
-	);
-}
-
-/**
- * Only the examiner on the card records the result, passed or not — and never
- * the student's own teacher, even if staff put them on the card by hand.
- */
-export function canCompleteExam(request: Request, teacher: Teacher): boolean {
-	return (
-		request.status === 'rating-exam' &&
-		!isOwn(request, teacher) &&
-		!taughtThem(request, teacher) &&
-		isAssignedTo(request.reInstructor, teacher)
-	);
-}
+/** Who may claim an exam and record its result is `$lib/server/enrollments/examiners.ts`. */

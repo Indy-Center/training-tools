@@ -5,14 +5,21 @@ import {
 	assignmentsFor,
 	getAllCurrentQualifications,
 	getAssignedEnrollments,
-	getStoredDropdownDrift,
 	readTeachers,
 	requestReads
 } from '$lib/server/teachers';
-import { describeDrift } from '$lib/server/teachers/notices';
 import { CREDENTIAL_KINDS } from '$lib/certifications';
 import { QUALIFICATION_CREDENTIALS, slotSummary } from '$lib/teachers';
 import type { PageServerLoad } from './$types';
+
+/** Certifications first, then endorsements, so the table can head each group. */
+const CREDENTIALS = CREDENTIAL_KINDS.flatMap((kind) =>
+	QUALIFICATION_CREDENTIALS.filter((credential) => credential.kind === kind).map((credential) => ({
+		code: credential.code,
+		name: credential.name,
+		kind
+	}))
+);
 
 /**
  * The teacher roster, for training admins (`training:teachers:manage`) only.
@@ -23,13 +30,12 @@ import type { PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ locals, platform }) => {
 	requireRole(locals, canManageTeachers);
 
-	const [{ teachers }, people, qualifications, enrollments, dropdowns] = await Promise.all([
+	const [{ teachers, failed }, people, qualifications, enrollments] = await Promise.all([
 		// Their initials are identity's; while it can't be asked they show none.
 		readTeachers(locals.db, requestReads({ locals, platform })),
 		getPeople(locals.db),
 		getAllCurrentQualifications(locals.db),
-		getAssignedEnrollments(locals.db),
-		getStoredDropdownDrift(locals.db)
+		getAssignedEnrollments(locals.db)
 	]);
 
 	const rows = teachers.map((teacher) => {
@@ -40,7 +46,7 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 		return {
 			cid: teacher.cid,
 			name: person?.name ?? teacher.cid,
-			ratingShort: person?.ratingShort ?? '—',
+			rating: person?.rating ?? null,
 			roles: teacher.roles,
 			status: teacher.status,
 			// A former teacher's own pair, though its cards may be a current teacher's now.
@@ -54,11 +60,9 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 				studentSlots: teacher.studentSlots,
 				inTraining: assignments.inTraining
 			}),
+			// In the columns' order.
 			levels: Object.fromEntries(
-				QUALIFICATION_CREDENTIALS.map((credential) => [
-					credential.code,
-					levels?.get(credential.code) ?? null
-				])
+				CREDENTIALS.map((credential) => [credential.code, levels?.get(credential.code) ?? null])
 			)
 		};
 	});
@@ -66,22 +70,12 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 	const current = rows.filter((row) => row.onRoster).sort((a, b) => a.name.localeCompare(b.name));
 
 	return {
-		// Certifications first, then endorsements, so the table can head each group.
-		credentials: CREDENTIAL_KINDS.flatMap((kind) =>
-			QUALIFICATION_CREDENTIALS.filter((credential) => credential.kind === kind).map(
-				(credential) => ({ code: credential.code, kind })
-			)
-		),
+		credentials: CREDENTIALS,
 		current,
 		former: rows
 			.filter((row) => !row.onRoster)
 			.sort((a, b) => (b.removedAt?.getTime() ?? 0) - (a.removedAt?.getTime() ?? 0)),
-		dropdowns: dropdowns
-			? {
-					checkedAt: dropdowns.checkedAt,
-					teacher: describeDrift(dropdowns.drift.teacher),
-					reInstructor: describeDrift(dropdowns.drift.reInstructor)
-				}
-			: null
+		// Some teacher's initials couldn't be read from identity: the page says so.
+		initialsUnread: failed.length > 0
 	};
 };

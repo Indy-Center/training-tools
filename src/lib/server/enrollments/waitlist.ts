@@ -1,11 +1,15 @@
-import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
+import { logOnRequest } from '$lib/server/activity';
 import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
+import { lessonDraftsTable } from '$lib/db/schema/lessons';
+import { keepsWrittenCourse } from '$lib/course-change';
+import { isOpenToStudent } from '$lib/own-standing';
 import { FACILITY_ID } from '$lib/config';
 import { COURSES, findCourse } from '$lib/courses';
 import { CLOSED_ENROLLMENT_STATUSES } from '$lib/db/schema/enrollments';
-import { issueUrl, resolveJiraConfig } from '$lib/server/jira/client';
+import { resolveJiraConfig } from '$lib/server/jira/client';
 import { transitionIssueToStatus, WITHDRAWN_STATUS } from '$lib/server/jira/enrollment';
 import { JIRA_FIELDS, REMOVAL_REASONS, type AdminRemovalReason } from '$lib/server/jira/fields';
 import {
@@ -15,7 +19,7 @@ import {
 	updateIssueFields
 } from '$lib/server/jira/progress';
 import { TEACHER_FIELD } from '$lib/server/jira/status';
-import { getPeople, getRosterEmails } from '$lib/server/roster';
+import { getPeople, getRosterDiscordIds, getRosterEmails } from '$lib/server/roster';
 import {
 	assignmentsFor,
 	getAllCurrentQualifications,
@@ -32,9 +36,16 @@ import {
 	fetchAcademyTranscript,
 	VatusaError
 } from '$lib/server/vatusa';
-import { findTeacher, isAssignedTo, slotSummary } from '$lib/teachers';
+import {
+	isTheirs,
+	slotSummary,
+	teachRefusal,
+	teacherNamed,
+	type TeachRefusal
+} from '$lib/teachers';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import { academyExamFor, firstPass, pickAcademyAssigner, teacherGate } from '$lib/vatusa-academy';
+import { staffOffers } from '$lib/staff-actions';
 import {
 	SHEET_STATUSES,
 	type LeftRosterRow,
@@ -43,6 +54,7 @@ import {
 	type WaitlistRow
 } from '$lib/waitlist';
 import { note, onCard, type CardWrite, type FlowResult } from './completion';
+import { holdTeacherCid } from './held-cids';
 import { inRestoreWindow } from './restore-window';
 import { syncEnrollmentIssue } from './status-sync';
 
@@ -66,44 +78,51 @@ const IN_TRAINING_STATUS = 'In Training';
  *
  * While identity can't be asked for a teacher's initials they are listed
  * without them, and a card naming them shows its value as it is.
+ *
+ * `lessons`, where given, reads each row's lesson and Change next lesson's
+ * choices (`staffLessons()`) and, optionally, Place's (`staffPlacing()`);
+ * without it every row shows its status.
  */
 export async function getWaitlistSheet(
 	db: Database,
 	reads: IdentityReads,
-	jiraBaseUrl?: string
+	lessons?: (
+		enrollment: Enrollment
+	) => Promise<Pick<WaitlistRow, 'lesson' | 'choices'> & Partial<Pick<WaitlistRow, 'place'>>>
 ): Promise<WaitlistRow[]> {
-	const [waiting, people, { teachers }, levels, assigned, emails, away] = await Promise.all([
-		db
-			.select()
-			.from(enrollmentsTable)
-			.where(
-				and(
-					inArray(enrollmentsTable.status, [...SHEET_STATUSES]),
-					isNull(enrollmentsTable.withdrawnAt)
+	const [waiting, people, { teachers }, levels, assigned, emails, discordIds, away] =
+		await Promise.all([
+			db
+				.select()
+				.from(enrollmentsTable)
+				.where(
+					and(
+						inArray(enrollmentsTable.status, [...SHEET_STATUSES]),
+						isNull(enrollmentsTable.withdrawnAt)
+					)
 				)
-			)
-			.orderBy(asc(enrollmentsTable.createdAt)),
-		getPeople(db),
-		readTeachers(db, reads),
-		getAllCurrentQualifications(db),
-		getAssignedEnrollments(db),
-		getRosterEmails(db),
-		// Off the home roster, and so on the clock for a roster removal.
-		db
-			.select({ cid: rosterMembersTable.cid })
-			.from(rosterMembersTable)
-			.where(isNotNull(rosterMembersTable.leftHomeAt))
-			.then((rows) => new Set(rows.map((row) => row.cid)))
-	]);
+				.orderBy(asc(enrollmentsTable.createdAt)),
+			getPeople(db),
+			readTeachers(db, reads),
+			getAllCurrentQualifications(db),
+			getAssignedEnrollments(db),
+			getRosterEmails(db),
+			getRosterDiscordIds(db),
+			// Off the home roster, and so on the clock for a roster removal.
+			db
+				.select({ cid: rosterMembersTable.cid })
+				.from(rosterMembersTable)
+				.where(isNotNull(rosterMembersTable.leftHomeAt))
+				.then((rows) => new Set(rows.map((row) => row.cid)))
+		]);
 
-	const active = teachers.filter(
-		(teacher) => teacher.removedAt === null && teacher.status === 'active'
-	);
-
-	/** Who may be given a student on this course, most open slots first. */
+	/** Who may be given a student on this course (`teachRefusal`), most open slots first. */
 	const choicesFor = (course: string, studentCid: string): TeacherChoice[] =>
-		active
-			.filter((teacher) => teacher.cid !== studentCid && mayTeach(course, levels.get(teacher.cid)))
+		teachers
+			.filter(
+				(teacher) =>
+					teachRefusal({ cid: studentCid, course }, teacher, levels.get(teacher.cid)) === null
+			)
 			.map((teacher) => ({
 				cid: teacher.cid,
 				label: teacherLabel(teacher, people.get(teacher.cid)),
@@ -118,10 +137,12 @@ export async function getWaitlistSheet(
 					(b.slots.available ?? -1) - (a.slots.available ?? -1) || a.label.localeCompare(b.label)
 			);
 
-	/** A board value (initials, or a CID) as the person it stands for. */
-	const assigneeName = (value: string | null): string | null => {
+	/** A board value (initials, or a CID) as the person it stands for: the request's held CID's where it has one. */
+	const assigneeName = (
+		value: string | null,
+		match: (typeof teachers)[number] | null
+	): string | null => {
 		if (!value) return null;
-		const match = findTeacher(value, teachers);
 		return match ? teacherLabel(match, people.get(match.cid)) : value;
 	};
 
@@ -134,56 +155,72 @@ export async function getWaitlistSheet(
 		return index === -1 ? COURSES.length : index;
 	};
 
-	return waiting
-		.map((enrollment): WaitlistRow => {
-			const waitingNow = enrollment.status === 'waitlist';
-			let position: number | null = null;
-			if (waitingNow) {
-				position = (seen.get(enrollment.course) ?? 0) + 1;
-				seen.set(enrollment.course, position);
-			}
-			const person = people.get(enrollment.cid);
+	const rows = waiting.map((enrollment): WaitlistRow => {
+		const waitingNow = enrollment.status === 'waitlist';
+		let position: number | null = null;
+		if (waitingNow) {
+			position = (seen.get(enrollment.course) ?? 0) + 1;
+			seen.set(enrollment.course, position);
+		}
+		const person = people.get(enrollment.cid);
+		const assigned = teacherNamed(enrollment, 'teacher', teachers);
 
-			return {
-				id: enrollment.id,
-				status: enrollment.status as SheetStatus,
-				teacher: assigneeName(enrollment.teacher),
-				teacherCid: findTeacher(enrollment.teacher, teachers)?.cid ?? null,
-				examiner: assigneeName(enrollment.reInstructor),
-				cid: enrollment.cid,
-				name: person?.name ?? enrollment.submittedName,
-				ratingShort: person?.ratingShort ?? enrollment.submittedRating,
-				course: enrollment.course,
-				courseName: findCourse(enrollment.course)?.name ?? enrollment.course,
-				position,
-				waitlistedAt: enrollment.createdAt,
-				availability: enrollment.availability,
-				notificationPreference: enrollment.notificationPreference,
-				// Only where it is how they asked to be reached.
-				contactEmail:
-					enrollment.notificationPreference === 'email'
-						? (emails.get(enrollment.cid) ?? null)
-						: null,
-				exam: academyExamFor(enrollment.course),
-				vatusaAssignedOn: enrollment.vatusaAssignedOn,
-				vatusaCompletedOn: enrollment.vatusaCompletedOn,
-				gate: teacherGate(enrollment),
-				issueKey: enrollment.jiraIssueKey,
-				issueUrl: issueUrl(jiraBaseUrl, enrollment.jiraIssueKey),
-				teachers: choicesFor(enrollment.course, enrollment.cid),
-				mayKeepInLine:
-					away.has(enrollment.cid) &&
-					enrollment.keptInLineAt === null &&
-					enrollment.rosterRemovedAt === null,
-				keptInLineBy: keptInLineLabel(enrollment, people)
-			};
-		})
-		.sort(
-			(a, b) =>
-				sequence(a.course) - sequence(b.course) ||
-				order(a.status) - order(b.status) ||
-				a.waitlistedAt.getTime() - b.waitlistedAt.getTime()
-		);
+		return {
+			id: enrollment.id,
+			status: enrollment.status as SheetStatus,
+			teacher: assigneeName(enrollment.teacher, assigned),
+			teacherCid: assigned?.cid ?? null,
+			examiner: assigneeName(
+				enrollment.reInstructor,
+				teacherNamed(enrollment, 'examiner', teachers)
+			),
+			cid: enrollment.cid,
+			name: person?.name ?? enrollment.submittedName,
+			ratingShort: person?.ratingShort ?? enrollment.submittedRating,
+			course: enrollment.course,
+			courseName: findCourse(enrollment.course)?.name ?? enrollment.course,
+			position,
+			waitlistedAt: enrollment.createdAt,
+			availability: enrollment.availability,
+			notificationPreference: enrollment.notificationPreference,
+			// Only where it is how they asked to be reached.
+			contactEmail:
+				enrollment.notificationPreference === 'email' ? (emails.get(enrollment.cid) ?? null) : null,
+			contactDiscordId:
+				enrollment.notificationPreference === 'discord'
+					? (discordIds.get(enrollment.cid) ?? null)
+					: null,
+			exam: academyExamFor(enrollment.course),
+			vatusaAssignedOn: enrollment.vatusaAssignedOn,
+			vatusaCompletedOn: enrollment.vatusaCompletedOn,
+			placed: enrollment.placedAt !== null,
+			editionKept: enrollment.editionId !== null,
+			gate: teacherGate(enrollment),
+			issueKey: enrollment.jiraIssueKey,
+			teachers: choicesFor(enrollment.course, enrollment.cid),
+			mayKeepInLine:
+				away.has(enrollment.cid) &&
+				enrollment.keptInLineAt === null &&
+				enrollment.rosterRemovedAt === null,
+			keptInLineBy: keptInLineLabel(enrollment, people),
+			offers: staffOffers(enrollment),
+			lesson: null,
+			choices: [],
+			place: null
+		};
+	});
+
+	const read = lessons
+		? await Promise.all(
+				rows.map(async (row, index) => ({ ...row, ...(await lessons(waiting[index])) }))
+			)
+		: rows;
+	return read.sort(
+		(a, b) =>
+			sequence(a.course) - sequence(b.course) ||
+			order(a.status) - order(b.status) ||
+			a.waitlistedAt.getTime() - b.waitlistedAt.getTime()
+	);
 }
 
 /** "Kept in line by <admin | the board>", as the sheet labels it: the name, or null when not kept. */
@@ -202,8 +239,7 @@ function keptInLineLabel(
  */
 export async function getLeftTheRoster(
 	db: Database,
-	reads: IdentityReads,
-	jiraBaseUrl?: string
+	reads: IdentityReads
 ): Promise<LeftRosterRow[]> {
 	const [requests, people, { teachers }] = await Promise.all([
 		db
@@ -216,10 +252,10 @@ export async function getLeftTheRoster(
 	]);
 	if (requests.length === 0) return [];
 
-	const teacherName = (value: string | null): string | null => {
-		if (!value) return null;
-		const match = findTeacher(value, teachers);
-		return match ? teacherLabel(match, people.get(match.cid)) : value;
+	const teacherName = (request: Pick<Enrollment, 'teacher' | 'teacherCid'>): string | null => {
+		if (!request.teacher) return null;
+		const match = teacherNamed(request, 'teacher', teachers);
+		return match ? teacherLabel(match, people.get(match.cid)) : request.teacher;
 	};
 
 	return requests.map((request) => ({
@@ -229,23 +265,11 @@ export async function getLeftTheRoster(
 		course: request.course,
 		courseName: findCourse(request.course)?.name ?? request.course,
 		from: request.rosterRemovedFrom!,
-		teacher: teacherName(request.teacher),
+		teacher: teacherName(request),
 		leftHomeOn: toFacilityDate(request.leftHomeAt!),
 		restoreBy: toFacilityDate(request.restoreBy!),
-		issueKey: request.jiraIssueKey,
-		issueUrl: issueUrl(jiraBaseUrl, request.jiraIssueKey)
+		issueKey: request.jiraIssueKey
 	}));
-}
-
-/**
- * Whether a teacher's qualifications let them take a student on a course:
- * Teacher, or Teacher and Evaluator. Custom Training has no qualification of
- * its own, so any teacher may be given it.
- */
-function mayTeach(course: string, levels: ReadonlyMap<string, string> | undefined): boolean {
-	if (findCourse(course)?.examOptional) return true;
-	const level = levels?.get(course);
-	return level === 'teacher' || level === 'evaluator';
 }
 
 /** Who VATUSA records as assigning a course: our TA, or the ATM when there is none. */
@@ -431,14 +455,24 @@ export async function completeVatusaCourse(
 	return onCard(db, env, enrollment, 'complete VATUSA course', write, reads);
 }
 
+const NOT_TAKING_STUDENTS = 'That teacher is not taking students right now.';
+
+/** Why a teacher can't be given this student (`teachRefusal`), as staff are told. */
+const TEACH_REFUSED: Record<TeachRefusal, string> = {
+	unavailable: NOT_TAKING_STUDENTS,
+	self: 'Nobody is their own teacher.',
+	'not-qualified': 'That teacher is not qualified to teach this course.'
+};
+
 /**
  * Give someone on the waitlist a teacher: the card gets `Teacher` and moves to
  * In Training, which is what dates `Teacher Assigned`.
  *
  * Refused until the VATUSA written course is passed, for a course that has
- * one, and for a teacher who is on LOA, off the roster, or not qualified to
- * teach the course. `Teacher` is set before the move, which is the order TRK's
- * own rule on that transition needs.
+ * one, and for a teacher who may not teach the student (`teachRefusal`: on
+ * LOA, off the roster, the student, or not qualified for the course).
+ * `Teacher` is set before the move, which is the order TRK's own rule on that
+ * transition needs.
  *
  * Throws `InitialsUnavailable`, before anything is written, while identity
  * can't be asked for initials: the card must never be given a CID in place of
@@ -474,15 +508,9 @@ export async function assignTeacher(
 	]);
 	const teacher = teachers.find((candidate) => candidate.cid === teacherCid);
 
-	if (!teacher || teacher.removedAt !== null || teacher.status !== 'active') {
-		return { ok: false, message: 'That teacher is not taking students right now.' };
-	}
-	if (teacher.cid === enrollment.cid) {
-		return { ok: false, message: 'Nobody is their own teacher.' };
-	}
-	if (!mayTeach(enrollment.course, levels.get(teacher.cid))) {
-		return { ok: false, message: 'That teacher is not qualified to teach this course.' };
-	}
+	if (!teacher) return { ok: false, message: NOT_TAKING_STUDENTS };
+	const refused = teachRefusal(enrollment, teacher, levels.get(teacher.cid));
+	if (refused) return { ok: false, message: TEACH_REFUSED[refused] };
 
 	const label = teacherLabel(teacher, people.get(teacher.cid));
 
@@ -502,6 +530,7 @@ export async function assignTeacher(
 		// `Teacher Assigned` is not dated here: the move into In Training is, when
 		// the card is read back (`dateCardMove`), the same as one made on the board.
 		await updateIssueFields(config, issueKey, { [TEACHER_FIELD]: { id: option.id } });
+		await holdTeacherCid(db, enrollment.id, teacher.cid);
 		await transitionIssueToStatus(config, issueKey, IN_TRAINING_STATUS);
 		await note(config, issueKey, `${label} assigned as teacher by ${by}.`);
 	};
@@ -536,16 +565,10 @@ export async function changeTeacher(
 	]);
 	const teacher = teachers.find((candidate) => candidate.cid === teacherCid);
 
-	if (!teacher || teacher.removedAt !== null || teacher.status !== 'active') {
-		return { ok: false, message: 'That teacher is not taking students right now.' };
-	}
-	if (teacher.cid === enrollment.cid) {
-		return { ok: false, message: 'Nobody is their own teacher.' };
-	}
-	if (!mayTeach(enrollment.course, levels.get(teacher.cid))) {
-		return { ok: false, message: 'That teacher is not qualified to teach this course.' };
-	}
-	if (isAssignedTo(enrollment.teacher, teacher)) {
+	if (!teacher) return { ok: false, message: NOT_TAKING_STUDENTS };
+	const refused = teachRefusal(enrollment, teacher, levels.get(teacher.cid));
+	if (refused) return { ok: false, message: TEACH_REFUSED[refused] };
+	if (isTheirs(enrollment, 'teacher', teacher)) {
 		return { ok: false, message: 'That is already their teacher.' };
 	}
 
@@ -565,10 +588,110 @@ export async function changeTeacher(
 		}
 
 		await updateIssueFields(config, issueKey, { [TEACHER_FIELD]: { id: option.id } });
+		await holdTeacherCid(db, enrollment.id, teacher.cid);
 		await note(config, issueKey, `Teacher changed from ${was} to ${label} by ${by}.`);
 	};
 	return onCard(db, env, enrollment, 'change teacher', write, reads);
 }
+
+/**
+ * Move a request on the waitlist to another course. The date joined, and so
+ * the place in line, stay. The card is written first, the course and the
+ * cleared written-course dates together (they stay when both courses need the
+ * same exam, `keepsWrittenCourse()`), then noted; our row follows once Jira
+ * has accepted, since a card read doesn't apply the course. Jira refusing
+ * changes nothing. A request not filed yet has no card: the row alone.
+ *
+ * The kept edition and what it earned go with the old course (its passes, a
+ * placing and the plans it credited), and so do the CIDs held behind the
+ * teacher and the examiner, and a lesson draft left from training. Back on the waitlist from Needs CATP (`gradesheetsEndedOn` set),
+ * the day a teacher was assigned and the day gradesheets ended go too, and the
+ * card's Teacher Assigned field with them (in the same card write), so the
+ * new course gets gradesheets. The student isn't messaged, and
+ * requirements aren't checked.
+ *
+ * Refused (409) while the student has another open request for the course
+ * (`isOpenToStudent()`, the one place that decides it).
+ */
+export async function changeCourse(
+	db: Database,
+	env: Partial<Env> | undefined,
+	enrollment: Enrollment,
+	to: string,
+	by: string,
+	now: Date
+): Promise<FlowResult> {
+	const target = findCourse(to);
+	if (!target || to === enrollment.course)
+		return { ok: false, message: CHOOSE_COURSE, status: 400 };
+
+	const theirs = await db
+		.select()
+		.from(enrollmentsTable)
+		.where(eq(enrollmentsTable.cid, enrollment.cid));
+	if (
+		theirs.some(
+			(other) => other.id !== enrollment.id && other.course === to && isOpenToStudent(other)
+		)
+	) {
+		return {
+			ok: false,
+			message: `They already have an open request for ${target.name}.`,
+			status: 409
+		};
+	}
+
+	const clears = !keepsWrittenCourse(enrollment.course, to);
+	const fromNeedsCatp = enrollment.gradesheetsEndedOn !== null;
+	if (enrollment.jiraIssueKey) {
+		const written = await onCard(db, env, enrollment, 'change course', async (config, issueKey) => {
+			await updateIssueFields(config, issueKey, {
+				[JIRA_FIELDS.course]: { id: target.jiraOptionId },
+				...(clears
+					? { [JIRA_FIELDS.vatusaAssigned]: null, [JIRA_FIELDS.vatusaCompleted]: null }
+					: {}),
+				// Or the next card read gives the day back.
+				...(fromNeedsCatp ? { [JIRA_FIELDS.teacherAssigned]: null } : {})
+			});
+			await note(config, issueKey, `Course changed from ${enrollment.course} to ${to} by ${by}.`);
+		});
+		if (!written.ok) return written;
+	}
+
+	await db
+		.update(enrollmentsTable)
+		.set({
+			course: target.code as Enrollment['course'],
+			...(clears ? { vatusaAssignedOn: null, vatusaCompletedOn: null, vatusaReminder: null } : {}),
+			...(fromNeedsCatp ? { teacherAssignedOn: null, gradesheetsEndedOn: null } : {}),
+			editionId: null,
+			editionNumber: null,
+			editionOwedAt: null,
+			lessonPasses: null,
+			nextLessonPlanId: null,
+			placedPlanId: null,
+			placedReason: null,
+			placedBy: null,
+			placedAt: null,
+			creditedPlanIds: null,
+			// Whoever taught or examined the old course holds nothing on the new one.
+			teacherCid: null,
+			reInstructorCid: null,
+			// A placing read before the change is stale.
+			revision: sql`${enrollmentsTable.revision} + 1`,
+			updatedAt: now
+		})
+		.where(eq(enrollmentsTable.id, enrollment.id));
+	await db.delete(lessonDraftsTable).where(eq(lessonDraftsTable.enrollmentId, enrollment.id));
+	await logOnRequest(db, { cid: enrollment.cid, course: target.code }, 'request.course', {
+		from: enrollment.course,
+		to: target.code,
+		at: now
+	});
+	return { ok: true };
+}
+
+export const CHOOSE_COURSE = 'Choose another course.';
 
 /**
  * Staff take someone off the list: the card moves to Removed. For a request

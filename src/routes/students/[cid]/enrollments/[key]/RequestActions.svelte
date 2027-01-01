@@ -1,0 +1,356 @@
+<script lang="ts">
+	import { enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
+	import type { SubmitFunction } from '@sveltejs/kit';
+	import {
+		Button,
+		Checkbox,
+		DropdownMenu,
+		DropdownMenuItem,
+		Field,
+		Modal,
+		Select,
+		confirmAction,
+		toast
+	} from '@indy-center/centerline-svelte';
+	import type { RemovalReasonChoice } from '$lib/card-page';
+	import ChangeCourseDialog from '$lib/components/ChangeCourseDialog.svelte';
+	import ChangeNextLessonDialog from '$lib/components/ChangeNextLessonDialog.svelte';
+	import PlaceDialog from '$lib/components/PlaceDialog.svelte';
+	import RemoveDialog from '$lib/components/RemoveDialog.svelte';
+	import ReleaseExamDialog from '$lib/components/teachers/ReleaseExamDialog.svelte';
+	import { vatusaConfirm } from '$lib/vatusa-confirm';
+	import { slotsLabel, type WaitlistRow } from '$lib/waitlist';
+	import { rowActions, type MenuAction } from '../../../../waitlist/row-actions';
+
+	/**
+	 * `/waitlist`'s actions for one open request, in the page's header: giving
+	 * them a teacher or changing it, then the rest behind the arrow (the VATUSA
+	 * course, keeping in line, Change course, Change next lesson, placing at a
+	 * lesson plan, discarding an open lesson for a training admin, withdrawing,
+	 * removing), each where `/waitlist`'s `rowActions()` offers it, but Edit
+	 * availability. The same named actions, posted to this page.
+	 */
+	let {
+		row,
+		removalReasons,
+		place = null,
+		placedCode = null,
+		allow = null,
+		openLessons = [],
+		release = false
+	}: {
+		row: WaitlistRow;
+		/** What Remove asks for. */
+		removalReasons: RemovalReasonChoice[];
+		/** Place at a lesson plan's choices and the request's revision, where it is offered. */
+		place?: { choices: { id: string; code: string; title: string }[]; revision: number } | null;
+		/** The plan the latest placing was at, which Start at begins on. */
+		placedCode?: string | null;
+		/** Allow an examiner: the teachers to choose from, where a training admin is offered it. */
+		allow?: { choices: { cid: string; name: string }[] } | null;
+		/** The lessons open on the request, each of which a training admin may discard; empty for anyone else. */
+		openLessons?: { id: string; code: string | null; teacher: string }[];
+		/** Release this exam: a training admin, or the examiner the card names. */
+		release?: boolean;
+	} = $props();
+
+	let releasing = $state(false);
+
+	let busy = $state(false);
+	let choosing = $state(false);
+	let removing = $state(false);
+	let placing = $state(false);
+	let teacher = $state('');
+	let allowing = $state(false);
+	let allowTeacher = $state('');
+	let approved = $state(false);
+	let triedAllow = $state(false);
+	const forms: Record<string, HTMLFormElement> = $state({});
+
+	/** What `/waitlist` offers on the request's row, decided as the sheet decides it. */
+	const offered = $derived(rowActions(row));
+	/** On the waitlist they get a teacher; past it the one they have is changed. */
+	const teacherAction = $derived(row.status === 'waitlist' ? 'assignTeacher' : 'changeTeacher');
+	const mayChooseTeacher = $derived(
+		offered.teacher?.kind === 'assign' || offered.teacher?.kind === 'change'
+	);
+	const offers = (action: MenuAction) => offered.menu.includes(action);
+
+	let changingCourse = $state(false);
+	let changingNext = $state(false);
+
+	const submitted: SubmitFunction = () => {
+		busy = true;
+		return async ({ result, update }) => {
+			if (result.type === 'success' && typeof result.data?.sheetDone === 'string') {
+				toast('success', result.data.sheetDone);
+			}
+			await update();
+			// A refused step can still have changed what is on the card.
+			if (result.type !== 'success') await invalidateAll();
+			choosing = false;
+			removing = false;
+			placing = false;
+			changingCourse = false;
+			changingNext = false;
+			allowing = false;
+			busy = false;
+		};
+	};
+
+	/** Allow an examiner: a teacher and the confirmation are asked for before anything is posted. */
+	const allowSubmitted: SubmitFunction = (input) => {
+		triedAllow = true;
+		if (!allowTeacher || !approved) {
+			input.cancel();
+			return;
+		}
+		return submitted(input);
+	};
+
+	function chooseAllow() {
+		allowTeacher = '';
+		approved = false;
+		triedAllow = false;
+		allowing = true;
+	}
+
+	/** Post one of the simple actions, asking first where `/waitlist` asks. */
+	async function post(
+		action: string,
+		question?: { title: string; message?: string; confirmLabel: string }
+	) {
+		if (question && !(await confirmAction({ message: '', ...question }))) return;
+		forms[action]?.requestSubmit();
+	}
+
+	/** Discard an open lesson, once confirmed: its teacher's grades and comments go. */
+	async function discardLesson(lesson: { id: string; code: string | null; teacher: string }) {
+		const on = lesson.code ? ` on ${lesson.code}` : '';
+		const confirmed = await confirmAction({
+			title: 'Discard this open lesson?',
+			message: `${lesson.teacher}’s grades and comments${on} are deleted, and they are told. Nothing is filed.`,
+			confirmLabel: 'Discard lesson',
+			danger: true
+		});
+		if (confirmed) forms[`discard-${lesson.id}`]?.requestSubmit();
+	}
+
+	function chooseTeacher() {
+		teacher = row.teachers.some((choice) => choice.cid === row.teacherCid)
+			? (row.teacherCid ?? '')
+			: '';
+		choosing = true;
+	}
+</script>
+
+{#each ['assignVatusa', 'completeVatusa', 'keepInLine', 'stopKeepingInLine', 'withdrawStudent'] as action (action)}
+	<form
+		method="POST"
+		action="?/{action}"
+		class="hidden"
+		bind:this={forms[action]}
+		use:enhance={submitted}
+	>
+		<input type="hidden" name="id" value={row.id} />
+	</form>
+{/each}
+
+{#each openLessons as lesson (lesson.id)}
+	<form
+		method="POST"
+		action="?/discardLesson"
+		class="hidden"
+		bind:this={forms[`discard-${lesson.id}`]}
+		use:enhance={submitted}
+	>
+		<input type="hidden" name="id" value={row.id} />
+		<input type="hidden" name="lesson" value={lesson.id} />
+	</form>
+{/each}
+
+<div class="flex">
+	{#if mayChooseTeacher}
+		<Button variant="secondary" class="rounded-r-none" disabled={busy} onclick={chooseTeacher}>
+			{row.status === 'waitlist' ? 'Assign teacher' : 'Change teacher'}
+		</Button>
+	{/if}
+	<DropdownMenu
+		label="More actions for {row.name}"
+		text={mayChooseTeacher ? undefined : 'Actions'}
+		attached={mayChooseTeacher}
+		variant="secondary"
+		disabled={busy}
+	>
+		{#if offered.vatusa === 'completeVatusa'}
+			<DropdownMenuItem
+				onclick={() => post('completeVatusa', vatusaConfirm('completeVatusa', row))}
+			>
+				Mark {row.exam} passed
+			</DropdownMenuItem>
+		{:else if offered.vatusa === 'assignVatusa'}
+			<DropdownMenuItem onclick={() => post('assignVatusa', vatusaConfirm('assignVatusa', row))}>
+				Assign {row.exam}
+			</DropdownMenuItem>
+		{/if}
+		{#if offers('stopKeepingInLine')}
+			<DropdownMenuItem
+				onclick={() =>
+					post('stopKeepingInLine', {
+						title: `Stop keeping ${row.name} in line?`,
+						message:
+							'If they have been off the home roster for 24 hours, the next pass removes their request, and closes it for good if it has been 30 days.',
+						confirmLabel: 'Stop keeping in line'
+					})}
+			>
+				Stop keeping in line
+			</DropdownMenuItem>
+		{:else if offers('keepInLine')}
+			<DropdownMenuItem onclick={() => post('keepInLine')}>Keep in line</DropdownMenuItem>
+		{/if}
+		{#if offers('changeCourse')}
+			<DropdownMenuItem onclick={() => (changingCourse = true)}>Change course</DropdownMenuItem>
+		{/if}
+		{#if offers('changeNextLesson')}
+			<DropdownMenuItem onclick={() => (changingNext = true)}>Change next lesson</DropdownMenuItem>
+		{/if}
+		{#if place}
+			<DropdownMenuItem onclick={() => (placing = true)}>Place at a lesson plan</DropdownMenuItem>
+		{/if}
+		{#if allow}
+			<DropdownMenuItem onclick={chooseAllow}>Allow an examiner</DropdownMenuItem>
+		{/if}
+		{#if release}
+			<DropdownMenuItem onclick={() => (releasing = true)}>Release this exam</DropdownMenuItem>
+		{/if}
+		{#each openLessons as lesson (lesson.id)}
+			<!-- Several open: each its own item, saying whose. -->
+			<DropdownMenuItem onclick={() => discardLesson(lesson)}>
+				Discard the open lesson{#if openLessons.length > 1}: {lesson.code
+						? `${lesson.code}, `
+						: ''}{lesson.teacher}{/if}
+			</DropdownMenuItem>
+		{/each}
+		<!-- No Edit availability here, though `/waitlist`'s menu has it: the Training panel takes it. -->
+		{#if offers('withdrawStudent')}
+			<DropdownMenuItem
+				onclick={() =>
+					post('withdrawStudent', {
+						title: `Withdraw ${row.name} from ${row.courseName}?`,
+						confirmLabel: 'Withdraw'
+					})}
+			>
+				Withdraw
+			</DropdownMenuItem>
+		{/if}
+		{#if offers('removeStudent')}
+			<DropdownMenuItem onclick={() => (removing = true)}>Remove</DropdownMenuItem>
+		{/if}
+	</DropdownMenu>
+</div>
+
+<Modal
+	bind:open={choosing}
+	title={row.status === 'waitlist'
+		? `Assign ${row.name} a teacher`
+		: `Change ${row.name}'s teacher?`}
+>
+	<form
+		id="teacher-form"
+		method="POST"
+		action="?/{teacherAction}"
+		use:enhance={submitted}
+		class="flex flex-col gap-6"
+	>
+		<input type="hidden" name="id" value={row.id} />
+		<Field label="Teacher" required>
+			{#snippet children(control)}
+				<Select {...control} name="teacher" bind:value={teacher}>
+					<option value="" disabled>{row.teacher ?? 'Choose a teacher'}</option>
+					{#each row.teachers as choice (choice.cid)}
+						<option value={choice.cid}>{choice.label} {slotsLabel(choice.slots)}</option>
+					{/each}
+				</Select>
+			{/snippet}
+		</Field>
+	</form>
+	{#snippet actions()}
+		<Button variant="secondary" onclick={() => (choosing = false)}>Cancel</Button>
+		<Button type="submit" form="teacher-form" {busy} busyLabel="Saving" disabled={!teacher}>
+			{row.status === 'waitlist' ? 'Assign' : 'Change'}
+		</Button>
+	{/snippet}
+</Modal>
+
+{#if place}
+	<PlaceDialog
+		bind:open={placing}
+		name={row.name}
+		id={row.id}
+		{place}
+		{placedCode}
+		{busy}
+		{submitted}
+	/>
+{/if}
+
+{#if release}
+	<ReleaseExamDialog bind:open={releasing} bind:busy enrollmentId={row.id} student={row.name} />
+{/if}
+
+{#if allow}
+	<Modal bind:open={allowing} title="Allow an examiner: {row.name}">
+		<!-- novalidate: empty fields show their own words rather than the browser's bubble. -->
+		<form
+			id="allow-form"
+			method="POST"
+			action="?/allowExaminer"
+			novalidate
+			use:enhance={allowSubmitted}
+			class="flex flex-col gap-4"
+		>
+			<input type="hidden" name="id" value={row.id} />
+			{#if allow.choices.length > 0}
+				<Field
+					label="Teacher"
+					required
+					error={triedAllow && !allowTeacher ? 'Choose a teacher.' : undefined}
+				>
+					{#snippet children(control)}
+						<Select {...control} name="teacher" bind:value={allowTeacher}>
+							<option value="">Choose a teacher</option>
+							{#each allow.choices as choice (choice.cid)}
+								<option value={choice.cid}>{choice.name}</option>
+							{/each}
+						</Select>
+					{/snippet}
+				</Field>
+				<Checkbox
+					label="The Deputy Director Training Services approved this, for this exam"
+					name="approved"
+					bind:checked={approved}
+					error={triedAllow && !approved ? 'Confirm the approval first.' : undefined}
+				/>
+			{:else}
+				<p>No teacher needs allowing: everyone who may be asked can examine.</p>
+			{/if}
+		</form>
+		{#snippet actions()}
+			<Button variant="secondary" onclick={() => (allowing = false)}>Cancel</Button>
+			{#if allow.choices.length > 0}
+				<Button type="submit" form="allow-form" {busy} busyLabel="Saving">Allow</Button>
+			{/if}
+		{/snippet}
+	</Modal>
+{/if}
+
+{#if offers('changeCourse')}
+	<ChangeCourseDialog bind:open={changingCourse} {row} {busy} {submitted} />
+{/if}
+
+{#if offers('changeNextLesson')}
+	<ChangeNextLessonDialog bind:open={changingNext} {row} {busy} {submitted} />
+{/if}
+
+<RemoveDialog bind:open={removing} {row} {removalReasons} {busy} {submitted} />

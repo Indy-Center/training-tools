@@ -1,49 +1,59 @@
 <script lang="ts">
-	import ActionForm from '$lib/components/forms/ActionForm.svelte';
-	import { formatCardDate } from '$lib/format';
+	import { enhance } from '$app/forms';
+	import { Button, Icon, Time, confirmAction } from '@indy-center/centerline-svelte';
+	import { mdiCheckCircle } from '@mdi/js';
+	import { vatusaConfirm } from '$lib/vatusa-confirm';
 	import type { WaitlistRow } from '$lib/waitlist';
-	import IconCheck from '~icons/mdi/check-circle';
+	import { posting } from './posting';
+	import { rowActions } from './row-actions';
 
 	/**
 	 * Where a student is with the VATUSA written course: not needed, to be
-	 * assigned, assigned and awaited, or passed.
+	 * assigned, assigned and awaited, or passed. The button is the step the
+	 * row's offers allow.
 	 */
 	let {
 		row,
-		vatusaKeySet,
-		busy = $bindable(null)
+		busy = $bindable(false)
 	}: {
 		row: WaitlistRow;
-		/** Whether assigning also assigns it on VATUSA, which the confirmation says. */
-		vatusaKeySet: boolean;
-		busy?: string | null;
+		/** Shared with every other form on the sheet. */
+		busy?: boolean;
 	} = $props();
+
+	const step = $derived(rowActions(row).vatusa);
+
+	function ask() {
+		return confirmAction(vatusaConfirm(step ?? 'completeVatusa', row));
+	}
 </script>
 
 {#if !row.exam}
-	<span class="text-gray-500">Not needed</span>
+	<span class="text-muted-foreground">Not needed</span>
 {:else if row.vatusaCompletedOn}
-	<span class="flex items-center gap-1 text-green-400">
-		<IconCheck class="h-4 w-4" />
-		Passed {formatCardDate(row.vatusaCompletedOn)}
+	<span class="inline-flex items-center gap-1 whitespace-nowrap">
+		<Icon path={mdiCheckCircle} class="text-success" />
+		Passed <Time value={row.vatusaCompletedOn} show="date" />
 	</span>
-{:else if row.vatusaAssignedOn}
-	<p class="text-gray-300">{row.exam} assigned {formatCardDate(row.vatusaAssignedOn)}</p>
-	<ActionForm
-		action="completeVatusa"
-		label="Mark passed"
-		variant="secondary"
-		class="mt-2"
-		fields={{ id: row.id }}
-		question={`Manually mark the VATUSA ${row.exam} course as passed for ${row.name}?`}
-		bind:busy
-	/>
 {:else}
-	<ActionForm
-		action="assignVatusa"
-		label="Assign {row.exam}"
-		fields={{ id: row.id }}
-		question={`Assign the VATUSA ${row.exam} course to ${row.name}?`}
-		bind:busy
-	/>
+	{#if row.vatusaAssignedOn}
+		<p class="mb-2 whitespace-nowrap">
+			{row.exam} assigned <Time value={row.vatusaAssignedOn} show="date" />
+		</p>
+	{/if}
+	{#if step}
+		<form method="POST" action="?/{step}" use:enhance={posting((on) => (busy = on), { ask })}>
+			<input type="hidden" name="id" value={row.id} />
+			<Button
+				type="submit"
+				size="sm"
+				variant={step === 'assignVatusa' ? 'primary' : 'secondary'}
+				class="whitespace-nowrap"
+				disabled={busy}
+				>{step === 'assignVatusa' ? `Assign ${row.exam}` : 'Mark passed'}<span class="sr-only"
+					>, {row.name}</span
+				></Button
+			>
+		</form>
+	{/if}
 {/if}

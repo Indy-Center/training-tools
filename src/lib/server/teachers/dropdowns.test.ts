@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { syncStateTable } from '$lib/db/schema/sync-state';
 import { teachersTable } from '$lib/db/schema/teachers';
 import type { Database } from '$lib/server/db';
 import { RE_INSTRUCTOR_FIELD, TEACHER_FIELD } from '$lib/server/jira/status';
 import { testDb } from '$lib/server/test-db';
 import { IDENTITY_ENV, identityBeside, usersWithInitials, type Reply } from '$lib/testing/identity';
+import { JIRA_ENV } from '$lib/testing/jira';
+import { fakeLarry } from '$lib/testing/larry';
 import { checkTeacherDropdowns } from './dropdowns';
 import { InitialsUnavailable } from './initials';
 
@@ -18,18 +20,12 @@ let db: Database;
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'error').mockImplementation(() => {});
 	// Migration 0010 seeds the real teacher roster; start from ours instead.
 	await db.delete(teachersTable);
 	await db.insert(teachersTable).values([
 		{ cid: '2000001', roles: ['MTR'] },
 		{ cid: '2000002', roles: ['MTR'] }
 	]);
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 /** TRK offering QX and QZ as teachers, and identity answering with `users`. */
@@ -49,21 +45,11 @@ function check(users: Record<string, Reply>) {
 		).fetch
 	);
 
-	const sent: string[] = [];
-	const env = {
-		JIRA_BASE_URL: 'https://jira.test',
-		JIRA_PROJECT_KEY: 'TRK',
-		JIRA_USER_EMAIL: 'bot@example.com',
-		JIRA_API_TOKEN: 'token',
-		...IDENTITY_ENV,
-		LARRY: {
-			enqueue: async (message: { embeds: { title: string }[] }) => {
-				sent.push(message.embeds[0].title);
-			}
-		}
-	} as unknown as Partial<Env>;
+	const larry = fakeLarry();
+	const env = { ...JIRA_ENV, ...IDENTITY_ENV, LARRY: larry.binding } as unknown as Partial<Env>;
 
-	return { sent, result: checkTeacherDropdowns(db, env) };
+	// `sent` is every channel message larry was handed, as they arrive.
+	return { sent: larry.channel, result: checkTeacherDropdowns(db, env) };
 }
 
 describe('the teacher dropdown check and identity', () => {

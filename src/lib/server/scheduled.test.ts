@@ -1,19 +1,18 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Database } from '$lib/server/db';
 import type { JobRun } from '$lib/server/job-health';
 import { runScheduledJobs, scheduledJobs, type ScheduledJob } from './scheduled';
-
-afterEach(() => vi.restoreAllMocks());
 
 function job(name: string, run: ScheduledJob['run']): ScheduledJob {
 	return { name, description: `${name} does something`, run };
 }
 
 describe('scheduledJobs', () => {
-	// Twelve of these depend on running after another; see the comments on each.
+	// Thirteen of these depend on running after another; see the comments on each.
 	it('runs in dependency order', () => {
 		const names = scheduledJobs({} as Database, {} as Env).map((job) => job.name);
 		expect(names).toEqual([
+			'settings',
 			'roster sync',
 			'arrival certifications',
 			'teacher roster sync',
@@ -21,7 +20,10 @@ describe('scheduledJobs', () => {
 			'jira board import',
 			'enrollment reconcile',
 			'enrollment status sweep',
+			'owed editions',
 			'roster removals',
+			'lesson drafts',
+			'gradesheet filing',
 			'examiner cleanup',
 			'ctrs records',
 			'certification updates',
@@ -32,7 +34,6 @@ describe('scheduledJobs', () => {
 		]);
 	});
 
-	// `/admin` lists every job by its description.
 	it('describes every job', () => {
 		for (const { description } of scheduledJobs({} as Database, {} as Env)) {
 			expect(description.trim()).not.toBe('');
@@ -42,7 +43,6 @@ describe('scheduledJobs', () => {
 
 describe('runScheduledJobs', () => {
 	it('keeps going after a job fails, then rethrows the first failure', async () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const ran: string[] = [];
 		const first = new Error('VATUSA down');
 		const jobs: ScheduledJob[] = [
@@ -65,7 +65,7 @@ describe('runScheduledJobs', () => {
 	});
 
 	it('logs a summary, and stays quiet for null', async () => {
-		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		const log = vi.spyOn(console, 'log');
 
 		await runScheduledJobs([
 			job('noisy', async () => ({ imported: 2 })),
@@ -77,8 +77,6 @@ describe('runScheduledJobs', () => {
 	});
 
 	it('records how every job went, failures included', async () => {
-		vi.spyOn(console, 'log').mockImplementation(() => {});
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const down = new Error('Jira down');
 		const recorded: JobRun[] = [];
 
@@ -107,7 +105,7 @@ describe('runScheduledJobs', () => {
 	// Recording is bookkeeping: it must not turn a good run into a failed one,
 	// or stop the jobs after it.
 	it('carries on when recording fails', async () => {
-		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const error = vi.spyOn(console, 'error');
 		const ran: string[] = [];
 
 		await expect(

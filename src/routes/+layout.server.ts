@@ -1,35 +1,37 @@
-import { getHeldCredentials } from '$lib/server/certifications';
-import { getOwnOpenEnrollment } from '$lib/server/enrollments';
+import { readTimeZone } from '@indy-center/centerline-svelte/server';
+import { getOwnStanding } from '$lib/server/enrollments/own-standing';
+import { hasRecordsToShow } from '$lib/server/own-records';
 import { getActiveTeacher } from '$lib/server/teachers';
 import { hasFinishedTraining } from '$lib/training-flow';
 import type { LayoutServerLoad } from './$types';
 
 /**
- * Header data only. Nothing here gates anything — per ADR 0004 a layout load
- * is the wrong place for that, and every route checks access itself.
+ * Header data and the member's time zone only. Nothing here gates anything —
+ * per ADR 0004 a layout load is the wrong place for that, and every route
+ * checks access itself.
  */
-export const load: LayoutServerLoad = async ({ locals }) => {
+export const load: LayoutServerLoad = async ({ locals, cookies, platform }) => {
 	const session = locals.session;
 
-	const [teacher, openEnrollment] = session
-		? await Promise.all([
-				getActiveTeacher(locals.db, session.user.cid),
-				getOwnOpenEnrollment(locals)
-			])
-		: [null, null];
+	const teacher = session ? await getActiveTeacher(locals.db, session.user.cid) : null;
 
 	// Only teachers are ever sent from `/` to `/teach`, so only they need their
-	// credentials read here.
+	// standing read here. A request at Audit is closed to them, and its course
+	// counts as held (decisions/0050).
+	const standing = teacher ? await getOwnStanding(locals) : null;
 	const landsOnTeach =
-		session !== null &&
-		teacher !== null &&
-		hasFinishedTraining({
-			hasOpenRequest: openEnrollment !== null,
-			held: (await getHeldCredentials(locals.db, session.user.cid)).map((row) => row.code)
-		});
+		standing !== null &&
+		hasFinishedTraining({ hasOpenRequest: standing.open !== null, held: standing.heldForNext });
+
+	// For the header's Training records link: a gradesheet, an open request, or
+	// an Indy Center CTRS record (VATUSA through the shared 15-minute cache).
+	const hasRecords = session
+		? await hasRecordsToShow(locals.db, platform?.env, session.user.cid, { now: new Date() })
+		: false;
 
 	return {
 		user: session?.user,
+		hasRecords,
 		roles: session?.roles ?? [],
 		// So the header can offer /teach. Being a teacher comes from the VATUSA
 		// roster, not an identity role, so the roles above cannot say it.
@@ -38,10 +40,8 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 		// on `/teach`, so the header links to the student view by name instead of
 		// to the bare `/`, which would bounce.
 		landsOnTeach,
-		// So the header can name its link to `/` for what is there: "Enroll", "My
-		// Enrollment" or "My Training". Shared with the page beneath, so it costs no
-		// second query. Submitting and withdrawing both invalidate this load, so
-		// the label follows the page.
-		openEnrollmentStatus: openEnrollment?.status ?? null
+		// From the shared `indy-time-zone` cookie alone: identity has no time-zone
+		// field yet, so there is no profile setting to fall back on.
+		timeZone: readTimeZone(cookies)
 	};
 };

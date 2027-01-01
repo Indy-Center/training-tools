@@ -1,24 +1,30 @@
 import { fail, redirect } from '@sveltejs/kit';
 import {
-	getEnrollment,
-	getWaitlistPosition,
-	submitEnrollment,
-	withdrawEnrollment
-} from '$lib/server/enrollments';
-import { newEnrollmentNotice } from '$lib/server/enrollments/notices';
-import { recordEarlierVatusaPass } from '$lib/server/enrollments/waitlist';
-import { notifyInBackground } from '$lib/server/notify';
-import { issueUrl } from '$lib/server/jira/client';
+	AVAILABILITY_CLOSED,
+	availabilitySaved,
+	saveAvailability
+} from '$lib/server/enrollments/availability';
+import { getWaitlistPosition, withdrawEnrollment } from '$lib/server/enrollments';
+import { enrol } from '$lib/server/enrollments/enrol';
+import { getOwnStanding } from '$lib/server/enrollments/own-standing';
 import { toFacilityDate } from '$lib/server/jira/progress';
 import { requireSession } from '$lib/server/guards';
-import { findAssignee, getActiveTeacher, requestReads } from '$lib/server/teachers';
+import { hasRecordsToShow } from '$lib/server/own-records';
+import {
+	ownEdition,
+	ownLessons,
+	ownRequestPeople,
+	ownTimelineSteps
+} from '$lib/server/enrollments/own-request';
+import { getActiveTeacher, requestReads } from '$lib/server/teachers';
 import { loadTrainingContext } from '$lib/server/training-flow';
-import { MOODLE_COURSE_URLS } from '$lib/config';
 import { validateEnrollment, type EnrollmentErrors } from '$lib/enrollment';
 import { findCredential, highestCertification } from '$lib/certifications';
 import { TERMS_VERSION } from '$lib/content/enrollment';
 import { asksForStudentView, hasFinishedTraining, isDueTier2 } from '$lib/training-flow';
-import { displayName } from '$lib/user';
+import { displayName, email } from '$lib/user';
+import { settledPlans } from '$lib/passing';
+import type { ExtraCourse } from '$lib/home-panels';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
@@ -44,10 +50,13 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 			rosterMember: null,
 			consolidation: null,
 			tier2Due: false,
+			finished: null,
+			extraCourses: [] as ExtraCourse[],
 			nextCourse: null,
 			courseOptions: [],
 			request: null,
-			enroll: null
+			enroll: null,
+			hasRecords: false
 		};
 	}
 
@@ -56,6 +65,8 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 		rosterMember,
 		openEnrollment,
 		held,
+		heldForNext,
+		finished,
 		consolidation,
 		nextCourse,
 		courseOptions,
@@ -63,65 +74,91 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 	} = await loadTrainingContext(locals);
 
 	// The teacher lookup only runs for someone who has finished, so it costs
-	// everyone else nothing.
+	// everyone else nothing. A course at Audit counts as held here.
 	if (
 		!asksForStudentView(url) &&
-		hasFinishedTraining({ hasOpenRequest: openEnrollment !== null, held }) &&
+		hasFinishedTraining({ hasOpenRequest: openEnrollment !== null, held: heldForNext }) &&
 		(await getActiveTeacher(locals.db, session.user.cid))
 	) {
 		redirect(303, '/teach');
 	}
 
+	const now = new Date();
+	const own = openEnrollment
+		? await (async () => {
+				const read = await ownEdition(platform?.env, locals.db, openEnrollment, now);
+				const [people, lessons] = await Promise.all([
+					// Paused, the page draws no teacher panel, so their bio isn't read.
+					ownRequestPeople(platform?.env, locals.db, reads, openEnrollment, {
+						paused: flow === 'left-home-roster' || flow === 'back-on-home-roster'
+					}),
+					ownLessons(locals.db, openEnrollment, read)
+				]);
+				const timeline = await ownTimelineSteps(
+					platform?.env,
+					locals.db,
+					openEnrollment,
+					read,
+					{
+						examiner: people.examiner?.name ?? people.examiner?.initials ?? null,
+						next: lessons.next
+					},
+					now
+				);
+				// Credit counts as a pass does; with no edition read, the passes and credits as kept.
+				const plans = read.edition?.modules.flatMap((module) => module.lessonPlans);
+				const passed = plans
+					? settledPlans(plans, openEnrollment).size > 0
+					: Object.keys(openEnrollment.lessonPasses ?? {}).length > 0 ||
+						(openEnrollment.creditedPlanIds ?? []).length > 0;
+				return { people, lessons, timeline, passed };
+			})()
+		: null;
+
 	return {
 		flow,
+		// Any Indy Center training record of theirs, as the header's link: /records waits for it.
+		hasRecords: await hasRecordsToShow(locals.db, platform?.env, session.user.cid, { now }),
 		consolidation,
-		rosterMember: rosterMember
-			? {
-					membership: rosterMember.membership,
-					ratingShort: rosterMember.ratingShort,
-					facility: rosterMember.facility
-				}
-			: null,
-		// Offered alongside the extra-courses and visitor copy; `/enroll/tier-2` gates on the same test.
-		tier2Due: rosterMember !== null && isDueTier2(held),
+		rosterMember: rosterMember ? { membership: rosterMember.membership } : null,
+		// Leads the extra-courses and visitor views; `/enroll/tier-2` gates on the same test.
+		tier2Due: rosterMember !== null && isDueTier2(heldForNext),
+		// The course just finished, at Audit: the line of congratulations above the next view.
+		finished,
+		// The optional courses this member may take, shown to anyone on the roster. None are read yet.
+		extraCourses: [] as ExtraCourse[],
 		// The next course in their progression, and the one consolidation is holding back.
 		nextCourse,
 		// What the enroll view offers: that course, and sometimes one beside it.
 		courseOptions,
 		// Deliberately excludes jiraIssueKey and jiraSyncError: whether the issue
 		// has been filed yet is our problem, not something to worry a student with.
-		request: openEnrollment
-			? {
-					id: openEnrollment.id,
-					course: openEnrollment.course,
-					status: openEnrollment.status,
-					createdAt: openEnrollment.createdAt,
-					availability: openEnrollment.availability,
-					notificationPreference: openEnrollment.notificationPreference,
-					// Dates for the timeline on the request panel.
-					vatusaAssignedOn: openEnrollment.vatusaAssignedOn,
-					vatusaCompletedOn: openEnrollment.vatusaCompletedOn,
-					certificationAppliedAt: openEnrollment.certificationAppliedAt,
-					// Set while a roster removal can still be undone: what the paused
-					// copy tells them to be back by, as a facility day (`YYYY-MM-DD`) so
-					// the server and the browser show the same date.
-					restoreBy: openEnrollment.restoreBy ? toFacilityDate(openEnrollment.restoreBy) : null,
-					// Jira holds initials; the student is shown who that is.
-					teacher: await findAssignee(locals.db, reads, openEnrollment.teacher),
-					instructor:
-						openEnrollment.status === 'rating-exam'
-							? await findAssignee(locals.db, reads, openEnrollment.reInstructor)
-							: null,
-					waitlist:
-						openEnrollment.status === 'waitlist'
-							? await getWaitlistPosition(locals.db, openEnrollment)
-							: null,
-					moodleUrl:
-						openEnrollment.status === 'in-training'
-							? (MOODLE_COURSE_URLS[openEnrollment.course] ?? null)
-							: null
-				}
-			: null,
+		// Deliberately no CID, the student's or a teacher's (decision 0051).
+		request:
+			openEnrollment && own
+				? {
+						id: openEnrollment.id,
+						course: openEnrollment.course,
+						status: openEnrollment.status,
+						availability: openEnrollment.availability,
+						notificationPreference: openEnrollment.notificationPreference,
+						// Set while a roster removal can still be undone: what the paused
+						// copy tells them to be back by, as a facility day (`YYYY-MM-DD`) so
+						// the server and the browser show the same date.
+						restoreBy: openEnrollment.restoreBy ? toFacilityDate(openEnrollment.restoreBy) : null,
+						// Jira holds initials; the student is shown who that is.
+						...own.people,
+						waitlist:
+							openEnrollment.status === 'waitlist'
+								? await getWaitlistPosition(locals.db, openEnrollment)
+								: null,
+						lessons: own.lessons,
+						// "Your training request": its steps, with a line per lesson.
+						timeline: own.timeline,
+						// Whether withdrawing gives up a lesson plan passed: the confirmation says so.
+						passedLessons: own.passed
+					}
+				: null,
 		enroll:
 			flow === 'enroll' && rosterMember
 				? {
@@ -137,6 +174,12 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
 							endorsements: held
 								.filter((code) => findCredential(code)?.kind === 'endorsement')
 								.sort()
+						},
+						// Their own, shown beside "Contact by": the address a teacher would
+						// write to, and whether identity holds a Discord account for them.
+						contact: {
+							email: rosterMember.email ?? email(session.user) ?? null,
+							discordLinked: session.user.discordId !== null
 						}
 					}
 				: null
@@ -214,7 +257,22 @@ export const actions: Actions = {
 			});
 		}
 
-		const validation = validateEnrollment(input);
+		let validation = validateEnrollment(input);
+		// A Discord message needs an account to send it to: identity's, linked on
+		// their profile. The form disables the choice; a POST can still carry it.
+		if (
+			validation.ok &&
+			validation.values.notificationPreference === 'discord' &&
+			!session.user.discordId
+		) {
+			validation = {
+				ok: false,
+				errors: {
+					notificationPreference:
+						'Link a Discord account on your Indy Center profile first, or choose Email.'
+				}
+			};
+		}
 
 		// Checked here rather than relying on the checkbox's `required`, for the
 		// same reason the rest of the form is: the browser attribute is a
@@ -227,7 +285,9 @@ export const actions: Actions = {
 			});
 		}
 
-		const { enrollment } = await submitEnrollment(locals.db, platform?.env, {
+		// The row, the card, the earlier-pass check and the training admins' notice:
+		// shared with staff's `/waitlist/enroll`. It reads their standing again.
+		const result = await enrol(locals.db, platform, {
 			cid: session.user.cid,
 			course,
 			submittedName: displayName(session.user),
@@ -237,39 +297,40 @@ export const actions: Actions = {
 			agreedAt: new Date(),
 			agreedTermsVersion: TERMS_VERSION
 		});
-
-		// Tell the training admins. Read back first, for the card's key if the
-		// filing went through; sent either way, and never awaited by the student.
-		const saved = (await getEnrollment(locals.db, enrollment.id)) ?? enrollment;
-
-		// Someone who has already passed the VATUSA exam this course needs is
-		// marked as done with it now, rather than shown as waiting on it. Off the
-		// response path: it is a call to VATUSA and one to Jira.
-		platform?.ctx?.waitUntil(
-			recordEarlierVatusaPass(locals.db, platform?.env, saved).catch((err) =>
-				console.error('[training-tools] earlier VATUSA pass check failed', saved.cid, err)
-			)
-		);
-		notifyInBackground(
-			platform,
-			newEnrollmentNotice({
-				name: saved.submittedName,
-				cid: saved.cid,
-				course: saved.course,
-				teacher: null,
-				examiner: null,
-				issueKey: saved.jiraIssueKey,
-				issueUrl: issueUrl(platform?.env.JIRA_BASE_URL, saved.jiraIssueKey),
-				rating: saved.submittedRating,
-				availability: saved.availability,
-				notificationPreference: saved.notificationPreference
-			})
-		);
+		if (!result.ok) {
+			return fail(409, { formError: 'You already have an open training request.' });
+		}
 
 		// Redirect regardless of whether Jira accepted it: the request is recorded,
 		// and the cron files anything that didn't make it. Post/redirect/get so a
 		// refresh can't submit twice.
 		redirect(303, '/');
+	},
+
+	/**
+	 * A student's own availability, until training ends. Scoped by CID, so a
+	 * guessed id changes nobody else's. Refusals answer `availabilityError`.
+	 */
+	editAvailability: async ({ locals, request, platform }) => {
+		requireSession(locals);
+		const data = await request.formData();
+		const id = data.get('id');
+
+		// The request open to them, as the page decides it: never one at Audit.
+		const own = (await getOwnStanding(locals)).open;
+		if (!own || own.id !== id) return fail(404, { availabilityError: AVAILABILITY_CLOSED });
+
+		const result = await saveAvailability(
+			locals.db,
+			platform?.env,
+			own,
+			data.get('availability'),
+			{ kind: 'student' },
+			requestReads({ locals, platform })
+		);
+		if (!result.ok) return fail(result.status, { availabilityError: result.message });
+
+		return { availabilitySaved: availabilitySaved(null, result.told) };
 	},
 
 	/**
@@ -288,11 +349,17 @@ export const actions: Actions = {
 		}
 
 		// Scoped by CID inside, so a guessed id cannot withdraw someone else's.
-		const withdrawn = await withdrawEnrollment(locals.db, platform?.env, id, session.user.cid);
+		const result = await withdrawEnrollment(locals.db, platform?.env, id, session.user.cid);
 
-		if (!withdrawn) {
-			return fail(404, { formError: 'That request is no longer open.' });
+		// Paused by a roster removal: it waits for its student to come back, as it is.
+		if (result === 'paused') return fail(409, { formError: 'Your request is paused.' });
+		// At Audit: closed to them, their training done (decisions/0050).
+		if (result === 'finished') {
+			return fail(409, {
+				formError: 'Your training is finished, so there is nothing to withdraw.'
+			});
 		}
+		if (result === 'gone') return fail(404, { formError: 'That request is no longer open.' });
 
 		redirect(303, '/');
 	}

@@ -225,6 +225,153 @@
       "when": 1796112797589,
       "tag": "0032_burly_weapon_omega",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1796202051472,
+      "tag": "0033_silky_goliath",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1796273787058,
+      "tag": "0034_old_valkyrie",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1796274518810,
+      "tag": "0035_daily_reaper",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1796276122172,
+      "tag": "0036_nebulous_lady_vermin",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1796277428569,
+      "tag": "0037_steep_hiroim",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1796282986605,
+      "tag": "0038_modern_tyger_tiger",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1796288686066,
+      "tag": "0039_loud_slyde",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1796289325610,
+      "tag": "0040_thick_cobalt_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1796293283406,
+      "tag": "0041_careless_plazm",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1796293930596,
+      "tag": "0042_glossy_moonstone",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1796297533124,
+      "tag": "0043_optimal_malcolm_colcord",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1796301129722,
+      "tag": "0044_flawless_richard_fisk",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1796307692008,
+      "tag": "0045_hard_thena",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "6",
+      "when": 1796310763085,
+      "tag": "0046_massive_skullbuster",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1796316308896,
+      "tag": "0047_equal_makkari",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1796317998818,
+      "tag": "0048_modern_black_panther",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1796323795251,
+      "tag": "0049_parched_turbo",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1796365073028,
+      "tag": "0050_heavy_katie_power",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1796372224575,
+      "tag": "0051_little_starfox",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "6",
+      "when": 1796444824285,
+      "tag": "0052_glorious_malcolm_colcord",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1796657325771,
+      "tag": "0053_dazzling_ogun",
+      "breakpoints": true
     }
   ]
 }

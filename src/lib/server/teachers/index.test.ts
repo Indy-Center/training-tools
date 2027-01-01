@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { teachersTable, type Teacher } from '$lib/db/schema/teachers';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import type { Enrollment } from '$lib/db/schema/enrollments';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
 import { IDENTITY_ENV, fakeIdentity, usersWithInitials, type Reply } from '$lib/testing/identity';
-import { assignmentsFor, diffProfile, findAssignee, identityReads } from './index';
+import { assignmentsFor, diffProfile, findTeacherForStudent, identityReads } from './index';
 
 const teacher: Teacher & { initials: string | null } = {
 	cid: '100',
@@ -52,7 +52,7 @@ describe('diffProfile', () => {
 	});
 });
 
-describe('findAssignee', () => {
+describe('findTeacherForStudent', () => {
 	const env: Partial<Env> = IDENTITY_ENV;
 	let db: Database;
 
@@ -85,46 +85,45 @@ describe('findAssignee', () => {
 		);
 	});
 
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
-	});
-
 	const identity = (users: Record<string, Reply>) =>
 		vi.stubGlobal('fetch', fakeIdentity({ users }).fetch);
-	const find = (value: string | null) => findAssignee(db, identityReads(env), value);
+	const find = (value: string | null) => findTeacherForStudent(db, identityReads(env), value);
+	const shown = (name: string | null, initials: string | null) => ({
+		name,
+		initials,
+		pronouns: null
+	});
 
 	it("names the teacher whose initials identity holds, however the board's value is cased", async () => {
 		identity(usersWithInitials({ '1000100': 'JR', '1000101': 'LF' }));
 
-		expect(await find(' jr ')).toEqual({ value: 'JR', name: 'Jo Rivera' });
-		expect(await find('1000100')).toEqual({ value: 'JR', name: 'Jo Rivera' });
+		expect(await find(' jr ')).toEqual(shown('Jo Rivera', 'JR'));
+		expect(await find('1000100')).toEqual(shown('Jo Rivera', 'JR'));
 	});
 
 	it('names a former teacher by the initials identity still holds for them', async () => {
 		identity(usersWithInitials({ '1000100': 'JR', '1000101': 'LF' }));
 
-		expect(await find('LF')).toEqual({ value: 'LF', name: 'Lee Former' });
+		expect(await find('LF')).toEqual(shown('Lee Former', 'LF'));
 	});
 
 	it('takes a pair a current and a former teacher both hold as the current teacher’s', async () => {
 		identity(usersWithInitials({ '1000100': 'JR', '1000101': 'JR' }));
 
-		expect(await find('JR')).toEqual({ value: 'JR', name: 'Jo Rivera' });
+		expect(await find('JR')).toEqual(shown('Jo Rivera', 'JR'));
 	});
 
-	it('gives a value nobody holds back with no name, and asks nothing for no value', async () => {
+	it('gives a value nobody holds back as a name, and asks nothing for no value', async () => {
 		identity(usersWithInitials({ '1000100': 'JR' }));
 
-		expect(await find('VATUSA')).toEqual({ value: 'VATUSA', name: null });
+		expect(await find('VATUSA')).toEqual(shown('VATUSA', null));
 		expect(await find(null)).toBeNull();
 	});
 
-	it('shows the value as it is while identity cannot be asked', async () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
+	it('shows the initials alone while identity cannot be asked', async () => {
 		identity({ '1000100': 'down', '1000101': 'down' });
 
-		expect(await find('JR')).toEqual({ value: 'JR', name: null });
+		expect(await find('JR')).toEqual(shown(null, 'JR'));
 	});
 });
 

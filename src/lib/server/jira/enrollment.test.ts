@@ -120,6 +120,26 @@ describe('buildEnrollmentIssuePayload', () => {
 	});
 });
 
+describe('who enrolled them', () => {
+	const text = (payload: ReturnType<typeof buildEnrollmentIssuePayload>) =>
+		(payload.fields.description as { content: { content: { text: string }[] }[] }).content
+			.map((p) => p.content[0].text)
+			.join('\n');
+
+	it('says on the card that staff enrolled them, and names who', () => {
+		const payload = buildEnrollmentIssuePayload(
+			'TRK',
+			{ ...enrollment, enrolledBy: 'Pat Admin' },
+			now
+		);
+		expect(text(payload)).toContain('Enrolled by Pat Admin on their behalf.');
+	});
+
+	it("says nothing of it for a student's own", () => {
+		expect(text(buildEnrollmentIssuePayload('TRK', enrollment, now))).not.toMatch(/Enrolled by/);
+	});
+});
+
 describe('toJiraDate', () => {
 	it('formats as YYYY-MM-DD', () => {
 		expect(toJiraDate(new Date('2026-01-05T23:59:59.000Z'))).toBe('2026-01-05');

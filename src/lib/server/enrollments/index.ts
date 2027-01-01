@@ -1,5 +1,8 @@
-import { and, asc, count, desc, eq, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, count, eq, isNull, lt, not, notInArray, sql } from 'drizzle-orm';
+import { isInRestoreWindow } from '$lib/roster-removal';
+import { isAtAudit, isOpenToStudent } from '$lib/own-standing';
 import type { Database } from '$lib/server/db';
+import { logOnRequest } from '$lib/server/activity';
 import {
 	CLOSED_ENROLLMENT_STATUSES,
 	enrollmentsTable,
@@ -18,12 +21,15 @@ import { JIRA_FIELDS } from '$lib/server/jira/fields';
 import { toFacilityDate, updateIssueFields } from '$lib/server/jira/progress';
 import { notify } from '$lib/server/notify';
 import { syncMembers } from '$lib/server/discord/larry';
+import { deleteClosedDrafts } from '$lib/server/lessons/drafts';
+import { clearAllowedExaminers } from './examiners';
+import { forgetShares } from './training-share';
 import { stuckRequestNotice, withdrawnNotice } from './notices';
 import { inRestoreWindow } from './restore-window';
 
 export { reconcileEnrollments, type EnrollmentReconcileResult } from './reconcile';
 export { importBoardIssues, type ImportResult } from './import';
-export { getWaitlistStats, type CourseWaitlist } from './stats';
+export { getInTrainingCounts, getWaitlistStats, type CourseWaitlist } from './stats';
 export { announceArrivals, type AnnounceResult } from './announce';
 export { sendVatusaReminders, type ReminderPassResult } from './reminders';
 export { announcePairings, type PairingPassResult } from './pairings';
@@ -35,12 +41,16 @@ export {
 	completeAudit,
 	completeExam,
 	completeTraining,
+	courseEndRefusal,
 	failExam,
 	getAuditQueue,
 	getEnrollment,
 	claimExam,
+	NOT_YOURS,
+	type Actor,
 	type CertificationPassResult,
-	type FlowResult
+	type FlowResult,
+	type TeacherActor
 } from './completion';
 export {
 	applyIssueMove,
@@ -50,6 +60,12 @@ export {
 	type SweepResult,
 	type SyncIssueResult
 } from './status-sync';
+export {
+	fillOwedEditions,
+	getKeptEdition,
+	keepOwedEdition,
+	type OwedEditionsResult
+} from './edition';
 export { backfillStatusSince, type BackfillResult } from './status-since';
 export { checkCtrsRecords, type CtrsRecordsResult } from './ctrs-read-back';
 
@@ -67,68 +83,17 @@ export type NewEnrollment = {
 	course: CourseCode;
 	submittedName: string;
 	submittedRating?: string | null;
-	availability: string;
+	/** Null when staff enrol them and the student has not said yet. */
+	availability: string | null;
 	notificationPreference: NotificationPreference;
 	/** When they accepted the terms, and which wording they saw (DEV-119). */
 	agreedAt?: Date | null;
 	agreedTermsVersion?: string | null;
 	/** Only set when their choice differs from what we suggested. */
 	suggestedCourse?: CourseCode | null;
+	/** Who enrolled them, by name, when staff did it for them. */
+	enrolledBy?: string | null;
 };
-
-/**
- * The enrollment a controller currently has in flight, if any.
- *
- * "Open" means it has not reached an end state — completed, rejected or
- * withdrawn. You train one course at a time, so this is what stops a second
- * submission and what the page shows instead of an empty form. A rejected
- * request frees them to submit a different one.
- *
- * A request in its restore window counts as open too: its status is `removed`,
- * but the student can still get it back, so they may not file another
- * (decisions/0037-roster-removal-and-restore.md).
- *
- * The status list is three values, so this stays well inside D1's 100-parameter
- * limit — unlike the roster, where a CID list would not have.
- */
-export async function getOpenEnrollment(db: Database, cid: string): Promise<Enrollment | null> {
-	const enrollment = await db.query.enrollmentsTable.findFirst({
-		where: and(
-			eq(enrollmentsTable.cid, cid),
-			isNull(enrollmentsTable.withdrawnAt),
-			or(notInArray(enrollmentsTable.status, [...CLOSED_ENROLLMENT_STATUSES]), inRestoreWindow())
-		),
-		orderBy: desc(enrollmentsTable.createdAt)
-	});
-
-	return enrollment ?? null;
-}
-
-const ownOpenEnrollment = new WeakMap<App.Locals, Promise<Enrollment | null>>();
-
-/**
- * The signed-in member's own open enrollment, read at most once per request.
- *
- * The header (which names its link by it) and the page beneath both need it,
- * and their loads run side by side — so the lookup is remembered against the
- * request's `locals` and shared. Nothing outlives the request: the map is weak,
- * and `locals` is a new object every time.
- *
- * An action that opens or closes a request must redirect afterwards, as
- * `?/enroll` and `?/withdraw` do, so no load ever renders from an answer the
- * same request has just made stale.
- */
-export function getOwnOpenEnrollment(locals: App.Locals): Promise<Enrollment | null> {
-	const cid = locals.session?.user.cid;
-	if (!cid) return Promise.resolve(null);
-
-	let pending = ownOpenEnrollment.get(locals);
-	if (!pending) {
-		pending = getOpenEnrollment(locals.db, cid);
-		ownOpenEnrollment.set(locals, pending);
-	}
-	return pending;
-}
 
 export type WaitlistPosition = {
 	/** Requests for the same course submitted before this one and still waiting. */
@@ -177,7 +142,7 @@ const UNFILED_LIMIT = 100;
  * not taken off by a roster removal.
  *
  * Covers both kinds — those the cron is still retrying, and those past
- * `MAX_JIRA_SYNC_ATTEMPTS` that it has given up on. `/admin` shows them apart.
+ * `MAX_JIRA_SYNC_ATTEMPTS` that it has given up on. `/admin` shows only the latter.
  * Oldest first, because that is who has been invisible to staff longest.
  */
 export async function getUnfiledEnrollments(db: Database): Promise<Enrollment[]> {
@@ -236,7 +201,11 @@ export async function retryFiling(
 
 	if (!enrollment) return 'not-unfiled';
 
-	return (await fileWithJira(db, env, enrollment)) ? 'filed' : 'failed';
+	const filed = await fileWithJira(db, env, enrollment);
+	await logOnRequest(db, enrollment, 'request.filing-retried', {
+		note: filed ? 'Filed on the board' : 'Jira refused it again'
+	});
+	return filed ? 'filed' : 'failed';
 }
 
 export type SubmitResult = {
@@ -280,6 +249,7 @@ export async function submitEnrollment(
 			submittedRating: input.submittedRating ?? null,
 			agreedAt: input.agreedAt ?? null,
 			agreedTermsVersion: input.agreedTermsVersion ?? null,
+			enrolledBy: input.enrolledBy ?? null,
 			suggestedCourse: input.suggestedCourse ?? null,
 			createdAt: now,
 			statusSince: now,
@@ -379,8 +349,13 @@ async function recordFailure(
 	}
 }
 
+export type WithdrawResult = 'withdrawn' | 'paused' | 'finished' | 'gone';
+
 /**
- * Withdraw an open enrollment.
+ * Withdraw an open enrollment: `withdrawn`, or why not. `paused` is a request
+ * in its restore window (decisions/0037), which stays as it is; `finished` is
+ * one at Audit, closed to its student (decisions/0050); `gone` is one already
+ * closed (completed, removed, withdrawn) or nobody's by this CID.
  *
  * Scoped by CID as well as id so a guessed id cannot withdraw someone else's
  * request.
@@ -399,14 +374,17 @@ export async function withdrawEnrollment(
 	env: Partial<Env> | undefined,
 	id: string,
 	cid: string
-): Promise<boolean> {
+): Promise<WithdrawResult> {
 	const now = new Date();
 
 	// What they are withdrawing from, for the notice: the update below overwrites it.
 	const before = await db.query.enrollmentsTable.findFirst({
-		columns: { status: true },
 		where: and(eq(enrollmentsTable.id, id), eq(enrollmentsTable.cid, cid))
 	});
+	if (before && isInRestoreWindow(before)) return 'paused';
+	// Whether it is theirs to withdraw is the student's own standing's rule.
+	if (before && isAtAudit(before)) return 'finished';
+	if (!before || !isOpenToStudent(before)) return 'gone';
 
 	const [withdrawn] = await db
 		.update(enrollmentsTable)
@@ -415,12 +393,29 @@ export async function withdrawEnrollment(
 			and(
 				eq(enrollmentsTable.id, id),
 				eq(enrollmentsTable.cid, cid),
-				isNull(enrollmentsTable.withdrawnAt)
+				isNull(enrollmentsTable.withdrawnAt),
+				// Read again here, in case the card moved since: closed, or at Audit.
+				notInArray(enrollmentsTable.status, [
+					...CLOSED_ENROLLMENT_STATUSES,
+					'certification-update'
+				]),
+				not(inRestoreWindow())
 			)
 		)
 		.returning();
 
-	if (!withdrawn) return false;
+	if (!withdrawn) return 'gone';
+	await logOnRequest(db, withdrawn, 'request.status', {
+		from: before.status,
+		to: 'withdrawn',
+		at: now
+	});
+
+	// Withdrawn is closed for good: its lesson drafts go with it, and the 40%
+	// rule's saved shares, if it was at Rating Exam.
+	await deleteClosedDrafts(db, withdrawn.id);
+	await forgetShares(db, withdrawn.id);
+	await clearAllowedExaminers(db, withdrawn.id);
 
 	// Out of their teacher's group now, not when Jira's card follows.
 	await syncMembers(env, [cid]);
@@ -470,5 +465,5 @@ export async function withdrawEnrollment(
 		})
 	);
 
-	return true;
+	return 'withdrawn';
 }

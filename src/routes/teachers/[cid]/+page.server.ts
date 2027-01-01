@@ -1,13 +1,17 @@
 import { error, fail, redirect } from '@sveltejs/kit';
+import { toastFromServer } from '@indy-center/centerline-svelte';
 import { canManageTeachers } from '$lib/utils/permissions';
 import { displayName } from '$lib/user';
+import { findCourse } from '$lib/courses';
 import { requireRole, requireSession } from '$lib/server/guards';
+import { addComment, maySeeComments } from '$lib/server/comments';
 import { getPeople, namesFor } from '$lib/server/roster';
 import { getTimeline } from '$lib/server/timeline';
+import { readTeacherRecordsPanel, teacherPanelGradesheets } from '$lib/server/training-records';
 import { notifyInBackground } from '$lib/server/notify';
+import { saveTeacherProfile } from '$lib/server/teachers/save-profile';
 import {
 	assignmentsFor,
-	capacityNotice,
 	checkTeacherDropdowns,
 	getAssignedEnrollments,
 	getCurrentQualifications,
@@ -28,7 +32,6 @@ import {
 	allowedLevels,
 	automaticLevel,
 	initialsNotice,
-	validateTeacherProfile,
 	type QualificationLevel,
 	type TeacherStatus
 } from '$lib/teachers';
@@ -40,9 +43,8 @@ import type { Actions, PageServerLoad, RequestEvent } from './$types';
  * See decisions/0004-gate-in-handle-not-layout.md
  *
  * - Training admins (`training:teachers:manage`): everything.
- * - The teacher themselves: see their own page, and edit their availability
- *   and slots. Not their status or qualifications. Their initials are set on
- *   their Indy Center profile, by them, and only read here.
+ * - The teacher themselves: sent to `/teach`, which holds their own details,
+ *   the same save, and the records they filed.
  * - Anyone else: bounced home. The roster is for training admins.
  */
 function access(event: Pick<RequestEvent, 'locals' | 'params'>) {
@@ -50,7 +52,7 @@ function access(event: Pick<RequestEvent, 'locals' | 'params'>) {
 	const manager = canManageTeachers(session.roles);
 	const self = session.user.cid === event.params.cid;
 
-	if (!manager && !self) redirect(303, '/');
+	if (!manager) redirect(303, self ? '/teach' : '/');
 
 	return { session, manager, self };
 }
@@ -91,15 +93,28 @@ function recheckDropdowns(event: Pick<RequestEvent, 'locals' | 'platform'>) {
 }
 
 export const load: PageServerLoad = async (event) => {
-	const { manager, self } = access(event);
+	const { session, manager, self } = access(event);
 	const { teacher, unread } = await loadTeacher(event, manager);
 	const { locals } = event;
+	// The comments' own rule: everyone who may open this page but the teacher
+	// themselves, which leaves training admins.
+	const comments = maySeeComments(session.user.cid, teacher.cid);
 
-	const [people, current, enrollments, timeline] = await Promise.all([
+	const [people, current, enrollments, timeline, filed] = await Promise.all([
 		getPeople(locals.db),
 		getCurrentQualifications(locals.db, teacher.cid),
 		getAssignedEnrollments(locals.db),
-		getTimeline(locals.db, teacher.cid)
+		// The Log is for training admins, about the teacher: a teacher on their
+		// own page gets none.
+		manager ? getTimeline(locals.db, teacher.cid, { comments, examiner: true }) : null,
+		// Every gradesheet they filed is listed, alone when VATUSA can't be read
+		// (`vatusaReadable` below); the rest of the page loads either way.
+		teacherPanelGradesheets(locals.db, session, teacher.cid).then((gradesheets) =>
+			readTeacherRecordsPanel(locals.db, event.platform?.env, teacher.cid, {
+				now: new Date(),
+				gradesheets
+			})
+		)
 	]);
 
 	const person = people.get(teacher.cid);
@@ -113,12 +128,15 @@ export const load: PageServerLoad = async (event) => {
 		teacher: {
 			cid: teacher.cid,
 			name: person?.name ?? teacher.cid,
-			ratingShort: person?.ratingShort ?? '—',
+			rating: person?.ratingShort ?? null,
 			roles: teacher.roles,
 			status: teacher.status,
 			// The pair identity holds, shown even when an older teacher keeps it, or
 			// for a former teacher when one on the roster now holds it.
 			initials: teacher.labelInitials ?? teacher.sharedInitials?.initials ?? null,
+			// Identity couldn't be asked just now, so nobody's initials can be told
+			// apart from none: the page says so rather than "No initials".
+			initialsUnread: unread,
 			// Why they count as having none, with where to set a pair. Not while
 			// identity can't be asked: nobody's initials can be called missing then.
 			initialsNotice: unread
@@ -131,7 +149,10 @@ export const load: PageServerLoad = async (event) => {
 			removedAt: teacher.removedAt,
 			joinedAt: teacher.joinedAt
 		},
-		students: studentRows(assignments.students, people),
+		students: studentRows(assignments.students, people).map((row) => ({
+			...row,
+			courseName: findCourse(row.course)?.name ?? row.course
+		})),
 		qualifications: QUALIFICATION_CREDENTIALS.map((credential) => ({
 			code: credential.code,
 			name: credential.name,
@@ -142,9 +163,13 @@ export const load: PageServerLoad = async (event) => {
 			// level but does not offer to change it.
 			automatic: automaticLevel(credential.code, facts)
 		})),
+		records: filed.records,
+		vatusaReadable: filed.readable,
 		timeline,
+		// Whether the timeline takes comments; the entries are already in it.
+		comments,
 		names: namesFor(
-			timeline.map((entry) => entry.actor),
+			(timeline ?? []).map((entry) => entry.actor),
 			people
 		)
 	};
@@ -156,45 +181,11 @@ export const actions: Actions = {
 	 * the route (how `/enroll` broke in DEV-108). `actions.test.ts` pins this.
 	 */
 
-	/** Availability and slots: the teacher or a training admin. */
+	/** Availability and slots, by a training admin; the teacher saves theirs on `/teach`. */
 	updateProfile: async (event) => {
 		const { session } = access(event);
 		const { teacher } = await loadTeacher(event, canManageTeachers(session.roles));
-
-		if (teacher.removedAt !== null) {
-			return fail(400, { profileError: 'No longer on the teacher roster.' });
-		}
-
-		const data = await event.request.formData();
-		const validation = validateTeacherProfile({
-			availability: data.get('availability') ?? '',
-			studentSlots: data.get('studentSlots') ?? '',
-			studentMessage: data.get('studentMessage') ?? ''
-		});
-		if (!validation.ok) return fail(400, { profileErrors: validation.errors });
-
-		let changes;
-		try {
-			changes = await updateTeacherProfile(
-				event.locals.db,
-				teacher,
-				validation.values,
-				session.user.cid
-			);
-		} catch (err) {
-			console.error('[training-tools] updateTeacherProfile failed', err);
-			return fail(500, { profileError: 'Could not save. Try again.' });
-		}
-
-		const people = await getPeople(event.locals.db);
-		const notice = capacityNotice({
-			teacher: teacherLabel(teacher, people.get(teacher.cid)),
-			changedBy: displayName(session.user),
-			changes
-		});
-		if (notice) notifyInBackground(event.platform, notice);
-
-		return { profileSaved: true };
+		return saveTeacherProfile(event, teacher, session.user);
 	},
 
 	/**
@@ -225,11 +216,14 @@ export const actions: Actions = {
 		}
 
 		const statusChange = changes.find((change) => change.field === 'status');
+		let saved = 'Saved.';
 		if (statusChange) {
 			const [people, enrollments] = await Promise.all([
 				getPeople(event.locals.db),
 				getAssignedEnrollments(event.locals.db)
 			]);
+			const name = people.get(teacher.cid)?.name ?? teacher.cid;
+			saved = status === 'loa' ? `${name} is on LOA.` : `${name} is active.`;
 			const notice = statusNotice({
 				teacher: teacherLabel(teacher, people.get(teacher.cid)),
 				from: teacher.status,
@@ -245,6 +239,7 @@ export const actions: Actions = {
 		}
 
 		if (changes.length > 0) recheckDropdowns(event);
+		toastFromServer(event.cookies, 'success', saved);
 		return { adminSaved: true };
 	},
 
@@ -292,6 +287,33 @@ export const actions: Actions = {
 		if (!result.ok) return fail(400, { qualificationErrors: result.problems });
 
 		if (result.changed > 0) recheckDropdowns(event);
+		toastFromServer(event.cookies, 'success', 'Qualifications saved.');
 		return { qualificationsSaved: true };
+	},
+
+	/**
+	 * A comment on this person's timeline, the same log as `/students/[cid]`'s:
+	 * training admins only, and not on their own page (`maySeeComments()`). The
+	 * teacher on their own page has no box, and is refused all the same. The
+	 * save is `addComment()`, as on the student's page.
+	 */
+	comment: async (event) => {
+		const session = requireSession(event.locals);
+		if (!canManageTeachers(session.roles) || !maySeeComments(session.user.cid, event.params.cid)) {
+			error(403, 'Forbidden');
+		}
+		const { teacher } = await loadTeacher(event, true);
+
+		const data = await event.request.formData();
+		const result = await addComment(event.locals.db, {
+			cid: teacher.cid,
+			authorCid: session.user.cid,
+			text: String(data.get('comment') ?? ''),
+			now: new Date()
+		});
+		if ('error' in result) return fail(400, { commentError: result.error });
+
+		toastFromServer(event.cookies, 'success', 'Comment added.');
+		return { commentSaved: true };
 	}
 };

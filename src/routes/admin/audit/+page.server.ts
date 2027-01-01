@@ -1,4 +1,5 @@
 import { fail } from '@sveltejs/kit';
+import { toastFromServer } from '@indy-center/centerline-svelte';
 import { isTrainingAdmin } from '$lib/utils/permissions';
 import { requireRole } from '$lib/server/guards';
 import { getLiveCredentialsByCid } from '$lib/server/certifications';
@@ -39,7 +40,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 			return {
 				id: enrollment.id,
 				cid: enrollment.cid,
-				// Links the row to its card page.
+				// Links the row to its request's page.
 				issueKey: enrollment.jiraIssueKey,
 				name: people.get(enrollment.cid)?.name ?? enrollment.submittedName,
 				course: enrollment.course,
@@ -63,7 +64,7 @@ export const actions: Actions = {
 	 * Named, like every action in this app — a `default` beside a named action
 	 * breaks every POST to the route. `actions.test.ts` pins it.
 	 */
-	complete: async ({ locals, request, platform }) => {
+	complete: async ({ locals, request, platform, cookies }) => {
 		const session = requireRole(locals, isTrainingAdmin);
 
 		const id = (await request.formData()).get('id');
@@ -83,7 +84,7 @@ export const actions: Actions = {
 				});
 			}
 			return fail(409, {
-				auditError: `The certification for this request has not been applied yet. It is retried every ${CRON_INTERVAL_MINUTES} minutes; if it stays like this, check the Admin page.`
+				auditError: `The certification for this request has not been applied yet. It is retried every ${CRON_INTERVAL_MINUTES} minutes; if it stays like this, check Health.`
 			});
 		}
 
@@ -95,6 +96,7 @@ export const actions: Actions = {
 		);
 		if (!result.ok) return fail(502, { auditError: result.message });
 
-		return { audited: enrollment.submittedName };
+		// The page reloads without the row; the toast says it went.
+		toastFromServer(cookies, 'success', `Audit complete for ${enrollment.submittedName}.`);
 	}
 };

@@ -1,0 +1,1 @@
+ALTER TABLE `gradesheets` ADD `saved_as_test` integer DEFAULT false NOT NULL;

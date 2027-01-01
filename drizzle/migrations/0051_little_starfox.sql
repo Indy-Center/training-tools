@@ -1,0 +1,1 @@
+ALTER TABLE `enrollments` ADD `re_failed_on` text;

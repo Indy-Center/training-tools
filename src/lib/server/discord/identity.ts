@@ -7,7 +7,12 @@
  */
 import { IDENTITY_TIMEOUT_MS, identityUrl, readToken, text } from '$lib/server/identity';
 
-export type IdentityTeacher = { preferredName: string | null; initials: string | null };
+/** What identity holds of a teacher that this app shows: each null when not set. */
+export type IdentityTeacher = {
+	preferredName: string | null;
+	initials: string | null;
+	pronouns: string | null;
+};
 
 /** Each CID looked up is in exactly one of these. */
 export type IdentityLookup = {
@@ -88,5 +93,9 @@ async function readTeacher(
 
 	const user = (await response.json()) as Record<string, unknown>;
 	if (typeof user.sub !== 'string') throw new Error('/api/users answered without a user');
-	return { preferredName: text(user.preferred_name), initials: text(user.operating_initials) };
+	return {
+		preferredName: text(user.preferred_name),
+		initials: text(user.operating_initials),
+		pronouns: text(user.pronouns)
+	};
 }

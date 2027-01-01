@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -8,6 +8,9 @@ import {
 	testSession,
 	usersWithInitials
 } from '$lib/testing/identity';
+import { formEvent, loadEvent } from '$lib/testing/event';
+import { JIRA_ENV, fakeBoard, type Transition } from '$lib/testing/jira';
+import { fakeLarry } from '$lib/testing/larry';
 import {
 	enrollmentsTable,
 	type InsertEnrollment,
@@ -44,9 +47,6 @@ let db: Database;
 
 beforeEach(async () => {
 	db = testDb();
-	vi.spyOn(console, 'log').mockImplementation(() => {});
-	vi.spyOn(console, 'warn').mockImplementation(() => {});
-	vi.spyOn(console, 'error').mockImplementation(() => {});
 	vi.useFakeTimers({ toFake: ['Date'] });
 	vi.setSystemTime(NOW);
 	// Initials no seeded teacher holds.
@@ -58,12 +58,6 @@ beforeEach(async () => {
 	);
 	await addMember({ cid: '2000001', firstName: 'Sam', lastName: 'Wells' });
 	await addMember({ cid: ADMIN_CID, firstName: 'Pat', lastName: 'Admin' });
-});
-
-afterEach(() => {
-	vi.useRealTimers();
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 async function addMember(overrides: Partial<InsertRosterMember> & { cid: string }) {
@@ -129,122 +123,79 @@ const TARGETS = ['Waitlist', 'In Training', 'Rating Exam', 'Needs CATP', 'Withdr
  */
 function fakeJira(
 	cards: Record<string, Card>,
-	options: { refuse?: boolean; beforeTransitions?: () => Promise<void> } = {}
+	options: {
+		refuse?: boolean;
+		/** Given `move(key, status)`: that other admin's move of a card. */
+		beforeTransitions?: (move: (key: string, to: string) => Promise<unknown>) => Promise<unknown>;
+	} = {}
 ) {
-	const calls: { method: string; path: string; body: any }[] = [];
-	let clock = new Date('2026-10-22T00:00:00Z').getTime();
-
-	vi.stubGlobal(
-		'fetch',
-		identityBeside(
-			async (input, request) => {
-				const init = request as { method: string; body?: string };
-				const path = new URL(String(input)).pathname.replace('/rest/api/3', '');
-				const body = init.body ? JSON.parse(init.body) : undefined;
-				calls.push({ method: init.method, path, body });
-
-				const [, key, rest = ''] = path.match(/^\/issue\/([^/]+)(\/.*)?$/) ?? [];
-				const card = cards[decodeURIComponent(key ?? '')];
-				if (!card) return new Response('not found', { status: 404 });
-
-				if (rest === '/comment') return Response.json({}, { status: 201 });
-				if (rest === '/transitions' && init.method === 'GET') {
-					await options.beforeTransitions?.();
-					const offered =
-						card.status === 'Removed'
-							? options.refuse
-								? []
-								: TARGETS.filter((name) => name !== 'Removed')
-							: ['Removed'];
-					return Response.json({
-						transitions: offered.map((name) => ({
-							id: String(100 + TARGETS.indexOf(name)),
-							name: ['Waitlist', 'In Training', 'Rating Exam'].includes(name)
-								? `Restore to ${name}`
-								: name,
-							to: { id: String(TARGETS.indexOf(name)), name }
-						}))
-					});
-				}
-				if (rest === '/transitions') {
-					card.status = TARGETS[Number(body.transition.id) - 100];
-					clock += 60_000;
-					return new Response(null, { status: 204 });
-				}
-				if (init.method === 'PUT') {
-					if (TEACHER_FIELD in body.fields) card.teacher = body.fields[TEACHER_FIELD];
-					clock += 60_000;
-					return new Response(null, { status: 204 });
-				}
-				return Response.json({
-					key,
+	const way = (name: string): Transition => ({
+		id: String(100 + TARGETS.indexOf(name)),
+		name: ['Waitlist', 'In Training', 'Rating Exam'].includes(name) ? `Restore to ${name}` : name,
+		to: { id: String(TARGETS.indexOf(name)), name }
+	});
+	const board = fakeBoard(
+		Object.fromEntries(
+			Object.entries(cards).map(([key, card]) => [
+				key,
+				{
+					status: card.status,
 					fields: {
-						status: { name: card.status },
 						[TEACHER_FIELD]: card.teacher ? { value: card.teacher } : null,
-						[RE_INSTRUCTOR_FIELD]: card.reInstructor ? { value: card.reInstructor } : null,
-						updated: new Date(clock).toISOString()
+						[RE_INSTRUCTOR_FIELD]: card.reInstructor ? { value: card.reInstructor } : null
 					}
-				});
-			},
-			{ users }
-		).fetch
+				}
+			])
+		),
+		{
+			now: new Date('2026-10-22T00:00:00Z'),
+			transitions: (card) =>
+				card.status !== 'Removed'
+					? [way('Removed')]
+					: options.refuse
+						? []
+						: TARGETS.filter((name) => name !== 'Removed').map(way),
+			onCall: async (call) => {
+				if (call.rest === '/transitions' && call.method === 'GET') {
+					await options.beforeTransitions?.(move);
+				}
+			}
+		}
 	);
+	const move = (key: string, to: string) =>
+		board.fetch(`${JIRA_ENV.JIRA_BASE_URL}/rest/api/3/issue/${key}/transitions`, {
+			method: 'POST',
+			body: JSON.stringify({ transition: { id: way(to).id } })
+		});
+	vi.stubGlobal('fetch', identityBeside(board.fetch, { users }).fetch);
 
+	/** Each comment posted, with the card it went on. */
 	const comments = () =>
-		calls
-			.filter((call) => call.path.endsWith('/comment'))
-			.map((call) => ({
-				issue: call.path.split('/')[2],
-				text: call.body.body.content.map((p: any) => p.content[0].text).join('\n')
-			}));
-	return { calls, comments };
+		Object.keys(cards).flatMap((issue) => board.comments(issue).map((text) => ({ issue, text })));
+	return { board, calls: board.calls, comments };
 }
 
-/** Larry, collecting what would have been sent. */
-function fakeLarry() {
-	const channel: { title: string; description: string }[] = [];
-	const direct: { cid: string; title: string; description: string }[] = [];
-	const env = {
-		JIRA_BASE_URL: 'https://jira.test',
-		JIRA_PROJECT_KEY: 'TRK',
-		JIRA_USER_EMAIL: 'bot@example.com',
-		JIRA_API_TOKEN: 'token',
-		...IDENTITY_ENV,
-		LARRY: {
-			enqueue: async (message: any) => {
-				channel.push(message.embeds[0]);
-			},
-			enqueueDirect: async (message: any) => {
-				direct.push({ cid: message.cid, ...message.embeds[0] });
-				return 'queued';
-			},
-			send: async () => ({ messageId: 'm1' }),
-			enqueueEdit: async () => {},
-			enqueueDelete: async () => {}
-		}
-	} as unknown as Env;
-	return { env, channel, direct };
+/** The Worker's settings with larry bound; `notices()` is each channel notice's embed. */
+function withLarry() {
+	const larry = fakeLarry();
+	const env = { ...JIRA_ENV, ...IDENTITY_ENV, LARRY: larry.binding } as unknown as Env;
+	return { env, notices: larry.notices, direct: larry.direct };
 }
 
 const ADMIN = ['training:students:manage'];
 
-function locals(roles: string[]) {
-	return {
-		db,
-		session: testSession(
-			roles.length
-				? { cid: ADMIN_CID, name: 'Pat Admin' }
-				: { cid: '1000009', name: 'Sid Student' },
-			roles
-		)
-	} as unknown as App.Locals;
-}
+/** The request as someone holding `roles` makes it: the admin, or a student with none. */
+const as = (roles: string[], env: object) => ({
+	db,
+	session: testSession(
+		roles.length ? { cid: ADMIN_CID, name: 'Pat Admin' } : { cid: '1000009', name: 'Sid Student' },
+		roles
+	),
+	env: { ...IDENTITY_ENV, ...env }
+});
 
 const loadAs = async (roles: string[], env: Record<string, string> = {}) =>
-	(await load({
-		locals: locals(roles),
-		platform: { env: { ...IDENTITY_ENV, ...env } }
-	} as unknown as Parameters<typeof load>[0])) as any;
+	(await load(loadEvent(as(roles, env)))) as any;
 
 /** POST to one of the sheet's actions, as the form would. */
 async function post(
@@ -253,13 +204,9 @@ async function post(
 	env: Partial<Env> = {},
 	roles = ADMIN
 ): Promise<any> {
-	const body = new FormData();
-	body.set('id', id);
-	return actions[action]!({
-		locals: locals(roles),
-		platform: { env: { ...IDENTITY_ENV, ...env } },
-		request: new Request(`http://localhost/waitlist?/${action}`, { method: 'POST', body })
-	} as unknown as Parameters<NonNullable<(typeof actions)[typeof action]>>[0]);
+	return actions[action]!(
+		formEvent({ id }, { ...as(roles, env), url: `http://localhost/waitlist?/${action}` })
+	);
 }
 
 describe('/waitlist: the Left the roster group', () => {
@@ -302,8 +249,7 @@ describe('/waitlist: the Left the roster group', () => {
 				teacher: null,
 				leftHomeOn: '2026-10-17',
 				restoreBy: '2026-11-16',
-				issueKey: 'TRK-sooner',
-				issueUrl: 'https://jira.test/browse/TRK-sooner'
+				issueKey: 'TRK-sooner'
 			},
 			{
 				id: 'later',
@@ -315,8 +261,7 @@ describe('/waitlist: the Left the roster group', () => {
 				teacher: 'Sam Wells (QX)',
 				leftHomeOn: '2026-10-20',
 				restoreBy: '2026-11-19',
-				issueKey: 'TRK-later',
-				issueUrl: 'https://jira.test/browse/TRK-later'
+				issueKey: 'TRK-later'
 			}
 		]);
 	});
@@ -377,7 +322,7 @@ describe('/waitlist: the actions are for admins only', () => {
 		});
 		await addOpen({ id: 'o1', cid: '1000002' });
 		const before = [await row('r1'), await row('o1')];
-		const { env } = fakeLarry();
+		const { env } = withLarry();
 
 		for (const [action, id] of [
 			['restoreNow', 'r1'],
@@ -396,7 +341,7 @@ describe('/waitlist ?/restoreNow', () => {
 		await addMember({ cid: '1000001' });
 		await addRemoved({ id: 'r1', cid: '1000001', from: 'waitlist' });
 		const jira = fakeJira({ 'TRK-r1': { status: 'Removed' } });
-		const { env, channel } = fakeLarry();
+		const { env, notices } = withLarry();
 
 		const result = await post('restoreNow', 'r1', env);
 
@@ -409,14 +354,14 @@ describe('/waitlist ?/restoreNow', () => {
 		expect(jira.comments()).toEqual([
 			{ issue: 'TRK-r1', text: 'Back on the ZID home roster. Restored to Waitlist.' }
 		]);
-		expect(channel.map((notice) => notice.title)).toEqual(['Restored: Jo Rivera']);
+		expect(notices().map((notice) => notice?.title)).toEqual(['Restored: Jo Rivera']);
 	});
 
 	it('restores a student still away, kept in line by this admin, and the next pass leaves it', async () => {
 		await addMember({ cid: '1000001', membership: 'visit', leftHomeAt: LEFT });
 		await addRemoved({ id: 'r1', cid: '1000001', from: 'in-training', teacher: 'QX' });
 		const jira = fakeJira({ 'TRK-r1': { status: 'Removed', teacher: 'QX' } });
-		const { env } = fakeLarry();
+		const { env } = withLarry();
 
 		const result = await post('restoreNow', 'r1', env);
 
@@ -447,7 +392,7 @@ describe('/waitlist ?/restoreNow', () => {
 		await addMember({ cid: '1000001' });
 		await addRemoved({ id: 'r1', cid: '1000001', from: 'waitlist' });
 		fakeJira({ 'TRK-r1': { status: 'Removed' } }, { refuse: true });
-		const { env, channel } = fakeLarry();
+		const { env, notices } = withLarry();
 		const before = await row('r1');
 
 		const result = await post('restoreNow', 'r1', env);
@@ -458,7 +403,7 @@ describe('/waitlist ?/restoreNow', () => {
 				'TRK refused "Restore to Waitlist": No transition "Restore to Waitlist" from TRK-r1\'s current status. Available: (none). Has the transition been added to the board?'
 		});
 		expect(await row('r1')).toEqual(before);
-		expect(channel).toEqual([]);
+		expect(notices()).toEqual([]);
 	});
 
 	it('refuses a request no longer in its window', async () => {
@@ -471,7 +416,7 @@ describe('/waitlist ?/restoreNow', () => {
 			restoreClosedReason: 'expired'
 		});
 		const jira = fakeJira({ 'TRK-r1': { status: 'Removed' } });
-		const { env } = fakeLarry();
+		const { env } = withLarry();
 
 		const result = await post('restoreNow', 'r1', env);
 
@@ -502,13 +447,13 @@ describe('/waitlist ?/restoreNow', () => {
 				}
 			}
 		);
-		const { env, channel } = fakeLarry();
+		const { env, notices } = withLarry();
 
 		const result = await post('restoreNow', 'r1', env);
 
 		expect(result.status).toBe(409);
 		expect(result.data).toEqual({ sheetError: GONE_FROM_WINDOW });
-		expect(channel).toEqual([]);
+		expect(notices()).toEqual([]);
 	});
 
 	it('tells the second admin it is no longer waiting while the first one is still mid-restore', async () => {
@@ -516,23 +461,18 @@ describe('/waitlist ?/restoreNow', () => {
 		await addRemoved({ id: 'r1', cid: '1000001', from: 'waitlist' });
 		// The first admin's move has landed on the card, but not yet been read
 		// back: the row still says removed.
-		const card = { status: 'Removed' };
 		const jira = fakeJira(
-			{ 'TRK-r1': card },
-			{
-				beforeTransitions: async () => {
-					card.status = 'Waitlist';
-				}
-			}
+			{ 'TRK-r1': { status: 'Removed' } },
+			{ beforeTransitions: (move) => move('TRK-r1', 'Waitlist') }
 		);
-		const { env, channel } = fakeLarry();
+		const { env, notices } = withLarry();
 
 		const result = await post('restoreNow', 'r1', env);
 
 		expect(result.status).toBe(409);
 		expect(result.data).toEqual({ sheetError: GONE_FROM_WINDOW });
 		expect(jira.comments()).toEqual([]);
-		expect(channel).toEqual([]);
+		expect(notices()).toEqual([]);
 	});
 });
 
@@ -541,7 +481,7 @@ describe('/waitlist ?/closeForGood', () => {
 		await addMember({ cid: '1000001', membership: 'visit', leftHomeAt: LEFT });
 		await addRemoved({ id: 'r1', cid: '1000001', from: 'waitlist' });
 		const jira = fakeJira({ 'TRK-r1': { status: 'Removed' } });
-		const { env, channel, direct } = fakeLarry();
+		const { env, notices, direct } = withLarry();
 
 		const result = await post('closeForGood', 'r1', env);
 
@@ -552,7 +492,7 @@ describe('/waitlist ?/closeForGood', () => {
 		expect(closed.status).toBe('removed');
 		expect(jira.calls).toEqual([]);
 		expect(direct).toEqual([]);
-		expect(channel).toEqual([
+		expect(notices()).toEqual([
 			expect.objectContaining({
 				title: 'Request closed: Jo Rivera',
 				description:
@@ -564,20 +504,20 @@ describe('/waitlist ?/closeForGood', () => {
 	it('refuses a second POST: no longer waiting to be restored', async () => {
 		await addMember({ cid: '1000001', membership: 'visit', leftHomeAt: LEFT });
 		await addRemoved({ id: 'r1', cid: '1000001', from: 'waitlist' });
-		const { env, channel } = fakeLarry();
+		const { env, notices } = withLarry();
 
 		await post('closeForGood', 'r1', env);
 		const second = await post('closeForGood', 'r1', env);
 
 		expect(second.status).toBe(409);
 		expect(second.data).toEqual({ sheetError: GONE_FROM_WINDOW });
-		expect(channel).toHaveLength(1);
+		expect(notices()).toHaveLength(1);
 	});
 
 	it('refuses a request that was never removed', async () => {
 		await addMember({ cid: '1000001' });
 		await addOpen({ id: 'o1', cid: '1000001' });
-		const result = await post('closeForGood', 'o1', fakeLarry().env);
+		const result = await post('closeForGood', 'o1', withLarry().env);
 		expect(result.status).toBe(409);
 		expect(result.data).toEqual({ sheetError: GONE_FROM_WINDOW });
 	});
@@ -586,14 +526,14 @@ describe('/waitlist ?/closeForGood', () => {
 		await addMember({ cid: '1000001', membership: 'visit', leftHomeAt: LEFT });
 		// Staff moved the card back to Waitlist; the next pass has not finished it yet.
 		await addRemoved({ id: 'r1', cid: '1000001', from: 'waitlist', status: 'waitlist' });
-		const { env, channel } = fakeLarry();
+		const { env, notices } = withLarry();
 
 		const result = await post('closeForGood', 'r1', env);
 
 		expect(result.status).toBe(409);
 		expect(result.data).toEqual({ sheetError: GONE_FROM_WINDOW });
 		expect((await row('r1')).restoreClosedAt).toBeNull();
-		expect(channel).toEqual([]);
+		expect(notices()).toEqual([]);
 	});
 });
 
@@ -606,7 +546,7 @@ describe('/waitlist ?/keepInLine and ?/stopKeepingInLine', () => {
 		});
 		await addOpen({ id: 'o1', cid: '1000001' });
 		const jira = fakeJira({ 'TRK-o1': { status: 'Waitlist' } });
-		const { env } = fakeLarry();
+		const { env } = withLarry();
 
 		expect(await post('keepInLine', 'o1', env)).toEqual({
 			sheetDone: 'Jo Rivera kept in line while they are off the home roster.'
@@ -628,7 +568,7 @@ describe('/waitlist ?/keepInLine and ?/stopKeepingInLine', () => {
 		});
 		await addOpen({ id: 'o1', cid: '1000001', keptInLineAt: NOW, keptInLineBy: ADMIN_CID });
 		fakeJira({ 'TRK-o1': { status: 'Waitlist' } });
-		const { env } = fakeLarry();
+		const { env } = withLarry();
 
 		expect(await post('stopKeepingInLine', 'o1', env)).toEqual({
 			sheetDone: 'Jo Rivera is no longer kept in line.'
@@ -648,7 +588,7 @@ describe('/waitlist ?/keepInLine and ?/stopKeepingInLine', () => {
 		await addRemoved({ id: 'r1', cid: '1000001', from: 'waitlist' });
 		const before = await row('r1');
 
-		const result = await post('keepInLine', 'r1', fakeLarry().env);
+		const result = await post('keepInLine', 'r1', withLarry().env);
 
 		expect(result.status).toBe(409);
 		expect(result.data).toEqual({ sheetError: 'Already removed. Use Restore now instead.' });
@@ -660,7 +600,7 @@ describe('/waitlist ?/keepInLine and ?/stopKeepingInLine', () => {
 		await addOpen({ id: 'home', cid: '1000001' });
 		await addMember({ cid: '1000002', membership: 'visit', leftHomeAt: LEFT });
 		await addOpen({ id: 'kept', cid: '1000002', keptInLineAt: LEFT, keptInLineBy: null });
-		const { env } = fakeLarry();
+		const { env } = withLarry();
 
 		const home = await post('keepInLine', 'home', env);
 		expect(home.status).toBe(409);
@@ -677,7 +617,7 @@ describe('/waitlist ?/keepInLine and ?/stopKeepingInLine', () => {
 	it('refuses Stop keeping in line on a request not kept', async () => {
 		await addMember({ cid: '1000001', membership: 'visit', leftHomeAt: LEFT });
 		await addOpen({ id: 'o1', cid: '1000001' });
-		const result = await post('stopKeepingInLine', 'o1', fakeLarry().env);
+		const result = await post('stopKeepingInLine', 'o1', withLarry().env);
 		expect(result.status).toBe(409);
 		expect(result.data).toEqual({ sheetError: 'That request is not kept in line.' });
 	});

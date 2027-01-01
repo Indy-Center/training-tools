@@ -1,61 +1,65 @@
 <script lang="ts">
-	import PageHero from '$lib/components/ui/PageHero.svelte';
-	import Panel from '$lib/components/ui/Panel.svelte';
-	import Badge from '$lib/components/ui/Badge.svelte';
-	import Button from '$lib/components/ui/Button.svelte';
-	import IconSchool from '~icons/mdi/school';
-	import IconInformation from '~icons/mdi/information-outline';
-	import IconOpenInNew from '~icons/mdi/open-in-new';
+	import {
+		Badge,
+		Breadcrumbs,
+		Button,
+		Icon,
+		PageHeader,
+		Panel,
+		Rating
+	} from '@indy-center/centerline-svelte';
+	import { mdiInformationOutline, mdiSchool } from '@mdi/js';
+	import NewTabMark from '$lib/components/NewTabMark.svelte';
+	import PageColumns from '$lib/components/PageColumns.svelte';
+	import { TIER_2_TRAIL } from '$lib/trails';
 
 	let { data } = $props();
 </script>
 
 <svelte:head>
-	<title>Tier 2 Center | Indy Center Training</title>
+	<title>Tier 2 Center | Training | Indy Center</title>
 </svelte:head>
 
-<PageHero size="compact">
-	<h1 class="text-3xl font-bold sm:text-4xl">Tier 2 Center</h1>
-	<div class="mt-3 flex items-center justify-center gap-2">
-		<Badge size="sm" color="sky" label={data.ratingShort} />
-		<Badge size="sm" color="purple" label="Self-led course" />
+<PageColumns>
+	<div>
+		<Breadcrumbs items={TIER_2_TRAIL} class="mb-4" />
+		<PageHeader title="Tier 2 Center" />
+		<div class="mt-3 flex flex-wrap items-center gap-2">
+			<Rating rating={data.ratingShort} focusable />
+			<Badge variant="purple" size="sm">Self-led course</Badge>
+		</div>
 	</div>
-</PageHero>
 
-<div class="w-full bg-gray-900">
-	<div class="mx-auto max-w-3xl space-y-6 px-4 py-10">
-		<Panel title="About this course" icon={IconInformation}>
-			<div class="space-y-4 px-4 py-5 text-sm text-gray-300">
-				<p>
-					Our enroute sectors are designated Tier 2: controllers need a specific endorsement to
-					staff them.
-				</p>
-				<p>
-					The Tier 2 Center endorsement is earned through a self-led course on the VATUSA Academy.
-					There's no waitlist and no teacher to schedule with — work through the material at your
-					own pace.
-				</p>
-				<p class="text-gray-400">
-					Once you've completed the course, the training staff will add the endorsement to your
-					record.
-				</p>
-			</div>
-		</Panel>
+	<Panel title="About this course" level={2}>
+		{#snippet icon()}<Icon path={mdiInformationOutline} />{/snippet}
+		<div class="flex flex-col gap-4">
+			<p>
+				Our enroute sectors are designated Tier 2: controllers need a specific endorsement to staff
+				them.
+			</p>
+			<p>
+				The Tier 2 Center endorsement is earned through a self-led course on the VATUSA Academy.
+				There's no waitlist and no teacher to schedule with — work through the material at your own
+				pace.
+			</p>
+			<p class="text-muted-foreground">
+				Once you've completed the course, the training staff will add the endorsement to your
+				record.
+			</p>
+		</div>
+	</Panel>
 
-		<Panel title="Get started" icon={IconSchool}>
-			<div class="space-y-4 px-4 py-5 text-sm text-gray-300">
-				{#if data.courseUrl}
-					<Button href={data.courseUrl} target="_blank" rel="noopener noreferrer">
-						Open the Tier 2 course
-						<IconOpenInNew class="h-4 w-4" />
-					</Button>
-				{:else}
-					<p>Please contact the training staff to enroll in ZID Tier 2 self-certification.</p>
-				{/if}
-				<p>
-					<a href="/" class="text-sky-400 hover:text-sky-300">← Back to training home</a>
-				</p>
-			</div>
-		</Panel>
-	</div>
-</div>
+	<Panel title="Get started" level={2}>
+		{#snippet icon()}<Icon path={mdiSchool} />{/snippet}
+		<div class="flex flex-col items-start gap-4">
+			{#if data.courseUrl}
+				<Button href={data.courseUrl} target="_blank" rel="noopener noreferrer">
+					Open the Tier 2 course
+					<NewTabMark class="ml-1" />
+				</Button>
+			{:else}
+				<p>Please contact the training staff to enroll in ZID Tier 2 self-certification.</p>
+			{/if}
+		</div>
+	</Panel>
+</PageColumns>

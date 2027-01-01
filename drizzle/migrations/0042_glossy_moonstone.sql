@@ -1,0 +1,1 @@
+ALTER TABLE `gradesheets` ADD `card_alerted_at` integer;

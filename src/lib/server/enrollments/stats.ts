@@ -1,4 +1,4 @@
-import { and, count, inArray, isNull } from 'drizzle-orm';
+import { and, count, eq, inArray, isNull } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { COURSES, type CourseCode, type WeeksRange } from '$lib/courses';
 import { enrollmentsTable, type EnrollmentStatus } from '$lib/db/schema/enrollments';
@@ -87,4 +87,17 @@ export async function getWaitlistStats(db: Database): Promise<CourseWaitlist[]> 
 		.groupBy(enrollmentsTable.course, enrollmentsTable.status);
 
 	return summariseWaitlist(rows);
+}
+
+/**
+ * Open requests per course whose card is In Training alone: not Rating Exam,
+ * Needs CATP or Audit, which `IN_TRAINING_STATUSES` counts for `/waitlist`.
+ */
+export async function getInTrainingCounts(db: Database): Promise<Map<string, number>> {
+	const rows = await db
+		.select({ course: enrollmentsTable.course, count: count() })
+		.from(enrollmentsTable)
+		.where(and(eq(enrollmentsTable.status, 'in-training'), isNull(enrollmentsTable.withdrawnAt)))
+		.groupBy(enrollmentsTable.course);
+	return new Map(rows.map((row) => [row.course, Number(row.count)]));
 }

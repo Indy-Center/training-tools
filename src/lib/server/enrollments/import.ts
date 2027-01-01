@@ -13,6 +13,15 @@ import { parseBoardIssue, type BoardEnrollment } from '$lib/server/jira/board-is
 import { isInRestoreWindow } from '$lib/roster-removal';
 import { importLeftUnlinkedNotice } from './notices';
 import { applyIssueMove } from './status-sync';
+import { toFacilityDate } from '$lib/server/jira/progress';
+import { isGradesheetsOn } from '$lib/server/courses/gradesheets';
+import { identityReads } from '$lib/server/teachers/initials';
+import {
+	gradesheetsEndedOnAfter,
+	isFirstAssignment,
+	keepOwedEdition,
+	teacherAssignedOnAfter
+} from './edition';
 
 /**
  * Brings TRK issues filed by hand on the board into `enrollments`.
@@ -112,6 +121,8 @@ export async function importBoardIssues(
 	const problems: BoardProblem[] = [];
 	// Students whose groups may have changed, for larry.
 	const regrouped: string[] = [];
+	// For the CID behind a name on an adopted card; asked only if one needs it.
+	const reads = identityReads(env);
 
 	for (const issue of issues) {
 		if (known.has(issue.key)) {
@@ -155,8 +166,9 @@ export async function importBoardIssues(
 			// The row predates the issue, so its status is still our `waitlist`.
 			// Bring it up to what the board says, through the one writer. Catching
 			// up is not a move anyone has just made, so it is not dated.
-			const applied = await applyIssueMove(db, issue, parsed.enrollment.updatedAt, now);
+			const applied = await applyIssueMove(db, issue, parsed.enrollment.updatedAt, now, reads);
 			if (applied.regrouped) regrouped.push(applied.regrouped);
+			await keepOwedEdition(env, db, applied.owesEdition, now);
 			result.adopted += 1;
 			continue;
 		}
@@ -172,7 +184,9 @@ export async function importBoardIssues(
 			continue;
 		}
 
-		if (await insertImportedRow(db, parsed.enrollment, now)) {
+		const inserted = await insertImportedRow(db, parsed.enrollment, now);
+		if (inserted) {
+			await keepOwedEdition(env, db, inserted.owesEdition, now);
 			result.imported += 1;
 			// A card filed by hand can already name a teacher: the student joins their group.
 			if (parsed.enrollment.teacher) regrouped.push(parsed.enrollment.cid);
@@ -327,15 +341,26 @@ async function reportLeftUnlinked(
 		.onConflictDoNothing({ target: syncStateTable.key });
 }
 
+/**
+ * Insert the row for a card filed by hand. Null when another writer got there
+ * first. A card already In Training with a teacher counts as its first
+ * assignment: `owesEdition` is then the new row's id, if its course is
+ * switched on for gradesheets now (see `./edition.ts`).
+ */
 async function insertImportedRow(
 	db: Database,
 	enrollment: BoardEnrollment,
 	now: Date
-): Promise<boolean> {
+): Promise<{ owesEdition: string | null } | null> {
+	const id = crypto.randomUUID();
+	const today = toFacilityDate(now);
+	const owes =
+		isFirstAssignment(null, enrollment) && (await isGradesheetsOn(db, enrollment.course));
+
 	const inserted = await db
 		.insert(enrollmentsTable)
 		.values({
-			id: crypto.randomUUID(),
+			id,
 			cid: enrollment.cid,
 			course: enrollment.course,
 			status: enrollment.status,
@@ -344,6 +369,14 @@ async function insertImportedRow(
 			availability: enrollment.availability,
 			vatusaAssignedOn: enrollment.vatusaAssignedOn,
 			vatusaCompletedOn: enrollment.vatusaCompletedOn,
+			teacherAssignedOn: teacherAssignedOnAfter(
+				null,
+				enrollment,
+				enrollment.teacherAssignedOn,
+				today
+			),
+			gradesheetsEndedOn: gradesheetsEndedOnAfter(null, enrollment, today),
+			editionOwedAt: owes ? now : null,
 			notificationPreference: enrollment.notificationPreference,
 			submittedName: enrollment.name,
 			jiraIssueKey: enrollment.issueKey,
@@ -358,5 +391,5 @@ async function insertImportedRow(
 		.onConflictDoNothing({ target: enrollmentsTable.jiraIssueKey })
 		.returning({ id: enrollmentsTable.id });
 
-	return inserted.length > 0;
+	return inserted.length > 0 ? { owesEdition: owes ? id : null } : null;
 }

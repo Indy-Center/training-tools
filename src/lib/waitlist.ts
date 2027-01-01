@@ -1,3 +1,4 @@
+import type { StaffOffers } from './staff-actions';
 import type { SlotSummary } from './teachers';
 import type { TeacherGate } from './vatusa-academy';
 
@@ -47,13 +48,21 @@ export type WaitlistRow = {
 	 * when we hold one. The sheet is loaded for `training:students:manage` alone.
 	 */
 	contactEmail: string | null;
+	/**
+	 * Their Discord user id, only for someone who asked to be reached on Discord
+	 * and only when VATUSA has one linked, for a link to their Discord profile.
+	 */
+	contactDiscordId: string | null;
 	/** The written exam this course needs, or null when it needs none. */
 	exam: string | null;
 	vatusaAssignedOn: string | null;
 	vatusaCompletedOn: string | null;
+	/** A placing is held (it credited plans), which Change course clears. */
+	placed: boolean;
+	/** An edition of the course is kept, which Change course clears. */
+	editionKept: boolean;
 	gate: TeacherGate;
 	issueKey: string | null;
-	issueUrl: string | null;
 	/** Active teachers who may teach this course: to assign one, or to change to. */
 	teachers: TeacherChoice[];
 	/**
@@ -63,6 +72,24 @@ export type WaitlistRow = {
 	mayKeepInLine: boolean;
 	/** Who keeps it in line, by name, or "the board"; null when it is not kept. */
 	keptInLineBy: string | null;
+	/** Staff's actions its stage allows (`staffOffers()`); none at Audit. */
+	offers: StaffOffers;
+	/**
+	 * A gradesheet student in training: the lesson they are on, shown in place
+	 * of the status, and whether it is a repeat. Null shows the status.
+	 */
+	lesson: { code: string; repeat: boolean } | null;
+	/** Change next lesson's choices: the kept edition's lesson plans that are not exams. */
+	choices: { id: string; code: string; title: string }[];
+	/**
+	 * Place at a lesson plan's choices and the request's revision, where it is
+	 * offered (`staffPlacing()`); null where it isn't, and where it isn't read.
+	 */
+	place: {
+		choices: { id: string; code: string; title: string }[];
+		revision: number;
+		placedCode: string | null;
+	} | null;
 };
 
 /**
@@ -83,7 +110,6 @@ export type LeftRosterRow = {
 	leftHomeOn: string;
 	restoreBy: string;
 	issueKey: string | null;
-	issueUrl: string | null;
 };
 
 /**

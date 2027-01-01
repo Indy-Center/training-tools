@@ -129,6 +129,76 @@ describe('0031: the teachers Discord columns go', () => {
 	});
 });
 
+describe('0052: enrollments holds the CID behind the teacher and the examiner', () => {
+	const ADDED = ['teacher_cid', 're_instructor_cid'];
+	/** Every table's columns in full (`pragma_table_info`), and every index. */
+	const schema = (sqlite: DatabaseSync) =>
+		sqlite
+			.prepare(`SELECT type, name FROM sqlite_master ORDER BY type, name`)
+			.all()
+			.map(({ type, name }) => ({
+				type,
+				name,
+				columns:
+					type === 'table'
+						? sqlite
+								.prepare(`SELECT * FROM pragma_table_info('${name}')`)
+								.all()
+								.map((row) => ({ ...row }))
+						: []
+			}));
+
+	it('adds two nullable text columns and nothing else', () => {
+		const { sqlite, migration } = before('0052_');
+		const was = schema(sqlite);
+
+		apply(sqlite, [migration]);
+
+		const now = schema(sqlite);
+		const added = now
+			.find((entry) => entry.name === 'enrollments')!
+			.columns.filter((column) => ADDED.includes(String(column.name)));
+		expect(
+			added.map(({ name, type, notnull, dflt_value, pk }) => ({
+				name,
+				type,
+				notnull,
+				dflt_value,
+				pk
+			}))
+		).toEqual([
+			{ name: 'teacher_cid', type: 'TEXT', notnull: 0, dflt_value: null, pk: 0 },
+			{ name: 're_instructor_cid', type: 'TEXT', notnull: 0, dflt_value: null, pk: 0 }
+		]);
+		expect(
+			now.map((entry) =>
+				entry.name === 'enrollments'
+					? {
+							...entry,
+							columns: entry.columns.filter((column) => !ADDED.includes(String(column.name)))
+						}
+					: entry
+			)
+		).toEqual(was);
+	});
+
+	it('fills nothing: a request open before it keeps its names and holds no CID', () => {
+		const { sqlite, migration } = before('0052_');
+		sqlite.exec(
+			`INSERT INTO enrollments (id, cid, course, status, submitted_name, teacher, re_instructor)
+			 VALUES ('req-1', '1000100', 'S-GC', 'rating-exam', 'Jo Rivera', 'QX', 'QZ')`
+		);
+
+		apply(sqlite, [migration]);
+
+		expect({
+			...sqlite
+				.prepare('SELECT teacher, re_instructor, teacher_cid, re_instructor_cid FROM enrollments')
+				.get()
+		}).toEqual({ teacher: 'QX', re_instructor: 'QZ', teacher_cid: null, re_instructor_cid: null });
+	});
+});
+
 describe('0032: roster_members.discord_id goes', () => {
 	/** Two made-up members, one with an account and one without. */
 	function withMembers() {

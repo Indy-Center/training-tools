@@ -7,6 +7,8 @@ import * as teachers from '$lib/db/schema/teachers';
 import * as activityLog from '$lib/db/schema/activity-log';
 import * as jobHealth from '$lib/db/schema/job-health';
 import * as cmsCopies from '$lib/db/schema/cms-copies';
+import * as lessons from '$lib/db/schema/lessons';
+import * as gradesheets from '$lib/db/schema/gradesheets';
 
 // Every table module has to be spread in here, not just re-exported from the
 // schema barrel — miss one and `db.query.<table>` silently does not exist.
@@ -18,7 +20,9 @@ const schema = {
 	...teachers,
 	...activityLog,
 	...jobHealth,
-	...cmsCopies
+	...cmsCopies,
+	...lessons,
+	...gradesheets
 };
 
 export type Database = ReturnType<typeof drizzle>;

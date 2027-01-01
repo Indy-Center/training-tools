@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { rosterMembersTable } from '$lib/db/schema/roster';
 import { FACILITY_ID } from '$lib/config';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
+import { fakeLarry } from '$lib/testing/larry';
 import {
 	getHeldCredentials,
 	grantArrivalCertifications,
@@ -14,19 +15,22 @@ import {
 const CID = '1000201';
 const STAFF = '1000900';
 
-/** A stand-in for larry that records every `syncMembers()` call. */
-function fakeLarry(fail = false) {
-	const calls: number[][] = [];
-	const env = {
-		LARRY: {
-			syncMembers: async (cids: number[]) => {
-				calls.push(cids);
-				if (fail) throw new Error('larry is down');
-				return cids.map((cid) => ({ cid, queued: true }));
-			}
-		}
-	} as unknown as Partial<Env>;
-	return { env, calls };
+/**
+ * larry and the env holding it; `calls` is the CIDs of every `syncMembers()`
+ * call, refused or not, since the last `forget()`.
+ */
+function larryEnv(fail = false) {
+	const larry = fakeLarry();
+	if (fail) larry.refuse('syncMembers', () => true, 'larry is down');
+	return {
+		env: { LARRY: larry.binding } as Partial<Env>,
+		get calls() {
+			return larry.calls
+				.filter((call) => call.method === 'syncMembers')
+				.map((call) => call.request as number[]);
+		},
+		forget: () => void (larry.calls.length = 0)
+	};
 }
 
 const codes = async (db: Database) => (await getHeldCredentials(db, CID)).map((row) => row.code);
@@ -39,10 +43,10 @@ describe('a credential change tells larry', () => {
 	});
 
 	it('once for a change of certification, after every write', async () => {
-		const larry = fakeLarry();
+		const larry = larryEnv();
 		await setCertification(db, larry.env, CID, 'S-GC', STAFF);
 		await toggleEndorsement(db, larry.env, CID, 'S-LC', STAFF);
-		larry.calls.length = 0;
+		larry.forget();
 
 		// Revokes S-GC and S-LC, grants A-GC: three writes, one call.
 		await setCertification(db, larry.env, CID, 'A-GC', STAFF);
@@ -51,9 +55,9 @@ describe('a credential change tells larry', () => {
 	});
 
 	it('for an endorsement granted or removed', async () => {
-		const larry = fakeLarry();
+		const larry = larryEnv();
 		await setCertification(db, larry.env, CID, 'S-GC', STAFF);
-		larry.calls.length = 0;
+		larry.forget();
 
 		await toggleEndorsement(db, larry.env, CID, 'S-LC', STAFF);
 		await toggleEndorsement(db, larry.env, CID, 'S-LC', STAFF);
@@ -62,9 +66,9 @@ describe('a credential change tells larry', () => {
 	});
 
 	it('not when nothing changed', async () => {
-		const larry = fakeLarry();
+		const larry = larryEnv();
 		await setCertification(db, larry.env, CID, 'S-GC', STAFF);
-		larry.calls.length = 0;
+		larry.forget();
 
 		await setCertification(db, larry.env, CID, 'S-GC', STAFF);
 		// T2-CTR needs E-RC, so it is refused.
@@ -74,8 +78,7 @@ describe('a credential change tells larry', () => {
 	});
 
 	it('and a failed call does not fail the write', async () => {
-		const larry = fakeLarry(true);
-		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const larry = larryEnv(true);
 
 		await setCertification(db, larry.env, CID, 'S-GC', STAFF);
 
@@ -84,10 +87,6 @@ describe('a credential change tells larry', () => {
 	});
 
 	describe('for arrivals', () => {
-		afterEach(() => {
-			vi.unstubAllGlobals();
-		});
-
 		it('in one call for everyone granted this run', async () => {
 			await db.insert(rosterMembersTable).values(
 				['1000301', '1000302'].map((cid) => ({
@@ -107,7 +106,7 @@ describe('a credential change tells larry', () => {
 				'fetch',
 				vi.fn(async () => Response.json({ items: [{ connection_id: { end: lastWeek } }] }))
 			);
-			const larry = fakeLarry();
+			const larry = larryEnv();
 
 			const result = await grantArrivalCertifications(db, larry.env);
 

@@ -7,6 +7,8 @@ import { rosterMembersTable } from '$lib/db/schema/roster';
 import { activityLogTable } from '$lib/db/schema/activity-log';
 import { fetchRoster } from '$lib/server/vatusa';
 import { syncStateTable } from '$lib/db/schema/sync-state';
+import { actingAs } from '$lib/server/activity';
+import { fakeLarry } from '$lib/testing/larry';
 import {
 	parseFacilityJoin,
 	readRosterHold,
@@ -48,6 +50,24 @@ function member(overrides: Partial<VatusaRosterMember> = {}): VatusaRosterMember
 		roles: [],
 		...overrides
 	} as VatusaRosterMember;
+}
+
+let db: Database;
+
+/** VATUSA's next answer: these members, a bare CID standing for `member({ cid })`. */
+function vatusaAnswers(list: (number | VatusaRosterMember)[]) {
+	vi.mocked(fetchRoster).mockResolvedValueOnce(
+		list.map((entry) => (typeof entry === 'number' ? member({ cid: entry }) : entry))
+	);
+}
+
+/** The CIDs on the mirror and not removed, in order. */
+async function active(): Promise<number[]> {
+	const rows = await db
+		.select({ cid: rosterMembersTable.cid })
+		.from(rosterMembersTable)
+		.where(isNull(rosterMembersTable.removedAt));
+	return rows.map((row) => Number(row.cid)).sort((a, b) => a - b);
 }
 
 describe('toRosterRow', () => {
@@ -122,23 +142,9 @@ describe('syncRoster — removals', () => {
 	const START = new Date('2026-10-26T03:30:00Z');
 	const at = (hours: number) => new Date(START.getTime() + hours * HOUR);
 
-	let db: Database;
-
 	/** CIDs 1000001…, as VATUSA members. */
 	const cids = (from: number, to: number) =>
 		Array.from({ length: to - from + 1 }, (_, i) => 1000000 + from + i);
-
-	function vatusaAnswers(list: number[]) {
-		vi.mocked(fetchRoster).mockResolvedValueOnce(list.map((cid) => member({ cid })));
-	}
-
-	async function active(): Promise<number[]> {
-		const rows = await db
-			.select({ cid: rosterMembersTable.cid })
-			.from(rosterMembersTable)
-			.where(isNull(rosterMembersTable.removedAt));
-		return rows.map((row) => Number(row.cid)).sort((a, b) => a - b);
-	}
 
 	async function events(event: string): Promise<number[]> {
 		const rows = await db.select().from(activityLogTable);
@@ -162,6 +168,31 @@ describe('syncRoster — removals', () => {
 		expect(result.removed).toBe(8);
 		expect(await active()).toEqual(cids(1, 152));
 		expect(await events('roster.left')).toEqual(cids(153, 160));
+	});
+
+	it('logs a removal under nobody for the cron, and under the admin who let a held one apply', async () => {
+		const actors = async () => [
+			...new Set(
+				(await db.select().from(activityLogTable))
+					.filter((row) => row.event === 'roster.left')
+					.map((row) => row.actor)
+			)
+		];
+
+		vatusaAnswers(cids(1, 158));
+		await syncRoster(db, at(0));
+		expect(await actors()).toEqual([null]);
+
+		vatusaAnswers(cids(1, 140));
+		await expect(syncRoster(db, at(1))).rejects.toThrow();
+		await writeRosterRelease(
+			db,
+			cids(141, 158).map((cid) => String(cid))
+		);
+		actingAs(db, '9990001');
+		vatusaAnswers(cids(1, 140));
+		await syncRoster(db, at(2));
+		expect(await actors()).toEqual([null, '9990001']);
 	});
 
 	it('removes nobody over the limit, but still adds those present, and throws', async () => {
@@ -238,23 +269,9 @@ describe('syncRoster — releasing a hold', () => {
 	const START = new Date('2026-10-26T03:30:00Z');
 	const at = (hours: number) => new Date(START.getTime() + hours * HOUR);
 
-	let db: Database;
-
 	const cids = (from: number, to: number) =>
 		Array.from({ length: to - from + 1 }, (_, i) => 1000000 + from + i);
 	const strings = (list: number[]) => list.map(String);
-
-	function vatusaAnswers(list: number[]) {
-		vi.mocked(fetchRoster).mockResolvedValueOnce(list.map((cid) => member({ cid })));
-	}
-
-	async function active(): Promise<number[]> {
-		const rows = await db
-			.select({ cid: rosterMembersTable.cid })
-			.from(rosterMembersTable)
-			.where(isNull(rosterMembersTable.removedAt));
-		return rows.map((row) => Number(row.cid)).sort((a, b) => a - b);
-	}
 
 	async function keys(): Promise<string[]> {
 		const rows = await db.select().from(syncStateTable);
@@ -327,8 +344,8 @@ describe('syncRoster — leftHomeAt', () => {
 	const DAY = 24 * 60 * 60 * 1000;
 	const day = (n: number) => new Date(NOW.getTime() + n * DAY);
 	const FILLER = [2000001, 2000002, 2000003];
-	let db: Database;
 
+	/** VATUSA's next answer: `FILLER`'s members, then these. */
 	function vatusaAnswers(list: VatusaRosterMember[]) {
 		vi.mocked(fetchRoster).mockResolvedValueOnce([
 			...FILLER.map((cid) => member({ cid })),
@@ -423,37 +440,30 @@ describe('syncRoster — telling larry', () => {
 	const day = (n: number) => new Date(NOW.getTime() + n * DAY);
 	// Made-up CIDs; nothing here is a real controller.
 	const ROSTER = [5000001, 5000002, 5000003, 5000004, 5000005, 5000006];
-	let db: Database;
 
-	/** A stand-in for larry that records every `syncMembers()` call. */
-	function fakeLarry(fail = false) {
-		const calls: number[][] = [];
-		const env = {
-			LARRY: {
-				syncMembers: async (cids: number[]) => {
-					calls.push(cids);
-					if (fail) throw new Error('larry is down');
-					return cids.map((cid) => ({ cid, queued: true }));
-				}
+	/** larry and the env holding it; `calls` is the CIDs of every `syncMembers()` call, refused or not. */
+	function larryEnv(fail = false) {
+		const larry = fakeLarry();
+		if (fail) larry.refuse('syncMembers', () => true, 'larry is down');
+		return {
+			env: { LARRY: larry.binding } as Partial<Env>,
+			get calls() {
+				return larry.calls
+					.filter((call) => call.method === 'syncMembers')
+					.map((call) => call.request as number[]);
 			}
-		} as unknown as Partial<Env>;
-		return { env, calls };
-	}
-
-	function vatusaAnswers(list: VatusaRosterMember[]) {
-		vi.mocked(fetchRoster).mockResolvedValueOnce(list);
+		};
 	}
 
 	beforeEach(async () => {
 		vi.mocked(fetchRoster).mockReset();
-		vi.spyOn(console, 'log').mockImplementation(() => {});
 		db = testDb();
 		vatusaAnswers(ROSTER.map((cid) => member({ cid })));
 		await syncRoster(db, day(0));
 	});
 
 	it('sends exactly the member whose rating changed', async () => {
-		const larry = fakeLarry();
+		const larry = larryEnv();
 		vatusaAnswers(
 			ROSTER.map((cid) =>
 				cid === 5000002 ? member({ cid, rating: 3, rating_short: 'S2' }) : member({ cid })
@@ -466,7 +476,7 @@ describe('syncRoster — telling larry', () => {
 	});
 
 	it('sends a member who joined and one who left, and nobody unchanged', async () => {
-		const larry = fakeLarry();
+		const larry = larryEnv();
 		vatusaAnswers([...ROSTER.slice(0, 5), 5000007].map((cid) => member({ cid })));
 
 		await syncRoster(db, day(1), larry.env);
@@ -475,7 +485,7 @@ describe('syncRoster — telling larry', () => {
 	});
 
 	it('sends nothing on a first run into an empty table', async () => {
-		const larry = fakeLarry();
+		const larry = larryEnv();
 		const empty = testDb();
 		vatusaAnswers(ROSTER.map((cid) => member({ cid })));
 
@@ -486,7 +496,7 @@ describe('syncRoster — telling larry', () => {
 	});
 
 	it('does not call larry when nothing changed', async () => {
-		const larry = fakeLarry();
+		const larry = larryEnv();
 		vatusaAnswers(ROSTER.map((cid) => member({ cid })));
 
 		await syncRoster(db, day(1), larry.env);
@@ -495,8 +505,7 @@ describe('syncRoster — telling larry', () => {
 	});
 
 	it('still refreshes the roster when larry throws', async () => {
-		const larry = fakeLarry(true);
-		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const larry = larryEnv(true);
 		vatusaAnswers([...ROSTER, 5000007].map((cid) => member({ cid })));
 
 		const result = await syncRoster(db, day(1), larry.env);
@@ -508,7 +517,7 @@ describe('syncRoster — telling larry', () => {
 	});
 
 	it('still sends an arrival when removals are held, but not the held members', async () => {
-		const larry = fakeLarry();
+		const larry = larryEnv();
 		// All six missing is over the limit of five, so the removals wait.
 		vatusaAnswers([member({ cid: 5000007 })]);
 

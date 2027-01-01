@@ -69,7 +69,9 @@ describe('examReadyNotice', () => {
 
 	it('names the course, the student, who taught them, and where to claim it', () => {
 		expect(notice.title).toContain('Terminal Radar Control (T-RC)');
-		expect(field(notice, 'Student')).toBe('Jo Rivera (1234567)');
+		expect(field(notice, 'Student')).toBe(
+			'[Jo Rivera](https://training.flyindycenter.com/students/1234567/enrollments/TRK-42) (1234567)'
+		);
 		expect(field(notice, 'Taught by')).toBe('SW');
 		expect(field(notice, 'Availability')).toBe('Weeknights');
 		expect(notice.link).toMatch(/\/teach$/);
@@ -90,6 +92,18 @@ describe('examReadyNotice', () => {
 	// Evaluators have no access to the board.
 	it('does not link the TRK card', () => {
 		expect(field(notice, 'TRK card')).toBeUndefined();
+	});
+
+	it('escapes brackets in a name so the link stays whole', () => {
+		const odd = examReadyNotice({ ...request, name: 'Jo [JR] Rivera', availability: null }, []);
+		expect(field(odd, 'Student')).toBe(
+			'[Jo \\[JR\\] Rivera](https://training.flyindycenter.com/students/1234567/enrollments/TRK-42) (1234567)'
+		);
+	});
+
+	it('names a student whose request has no card without a link', () => {
+		const bare = examReadyNotice({ ...request, issueKey: null, availability: null }, []);
+		expect(field(bare, 'Student')).toBe('Jo Rivera (1234567)');
 	});
 
 	it('leaves out availability the student did not give', () => {
@@ -190,11 +204,13 @@ describe('awaitingAuditNotice', () => {
 
 describe('stuckRequestNotice', () => {
 	// Only the tech team can fix why Jira is refusing it.
-	it('warns the tech team with the error, and sends them to the Admin page', () => {
+	it('warns the tech team with the error, and sends them to /admin, then Health', () => {
 		const notice = stuckRequestNotice(request, 'Jira 401: Unauthorized', 5);
 		expect(notice.audience).toBe('tech-team');
 		expect(notice.tone).toBe('warning');
-		expect(notice.summary).toContain('5 times');
+		expect(notice.summary).toBe(
+			'Filing it failed 5 times, so it is no longer retried. Fix the cause, then retry it from Health.'
+		);
 		expect(field(notice, 'Last error')).toBe('Jira 401: Unauthorized');
 		expect(notice.link).toMatch(/\/admin$/);
 	});
@@ -221,6 +237,15 @@ describe('newEnrollmentNotice', () => {
 		expect(field(notice, 'Availability')).toBe('Weeknights after 7');
 		expect(notice.link).toBe('https://jira.test/browse/TRK-42');
 		expect(notice.mention).toBeUndefined();
+	});
+
+	it('says who enrolled them, when staff did', () => {
+		const notice = newEnrollmentNotice({ ...enrolled, enrolledBy: 'Pat Admin' });
+		expect(notice.summary).toBe(
+			'Pat Admin enrolled Jo Rivera in Terminal Radar Control (T-RC), and they are on the waitlist.'
+		);
+		expect(field(notice, 'Enrolled by')).toBe('Pat Admin');
+		expect(field(newEnrollmentNotice(enrolled), 'Enrolled by')).toBeUndefined();
 	});
 
 	// Jira was down as they submitted: the request is still theirs and ours.
@@ -287,8 +312,8 @@ describe('CTRS record notices', () => {
 		).toContain('recommending a rating exam, but VATUSA names no instructor');
 	});
 
-	// The card page is where the admin moves the card the record did not.
-	it('links each to the card page, keeping the card on Jira as a field', () => {
+	// The request's page is where the admin moves the card the record did not.
+	it("links each to the request's page, keeping the card on Jira as a field", () => {
 		const notices = [
 			ctrsTeacherRecordNotice(request, record),
 			ctrsRecommendNotice(request, { ...record, says: 'recommend' }),
@@ -296,7 +321,7 @@ describe('CTRS record notices', () => {
 			ctrsUnclearCourseNotice({ ...request, course: 'CUSTOM' }, record)
 		];
 		for (const notice of notices) {
-			expect(notice.link).toBe(`${SITE_URL}/admin/cards/TRK-42`);
+			expect(notice.link).toBe(`${SITE_URL}/students/1234567/enrollments/TRK-42`);
 			expect(field(notice, 'TRK card')).toBe('[TRK-42](https://jira.test/browse/TRK-42)');
 		}
 	});
@@ -312,11 +337,11 @@ describe('certificationHeldNotice', () => {
 		expect(notice.summary).toContain('nothing has been granted');
 	});
 
-	it('links to the card page, and to the card on Jira beside it', () => {
-		expect(notice.link).toBe(`${SITE_URL}/admin/cards/TRK-42`);
+	it("links to the request's page, and to the card on Jira beside it", () => {
+		expect(notice.link).toBe(`${SITE_URL}/students/1234567/enrollments/TRK-42`);
 		expect(field(notice, 'TRK card')).toBe('[TRK-42](https://jira.test/browse/TRK-42)');
 		expect(certificationHeldNotice({ ...request, issueUrl: null }, ['x']).link).toBe(
-			`${SITE_URL}/admin/cards/TRK-42`
+			`${SITE_URL}/students/1234567/enrollments/TRK-42`
 		);
 	});
 
@@ -563,23 +588,42 @@ describe('roster restore notices', () => {
 		);
 	});
 
-	it('tells the teacher their student is back with them', () => {
-		const message = rosterRestoreTeacherMessage({ name: 'Jo Rivera', course: 'T-RC' });
+	it('tells the teacher their student is back with them, the name linking to the request', () => {
+		const message = rosterRestoreTeacherMessage({
+			name: 'Jo Rivera',
+			cid: '1234567',
+			course: 'T-RC',
+			issueKey: 'TRK-42'
+		});
 		expect(message.title).toBe('Jo Rivera is back in training with you');
 		expect(message.summary).toBe(
-			"Jo Rivera's Terminal Radar Control (T-RC) training has been restored, so they are your student again and take one of your slots."
+			"[Jo Rivera](https://training.flyindycenter.com/students/1234567/enrollments/TRK-42)'s Terminal Radar Control (T-RC) training has been restored, so they are your student again and take one of your slots."
 		);
 	});
 
-	it('tells the examiner they are still on the card', () => {
+	it('tells the examiner they are still on the card, the name linking to the request', () => {
 		const message = rosterRestoreExaminerMessage({
 			name: 'Jo Rivera',
+			cid: '1234567',
 			course: 'T-RC',
+			issueKey: 'TRK-42',
 			stage: 'Rating Exam'
 		});
 		expect(message.title).toBe("Jo Rivera's request is back");
 		expect(message.summary).toBe(
-			"Jo Rivera's Terminal Radar Control (T-RC) request has been restored to Rating Exam, and you are still named on it as examiner."
+			"[Jo Rivera](https://training.flyindycenter.com/students/1234567/enrollments/TRK-42)'s Terminal Radar Control (T-RC) request has been restored to Rating Exam, and you are still named on it as examiner."
+		);
+	});
+
+	it('names a restored student without a link when the request has no card', () => {
+		const message = rosterRestoreTeacherMessage({
+			name: 'Jo Rivera',
+			cid: '1234567',
+			course: 'T-RC',
+			issueKey: null
+		});
+		expect(message.summary).toBe(
+			"Jo Rivera's Terminal Radar Control (T-RC) training has been restored, so they are your student again and take one of your slots."
 		);
 	});
 

@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, like, ne, or, sql } from 'drizzle-orm';
+import { and, eq, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '$lib/server/db';
 import { rosterMembersTable, type RosterMemberRow } from '$lib/db/schema/roster';
 
@@ -46,50 +46,6 @@ export async function recordRosterEmail(db: Database, cid: string, email: string
 				or(isNull(rosterMembersTable.email), ne(rosterMembersTable.email, email))
 			)
 		);
-}
-
-/** Cap on rows returned by a search, so a bare query can't render the facility. */
-export const ROSTER_SEARCH_LIMIT = 50;
-
-/**
- * Find active roster members by CID or name.
- *
- * Matching is `LIKE` on three columns rather than an `IN (...)` over candidate
- * CIDs — **D1 allows only 100 bound parameters**, and the facility has more
- * members than that. This shape binds four regardless of how many match.
- *
- * DEV-115 also asks for search by operating initials. Identity can be asked for
- * one member by CID but not searched by initials, and the roster mirror holds
- * none. CID and name until that changes.
- *
- * An empty query returns the start of the roster rather than nothing, so the
- * page has something to show before anyone types.
- */
-export async function searchRosterMembers(db: Database, query: string): Promise<RosterMemberRow[]> {
-	const trimmed = query.trim();
-
-	const where = trimmed
-		? and(
-				isNull(rosterMembersTable.removedAt),
-				or(
-					like(rosterMembersTable.cid, `%${trimmed}%`),
-					like(rosterMembersTable.firstName, `%${trimmed}%`),
-					like(rosterMembersTable.lastName, `%${trimmed}%`),
-					// So "Jo Rivera" matches, which neither name column does alone.
-					like(
-						sql`${rosterMembersTable.firstName} || ' ' || ${rosterMembersTable.lastName}`,
-						`%${trimmed}%`
-					)
-				)
-			)
-		: isNull(rosterMembersTable.removedAt);
-
-	return db
-		.select()
-		.from(rosterMembersTable)
-		.where(where)
-		.orderBy(asc(rosterMembersTable.lastName), asc(rosterMembersTable.firstName))
-		.limit(ROSTER_SEARCH_LIMIT);
 }
 
 export type PersonSummary = { name: string; rating: number; ratingShort: string };
@@ -148,4 +104,30 @@ export async function getRosterEmails(db: Database): Promise<Map<string, string>
 		.from(rosterMembersTable);
 
 	return new Map(rows.flatMap((row) => (row.email ? [[row.cid, row.email] as const] : [])));
+}
+
+/**
+ * Each member's Discord user id, by CID, from VATUSA's record of them (linked on
+ * VATUSA), so someone who never linked one is absent. Whole table, like
+ * `getRosterEmails`, and for the same use: the waitlist sheet, where the
+ * student asked to be reached on Discord.
+ */
+export async function getRosterDiscordIds(db: Database): Promise<Map<string, string>> {
+	const rows = await db
+		.select({
+			cid: rosterMembersTable.cid,
+			// Text only: an id stored as a JSON number (VATUSA's lossy form, from before
+			// `parseRosterBody` kept it as a string) is wrong, and too large to read.
+			discordId: sql<
+				string | null
+			>`case when json_type(${rosterMembersTable.data}, '$.discord_id') = 'text' then json_extract(${rosterMembersTable.data}, '$.discord_id') end`
+		})
+		.from(rosterMembersTable);
+
+	return new Map(
+		rows.flatMap((row) =>
+			// A snowflake is digits; anything else is no id to link to.
+			row.discordId && /^\d+$/.test(row.discordId) ? [[row.cid, row.discordId] as const] : []
+		)
+	);
 }

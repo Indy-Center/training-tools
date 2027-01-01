@@ -16,9 +16,10 @@ import type { PageServerLoad } from './$types';
  * no queue to join — staff grant T2-CTR once the Moodle course is complete.
  */
 export const load: PageServerLoad = async ({ locals }) => {
-	const { rosterMember, held } = await loadTrainingContext(locals);
+	// E-RC at Audit counts as held (decisions/0050).
+	const { rosterMember, heldForNext } = await loadTrainingContext(locals);
 
-	if (!rosterMember || !isDueTier2(held)) redirect(303, '/');
+	if (!rosterMember || !isDueTier2(heldForNext)) redirect(303, '/');
 
 	return {
 		ratingShort: rosterMember.ratingShort,

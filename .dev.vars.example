@@ -35,10 +35,13 @@ JIRA_API_TOKEN=
 # sync every 10 minutes without it. In production this is a Worker secret.
 JIRA_WEBHOOK_SECRET=
 
-# The CMS (payload), for the teacher resources on /teach. CMS_URL is a var in
-# wrangler.jsonc; set it here to read a local payload instead
+# The CMS (payload), for the teacher resources on /teach and for course
+# editions (the gradesheets switch, and the edition a student keeps). CMS_URL is
+# a var in wrangler.jsonc; set it here to read a local payload instead
 # (http://localhost:3000). TRAINING_API_TOKEN must match payload's own
 # TRAINING_API_TOKEN; in production it is a Worker secret. Leave it unset and
-# /teach simply shows no teacher resources.
+# /teach shows no teacher resources, a course's page says the CMS can't be
+# read, and a student assigned a teacher on a switched-on course stays owed an
+# edition, with the `owed editions` job failing until it is set.
 # CMS_URL=http://localhost:3000
 TRAINING_API_TOKEN=

@@ -4,20 +4,15 @@ import { enrollmentsTable, type Enrollment } from '$lib/db/schema/enrollments';
 import type { Card } from '$lib/card-page';
 import { holdLabels } from '$lib/course-completion';
 import { issueUrl, JiraError, resolveJiraConfig } from '$lib/server/jira/client';
-import {
-	fetchCard,
-	fetchLatestComments,
-	fetchTransitions,
-	type CardComment,
-	type CardTransition
-} from '$lib/server/jira/card';
+import { fetchCard, fetchTransitions, type CardTransition } from '$lib/server/jira/card';
 import { fetchSelectOptions, type SelectOption } from '$lib/server/jira/progress';
 import { RE_INSTRUCTOR_FIELD } from '$lib/server/jira/status';
 import { getPeople } from '$lib/server/roster';
 
 /**
- * What `/admin/cards/{key}` shows: our row and the card as Jira has it now.
- * The page is training admins'; the route checks that before calling in here.
+ * The card a request's page (`/students/{cid}/enrollments/{key}`) shows: our
+ * row and the card as Jira has it now. The page's card is training admins';
+ * the route checks that before calling in here.
  *
  * See decisions/0040-admins-act-in-the-app-the-board-stays.md
  */
@@ -57,8 +52,6 @@ export type CardPage = {
 	card: Card | null;
 	/** One per target status, Completed included. */
 	transitions: CardTransition[];
-	/** Newest first, at most five. */
-	comments: CardComment[];
 	/** RE Instructor's options on this card, for Edit card. */
 	examiners: SelectOption[];
 	/** `Couldn't read TRK-n from Jira: …`, or null when it was read. */
@@ -88,7 +81,6 @@ export async function loadCardPage(
 		jiraUrl: issueUrl(env?.JIRA_BASE_URL, issueKey),
 		card: null,
 		transitions: [],
-		comments: [],
 		examiners: [],
 		jiraError: null
 	};
@@ -102,16 +94,15 @@ export async function loadCardPage(
 	}
 
 	try {
-		const [card, transitions, comments, examiners] = await Promise.all([
+		const [card, transitions, examiners] = await Promise.all([
 			fetchCard(config, issueKey),
 			fetchTransitions(config, issueKey),
-			fetchLatestComments(config, issueKey),
 			fetchSelectOptions(config, issueKey, RE_INSTRUCTOR_FIELD)
 		]);
-		return { ...page, card, transitions, comments, examiners };
+		return { ...page, card, transitions, examiners };
 	} catch (err) {
 		const detail = err instanceof JiraError ? err.message : String(err);
-		console.error('[training-tools] card page: could not read', issueKey, detail);
+		console.error('[training-tools] request page: could not read the card', issueKey, detail);
 		return { ...page, jiraError: `Couldn't read ${issueKey} from Jira: ${detail}` };
 	}
 }
