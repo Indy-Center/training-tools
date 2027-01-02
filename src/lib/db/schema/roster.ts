@@ -53,6 +53,15 @@ export const rosterMembersTable = sqliteTable(
 		facilityJoinedAt: text('facility_joined_at'),
 		lastActivityAt: text('last_activity_at'),
 
+		/**
+		 * When the sync first found them on the ZID roster, or found them back
+		 * after a removal. VATUSA's `facility_join` cannot say this for a visitor:
+		 * theirs is the date they joined their home facility. Null for anyone on
+		 * the mirror before this column was (2027-01), and for a first population.
+		 * Ours, not served by `getRoster()`.
+		 */
+		rosterJoinedAt: integer('roster_joined_at', { mode: 'timestamp' }),
+
 		/** Full upstream payload, so new fields don't need a migration to inspect. */
 		data: text('data', { mode: 'json' }).$type<VatusaRosterMember>().notNull(),
 

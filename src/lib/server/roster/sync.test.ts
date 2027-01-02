@@ -340,6 +340,48 @@ describe('syncRoster — releasing a hold', () => {
 	});
 });
 
+describe('syncRoster — rosterJoinedAt', () => {
+	const DAY = 24 * 60 * 60 * 1000;
+	const day = (n: number) => new Date(NOW.getTime() + n * DAY);
+
+	async function rosterJoinedAt(cid: number): Promise<Date | null> {
+		const rows = await db.select().from(rosterMembersTable);
+		return rows.find((row) => row.cid === String(cid))!.rosterJoinedAt;
+	}
+
+	beforeEach(async () => {
+		vi.mocked(fetchRoster).mockReset();
+		db = testDb();
+	});
+
+	it('is not stamped on a first population: nobody there is new to the roster', async () => {
+		vatusaAnswers([2000001, 2000002]);
+		await syncRoster(db, day(0));
+		expect(await rosterJoinedAt(2000001)).toBeNull();
+	});
+
+	it('is the run that first found a later arrival, and is kept after it', async () => {
+		vatusaAnswers([2000001]);
+		await syncRoster(db, day(0));
+		vatusaAnswers([2000001, member({ cid: 3000001, membership: 'visit' })]);
+		await syncRoster(db, day(1));
+		vatusaAnswers([2000001, member({ cid: 3000001, membership: 'visit' })]);
+		await syncRoster(db, day(2));
+		expect(await rosterJoinedAt(3000001)).toEqual(day(1));
+		expect(await rosterJoinedAt(2000001)).toBeNull();
+	});
+
+	it('is the run that found them back, for a member who left and returned', async () => {
+		vatusaAnswers([2000001, 3000001]);
+		await syncRoster(db, day(0));
+		vatusaAnswers([2000001]);
+		await syncRoster(db, day(1));
+		vatusaAnswers([2000001, 3000001]);
+		await syncRoster(db, day(5));
+		expect(await rosterJoinedAt(3000001)).toEqual(day(5));
+	});
+});
+
 describe('syncRoster — leftHomeAt', () => {
 	const DAY = 24 * 60 * 60 * 1000;
 	const day = (n: number) => new Date(NOW.getTime() + n * DAY);

@@ -283,7 +283,9 @@ export async function syncRoster(
 		const statements = rows.slice(i, i + CHUNK_SIZE).map((row) =>
 			db
 				.insert(rosterMembersTable)
-				.values(row)
+				// A new row is a new arrival, except on a first population, where
+				// everyone is new to the mirror and nobody to the roster.
+				.values({ ...row, rosterJoinedAt: existing.length === 0 ? null : now })
 				.onConflictDoUpdate({
 					target: rosterMembersTable.cid,
 					set: {
@@ -315,7 +317,10 @@ export async function syncRoster(
 						// answer has changed. Everyone else keeps their stamp, which is why
 						// it is absent from this clause for them — a roster refresh must not
 						// queue the whole facility for re-checking.
-						...(restoredCidSet.has(row.cid) ? { certificationsCheckedAt: null } : {})
+						// They are also new to the roster again, as of now.
+						...(restoredCidSet.has(row.cid)
+							? { certificationsCheckedAt: null, rosterJoinedAt: now }
+							: {})
 					}
 				})
 		);
