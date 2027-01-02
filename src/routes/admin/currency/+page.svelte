@@ -224,7 +224,7 @@
 				: 'success'}
 		>
 			Removed {plural(removal.removed, 'controller')} on VATUSA. The roster here follows within about
-			ten minutes; when more than a few leave at once, Health holds the change until you apply it there.
+			ten minutes.
 			{#if removal.gone.length > 0}
 				Already off the roster: {removal.gone.join(', ')}.
 			{/if}

@@ -169,6 +169,83 @@ export async function clearRosterRelease(db: Database): Promise<void> {
 }
 
 /**
+ * `sync_state` key: departures the app itself brought about and so expects
+ * (the Currency report's removals on VATUSA). `value` is a JSON object of CID
+ * to when it was recorded, in milliseconds. Someone here who goes missing does
+ * not count towards the removal limit. An entry is dropped once its member is
+ * removed from the mirror, or `EXPECTED_DEPARTURE_MS` after it was recorded,
+ * so it excuses one departure soon after and nothing later.
+ */
+const EXPECTED_DEPARTURES_KEY = 'roster-expected-departures';
+
+/** How long a departure stays expected: VATUSA's roster can lag a removal. */
+const EXPECTED_DEPARTURE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * `expected`: CID to when it was recorded, for those still expected at `now`.
+ * `stored`: how many entries the row holds, lapsed ones included, so a caller
+ * can tell when there is something to tidy away.
+ */
+async function readExpectedDepartures(
+	db: Database,
+	now: Date
+): Promise<{ expected: Map<string, number>; stored: number }> {
+	const row = await db.query.syncStateTable.findFirst({
+		where: eq(syncStateTable.key, EXPECTED_DEPARTURES_KEY)
+	});
+	const expected = new Map<string, number>();
+	if (!row) return { expected, stored: 0 };
+	let stored = 1;
+	try {
+		const parsed: unknown = JSON.parse(row.value ?? '{}');
+		if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+			const entries = Object.entries(parsed);
+			stored = Math.max(1, entries.length);
+			for (const [cid, at] of entries) {
+				if (typeof at === 'number' && now.getTime() - at < EXPECTED_DEPARTURE_MS) {
+					expected.set(cid, at);
+				}
+			}
+		}
+	} catch {
+		// Unreadable: nobody is expected, and the limit counts everyone.
+	}
+	return { expected, stored };
+}
+
+async function writeExpectedDepartures(
+	db: Database,
+	expected: Map<string, number>,
+	now: Date
+): Promise<void> {
+	if (expected.size === 0) {
+		await db.delete(syncStateTable).where(eq(syncStateTable.key, EXPECTED_DEPARTURES_KEY));
+		return;
+	}
+	const value = JSON.stringify(Object.fromEntries(expected));
+	await db
+		.insert(syncStateTable)
+		.values({ key: EXPECTED_DEPARTURES_KEY, cursorAt: now, value })
+		.onConflictDoUpdate({ target: syncStateTable.key, set: { value, cursorAt: now } });
+}
+
+/**
+ * Tell the sync these members are about to leave VATUSA's roster because the
+ * app removed them there, so their going does not count towards the removal
+ * limit. Only for a removal VATUSA has confirmed.
+ */
+export async function expectRosterDepartures(
+	db: Database,
+	cids: readonly string[],
+	now = new Date()
+): Promise<void> {
+	if (cids.length === 0) return;
+	const { expected } = await readExpectedDepartures(db, now);
+	for (const cid of cids) expected.set(cid, now.getTime());
+	await writeExpectedDepartures(db, expected, now);
+}
+
+/**
  * The sync kept a removal on hold. `moreMissing` is set when an admin had
  * released the hold and the release no longer covered everyone missing: how
  * many are missing who were not shown.
@@ -209,7 +286,9 @@ function formatUtc(date: Date): string {
  * added and restored; only the removals wait, in a hold kept in `sync_state`,
  * and the run throws so the job shows as failing. The hold applies to whoever
  * is still missing 24 hours after it started, or as soon as it shrinks to the
- * limit, so a real mass departure lands a day late rather than never.
+ * limit, so a real mass departure lands a day late rather than never. Members
+ * the app removed on VATUSA itself (`expectRosterDepartures`) are expected to
+ * be missing and don't count towards the limit.
  *
  * Once its writes are done it tells larry (`env.LARRY`) about everyone whose
  * rating changed and everyone added, restored or removed, so their Discord
@@ -265,7 +344,10 @@ export async function syncRoster(
 	const holdStartedAt = previousHoldStart ?? now;
 	// The hold is whoever is missing now: returners leave it, newly missing
 	// join it. It applies once it has run for 24 hours, or shrinks to the limit.
-	const overLimit = missingCids.length > limit;
+	// Those the app removed on VATUSA itself are expected, and don't count.
+	const { expected, stored: expectedStored } = await readExpectedDepartures(db, now);
+	const unexpectedMissing = missingCids.filter((cid) => !expected.has(cid)).length;
+	const overLimit = unexpectedMissing > limit;
 	const holdExpired = now.getTime() - holdStartedAt.getTime() >= REMOVAL_HOLD_MS;
 	// An admin's "Apply now" lifts the hold only if it names everyone missing
 	// now, and only while a hold is open. Anyone missing who was not shown
@@ -356,6 +438,11 @@ export async function syncRoster(
 				.returning({ cid: rosterMembersTable.cid });
 
 	const removedCids = removedRows.map((row) => row.cid);
+
+	// An expectation is spent on the removal it excused, and lapses with age
+	// (dropped by the read). Written only when something changed.
+	for (const cid of removedCids) expected.delete(cid);
+	if (expected.size !== expectedStored) await writeExpectedDepartures(db, expected, now);
 
 	// Tell larry whose groups may have moved, so their Discord roles catch up
 	// in minutes rather than on its own cron. After the mirror's writes, and

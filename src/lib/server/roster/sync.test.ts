@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { isNull } from 'drizzle-orm';
+import { eq, isNull } from 'drizzle-orm';
 import type { VatusaRosterMember } from '$lib/types/vatusa';
 import type { Database } from '$lib/server/db';
 import { testDb } from '$lib/server/test-db';
@@ -10,6 +10,7 @@ import { syncStateTable } from '$lib/db/schema/sync-state';
 import { actingAs } from '$lib/server/activity';
 import { fakeLarry } from '$lib/testing/larry';
 import {
+	expectRosterDepartures,
 	parseFacilityJoin,
 	readRosterHold,
 	RosterHoldError,
@@ -261,6 +262,96 @@ describe('syncRoster — removals', () => {
 		// Cleared: the next large drop starts a hold of its own.
 		vatusaAnswers(cids(1, 140));
 		await expect(syncRoster(db, at(2))).rejects.toThrow('missing at 2026-10-27 05:30 UTC');
+	});
+});
+
+describe('syncRoster — expected departures', () => {
+	const HOUR = 60 * 60 * 1000;
+	const START = new Date('2026-10-26T03:30:00Z');
+	const at = (hours: number) => new Date(START.getTime() + hours * HOUR);
+	const cids = (from: number, to: number) =>
+		Array.from({ length: to - from + 1 }, (_, i) => 1000000 + from + i);
+	const strings = (list: number[]) => list.map(String);
+	const expectedKey = async () =>
+		(await db.select().from(syncStateTable)).find(
+			(row) => row.key === 'roster-expected-departures'
+		);
+
+	// 160 members, limit 8.
+	beforeEach(async () => {
+		vi.mocked(fetchRoster).mockReset();
+		db = testDb();
+		vatusaAnswers(cids(1, 160));
+		await syncRoster(db, at(-1));
+	});
+
+	it('removes any number the app removed on VATUSA, with no hold, and forgets them', async () => {
+		await expectRosterDepartures(db, strings(cids(133, 160)), at(0));
+		vatusaAnswers(cids(1, 132));
+
+		expect(await syncRoster(db, at(1))).toMatchObject({ removed: 28 });
+		expect(await active()).toEqual(cids(1, 132));
+		expect(await readRosterHold(db)).toBeNull();
+		expect(await expectedKey()).toBeUndefined();
+	});
+
+	it('counts only the unexpected against the limit', async () => {
+		await expectRosterDepartures(db, strings(cids(141, 160)), at(0));
+
+		// 20 expected and 8 more: at the limit, so all 28 go.
+		vatusaAnswers(cids(1, 132));
+		expect(await syncRoster(db, at(1))).toMatchObject({ removed: 28 });
+	});
+
+	it('holds everyone when the unexpected alone are over the limit', async () => {
+		await expectRosterDepartures(db, strings(cids(141, 160)), at(0));
+
+		// 20 expected and 9 more.
+		vatusaAnswers(cids(1, 131));
+		await expect(syncRoster(db, at(1))).rejects.toBeInstanceOf(RosterHoldError);
+		expect(await active()).toEqual(cids(1, 160));
+		// Still expected, for when the hold lifts.
+		expect(JSON.parse((await expectedKey())?.value ?? '{}')).toHaveProperty('1000160');
+	});
+
+	it('waits for VATUSA to catch up, then spends the expectation once', async () => {
+		await expectRosterDepartures(db, strings(cids(151, 160)), at(0));
+
+		// VATUSA still lists them: nobody is restored or removed.
+		vatusaAnswers(cids(1, 160));
+		expect(await syncRoster(db, at(1))).toMatchObject({ removed: 0, restored: 0 });
+		vatusaAnswers(cids(1, 150));
+		expect(await syncRoster(db, at(2))).toMatchObject({ removed: 10 });
+
+		// Back, and gone again a week on with others: no longer expected.
+		vatusaAnswers(cids(1, 160));
+		await syncRoster(db, at(3));
+		vatusaAnswers(cids(1, 150));
+		await expect(syncRoster(db, at(24 * 7))).rejects.toBeInstanceOf(RosterHoldError);
+	});
+
+	it('lets an expectation lapse after a day', async () => {
+		await expectRosterDepartures(db, strings(cids(151, 160)), at(0));
+
+		vatusaAnswers(cids(1, 160));
+		await syncRoster(db, at(25));
+		expect(await expectedKey()).toBeUndefined();
+		vatusaAnswers(cids(1, 150));
+		await expect(syncRoster(db, at(26))).rejects.toBeInstanceOf(RosterHoldError);
+	});
+
+	it('adds to those already expected, and counts everyone when its record is unreadable', async () => {
+		await expectRosterDepartures(db, strings(cids(151, 155)), at(0));
+		await expectRosterDepartures(db, strings(cids(156, 160)), at(1));
+		await expectRosterDepartures(db, [], at(1));
+		expect(Object.keys(JSON.parse((await expectedKey())?.value ?? '{}'))).toHaveLength(10);
+
+		await db
+			.update(syncStateTable)
+			.set({ value: 'not json' })
+			.where(eq(syncStateTable.key, 'roster-expected-departures'));
+		vatusaAnswers(cids(1, 150));
+		await expect(syncRoster(db, at(2))).rejects.toBeInstanceOf(RosterHoldError);
 	});
 });
 
