@@ -119,6 +119,8 @@ part works, written for whoever maintains it.
 | `POST /admin`                                   | admin         | `?/retry` files a stuck request again; `?/applyRosterHold` applies a held roster removal now                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `GET /admin/audit`                              | admin         | Finished courses waiting on the TA                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `POST /admin/audit`                             | admin         | `?/complete` moves the card to Completed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `GET /admin/currency`                           | admin         | The currency report: who met a quarter's activity requirement; `?quarter=2026-Q4` picks the quarter                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `POST /admin/currency`                          | admin         | `?/message` messages the selected controllers on Discord; `?/exempt` and `?/clearExemption` set and clear an exemption                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `GET /admin/cards/{key}`                        | admin         | Redirects (308) to `/students/{cid}/enrollments/{key}`, the request filed as `key`; 404 for a key no request has                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `GET /stats/courses`                            | admin         | The courses (not Custom Training): gradesheets on or off, current edition, requests In Training, requests waiting                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `GET /stats/courses/{code}`                     | admin         | One course: its gradesheets switch and its report on the edition `?edition=` names; 404 for Custom Training and a code that is no course                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -338,6 +340,7 @@ Every 10 minutes (`*/10 * * * *`), in this order:
 | settings                  | Checks the Jira sign-in, Jira webhook secret, VATUSA API key and `LARRY` binding are set, never their values; fails naming each that is not, so the tech team is told (`checkSettings`)                                                                                                                                                                                                                                                                                                                                                                                     |
 | roster sync               | Refreshes the VATUSA roster mirror, and tells larry who changed rating, joined, returned or left so their roles catch up (`syncRoster`)                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | arrival certifications    | Grants arrivals what GCAP entitles them to (`grantArrivalCertifications`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| atc sessions              | Reads 6 controllers' finished VATSIM sessions a run, those unread longest first, each about once a day (`collectAtcSessions`); see [Currency](#currency)                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | teacher roster sync       | ZID INS/MTR → teacher roster; qualification rules (`syncTeacherRoster`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | jira teacher dropdowns    | Compares TRK's Teacher/RE Instructor options with it (`checkTeacherDropdowns`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | jira board import         | Creates rows for TRK issues filed by hand on the board (`importBoardIssues`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -664,6 +667,12 @@ member is absent or turns up as a visitor, clears it when they are home again,
 and otherwise leaves it, so it is the first day of the current time away. It is
 written with `removedAt`, so a held removal stamps neither. It is not served by
 `getRoster()`.
+
+`rosterJoinedAt` is when the sync first found a member on the roster, or found
+them back after a removal. VATUSA's `facility_join` can't say that for a
+visitor: theirs is the day they joined their home facility. It is null for
+anyone on the mirror before the column was added (January 2027), and on a first
+population. Not served by `getRoster()`.
 
 VATUSA can answer with a short roster that looks like a valid one, so the sync
 **refuses to remove more than 5 members, or 5% of the active roster, in one
@@ -2650,6 +2659,54 @@ A save on a card already in Removed (dragged there on the board, so with no
 reason) isn't asked for one.
 `Waitlisted`, `Certificate Updated`, `RE Attempts` (a counter), Teacher, course,
 CID and name stay on the board (Teacher is changed from `/waitlist`).
+
+### Currency
+
+`/admin/currency`, **Currency** in the Admin menu, is the roster policy's
+activity requirement as a report, for training admins: everyone on the roster
+now, and whether each met a quarter's requirement. The quarter under way opens
+first; `?quarter=` picks an earlier one, back to Q4 2026. Quarters are calendar
+quarters cut at 00:00 Zulu.
+
+- **The requirement** (`$lib/currency.ts`): 3 hours for a home controller and
+  1 for a visitor, on Indy Center positions, each quarter.
+- **An Indy Center position** is any callsign whose first and last parts match a
+  position in the CMS catalogue that is not retired; the middle is ignored, so
+  `IND_I_TWR` counts as `IND_TWR`. Ramp counts. A callsign the catalogue doesn't
+  list (`IND_DEP` today, an observer's, another ARTCC's) counts for nothing. A
+  session across a quarter's edge counts for the part inside.
+- **Hours** come from VATSIM's member API, which has no date or callsign filter
+  and limits how often it may be asked (a burst is answered with 429). The
+  `atc sessions` job reads 6 controllers a run and keeps every finished session
+  since 1 October 2026 in `atc_sessions`, so a full pass of the roster takes
+  about five hours and each controller is then read about once a day. Which
+  sessions count is decided when the report is read, so a position added to
+  the catalogue counts for sessions already kept. The page says how many of the
+  roster have been read, and the oldest read.
+- **Standing.** Enough hours is **Current**. Short of them, a controller is
+  **Exempt** if staff exempted them, they joined the roster during or after the
+  quarter, they are a home controller with no certification and an open
+  request at any stage (training policy 5.50), or they earned their first
+  certification during or after the quarter; otherwise **Not current**. A home
+  controller with no certification and no open request is Not current, marked
+  "not enrolled". **Not read yet** is a controller the job hasn't reached.
+- **The roster, certifications, requests and exemptions are as they are now**,
+  whichever quarter is shown: nothing stores what they were at its end. Someone
+  removed since isn't listed.
+- **An exemption** (`currency_exemptions`) is set by a training admin on the
+  selected controllers with a note, such as a leave of absence and its end, and
+  lasts until cleared.
+- **With the selected controllers** an admin can copy their emails or CIDs, or
+  send each the same private message on Discord through larry; the page then
+  names anyone with no Discord account linked. An email is the one a member
+  signed in to this app with, so someone who never has shows none.
+
+The app removes nobody. Staff send the notices and remove controllers on
+VATUSA; the roster sync then sees them gone. Removing through VATUSA's API
+could be added here later: its docs list keyed deletes for a home controller
+(`DELETE /v2/facility/{id}/roster/{cid}`) and a visitor
+(`DELETE /v2/facility/{id}/roster/manageVisitor/{cid}`). Neither has been
+tried from here.
 
 ### Site copy
 
