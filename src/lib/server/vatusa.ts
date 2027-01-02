@@ -138,8 +138,8 @@ export async function fetchAcademyTranscript(
  * Throws VatusaError if refused, with status 0 if VATUSA gave no answer.
  *
  * Written from VATUSA's public source (VATUSA/api, `FacilityController`
- * `deleteRoster` and `removeVisitor`), read on 2027-01-01. **Not exercised
- * with a real key** when this was written.
+ * `deleteRoster` and `removeVisitor`), read on 2027-01-01, and used for
+ * real removals that evening.
  */
 export async function removeFromRoster(
 	apiKey: string,

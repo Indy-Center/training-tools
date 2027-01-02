@@ -2,6 +2,7 @@ import type { Quarter } from '$lib/currency';
 import { ctrsMode } from '$lib/ctrs';
 import type { Database } from '$lib/server/db';
 import { activityInsert } from '$lib/server/activity';
+import { expectRosterDepartures } from '$lib/server/roster/sync';
 import { removeFromRoster, VatusaError } from '$lib/server/vatusa';
 import { getCurrencyReport } from './index';
 
@@ -38,9 +39,10 @@ export type RemovalRefusal = { refused: string };
  *
  * In test mode (`CTRS_SUBMIT` anything but `live`) VATUSA is not called.
  *
- * The mirror is left to the roster sync, which sees them gone on its next run
- * and holds more than a few at once for an admin to apply on Health. Each
- * removal is logged on the controller, the reason for training admins only.
+ * The mirror is left to the roster sync, which sees them gone on its next run.
+ * It is told to expect them (`expectRosterDepartures`), so however many go,
+ * they don't trip its removal limit. Each removal is logged on the controller,
+ * the reason for training admins only.
  */
 export async function removeControllers(
 	db: Database,
@@ -111,6 +113,7 @@ export async function removeControllers(
 
 	// After the removals, which have happened whatever becomes of their record.
 	try {
+		await expectRosterDepartures(db, [...result.removed, ...result.gone], now);
 		for (const cid of result.removed) {
 			await activityInsert(db, {
 				cid,

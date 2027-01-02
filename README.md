@@ -2727,11 +2727,17 @@ sent in test mode (`CTRS_SUBMIT` anything but `live`) or with no
 `roster.removed`, its reason shown to training admins only.
 
 The mirror is not touched: the roster sync sees them gone on its next run and
-logs `roster.left`. More than a few at once is over the sync's removal limit,
-so Health holds the change until an admin applies it there.
+logs `roster.left`. The sync is told to expect them (`expectRosterDepartures`,
+the `roster-expected-departures` row of `sync_state`), so they don't count
+towards its removal limit and however many go, nothing is held. Anyone else
+missing on the same run is counted as ever; if those alone are over the limit,
+the whole removal is held. An expectation is spent when its member leaves the
+mirror and lapses after 24 hours, which covers VATUSA's roster lagging behind a
+removal. Removals made on VATUSA's own site are not expected, and a large one
+is still held on Health.
 
-The two calls were written from VATUSA's source and **have not been made with
-the real key**; the first real removal is their test.
+The two calls were written from VATUSA's source and first used for real
+removals on 2027-01-01.
 
 ### Site copy
 

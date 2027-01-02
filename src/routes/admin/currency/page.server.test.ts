@@ -10,6 +10,7 @@ import {
 } from '$lib/db/schema/currency';
 import { enrollmentsTable } from '$lib/db/schema/enrollments';
 import { rosterMembersTable } from '$lib/db/schema/roster';
+import { syncStateTable } from '$lib/db/schema/sync-state';
 import type { CurrencyRow } from '$lib/server/currency';
 import { CMS_ENV, fakeCms } from '$lib/testing/cms';
 import { answerOf, formEvent, loadEvent, thrownBy } from '$lib/testing/event';
@@ -398,6 +399,12 @@ describe('/admin/currency ?/remove', () => {
 	const LIVE = { ...CMS_ENV, CTRS_SUBMIT: 'live', VATUSA_API_KEY: 'key' };
 	const REASON = 'Did not meet the activity requirement for Q4 2026.';
 
+	/** Who the roster sync has been told to expect gone. */
+	const expectedGone = async () => {
+		const rows = await db.select().from(syncStateTable);
+		const row = rows.find(({ key }) => key === 'roster-expected-departures');
+		return Object.keys(JSON.parse(row?.value ?? '{}')).sort();
+	};
 	const removalsLogged = async () =>
 		(await db.select().from(activityLogTable)).filter((entry) => entry.event === 'roster.removed');
 
@@ -439,8 +446,9 @@ describe('/admin/currency ?/remove', () => {
 			},
 			{ cid: '1000101', event: 'roster.removed' }
 		]);
-		// The mirror is the roster sync's to change.
+		// The mirror is the roster sync's to change, and it is told who to expect gone.
 		expect(Object.keys(standings(await open()))).toEqual(['1000100', '1000101']);
+		expect(await expectedGone()).toEqual(['1000100', '1000101']);
 	});
 
 	it('leaves alone anyone current, exempt, unread or off the roster, whatever was sent', async () => {
@@ -478,6 +486,8 @@ describe('/admin/currency ?/remove', () => {
 			}
 		});
 		expect(await removalsLogged()).toEqual([]);
+		// Those already gone are expected too; the one refused is not.
+		expect(await expectedGone()).toEqual(['1000100', '1000101']);
 	});
 
 	it('stops at once when VATUSA will not take the admin as the ATM or DATM', async () => {
