@@ -1,6 +1,7 @@
 import type { Database } from '$lib/server/db';
 import { syncRoster } from '$lib/server/roster';
 import { grantArrivalCertifications } from '$lib/server/certifications';
+import { collectAtcSessions } from '$lib/server/currency';
 import { completePassedVatusaCourses } from '$lib/server/enrollments/waitlist';
 import {
 	checkTeacherDropdowns,
@@ -100,6 +101,17 @@ export function scheduledJobs(
 			run: async () => {
 				const result = await grantArrivalCertifications(db, env);
 				return result.pending > 0 ? result : null;
+			}
+		},
+		{
+			// Reads the roster as it finds it; nothing depends on where this runs.
+			name: 'atc sessions',
+			description:
+				"Reads a few controllers' finished VATSIM sessions each run, for the currency report.",
+			run: async () => {
+				const result = await collectAtcSessions(db);
+				// Quiet unless VATSIM pushed back: a few are read every run, all day.
+				return result.failed > 0 || result.rateLimited ? result : null;
 			}
 		},
 		{

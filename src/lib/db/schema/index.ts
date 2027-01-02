@@ -11,3 +11,4 @@ export * from './courses';
 export * from './lessons';
 export * from './gradesheets';
 export * from './examiner-shares';
+export * from './currency';

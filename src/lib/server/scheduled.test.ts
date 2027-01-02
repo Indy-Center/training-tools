@@ -15,6 +15,7 @@ describe('scheduledJobs', () => {
 			'settings',
 			'roster sync',
 			'arrival certifications',
+			'atc sessions',
 			'teacher roster sync',
 			'jira teacher dropdowns',
 			'jira board import',

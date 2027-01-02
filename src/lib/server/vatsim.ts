@@ -135,6 +135,75 @@ export async function fetchAtcSessions(cid: string): Promise<AtcSession[] | null
 	}
 }
 
+/** A finished ATC session with VATSIM's id for it. */
+export type FinishedAtcSession = { id: number; callsign: string; start: string; end: string };
+
+/** Page size for the sessions since a date: a quarter of most members' controlling. */
+const RECENT_SESSIONS_PAGE_SIZE = 200;
+const RECENT_SESSIONS_MAX_PAGES = 10;
+
+/**
+ * This member's finished ATC sessions that ended at or after `since`, for the
+ * currency job. The history is newest first, so it is read a page at a time
+ * until a page reaches back past `since`. A session still open is left out:
+ * a later read finds it finished.
+ *
+ * `rate-limited` when VATSIM answers 429, which it does after a burst of
+ * requests (seen 2027-01-01, with `retry-after: 98`): the caller stops asking
+ * for this run. Null when the read failed any other way, or did not reach
+ * back to `since` within the page cap.
+ */
+export async function fetchAtcSessionsSince(
+	cid: string,
+	since: Date
+): Promise<FinishedAtcSession[] | 'rate-limited' | null> {
+	const sessions: FinishedAtcSession[] = [];
+
+	try {
+		for (let page = 0, offset = 0; page < RECENT_SESSIONS_MAX_PAGES; page++) {
+			const url = `${VATSIM_API_BASE_URL}/members/${cid}/atc?limit=${RECENT_SESSIONS_PAGE_SIZE}&offset=${offset}`;
+			const response = await fetch(url, { signal: AbortSignal.timeout(STATS_TIMEOUT_MS) });
+			if (response.status === 429) return 'rate-limited';
+			if (!response.ok) return null;
+
+			const body = (await response.json()) as VatsimAtcResponse;
+			if (!Array.isArray(body?.items) || typeof body.count !== 'number') return null;
+
+			let reachedBack = false;
+			for (const item of body.items) {
+				const connection = item?.connection_id;
+				if (
+					typeof connection?.id !== 'number' ||
+					typeof connection.callsign !== 'string' ||
+					typeof connection.start !== 'string'
+				) {
+					return null;
+				}
+				if (typeof connection.end !== 'string') continue;
+				if (new Date(connection.end) < since) {
+					reachedBack = true;
+					continue;
+				}
+				sessions.push({
+					id: connection.id,
+					callsign: connection.callsign,
+					start: connection.start,
+					end: connection.end
+				});
+			}
+
+			offset += body.items.length;
+			if (reachedBack || offset >= body.count) return sessions;
+			// An empty page short of the count would otherwise loop to the cap.
+			if (body.items.length === 0) return null;
+		}
+
+		return null;
+	} catch {
+		return null;
+	}
+}
+
 /**
  * The callsign this member is connected under now, from their member status:
  * one small call. Null when they are offline (VATSIM answers 404), and
