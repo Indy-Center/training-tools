@@ -4,6 +4,7 @@ import {
 	mdiCertificate,
 	mdiChartBar,
 	mdiClipboardCheck,
+	mdiClockCheckOutline,
 	mdiCog,
 	mdiFileDocumentMultiple,
 	mdiHumanMaleBoard,
@@ -35,6 +36,7 @@ const TEACHERS = { label: 'Teachers', href: '/teachers', icon: mdiAccountGroup }
 const CONTROLLERS = { label: 'Students', href: '/students', icon: mdiCertificate };
 const AUDIT = { label: 'Audit', href: '/admin/audit', icon: mdiClipboardCheck };
 const COURSES = { label: 'Courses', href: '/stats/courses', icon: mdiViewList };
+const CURRENCY = { label: 'Currency', href: '/admin/currency', icon: mdiClockCheckOutline };
 const HEALTH = { label: 'Health', href: '/admin', icon: mdiCog };
 const admin = (...children: object[]) => ({ label: 'Admin', icon: mdiShieldAccount, children });
 
@@ -100,7 +102,7 @@ describe('navigation', () => {
 			TRAINING,
 			RECORDS,
 			WAITLIST,
-			admin(TEACHERS, CONTROLLERS, AUDIT, COURSES, HEALTH)
+			admin(TEACHERS, CONTROLLERS, AUDIT, COURSES, CURRENCY, HEALTH)
 		]);
 	});
 });

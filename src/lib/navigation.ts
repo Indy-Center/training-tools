@@ -4,6 +4,7 @@ import {
 	mdiCertificate,
 	mdiChartBar,
 	mdiClipboardCheck,
+	mdiClockCheckOutline,
 	mdiCog,
 	mdiFileDocumentMultiple,
 	mdiHumanMaleBoard,
@@ -60,6 +61,7 @@ export function navigation({
 			? [
 					{ label: 'Audit', href: '/admin/audit', icon: mdiClipboardCheck },
 					{ label: 'Courses', href: '/stats/courses', icon: mdiViewList },
+					{ label: 'Currency', href: '/admin/currency', icon: mdiClockCheckOutline },
 					{ label: 'Health', href: '/admin', icon: mdiCog }
 				]
 			: [])
