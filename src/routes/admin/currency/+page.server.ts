@@ -4,7 +4,9 @@ import { parseQuarter, quarterOf, quartersThrough } from '$lib/currency';
 import {
 	clearExemptions,
 	getCurrencyReport,
+	markEmailed,
 	messageControllers,
+	removeControllers,
 	setExemptions
 } from '$lib/server/currency';
 import { requireRole } from '$lib/server/guards';
@@ -15,6 +17,7 @@ import type { Actions, PageServerLoad } from './$types';
 /** Discord takes 4096 characters in a message's body; well short of it. */
 const MAX_MESSAGE_LENGTH = 1500;
 const MAX_NOTE_LENGTH = 200;
+const MAX_REASON_LENGTH = 500;
 
 /**
  * The currency report: everyone on the roster, and whether each met a
@@ -52,21 +55,37 @@ function text(data: FormData, name: string): string {
 	return typeof value === 'string' ? value.trim() : '';
 }
 
+/**
+ * The quarter the page was showing, from the form's `quarter` field, since a
+ * form's action drops `?quarter=`. Undefined for anything the report does not list.
+ */
+function askedQuarter(data: FormData) {
+	const asked = parseQuarter(text(data, 'quarter'));
+	return quartersThrough(new Date()).find((quarter) => quarter.id === asked?.id);
+}
+
+const NO_QUARTER = 'Pick the quarter first.';
+
 export const actions: Actions = {
-	/** Message the selected controllers on Discord, each with the same text. */
+	/**
+	 * Message the selected controllers on Discord, each with the same text, and
+	 * note on the quarter's report when each was reached.
+	 */
 	message: async ({ locals, request, platform }) => {
 		requireRole(locals, isTrainingAdmin);
 		const data = await request.formData();
 		const cids = selected(data);
 		const message = text(data, 'message');
+		const quarter = askedQuarter(data);
 
+		if (!quarter) return fail(400, { error: NO_QUARTER });
 		if (cids.length === 0) return fail(400, { error: 'Select who to message first.' });
 		if (!message) return fail(400, { error: 'Write the message first.' });
 		if (message.length > MAX_MESSAGE_LENGTH) {
 			return fail(400, { error: `Keep the message under ${MAX_MESSAGE_LENGTH} characters.` });
 		}
 
-		const result = await messageControllers(locals.db, platform?.env, cids, message);
+		const result = await messageControllers(locals.db, platform?.env, quarter.id, cids, message);
 		const people = await getPeople(locals.db);
 		const named = (list: string[]) => list.map((cid) => people.get(cid)?.name ?? cid);
 
@@ -77,6 +96,27 @@ export const actions: Actions = {
 				failed: named(result.failed)
 			}
 		};
+	},
+
+	/**
+	 * Note on the quarter's report that the selected controllers were emailed
+	 * now. Staff send the email themselves; this only records it.
+	 */
+	markEmailed: async ({ locals, request, cookies }) => {
+		requireRole(locals, isTrainingAdmin);
+		const data = await request.formData();
+		const cids = selected(data);
+		const quarter = askedQuarter(data);
+
+		if (!quarter) return fail(400, { error: NO_QUARTER });
+		if (cids.length === 0) return fail(400, { error: 'Select who was emailed first.' });
+
+		const count = await markEmailed(locals.db, quarter.id, cids);
+		toastFromServer(
+			cookies,
+			'success',
+			`Marked ${count} ${count === 1 ? 'controller' : 'controllers'} as emailed.`
+		);
 	},
 
 	/** Exempt the selected controllers, with one note, until it is cleared. */
@@ -99,6 +139,49 @@ export const actions: Actions = {
 			'success',
 			`Exempted ${count} ${count === 1 ? 'controller' : 'controllers'}.`
 		);
+	},
+
+	/**
+	 * Remove the selected controllers from the roster on VATUSA, for not being
+	 * current in a quarter that has ended. Lasting. The page asks for the reason
+	 * and then asks again before it posts here.
+	 */
+	remove: async ({ locals, request, platform }) => {
+		const session = requireRole(locals, isTrainingAdmin);
+		const data = await request.formData();
+		const cids = selected(data);
+		const reason = text(data, 'reason');
+		const quarter = askedQuarter(data);
+
+		if (!quarter) return fail(400, { error: 'Pick a quarter that has ended first.' });
+		if (cids.length === 0) return fail(400, { error: 'Select who to remove first.' });
+		if (!reason) return fail(400, { error: 'Give the reason for the removal.' });
+		if (reason.length > MAX_REASON_LENGTH) {
+			return fail(400, { error: `Keep the reason under ${MAX_REASON_LENGTH} characters.` });
+		}
+
+		const result = await removeControllers(
+			locals.db,
+			platform?.env,
+			quarter,
+			cids,
+			reason,
+			session.user.cid
+		);
+		if ('refused' in result) return fail(400, { error: result.refused });
+
+		const people = await getPeople(locals.db);
+		const name = (cid: string) => people.get(cid)?.name ?? cid;
+		return {
+			removal: {
+				removed: result.removed.length,
+				gone: result.gone.map(name),
+				skipped: result.skipped.map(name),
+				failed: result.failed.map(({ cid, why }) => `${name(cid)} (${why})`),
+				untried: result.untried.length,
+				stopped: result.stopped
+			}
+		};
 	},
 
 	/** Clear the selected controllers' exemptions. */

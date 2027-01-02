@@ -6,6 +6,7 @@
 		Alert,
 		Badge,
 		Button,
+		ConfirmDialog,
 		Credential,
 		EmptyState,
 		Field,
@@ -104,7 +105,39 @@
 	});
 
 	let note = $state('');
-	let busy = $state<'message' | 'exempt' | 'clear' | null>(null);
+	let busy = $state<'message' | 'emailed' | 'exempt' | 'clear' | 'remove' | null>(null);
+
+	/** Removal is for those ticked who are Not current; anyone else ticked is left alone. */
+	const removable = $derived(chosen.filter((row) => row.standing.status === 'not-current'));
+	let removeOpen = $state(false);
+	let removeReason = $state('');
+	let removeError = $state<string | undefined>(undefined);
+	let removeForm = $state<HTMLFormElement>();
+
+	function askRemoval() {
+		if (removeReason === '') {
+			removeReason = `Did not meet the activity requirement for ${data.quarter.label}.`;
+		}
+		removeError = undefined;
+		removeOpen = true;
+	}
+
+	/** The reason is in; ask once more before anything is sent. */
+	async function confirmRemoval() {
+		if (removeReason.trim() === '') {
+			removeError = 'Give the reason for the removal.';
+			removeOpen = true;
+			return;
+		}
+		const sure = await confirmAction({
+			title: `Remove ${plural(removable.length, 'controller')} from the roster?`,
+			message:
+				"They are removed from the ZID roster on VATUSA, and it can't be undone from here: a home controller has to transfer back, and a visiting controller has to apply again.",
+			confirmLabel: `Remove ${plural(removable.length, 'controller')}`,
+			danger: true
+		});
+		if (sure) removeForm?.requestSubmit();
+	}
 
 	function reason(standing: Standing, row: Row): string | null {
 		if (standing.status === 'not-current') {
@@ -183,6 +216,33 @@
 		</Alert>
 	{/if}
 
+	{#if form?.removal}
+		{@const removal = form.removal}
+		<Alert
+			level={removal.failed.length > 0 || removal.stopped || removal.untried > 0
+				? 'caution'
+				: 'success'}
+		>
+			Removed {plural(removal.removed, 'controller')} on VATUSA. The roster here follows within about
+			ten minutes; when more than a few leave at once, Health holds the change until you apply it there.
+			{#if removal.gone.length > 0}
+				Already off the roster: {removal.gone.join(', ')}.
+			{/if}
+			{#if removal.skipped.length > 0}
+				Left alone, since the report no longer has them as Not current: {removal.skipped.join(
+					', '
+				)}.
+			{/if}
+			{#if removal.failed.length > 0}
+				Not removed: {removal.failed.join(', ')}.
+			{/if}
+			{#if removal.stopped}
+				{removal.stopped}
+				{#if removal.untried > 0}{plural(removal.untried, 'other was', 'others were')} not tried.{/if}
+			{/if}
+		</Alert>
+	{/if}
+
 	<div role="group" aria-label="Show" class="flex flex-wrap gap-2">
 		{#each STATUSES as { status, label } (status)}
 			{#if status !== 'unknown' || counts.unknown > 0}
@@ -215,6 +275,8 @@
 					<Th scope="col">Hours</Th>
 					<Th scope="col">Standing</Th>
 					<Th scope="col">Email</Th>
+					<Th scope="col">Emailed</Th>
+					<Th scope="col">Discord</Th>
 				</tr>
 			</thead>
 			<tbody>
@@ -268,6 +330,12 @@
 							</span>
 						</td>
 						<td class="break-all">{row.email ?? ''}</td>
+						<td class="whitespace-nowrap">
+							{#if row.emailedAt}<Time value={row.emailedAt} show="datetime" />{/if}
+						</td>
+						<td class="whitespace-nowrap">
+							{#if row.messagedAt}<Time value={row.messagedAt} show="datetime" />{/if}
+						</td>
 					</tr>
 				{/each}
 			</tbody>
@@ -292,6 +360,31 @@
 				>
 					Copy {plural(chosen.length, 'CID')}
 				</Button>
+				<form
+					method="POST"
+					action="?/markEmailed"
+					use:enhance={() => {
+						busy = 'emailed';
+						return async ({ update }) => {
+							await update({ reset: false });
+							busy = null;
+						};
+					}}
+				>
+					<input type="hidden" name="quarter" value={data.quarter.id} />
+					{#each chosen as row (row.cid)}
+						<input type="hidden" name="cid" value={row.cid} />
+					{/each}
+					<Button
+						type="submit"
+						variant="secondary"
+						busy={busy === 'emailed'}
+						busyLabel="Marking"
+						disabled={chosen.length === 0}
+					>
+						Mark emailed
+					</Button>
+				</form>
 				{#if chosen.length > emails.length}
 					<Text size="small" class="text-muted-foreground">
 						{plural(chosen.length - emails.length, 'has', 'have')} no email here: they have never signed
@@ -318,6 +411,7 @@
 					};
 				}}
 			>
+				<input type="hidden" name="quarter" value={data.quarter.id} />
 				{#each chosen as row (row.cid)}
 					<input type="hidden" name="cid" value={row.cid} />
 				{/each}
@@ -399,6 +493,68 @@
 					</Button>
 				</form>
 			</div>
+
+			<div class="flex flex-wrap items-center gap-3">
+				<Button
+					variant="danger"
+					busy={busy === 'remove'}
+					busyLabel="Removing"
+					disabled={data.underWay || removable.length === 0}
+					onclick={askRemoval}
+				>
+					Remove from roster
+				</Button>
+				<Text size="small" class="text-muted-foreground">
+					{#if data.underWay}
+						Removal opens once the quarter has ended.
+					{:else if chosen.length > removable.length}
+						Only the {plural(removable.length, 'controller')} selected who {removable.length === 1
+							? 'is'
+							: 'are'} Not current would be removed.
+					{:else}
+						Removes those selected who are Not current from the ZID roster on VATUSA.
+					{/if}
+				</Text>
+			</div>
 		</div>
 	</Panel>
 </div>
+
+<ConfirmDialog
+	bind:open={removeOpen}
+	title="Remove {plural(removable.length, 'controller')} from the roster"
+	confirmLabel="Continue"
+	danger
+	onconfirm={confirmRemoval}
+>
+	<!-- novalidate: an empty Reason shows its own words rather than the browser's bubble. -->
+	<form
+		method="POST"
+		action="?/remove"
+		novalidate
+		bind:this={removeForm}
+		use:enhance={() => {
+			busy = 'remove';
+			return async ({ update, result }) => {
+				await update({ reset: false });
+				if (result.type === 'success') removeReason = '';
+				busy = null;
+			};
+		}}
+	>
+		<input type="hidden" name="quarter" value={data.quarter.id} />
+		{#each removable as row (row.cid)}
+			<input type="hidden" name="cid" value={row.cid} />
+		{/each}
+		<Field
+			label="Reason"
+			required
+			hint="Kept on each controller's log for training admins. VATUSA records it, and emails it to a visiting controller."
+			error={removeError}
+		>
+			{#snippet children(control)}
+				<Textarea {...control} name="reason" rows={3} maxlength={500} bind:value={removeReason} />
+			{/snippet}
+		</Field>
+	</form>
+</ConfirmDialog>

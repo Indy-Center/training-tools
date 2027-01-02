@@ -120,7 +120,7 @@ part works, written for whoever maintains it.
 | `GET /admin/audit`                              | admin         | Finished courses waiting on the TA                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `POST /admin/audit`                             | admin         | `?/complete` moves the card to Completed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `GET /admin/currency`                           | admin         | The currency report: who met a quarter's activity requirement; `?quarter=2026-Q4` picks the quarter                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `POST /admin/currency`                          | admin         | `?/message` messages the selected controllers on Discord; `?/exempt` and `?/clearExemption` set and clear an exemption                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `POST /admin/currency`                          | admin         | `?/message` messages the selected controllers on Discord; `?/markEmailed` notes them as emailed; `?/exempt` and `?/clearExemption` set and clear an exemption; `?/remove` removes those Not current from the roster on VATUSA, once the quarter has ended                                                                                                                                                                                                                                                                                                                                   |
 | `GET /admin/cards/{key}`                        | admin         | Redirects (308) to `/students/{cid}/enrollments/{key}`, the request filed as `key`; 404 for a key no request has                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `GET /stats/courses`                            | admin         | The courses (not Custom Training): gradesheets on or off, current edition, requests In Training, requests waiting                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `GET /stats/courses/{code}`                     | admin         | One course: its gradesheets switch and its report on the edition `?edition=` names; 404 for Custom Training and a code that is no course                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -2700,13 +2700,38 @@ quarters cut at 00:00 Zulu.
   send each the same private message on Discord through larry; the page then
   names anyone with no Discord account linked. An email is the one a member
   signed in to this app with, so someone who never has shows none.
+- **Emailed** and **Discord** are the report's last two columns: when each
+  controller was last told about that quarter (`currency_notices`, a row per
+  controller and quarter). Discord is stamped as the report's message reaches
+  someone. The app sends no email, so **Mark emailed** stamps the selected on
+  the admin's word.
 
-The app removes nobody. Staff send the notices and remove controllers on
-VATUSA; the roster sync then sees them gone. Removing through VATUSA's API
-could be added here later: its docs list keyed deletes for a home controller
-(`DELETE /v2/facility/{id}/roster/{cid}`) and a visitor
-(`DELETE /v2/facility/{id}/roster/manageVisitor/{cid}`). Neither has been
-tried from here.
+Staff send the notices. **Remove from roster** is the one place the app removes
+anyone, and only on a training admin's say-so: once a quarter has ended, the
+admin selects controllers, gives a reason in a dialog, and confirms again in a
+second one. `?/remove` then works the report out afresh and removes only those
+it has as Not current, whatever the page sent, each by its own call to VATUSA
+(`removeFromRoster`, `src/lib/server/vatusa.ts`):
+
+- a home controller by `DELETE /v2/facility/ZID/roster/{cid}`, in the name of
+  the admin, who VATUSA requires to be the ATM or DATM. "Invalid staff CID"
+  from VATUSA stops the run, since every home removal would get it;
+- a visitor by `DELETE /v2/facility/ZID/roster/manageVisitor/{cid}`. VATUSA
+  emails them the reason.
+
+Both are lasting: a home controller has to transfer back and a visitor apply
+again. The page says how many were removed and names anyone already off the
+roster, left alone or refused; three refusals in a row stop the run. Nothing is
+sent in test mode (`CTRS_SUBMIT` anything but `live`) or with no
+`VATUSA_API_KEY`. Each removal is logged on the controller as
+`roster.removed`, its reason shown to training admins only.
+
+The mirror is not touched: the roster sync sees them gone on its next run and
+logs `roster.left`. More than a few at once is over the sync's removal limit,
+so Health holds the change until an admin applies it there.
+
+The two calls were written from VATUSA's source and **have not been made with
+the real key**; the first real removal is their test.
 
 ### Site copy
 
