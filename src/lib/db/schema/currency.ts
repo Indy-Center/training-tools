@@ -53,3 +53,21 @@ export const currencyExemptionsTable = sqliteTable('currency_exemptions', {
 	setBy: text('set_by').notNull(),
 	setAt: integer('set_at', { mode: 'timestamp' }).notNull()
 });
+
+/**
+ * When a controller was last told about a quarter's requirement, one row per
+ * controller and quarter (`2026-Q4`). `messagedAt` is set when the report's
+ * Discord message reached them; `emailedAt` when a training admin marked them
+ * emailed, since staff send the email themselves. Keyed on `cid` with no
+ * foreign key, as everything here is.
+ */
+export const currencyNoticesTable = sqliteTable(
+	'currency_notices',
+	{
+		quarter: text('quarter').notNull(),
+		cid: text('cid').notNull(),
+		emailedAt: integer('emailed_at', { mode: 'timestamp' }),
+		messagedAt: integer('messaged_at', { mode: 'timestamp' })
+	},
+	(table) => [primaryKey({ columns: [table.quarter, table.cid] })]
+);

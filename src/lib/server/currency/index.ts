@@ -4,7 +4,8 @@ import { certificationsTable } from '$lib/db/schema/certifications';
 import {
 	atcSessionChecksTable,
 	atcSessionsTable,
-	currencyExemptionsTable
+	currencyExemptionsTable,
+	currencyNoticesTable
 } from '$lib/db/schema/currency';
 import { CLOSED_ENROLLMENT_STATUSES, enrollmentsTable } from '$lib/db/schema/enrollments';
 import { rosterMembersTable, type RosterMembership } from '$lib/db/schema/roster';
@@ -25,6 +26,7 @@ import { notifyDirect } from '$lib/server/notify';
 import { parseFacilityJoin } from '$lib/server/roster/sync';
 
 export { collectAtcSessions, type CollectResult } from './collect';
+export { removeControllers, type RemovalResult } from './remove';
 
 export type CurrencyRow = {
 	cid: string;
@@ -43,6 +45,10 @@ export type CurrencyRow = {
 	email: string | null;
 	/** When they joined the ZID roster; null when nothing says. */
 	joinedAt: Date | null;
+	/** When staff last marked them emailed about this quarter. */
+	emailedAt: Date | null;
+	/** When the report's Discord message about this quarter last reached them. */
+	messagedAt: Date | null;
 };
 
 export type CurrencyReport = {
@@ -67,43 +73,46 @@ export async function getCurrencyReport(
 	quarter: Quarter
 ): Promise<CurrencyReport> {
 	// Whole tables, grouped here: no `IN (...)` over the roster (D1's 100 parameters).
-	const [members, sessions, checks, exemptions, live, grants, open, positions] = await Promise.all([
-		db
-			// Not the whole row: `data` is VATUSA's full record of each member.
-			.select({
-				cid: rosterMembersTable.cid,
-				firstName: rosterMembersTable.firstName,
-				lastName: rosterMembersTable.lastName,
-				ratingShort: rosterMembersTable.ratingShort,
-				membership: rosterMembersTable.membership,
-				email: rosterMembersTable.email,
-				facilityJoinedAt: rosterMembersTable.facilityJoinedAt,
-				rosterJoinedAt: rosterMembersTable.rosterJoinedAt
-			})
-			.from(rosterMembersTable)
-			.where(isNull(rosterMembersTable.removedAt)),
-		db
-			.select()
-			.from(atcSessionsTable)
-			.where(
-				and(
-					gt(atcSessionsTable.endedAt, quarter.start),
-					lt(atcSessionsTable.startedAt, quarter.end)
-				)
-			),
-		db.select().from(atcSessionChecksTable),
-		db.select().from(currencyExemptionsTable),
-		getLiveCredentialsByCid(db),
-		db
-			.select({ cid: certificationsTable.cid, grantedAt: certificationsTable.grantedAt })
-			.from(certificationsTable)
-			.where(eq(certificationsTable.kind, 'certification')),
-		db
-			.select({ cid: enrollmentsTable.cid })
-			.from(enrollmentsTable)
-			.where(notInArray(enrollmentsTable.status, [...CLOSED_ENROLLMENT_STATUSES])),
-		readPositions(env, db)
-	]);
+	const [members, sessions, checks, exemptions, live, grants, open, positions, notices] =
+		await Promise.all([
+			db
+				// Not the whole row: `data` is VATUSA's full record of each member.
+				.select({
+					cid: rosterMembersTable.cid,
+					firstName: rosterMembersTable.firstName,
+					lastName: rosterMembersTable.lastName,
+					ratingShort: rosterMembersTable.ratingShort,
+					membership: rosterMembersTable.membership,
+					email: rosterMembersTable.email,
+					facilityJoinedAt: rosterMembersTable.facilityJoinedAt,
+					rosterJoinedAt: rosterMembersTable.rosterJoinedAt
+				})
+				.from(rosterMembersTable)
+				.where(isNull(rosterMembersTable.removedAt)),
+			db
+				.select()
+				.from(atcSessionsTable)
+				.where(
+					and(
+						gt(atcSessionsTable.endedAt, quarter.start),
+						lt(atcSessionsTable.startedAt, quarter.end)
+					)
+				),
+			db.select().from(atcSessionChecksTable),
+			db.select().from(currencyExemptionsTable),
+			getLiveCredentialsByCid(db),
+			db
+				.select({ cid: certificationsTable.cid, grantedAt: certificationsTable.grantedAt })
+				.from(certificationsTable)
+				.where(eq(certificationsTable.kind, 'certification')),
+			db
+				.select({ cid: enrollmentsTable.cid })
+				.from(enrollmentsTable)
+				.where(notInArray(enrollmentsTable.status, [...CLOSED_ENROLLMENT_STATUSES])),
+			readPositions(env, db),
+			db.select().from(currencyNoticesTable).where(eq(currencyNoticesTable.quarter, quarter.id))
+		]);
+	const noticeOf = new Map(notices.map((notice) => [notice.cid, notice]));
 
 	const sessionsByCid = new Map<string, ControllingSession[]>();
 	for (const session of sessions) {
@@ -149,7 +158,9 @@ export async function getCurrencyReport(
 			}),
 			exemptionNote,
 			email: member.email,
-			joinedAt
+			joinedAt,
+			emailedAt: noticeOf.get(member.cid)?.emailedAt ?? null,
+			messagedAt: noticeOf.get(member.cid)?.messagedAt ?? null
 		};
 	});
 	rows.sort((a, b) => a.name.localeCompare(b.name));
@@ -253,15 +264,50 @@ export type MessageResult = {
 	failed: string[];
 };
 
+/** Stamp one controller's notice for a quarter; a later one replaces the date. */
+async function recordNotice(
+	db: Database,
+	quarterId: string,
+	cid: string,
+	by: 'emailedAt' | 'messagedAt',
+	now: Date
+): Promise<void> {
+	await db
+		.insert(currencyNoticesTable)
+		.values({ quarter: quarterId, cid, [by]: now })
+		.onConflictDoUpdate({
+			target: [currencyNoticesTable.quarter, currencyNoticesTable.cid],
+			set: { [by]: now }
+		});
+}
+
+/**
+ * Mark these controllers as emailed about a quarter. Staff send the email
+ * themselves, so this is their word for it. How many were marked.
+ */
+export async function markEmailed(
+	db: Database,
+	quarterId: string,
+	cids: readonly string[],
+	now = new Date()
+): Promise<number> {
+	const members = await onRoster(db, cids);
+	for (const cid of members) await recordNotice(db, quarterId, cid, 'emailedAt', now);
+	return members.length;
+}
+
 /**
  * Message these controllers privately on Discord, through larry, each with the
- * same text. Only members on the roster now are messaged.
+ * same text, about a quarter. Only members on the roster now are messaged.
+ * Each one it reaches is stamped for the quarter as it goes.
  */
 export async function messageControllers(
 	db: Database,
 	env: Partial<Env> | undefined,
+	quarterId: string,
 	cids: readonly string[],
-	text: string
+	text: string,
+	now = new Date()
 ): Promise<MessageResult> {
 	const result: MessageResult = { sent: 0, noAccount: [], failed: [] };
 	for (const cid of await onRoster(db, cids)) {
@@ -269,8 +315,10 @@ export async function messageControllers(
 			title: 'Your controller currency at Indy Center',
 			summary: text
 		});
-		if (outcome === 'sent') result.sent += 1;
-		else if (outcome === 'no-account') result.noAccount.push(cid);
+		if (outcome === 'sent') {
+			result.sent += 1;
+			await recordNotice(db, quarterId, cid, 'messagedAt', now);
+		} else if (outcome === 'no-account') result.noAccount.push(cid);
 		else result.failed.push(cid);
 	}
 	return result;

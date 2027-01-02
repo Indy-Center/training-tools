@@ -126,3 +126,46 @@ export async function fetchAcademyTranscript(
 	const body = (await response.json()) as { data?: AcademyTranscript };
 	return body.data ?? {};
 }
+
+/**
+ * Remove a controller from the facility's roster. **Lasting**: a home
+ * controller leaves the facility and has to transfer back; a visitor's visit
+ * is deleted, and VATUSA emails them and the ATM and DATM.
+ *
+ * A home removal is made in the name of `by`, who VATUSA requires to be the
+ * facility's ATM or DATM ("Invalid staff CID", 400, otherwise). A visitor's
+ * takes no name. Someone already gone is a 404 (home) or a 422 (visitor).
+ * Throws VatusaError if refused, with status 0 if VATUSA gave no answer.
+ *
+ * Written from VATUSA's public source (VATUSA/api, `FacilityController`
+ * `deleteRoster` and `removeVisitor`), read on 2027-01-01. **Not exercised
+ * with a real key** when this was written.
+ */
+export async function removeFromRoster(
+	apiKey: string,
+	member: { cid: string; membership: 'home' | 'visit' },
+	reason: string,
+	by: string
+): Promise<void> {
+	const roster = member.membership === 'home' ? 'roster' : 'roster/manageVisitor';
+	const body = new URLSearchParams({ reason });
+	if (member.membership === 'home') body.set('by', by);
+
+	let response: Response;
+	try {
+		response = await fetch(
+			`${VATUSA_API_BASE_URL}/v2/facility/${FACILITY_ID}/${roster}/${encodeURIComponent(member.cid)}?apikey=${encodeURIComponent(apiKey)}`,
+			{
+				method: 'DELETE',
+				headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+				body,
+				signal: AbortSignal.timeout(10_000)
+			}
+		);
+	} catch {
+		throw new VatusaError(0, 'VATUSA gave no answer');
+	}
+	if (!response.ok) {
+		throw new VatusaError(response.status, await vatusaMessage(response));
+	}
+}

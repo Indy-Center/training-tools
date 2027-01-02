@@ -17,6 +17,8 @@ export const ACTIVITY_EVENTS = [
 	'roster.joined',
 	'roster.left',
 	'roster.returned',
+	// A training admin's removal from the Currency report, before the sync's `roster.left`.
+	'roster.removed',
 	// Teachers, written by the teacher roster sync.
 	'teacher.joined',
 	'teacher.left',
@@ -111,6 +113,7 @@ export const ACTIVITY_LABELS: Record<ActivityEvent, string> = {
 	'roster.joined': 'Joined the ZID roster',
 	'roster.left': 'Left the ZID roster',
 	'roster.returned': 'Returned to the ZID roster',
+	'roster.removed': 'Removed from the ZID roster',
 	'teacher.joined': 'Joined the teacher roster',
 	'teacher.left': 'Left the teacher roster',
 	'teacher.returned': 'Returned to the teacher roster',
